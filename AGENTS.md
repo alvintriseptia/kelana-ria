@@ -27,6 +27,7 @@ Use the full issue and the relevant guidance. Follow the packet's source, test, 
 
 - Use [the work issue template](.github/ISSUE_TEMPLATE/work.yml) for approved plans. List dependencies alone under `## Dependencies` as `None` or comma-separated issue references. Set ready or blocked status through the delivery skill.
 - Keep game engines generic. Author official data as validated `RulebookPack` and `GeoSnapshot` with the same schema and pre-publish validation as creator packs.
+- Design player flows for phones first. Design Studio Kreator for desktop and tablet authoring with the complete workflow reachable on phones. Use the [Studio workspace concept](docs/qa/studio-concept/README.md) for step navigation, map tools, inspectors, saves, and validation.
 - Keep player and Studio controls tactile and readable. Use existing art and shape plus color to signal state, keep touch targets usable, and test zero horizontal overflow at 390 × 844. Keep each MapLibre instance mounted and update its data in place.
 - Remove replaced pre-release flows, code, tests and UI copy. Preserve data privacy, verified rule gates, and the normal entry points for supported behavior.
 - Reuse the existing claim and PR when resuming a stopped session. Keep dirty, interrupted, or blocked work recoverable on its branch.
