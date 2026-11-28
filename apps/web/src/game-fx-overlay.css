@@ -110,6 +110,7 @@
   font: 800 0.96rem/1.1 "Barlow Condensed", sans-serif;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+  width: max-content;
   max-width: 172px;
   overflow-wrap: anywhere;
   box-sizing: border-box;
@@ -175,6 +176,7 @@
   box-shadow: 0 3px 0 rgba(14, 44, 37, 0.22);
   font: 800 0.9rem/1.1 "DM Sans", sans-serif;
   font-variant-numeric: tabular-nums;
+  width: max-content;
   white-space: nowrap;
   will-change: transform, opacity;
 }

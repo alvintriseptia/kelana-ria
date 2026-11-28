@@ -8,7 +8,7 @@
 .cg-lobby-head .sg-quiet { border: 1px solid #8cab9d; color: #122f29; background: #f6fbf7; }
 .cg-invite a { display: block; overflow-wrap: anywhere; }
 .cg-game [hidden] { display: none; }
-.cg-game .gfx-banner-stack { top: calc(max(12px, env(safe-area-inset-top)) + 150px); }
+.cg-game .gfx-banner-stack { top: calc(max(12px, env(safe-area-inset-top)) + 168px); }
 .cg-brand { min-width: 0; }
 .cg-board .board-map-shell { margin: 0; }
 .cg-brand h1 {
