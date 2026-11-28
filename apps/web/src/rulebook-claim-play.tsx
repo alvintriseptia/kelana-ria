@@ -8,7 +8,7 @@ import type {
   RulebookPlayMode,
 } from "@kelana-ria/contracts";
 import { batch, useSignal } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { clearActiveRoom, saveActiveRoom } from "./active-room-storage";
 import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "./board-map";
@@ -27,6 +27,7 @@ import { ClaimLobbyView } from "./claim/ClaimLobbyView";
 import { ClaimRivalPositionsList, ClaimScorePanel } from "./claim/ClaimScorePanel";
 import { ClaimDraftBar } from "./claim/ClaimShared";
 import { claimZoneOwnership, ClaimZoneList } from "./claim/ClaimZoneOwnership";
+import { claimProgress, claimProgressLabel, emitClaimBoardFx, emitClaimProgressFx, pulseClaimTargets } from "./claim/claim-motion";
 import {
   cardTargets,
   destructiveExitSpec,
@@ -50,7 +51,8 @@ import {
   claimPanels,
 } from "./claim/types";
 import { getLocation } from "./device-location";
-import { playGameMotion } from "./game-motion";
+import { createGameFxController, GameFxOverlay } from "./game-fx-overlay";
+import { animateCardDeal, animateCountUp, animatePop, animateShake, playGameMotion } from "./game-motion";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
 import {
   createLiveLocationWatcher,
@@ -83,6 +85,7 @@ import { InlineAlert } from "./ui/InlineAlert";
 import { MapHost } from "./ui/MapHost";
 import { mountPreact } from "./ui/mount";
 import { PhaseCueStrip } from "./ui/PhaseCueStrip";
+import { useGameDockMotion } from "./ui/game-dock-motion";
 import "./rulebook-seek-play.css";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-claim-play.css";
@@ -168,6 +171,9 @@ function ClaimPlayApp({
   const pendingActionRef = useRef<PendingClaimAction | null>(null);
   const pendingEffectsRef = useRef<RoomActivityEvent[]>([]);
   const lastProcessedActivityKeyRef = useRef("");
+  const previousMotionRoom = useRef<ClaimEngineRoomView | null>(null);
+  const lastTargetedCard = useRef("");
+  const [gameFx] = useState(createGameFxController);
 
   const toastRef = useRef<ReturnType<typeof createPlayerToast> | null>(null);
   const roomEventsRef = useRef<ReturnType<typeof createRoomEventBridge> | null>(null);
@@ -175,7 +181,9 @@ function ClaimPlayApp({
   const activityUiRef = useRef<ReturnType<typeof createRoomActivityUi> | null>(null);
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const sheetExitRef = useRef<HTMLDivElement | null>(null);
   const drawerScoreRef = useRef<HTMLSpanElement | null>(null);
+  const drawerScoreVisualRef = useRef<HTMLSpanElement | null>(null);
   const cardsTabRef = useRef<HTMLButtonElement | null>(null);
   const newRewardOfferRef = useRef("");
   const activityHostRef = useRef<HTMLElement | null>(null);
@@ -709,6 +717,9 @@ function ClaimPlayApp({
         };
       }
     });
+    if (resolved.tone !== "info" && (inlineSlot === "landmark-checkin" || inlineSlot.startsWith("challenge-"))) {
+      animateShake(sheetRef.current?.querySelector<HTMLElement>("[data-testid='active-challenge-modal'], .cg-selected"));
+    }
     return resolved;
   }
 
@@ -1032,6 +1043,14 @@ function ClaimPlayApp({
         toastRef.current?.resetDedupe();
       }
       await refreshRoom().catch(() => {});
+      if (succeeded && type === "check-in-landmark") {
+        requestAnimationFrame(() => {
+          const current = liveSig.peek()?.room;
+          if (current?.code === code && current.ownActiveAttempt?.landmarkId === landmarkId) {
+            animatePop(sheetRef.current?.querySelector<HTMLElement>('[data-testid="active-challenge-modal"]'), { fromScale: 0.97 });
+          }
+        });
+      }
       return succeeded;
     } catch (error) {
       if (lifetime.signal.aborted) return false;
@@ -1257,6 +1276,10 @@ function ClaimPlayApp({
     roomEtagRef.current = null;
     photoDraftsRef.current.clear();
     pendingActionRef.current = null;
+    pendingEffectsRef.current = [];
+    previousMotionRoom.current = null;
+    lastTargetedCard.current = "";
+    gameFx.clear();
     lastProcessedActivityKeyRef.current = "";
     toastRef.current?.clear();
     batch(() => {
@@ -1469,6 +1492,13 @@ function ClaimPlayApp({
   useEffect(() => {
     const toast = createPlayerToast({ signal: lifetime.signal, layout: "page" });
     toastRef.current = toast;
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    preference.addEventListener("change", () => {
+      if (preference.matches) {
+        gameFx.clear();
+        for (const el of root.querySelectorAll<HTMLElement>("[data-game-motion]")) delete el.dataset.gameMotion;
+      }
+    }, { signal: lifetime.signal });
 
     const activityUi = createRoomActivityUi(
       lifetime.signal,
@@ -1630,11 +1660,15 @@ function ClaimPlayApp({
       root.removeAttribute("aria-busy");
       destroyClaimMap();
       destroyStartMiniMap();
+      gameFx.destroy();
     };
   }, []);
 
   const live = liveSig.value;
   const isActiveView = Boolean(live && live.room.phase !== "lobby" && live.room.phase !== "canceled");
+  const panel = panelSig.value;
+  const folded = foldedSig.value;
+  const rememberSheetScroll = useGameDockMotion(panel, isActiveView && !folded, sheetRef, sheetExitRef, live?.room.code);
 
   // Sync toast layout, presence watcher, wake lock, and activity feed whenever room payload changes.
   useLayoutEffect(() => {
@@ -1679,9 +1713,40 @@ function ClaimPlayApp({
     }
   }, [live, startMapExpandedSig.value, selfFixSig.value]);
 
+  useLayoutEffect(() => {
+    if (!isActiveView || !live) return;
+    const { room } = live;
+    const element = drawerScoreVisualRef.current;
+    const previous = previousMotionRoom.current;
+    const next = claimProgress(room);
+    if (!element) return;
+    if (panel === "score" && !folded) {
+      element.textContent = room.code;
+      return;
+    }
+    element.textContent = claimProgressLabel(room, next);
+    if (!previous || previous.code !== room.code || previous.seatId !== room.seatId || !pendingEffectsRef.current.length) return;
+    const before = claimProgress(previous);
+    const primary = next.locks !== before.locks ? "locks" : "zones";
+    const previousValue = before[primary];
+    const nextValue = next[primary];
+    if (previousValue === nextValue) return;
+    const stop = animateCountUp(element, previousValue, nextValue, (value) =>
+      claimProgressLabel(room, { ...next, [primary]: Math.round(value) }));
+    const preference = matchMedia("(prefers-reduced-motion: reduce)");
+    const settle = () => {
+      stop();
+      element.textContent = claimProgressLabel(room, next);
+    };
+    preference.addEventListener("change", settle, { once: true });
+    return () => { preference.removeEventListener("change", settle); settle(); };
+  }, [isActiveView, live, panel, folded]);
+
   // Keep persistent active Claim MapLibre instance synced in-place and fire committed pin/zone motion.
   useLayoutEffect(() => {
     if (!isActiveView || !live) return;
+    const previous = previousMotionRoom.current;
+    previousMotionRoom.current = live.room;
     const effects = pendingEffectsRef.current;
     if (effects.length) {
       pendingEffectsRef.current = [];
@@ -1693,30 +1758,42 @@ function ClaimPlayApp({
         .at(-1);
       if (scoreEffect) playGameMotion(drawerScoreRef.current, "update", scoreEffect.sequence);
       if (cardEffect) playGameMotion(cardsTabRef.current, "update", cardEffect.sequence);
+      if (scoreEffect && previous?.code === live.room.code && previous.seatId === live.room.seatId) {
+        emitClaimProgressFx(gameFx, live.room, previous, scoreEffect.sequence);
+      }
+      if (cardEffect?.kind === "draw" && previous && !folded && panel === "cards") {
+        const earlierHand = new Set(previous.ownHand.map(card => card.instanceId));
+        const cards = Array.from(sheetRef.current?.querySelectorAll<HTMLElement>(".cg-tactic[data-instance]") ?? [])
+          .filter(card => !earlierHand.has(card.dataset.instance ?? ""));
+        animateCardDeal(cards);
+      }
     }
 
-    if (mapFailedSig.value) return;
     const mapHost = claimMapHostRef.current;
-    if (!mapHost) return;
+    const targetedCard = panel === "cards" && !folded ? selectedCardIdSig.value : "";
+    const targetsChanged = targetedCard !== lastTargetedCard.current;
+    lastTargetedCard.current = targetedCard;
+    const marker = (id: string) => mapHost?.querySelector<HTMLElement>(`[data-map-point="${CSS.escape(id)}"]`) ?? null;
+    if (mapFailedSig.value || !mapHost) {
+      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, () => null);
+      return;
+    }
     void syncClaimMapOverlay(mapHost, live).then(() => {
-      if (!mapHost.isConnected || liveSig.value?.room.code !== live.room.code) return;
+      const current = liveSig.peek()?.room;
+      if (!mapHost.isConnected || current?.code !== live.room.code || current.seatId !== live.room.seatId) return;
       for (const effect of effects) {
         const { kind, landmarkId, zoneId, sequence } = effect;
         if (
           landmarkId &&
           (kind === "claim" || kind === "lock" || kind === "steal" || kind === "card")
         ) {
-          const pin = mapHost.querySelector<HTMLElement>(
-            `[data-map-point="${CSS.escape(landmarkId)}"]`,
-          );
-          playGameMotion(pin, kind === "card" ? "role" : kind, sequence);
+          playGameMotion(marker(landmarkId), kind, sequence);
         }
-        if (zoneId) {
-          const marker = mapHost.querySelector<HTMLElement>(
-            `[data-map-point="${CSS.escape(`zone:${zoneId}`)}"]`,
-          );
-          playGameMotion(marker, "role", sequence);
-        }
+        if (zoneId) playGameMotion(marker(`zone:${zoneId}`), "zone", sequence);
+      }
+      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, marker);
+      if (targetsChanged && targetedCard && selectedCardIdSig.peek() === targetedCard && !foldedSig.peek() && panelSig.peek() === "cards") {
+        pulseClaimTargets(mapHost.querySelectorAll<HTMLElement>(".board-map-pin-eligible"));
       }
     });
   }, [
@@ -2204,11 +2281,9 @@ function ClaimPlayApp({
 
   // Active / Finished Claim the City game shell with persistent MapHost
   const { room } = live;
-  const panel = panelSig.value;
-  const folded = foldedSig.value;
   const mapFailed = mapFailedSig.value;
   const inlineError = inlineErrorSig.value;
-  const ownStanding = room.standings.find((score) => score.teamId === room.teamId);
+  const drawerScore = panel === "score" && !folded ? room.code : claimProgressLabel(room);
   const activeCardForFallback =
     panel === "cards"
       ? room.ownHand.find((item) => item.instanceId === selectedCardIdSig.value)
@@ -2224,6 +2299,7 @@ function ClaimPlayApp({
 
   return (
     <section class="sg-game cg-game" aria-label="Permainan Claim the City">
+      <GameFxOverlay controller={gameFx} />
       <MapHost
         id="rb-claim-map-host"
         className="sg-board cg-board"
@@ -2312,11 +2388,8 @@ function ClaimPlayApp({
       <div class="sg-dock cg-dock">
         <div class="cg-drawer-bar">
           <span ref={drawerScoreRef}>
-            {panel === "score" && !folded
-              ? room.code
-              : room.soloProgress
-                ? `${room.soloProgress.lockedLandmarks}/${room.soloProgress.targetLandmarks} terkunci`
-                : `${ownStanding?.zonesControlled ?? 0} zona · ${ownStanding?.lockedLandmarks ?? 0} terkunci`}
+            <span ref={drawerScoreVisualRef} aria-hidden="true" />
+            <span class="sr-only">{drawerScore}</span>
           </span>
           <button
             type="button"
@@ -2330,7 +2403,8 @@ function ClaimPlayApp({
           </button>
         </div>
 
-        <div ref={sheetRef} class="sg-sheet cg-sheet" id="cg-panel" tabIndex={-1} hidden={folded}>
+        <div ref={sheetRef} class="sg-sheet cg-sheet" id="cg-panel" tabIndex={-1} hidden={folded}
+          onScroll={(event) => rememberSheetScroll(event.currentTarget.scrollTop)}>
           <ClaimDraftBar
             payload={live}
             qaLocationId={qaLocationIdSig.value}
@@ -2726,6 +2800,7 @@ function ClaimPlayApp({
           ))}
         </nav>
       </div>
+      <div ref={sheetExitRef} class="sg-sheet-exit" aria-hidden="true" />
       {!mapFailed && !room.isSolo && !room.outcome && (room.seatPositions?.length ?? 0) > 0 && (
         <ClaimPinFreshnessSync
           room={room}

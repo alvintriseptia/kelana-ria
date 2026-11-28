@@ -96,7 +96,8 @@
 
 .gfx-stamp {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: clamp(92px, var(--fx-x), calc(100% - 92px));
+  translate: -50% -50%;
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -109,8 +110,9 @@
   font: 800 0.96rem/1.1 "Barlow Condensed", sans-serif;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  white-space: nowrap;
-  max-width: calc(100vw - 24px);
+  width: max-content;
+  max-width: 172px;
+  overflow-wrap: anywhere;
   box-sizing: border-box;
   will-change: transform, opacity;
 }
@@ -164,7 +166,8 @@
 
 .gfx-delta {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: clamp(92px, var(--fx-x), calc(100% - 92px));
+  translate: -50% -50%;
   padding: 4px 10px;
   border-radius: 999px;
   border: 1.5px solid #0e2c25;
@@ -173,6 +176,7 @@
   box-shadow: 0 3px 0 rgba(14, 44, 37, 0.22);
   font: 800 0.9rem/1.1 "DM Sans", sans-serif;
   font-variant-numeric: tabular-nums;
+  width: max-content;
   white-space: nowrap;
   will-change: transform, opacity;
 }

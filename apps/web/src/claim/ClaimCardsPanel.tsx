@@ -1,6 +1,6 @@
 import type { ClaimRewardOffer } from "@kelana-ria/contracts";
-import { useState } from "preact/hooks";
-import { motionAllowed } from "../game-motion";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { animatePop, attachPress, motionAllowed } from "../game-motion";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
 import { CardInfo } from "../card-info";
 import { claimCardRules } from "../card-rules";
@@ -76,6 +76,11 @@ export function ClaimCardsPanel({
   onPlayCard: (cardInstanceId: string, landmarkId?: string, targetSeatId?: string) => void;
 }) {
   const { room, publicBoard } = payload;
+  const hand = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const card = room.ownHand.find((item) => item.instanceId === selectedCardId);
+  useLayoutEffect(() => attachPress(hand.current?.querySelectorAll(".cg-tactic"), { scale: 0.95 }), [room.ownHand, card, room.ownClaimReward]);
+  useLayoutEffect(() => animatePop(detail.current, { fromScale: 0.96 }), [card?.instanceId]);
   if (room.phase !== "active") {
     return (
       <>
@@ -89,7 +94,6 @@ export function ClaimCardsPanel({
   if (offer) return <ClaimRewardChoices key={offer.offerId} offer={offer} busy={busy}
     canDeal={dealOfferId === offer.offerId} onPresented={() => onRewardPresented(offer.offerId)}
     onChoose={onChooseReward} />;
-  const card = room.ownHand.find((item) => item.instanceId === selectedCardId);
   if (!card) {
     return (
       <>
@@ -100,7 +104,7 @@ export function ClaimCardsPanel({
         {room.ownHand.length === 0 ? (
           <p>Kunci atau rebut landmark untuk menarik kartu.</p>
         ) : (
-          <div class="cg-card-stack">
+          <div ref={hand} class="cg-card-stack">
             {room.ownHand.map((item) => {
               const [label, art] = cardLabels[item.effect.primitive];
               return (
@@ -138,7 +142,7 @@ export function ClaimCardsPanel({
 
   return (
     <>
-      <div class="cg-section-title">
+      <div ref={detail} class="cg-section-title">
         <h2>{card.title}</h2>
         <button
           type="button"

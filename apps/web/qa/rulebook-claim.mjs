@@ -127,6 +127,16 @@ try {
   await pageSolo.waitForFunction(() => document.body.textContent.includes("1/4 terkunci"));
   await assertCleanUiCopy(pageSolo, "claim active board after lock");
   await pageSolo.locator('[data-map-point="m-bloc"][data-game-motion^="lock:"]').waitFor();
+  const claimFx = pageSolo.getByTestId("game-fx-overlay");
+  const lockStamp = claimFx.locator(".gfx-stamp--lock");
+  await lockStamp.waitFor();
+  assert.equal(await lockStamp.evaluate(stamp => {
+    const box = stamp.getBoundingClientRect();
+    return box.left >= 0 && box.right <= innerWidth;
+  }), true);
+  assert.equal(await claimFx.evaluate(overlay => getComputedStyle(overlay).pointerEvents), "none");
+  await claimFx.locator('[data-fx-kind="delta"]').filter({ hasText: "+1 terkunci" }).waitFor();
+  await pageSolo.screenshot({ path: path.join(results, "rulebook-claim-lock-fx.png") });
   assert.equal(
     await claimCanvas.evaluate((el) => el.isConnected && document.querySelector("#rb-claim-map-host .maplibregl-canvas") === el),
     true,
@@ -176,7 +186,8 @@ try {
     assert.equal(await play.getAttribute("data-landmark"), target);
     assert.equal(await play.isEnabled(), true);
     await clickAndWaitPost(pageSolo, '[data-action="play-card"]');
-    await pageSolo.locator(`[data-map-point="${target}"][data-game-motion^="role:"]`).waitFor();
+    await pageSolo.locator(`[data-map-point="${target}"][data-game-motion^="card:"]`).waitFor();
+    await claimFx.locator('[data-fx-kind="stamp"][data-fx-key$="/card"]').waitFor();
   }
   await pageSolo.getByRole("button", { name: "Tantangan", exact: true }).click();
 
@@ -350,8 +361,13 @@ try {
   assert.ok(Date.now() - stealSentAt < 1500, "P1 must receive steal notice via SSE before a 3-second poll cycle");
   const animatedSteal = pageP1.locator('[data-map-point="taman-literasi"][data-game-motion^="steal:"]');
   await animatedSteal.waitFor({ state: "attached" });
-  await pageP1.locator('[data-map-point="zone:blok-m"][data-game-motion^="role:"]').waitFor({ state: "attached" });
+  await pageP1.locator('[data-map-point="zone:blok-m"][data-game-motion^="zone:"]').waitFor({ state: "attached" });
+  const stealFx = pageP1.getByTestId("game-fx-overlay");
+  await stealFx.locator(".gfx-stamp--steal").waitFor();
+  await stealFx.locator(".gfx-banner--zone").filter({ hasText: "Zona Berpindah!" }).waitFor();
+  await pageP1.screenshot({ path: path.join(results, "rulebook-claim-steal-fx.png") });
   assert.equal(await pageP2.locator('[data-map-point="taman-literasi"][data-game-motion^="steal:"]').count(), 0);
+  assert.equal(await pageP2.locator("[data-game-motion], [data-fx-kind]").count(), 0);
   assert.match(await stealNotice.innerText(), /berpindah tim.*Penguasaan zona berubah/);
   await pageP2.getByRole("img", { name: "Blok M (Dikuasai Tim 2)" }).waitFor();
   assert.ok(await p2ZoneNode.evaluate(el => el.isConnected), "Control changes preserve the marker node");
@@ -366,6 +382,13 @@ try {
   const stealEvents = lostClaimFeed.events.filter(event => event.kind === "steal");
   assert.equal(stealEvents.length, 1);
   assert.equal(stealEvents[0].alert, true);
+  const stealMotion = await animatedSteal.getAttribute("data-game-motion");
+  await stealFx.locator("[data-fx-kind]").first().waitFor({ state: "hidden" });
+  await pageP1.getByLabel("Lainnya").click();
+  await pageP1.click('button[data-action="refresh"]');
+  await pageP1.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  assert.equal(await animatedSteal.getAttribute("data-game-motion"), stealMotion);
+  assert.equal(await stealFx.locator("[data-fx-kind]").count(), 0);
   assert.equal(activityForRival.events.find(event => event.kind === "steal").alert, undefined);
   assert.doesNotMatch(JSON.stringify(lostClaimFeed), /"latitude"|"longitude"|"photoId"|"correctChoiceId"|"acceptedAnswers"|"verificationNotes"/);
   const readRoom = async page => (await (await page.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`)).json()).room;
@@ -405,6 +428,7 @@ try {
   await pageP1.locator(".cg-game").waitFor();
   assert.equal(await stealNotice.isVisible(), false);
   assert.equal(await animatedSteal.count(), 0);
+  assert.equal(await stealFx.locator("[data-fx-kind]").count(), 0);
   await pageP3.reload();
   await pageP3.getByLabel("Lainnya").click();
   await pageP3.getByRole("button", { name: "Aktivitas terbaru" }).click();
@@ -1059,12 +1083,18 @@ try {
     );
 
     // Fold the bottom sheet on 320x640 so the map pin is unobstructed, then tap the rival pin -> opens rival card
-    await presGuestPage.locator('button[data-action="fold"]').click();
+    const foldButton = presGuestPage.locator('button[data-action="fold"]');
+    await foldButton.press("Enter");
+    assert.equal(await foldButton.getAttribute("aria-expanded"), "false");
+    assert.equal(await foldButton.evaluate(button => document.activeElement === button), true);
+    await presGuestPage.locator(".sg-sheet-exit").waitFor();
     await hostPinOnGuest.click();
     const rivalCard = presGuestPage.getByTestId("claim-rival-card");
     await rivalCard.waitFor();
     assert.match(await rivalCard.innerText(), /Alvin/);
     assert.match(await rivalCard.innerText(), /Baru saja|dtk lalu/);
+    assert.equal(await foldButton.getAttribute("aria-expanded"), "true");
+    assert.equal(await presGuestPage.evaluate(() => document.querySelector("#rb-claim-map-host .maplibregl-canvas") === window.__guestCanvasRef), true);
     assert.ok(await presGuestPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Zero overflow on 320x640 with rival card open");
 
     // Advance Guest's local clock by 3 minutes -> pin and rival card transition smoothly to stale ("Terakhir dilihat ...")
