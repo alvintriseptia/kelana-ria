@@ -792,7 +792,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
     const syncDataAttrs = (el: HTMLElement, next?: Record<string, string>) => {
       for (const attr of Array.from(el.attributes)) {
-        if (attr.name.startsWith("data-") && attr.name !== "data-map-point" && (!next || !(attr.name in next))) {
+        if (attr.name.startsWith("data-") && attr.name !== "data-map-point" && attr.name !== "data-game-motion" && (!next || !(attr.name in next))) {
           el.removeAttribute(attr.name);
         }
       }

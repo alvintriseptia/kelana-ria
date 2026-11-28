@@ -236,7 +236,7 @@ function DeltaFxNode({ item }: { item: GameFxDeltaItem }) {
       class={`gfx-delta gfx-delta--${item.tone}`}
       data-fx-kind="delta"
       data-fx-key={item.key}
-      style={{ left: `${item.xPct}%`, top: `${item.yPct}%` }}
+      style={{ "--fx-x": `${item.xPct}%`, top: `${item.yPct}%` }}
     >
       {item.label}
     </div>
@@ -291,7 +291,7 @@ function StampFxNode({ item }: { item: GameFxStampItem }) {
       class={`gfx-stamp gfx-stamp--${item.tone}`}
       data-fx-kind="stamp"
       data-fx-key={item.key}
-      style={{ left: `${item.xPct}%`, top: `${item.yPct}%` }}
+      style={{ "--fx-x": `${item.xPct}%`, top: `${item.yPct}%` }}
     >
       <span ref={ringRef} class="gfx-stamp-ring" />
       <span class="gfx-stamp-badge">{item.badge}</span>

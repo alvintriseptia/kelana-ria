@@ -30,7 +30,7 @@ export function createSpring(preset: MotionPresetName = "tactile") {
   return spring(visualDuration, bounce);
 }
 
-export type GameMotionKind = "claim" | "lock" | "steal" | "update" | "role";
+export type GameMotionKind = "claim" | "lock" | "steal" | "update" | "role" | "card" | "zone";
 
 type CancelHandle = { stop: () => void };
 
@@ -38,8 +38,12 @@ const activeControls = new WeakMap<Element, CancelHandle>();
 
 function registerControl(element: Element, control: AnimationPlaybackControlsWithThen): CancelHandle {
   activeControls.get(element)?.stop();
+  const preference = matchMedia("(prefers-reduced-motion: reduce)");
+  const cancel = () => { if (preference.matches) control.cancel(); };
+  const removePreferenceListener = () => preference.removeEventListener("change", cancel);
   const handle: CancelHandle = {
     stop() {
+      removePreferenceListener();
       try {
         control.stop();
       } catch {
@@ -48,9 +52,11 @@ function registerControl(element: Element, control: AnimationPlaybackControlsWit
     },
   };
   activeControls.set(element, handle);
+  preference.addEventListener("change", cancel, { once: true });
   void control.finished
     .catch(() => undefined)
     .finally(() => {
+      removePreferenceListener();
       if (activeControls.get(element) === handle) {
         activeControls.delete(element);
       }
@@ -112,6 +118,14 @@ const gameMotionSpecs: Record<
     },
     duration: 0.46,
   },
+  card: {
+    keyframes: { scale: [0.9, 1.1, 1], boxShadow: ["0 0 0 3px #316c64", "0 0 0 14px #316c6400"] },
+    duration: 0.48,
+  },
+  zone: {
+    keyframes: { scale: [0.92, 1.12, 1], boxShadow: ["0 0 0 3px #3e6d26", "0 0 0 15px #3e6d2600"] },
+    duration: 0.55,
+  },
 };
 
 const markerMotionSpecs: Record<
@@ -154,6 +168,14 @@ const markerMotionSpecs: Record<
       filter: ["brightness(1.2)", "brightness(1)"],
     },
     duration: 0.48,
+  },
+  card: {
+    keyframes: { filter: ["brightness(1.32)", "brightness(1)"], boxShadow: ["0 0 0 3px #316c64", "0 0 0 17px #316c6400"] },
+    duration: 0.5,
+  },
+  zone: {
+    keyframes: { filter: ["brightness(1.28)", "brightness(1)"], boxShadow: ["0 0 0 3px #3e6d26", "0 0 0 18px #3e6d2600"] },
+    duration: 0.55,
   },
 };
 
