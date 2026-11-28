@@ -8,11 +8,18 @@ export function useGameDockMotion<Panel>(
   open: boolean,
   sheet: RefObject<HTMLElement | null>,
   ghost: RefObject<HTMLDivElement | null>,
+  roomCode?: string,
 ) {
   const extent = useRef<DOMRect | null>(null);
   const positions = useRef(new Map<Panel, number>());
+  const rememberedRoom = useRef(roomCode);
 
   useLayoutEffect(() => {
+    if (rememberedRoom.current !== roomCode) {
+      rememberedRoom.current = roomCode;
+      positions.current.clear();
+      extent.current = null;
+    }
     const node = open ? sheet.current : null;
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
     if (node) {
@@ -54,7 +61,7 @@ export function useGameDockMotion<Panel>(
       preference.removeEventListener("change", stop);
       stop();
     };
-  }, [panel, open]);
+  }, [panel, open, roomCode]);
 
   return (scrollTop: number) => positions.current.set(panel, scrollTop);
 }

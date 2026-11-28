@@ -1666,9 +1666,9 @@ function ClaimPlayApp({
 
   const live = liveSig.value;
   const isActiveView = Boolean(live && live.room.phase !== "lobby" && live.room.phase !== "canceled");
-  const visiblePanel = panelSig.value;
-  const isFolded = foldedSig.value;
-  const rememberSheetScroll = useGameDockMotion(visiblePanel, isActiveView && !isFolded, sheetRef, sheetExitRef);
+  const panel = panelSig.value;
+  const folded = foldedSig.value;
+  const rememberSheetScroll = useGameDockMotion(panel, isActiveView && !folded, sheetRef, sheetExitRef, live?.room.code);
 
   // Sync toast layout, presence watcher, wake lock, and activity feed whenever room payload changes.
   useLayoutEffect(() => {
@@ -1720,7 +1720,7 @@ function ClaimPlayApp({
     const previous = previousMotionRoom.current;
     const next = claimProgress(room);
     if (!element) return;
-    if (visiblePanel === "score" && !isFolded) {
+    if (panel === "score" && !folded) {
       element.textContent = room.code;
       return;
     }
@@ -1740,7 +1740,7 @@ function ClaimPlayApp({
     };
     preference.addEventListener("change", settle, { once: true });
     return () => { preference.removeEventListener("change", settle); settle(); };
-  }, [isActiveView, live, visiblePanel, isFolded]);
+  }, [isActiveView, live, panel, folded]);
 
   // Keep persistent active Claim MapLibre instance synced in-place and fire committed pin/zone motion.
   useLayoutEffect(() => {
@@ -1761,7 +1761,7 @@ function ClaimPlayApp({
       if (scoreEffect && previous?.code === live.room.code && previous.seatId === live.room.seatId) {
         emitClaimProgressFx(gameFx, live.room, previous, scoreEffect.sequence);
       }
-      if (cardEffect?.kind === "draw" && previous && !isFolded && visiblePanel === "cards") {
+      if (cardEffect?.kind === "draw" && previous && !folded && panel === "cards") {
         const earlierHand = new Set(previous.ownHand.map(card => card.instanceId));
         const cards = Array.from(sheetRef.current?.querySelectorAll<HTMLElement>(".cg-tactic[data-instance]") ?? [])
           .filter(card => !earlierHand.has(card.dataset.instance ?? ""));
@@ -1770,7 +1770,7 @@ function ClaimPlayApp({
     }
 
     const mapHost = claimMapHostRef.current;
-    const targetedCard = visiblePanel === "cards" && !isFolded ? selectedCardIdSig.value : "";
+    const targetedCard = panel === "cards" && !folded ? selectedCardIdSig.value : "";
     const targetsChanged = targetedCard !== lastTargetedCard.current;
     lastTargetedCard.current = targetedCard;
     const marker = (id: string) => mapHost?.querySelector<HTMLElement>(`[data-map-point="${CSS.escape(id)}"]`) ?? null;
@@ -2281,8 +2281,6 @@ function ClaimPlayApp({
 
   // Active / Finished Claim the City game shell with persistent MapHost
   const { room } = live;
-  const panel = panelSig.value;
-  const folded = foldedSig.value;
   const mapFailed = mapFailedSig.value;
   const inlineError = inlineErrorSig.value;
   const drawerScore = panel === "score" && !folded ? room.code : claimProgressLabel(room);
