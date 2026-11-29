@@ -227,6 +227,10 @@ function finishMatch(
   return purged;
 }
 
+export function cancelClaimEngineMatch(match: ClaimEngineMatch, now: number): void {
+  finishMatch(match, "canceled", { winnerTeamId: null, reason: "canceled", at: now });
+}
+
 function failAttempt(match: ClaimEngineMatch, seat: InternalSeat, attempt: InternalAttempt, now: number, reason: string) {
   delete match.activeAttemptsBySeat[seat.seatId];
   const policy = isSoloMatch(match) ? match.pack.claiming.soloFailPolicy : match.pack.claiming.multiplayerFailPolicy;

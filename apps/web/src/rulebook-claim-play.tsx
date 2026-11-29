@@ -587,7 +587,7 @@ function ClaimPlayApp({
       latitude: coord.latitude,
       longitude: coord.longitude,
       accuracy: Number.isFinite(accuracy) && accuracy >= 0 ? accuracy : 10,
-      timestamp: demoLocationSig.value
+      timestamp: demoLocationSig.value && !live.fieldPlaytest
         ? live.room.now
         : Math.max(0, nowWall + serverOffsetRef.current - 1_000),
     };
@@ -1075,7 +1075,7 @@ function ClaimPlayApp({
         return fix;
       }
     }
-    if (demoLocationSig.value && target && live) {
+    if (demoLocationSig.value && target && live && !live.fieldPlaytest) {
       return {
         latitude: target.latitude,
         longitude: target.longitude,
@@ -2088,7 +2088,7 @@ function ClaimPlayApp({
         selfFix={selfFixSig.value}
         liveLocationStatus={liveLocationStatusSig.value}
         startMapExpanded={startMapExpandedSig.value}
-        demoLocation={demoLocationSig.value}
+        demoLocation={demoLocationSig.value && !live.fieldPlaytest}
         qaLocationId={qaLocationIdSig.value}
         copiedCode={copiedCodeSig.value}
         copiedLink={copiedLinkSig.value}

@@ -12,6 +12,7 @@ import type {
   HideSeekRulebookPack,
   RulebookRoomPassSummary,
 } from "./rulebook.js";
+import type { FieldTestSafety } from "./community.js";
 import type { RoomActivityFeed } from "./rulebook-activity.js";
 import type { LocationFix } from "./index.js";
 
@@ -315,6 +316,8 @@ export type SeekRoomPayloadResponse = {
   format: "hide-and-seek";
   qa?: true;
   draftPlaytest?: true;
+  fieldPlaytest?: true;
+  fieldSafety?: FieldTestSafety;
   stateRev: number;
   room: SeekEngineRoomView;
   deck: SeekDeckPublicView | SeekDeckHiderView;

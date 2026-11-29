@@ -6,6 +6,14 @@ Owners can create a one-time invitation for a verified account email. Share the 
 
 On **Pilih templat**, the **Pemilik draf** selector defaults to **Pribadi**. Choose an owned community to create a draft for it. Editors can edit and playtest its drafts. Owners create, delete, and submit versions. Admin review still controls publishing, pausing, and requests for changes. Editions keep the same community across versions and retain their published byline. Studio shows the member's community drafts beside their individual drafts.
 
+## Private field playtests
+
+Open **Validasi & Ajukan → Uji Lapangan** on a saved community draft. Confirm public access and hours, identify the start and regroup points, and document an organizer contact, a weather or closure plan, and how to leave safely. Studio saves the validated pack, geographic snapshot, and available room modes together when an iteration is created. Changes to the Studio draft apply to new iterations.
+
+Create a separate room for each group. Share the expiring invitation from Studio. Participants see the organizer's plan and agree to take part before joining. Each room runs an independent game with device GPS and standard timers. Organizers see phase and seat counts in Studio. They can revoke or renew lobby links and stop the iteration. Stop open iterations before deleting their source draft. Players can reopen the safety plan or leave through the room menu. Field tests have no charge and their recaps stay private.
+
+The field browser walkthrough supplies fixture coordinates through Chromium’s geolocation API. The server rejects the app's QA location shortcuts and time controls in field rooms. This evidence does not replace a physical pilot.
+
 ## Creator revenue
 
 Settled marketplace purchases for individual editions create a single earnings entry attached to the purchased pack and version. The current fee is 15% of the gross amount, rounded to whole rupiah, and the creator's Studio receives the remainder according to the owner of that exact version. Existing ownership, entitlements, purchases, and individual earnings stay in place.

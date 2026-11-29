@@ -574,7 +574,7 @@ class SeekController {
       const { id, latitude, longitude } = qaPoint(current, this.qaStationIdSig.peek());
       return { latitude, longitude, accuracy: 10, timestamp: current.room.now, qaLocationId: id };
     }
-    if (room && point && (await isSimulatedLocationAllowed(this.lifecycle.signal))) {
+    if (!current?.fieldPlaytest && room && point && (await isSimulatedLocationAllowed(this.lifecycle.signal))) {
       return { latitude: point.latitude, longitude: point.longitude, accuracy: 10, timestamp: room.now };
     }
     const fix = await getLocation();

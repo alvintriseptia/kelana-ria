@@ -28,6 +28,7 @@ const SSE_KEEPALIVE_MS = 20_000;
 const knowledgePath = "/api/rulebooks/studio/knowledge";
 const chatPath = "/api/rulebooks/studio/ai-chat";
 const communityPath = "/api/rulebooks/communities";
+const fieldTestPath = "/api/rulebooks/field-tests";
 const privateResponse = { "Cache-Control": "private, no-store" };
 
 type Store = ReturnType<typeof rulebookStore>;
@@ -121,6 +122,11 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && path === fieldTestPath) {
+      const organizer = requireSignedIn(request, response, now());
+      if (!organizer) return;
+      return json(response, 200, { tests: store.listFieldTests(organizer.cred) }, privateResponse);
+    }
     if (request.method === "GET" && (path === communityPath || path.startsWith(communityPath + "/"))) {
       if (path === communityPath && url.searchParams.get("mine") === "1") {
         const signedIn = requireSignedIn(request, response, now());
@@ -414,7 +420,7 @@ export function rulebookHandler(
       return;
     }
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
-    const bodyLimit = path === communityPath ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
+    const bodyLimit = path === communityPath || path === fieldTestPath ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
     const raw = await requestBody(request, photoUpload ? maxBase64Length + 1024 : bodyLimit);
     if (raw === undefined) return json(response, 413, { error: "invalid-request" });
     let body: unknown;
@@ -477,6 +483,66 @@ export function rulebookHandler(
     }
 
     const ts = now();
+
+    if (path === fieldTestPath) {
+      if (body.type === "preview-invite" || body.type === "join") {
+        const token = body.token;
+        if (typeof token !== "string" || !/^[a-zA-Z0-9_-]{43,64}$/.test(token)) {
+          return json(response, 404, { error: "field-invite-unavailable" }, privateResponse);
+        }
+        if (body.type === "preview-invite") {
+          const invitation = store.previewFieldInvite(token, ts);
+          return invitation ? json(response, 200, { ok: true, invitation }, privateResponse)
+            : json(response, 404, { error: "field-invite-unavailable" }, privateResponse);
+        }
+        if (body.consent !== true) {
+          return json(response, 400, { error: "field-consent-required" }, privateResponse);
+        }
+        const participant = resolveWriteSession(request, response, ts);
+        const joined = store.joinFieldTest(token, participant.cred, resolveSeatName(body.name, participant.user, "Peserta"), ts);
+        const status = joined.ok ? 200 : joined.error === "field-invite-unavailable" ? 404 : 400;
+        return json(response, status, joined, privateResponse);
+      }
+      const organizer = requireSignedIn(request, response, ts);
+      if (!organizer) return;
+      if (body.type === "create") {
+        const draft = studioDraftInput(body.packId, body.version);
+        const readiness = body.readiness;
+        if (!draft || typeof body.label !== "string" || !isObject(readiness) ||
+            typeof readiness.organizerContact !== "string" || typeof readiness.weatherPlan !== "string" ||
+            typeof readiness.stopPlan !== "string") {
+          return json(response, 400, { error: "invalid-field-readiness" }, privateResponse);
+        }
+        const result = store.createFieldTest(organizer.cred, {
+          ...draft,
+          label: body.label,
+          readiness: {
+            publicAccess: readiness.publicAccess === true,
+            openingHours: readiness.openingHours === true,
+            startAndRegroup: readiness.startAndRegroup === true,
+            organizerContact: readiness.organizerContact,
+            weatherPlan: readiness.weatherPlan,
+            stopPlan: readiness.stopPlan,
+          },
+        }, ts);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      if (!isId(body.testId)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      let result;
+      if (body.type === "open-room") {
+        const mode = body.mode === "solo" || body.mode === "group" ? body.mode : undefined;
+        result = store.openFieldRoom(organizer.cred, body.testId, resolveSeatName(null, organizer.user, "Koordinator"), ts, mode);
+      } else if (body.type === "stop") {
+        result = store.stopFieldTest(organizer.cred, body.testId, ts);
+      } else if (body.type === "renew-invite" || body.type === "revoke-invite") {
+        const roomCode = normalizeRoomCode(body.roomCode);
+        if (!isId(roomCode)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        result = store.manageFieldInvite(organizer.cred, body.testId, roomCode, body.type === "renew-invite" ? "renew" : "revoke", ts);
+      } else {
+        return json(response, 400, { error: "invalid-request" }, privateResponse);
+      }
+      return json(response, result.ok ? 200 : result.status, result, privateResponse);
+    }
 
     if (path === communityPath) {
       const signedIn = requireSignedIn(request, response, ts);

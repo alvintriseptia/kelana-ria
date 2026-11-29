@@ -2,6 +2,7 @@ import type {
   HideSeekQuestionFamily,
   HideSeekRepeatCostMode,
   LocationFix,
+  FieldTestSafety,
   RoomActivityFeed,
   RulebookEntitlementSummary,
   SeekBoardPoint,
@@ -53,6 +54,8 @@ export type SeekRoomPayload = {
   publicBoard: SeekPublicBoard;
   qa?: true;
   draftPlaytest?: true;
+  fieldPlaytest?: true;
+  fieldSafety?: FieldTestSafety;
   deck: SeekDeckPublicView | SeekDeckHiderView;
   pass: {
     roomCode: string;

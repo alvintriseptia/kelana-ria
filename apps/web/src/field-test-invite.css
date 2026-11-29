@@ -1,0 +1,69 @@
+.field-test-invite { min-inline-size: 0; overflow-wrap: anywhere; }
+.field-test-invite :is(h1, p, dl, dd) { margin: 0; }
+
+.field-invite-content {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+.field-invite-content:empty { display: none; }
+.field-invite-host { color: var(--muted); font-weight: 600; }
+
+.field-invite-safety {
+  padding: .8rem;
+  border: 1px solid #aabd9d;
+  border-radius: .65rem;
+  background: #eef3e8;
+}
+.field-invite-safety h3 {
+  margin: 0 0 .6rem;
+  font-size: 1rem;
+}
+.field-invite-safety dl {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .2rem;
+  padding: 0;
+  border: 0;
+}
+.field-invite-safety dt { font-weight: 750; }
+.field-invite-safety dt:not(:first-child) { margin-top: .55rem; }
+.field-invite-safety dd { white-space: pre-line; }
+
+.field-invite-consent {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  min-block-size: 44px;
+  padding-block: .2rem;
+  cursor: pointer;
+  font-weight: 650;
+}
+.field-invite-consent input {
+  flex: 0 0 auto;
+  width: 1.2rem;
+  height: 1.2rem;
+  margin: 0;
+  accent-color: #286343;
+}
+#field-invite-participant:not([hidden]) {
+  display: grid;
+  gap: .8rem;
+  min-inline-size: 0;
+}
+.field-invite-status, .field-invite-error { font-weight: 650; }
+.field-invite-error:not(:empty) {
+  border-inline-start: 3px solid #9b442b;
+  padding: .5rem .65rem;
+  background: #fff2e8;
+  color: #752d22;
+}
+.field-invite-status:empty, .field-invite-error:empty { position: absolute; }
+.field-invite-back {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  min-block-size: 44px;
+  color: #255039;
+  font-weight: 750;
+  text-underline-offset: 3px;
+}

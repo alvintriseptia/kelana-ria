@@ -11,6 +11,7 @@ import type {
   TransitMode,
 } from "./rulebook.js";
 import type { StudioAiProvenance, StudioPoiCategory, StudioPointProvenance } from "./studio-cocreator.js";
+import type { FieldTestSafety } from "./community.js";
 import type { RoomActivityFeed } from "./rulebook-activity.js";
 import type { LocationFix } from "./index.js";
 
@@ -493,6 +494,8 @@ export type ClaimRoomPayloadResponse = {
   format: "claim-the-city";
   qa?: true;
   draftPlaytest?: true;
+  fieldPlaytest?: true;
+  fieldSafety?: FieldTestSafety;
   stateRev: number;
   room: ClaimEngineRoomView;
   activity: RoomActivityFeed;
