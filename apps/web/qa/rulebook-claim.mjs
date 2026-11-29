@@ -620,16 +620,21 @@ try {
       assert.equal(await pageVisitor.locator("#play > h1").count(), 0, `${route} should not render a redundant outer h1 wrapper`);
       const rbTheme = await pageVisitor.locator(".rb-card").first().evaluate((el) => {
         const s = getComputedStyle(el);
-        const h2 = el.querySelector("h2");
+        const heading = el.querySelector("h2") ?? el.closest(".studio-shell")?.querySelector("#studio-page-heading");
         return {
           bg: s.backgroundColor,
           border: s.borderTopColor,
-          font: h2 ? getComputedStyle(h2).fontFamily : "",
+          font: heading ? getComputedStyle(heading).fontFamily : "",
         };
       });
-      assert.equal(rbTheme.bg, catalogCardTheme.bg, `${route} .rb-card background must match catalog theme`);
-      assert.equal(rbTheme.border, catalogCardTheme.border, `${route} .rb-card border must match catalog theme`);
-      assert.match(rbTheme.font, /Barlow Condensed/i, `${route} .rb-card heading must use Barlow Condensed`);
+      if (route.endsWith("rulebook-studio")) {
+        assert.equal(rbTheme.bg, "rgb(255, 252, 243)", "Studio uses its own ivory workspace surface");
+        assert.equal(rbTheme.border, "rgb(199, 214, 195)", "Studio uses its workspace border");
+      } else {
+        assert.equal(rbTheme.bg, catalogCardTheme.bg, `${route} .rb-card background must match catalog theme`);
+        assert.equal(rbTheme.border, catalogCardTheme.border, `${route} .rb-card border must match catalog theme`);
+      }
+      assert.match(rbTheme.font, /Barlow Condensed/i, `${route} heading must use Barlow Condensed`);
     }
     assert.ok(await pageVisitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await brandLink.click();
