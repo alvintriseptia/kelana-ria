@@ -64,6 +64,7 @@ export type CommunityFieldTest = {
   modes: ("group" | "solo")[];
   snapshotHash: string;
   rooms: CommunityFieldRoom[];
+  metricsVersion?: 1;
 };
 
 export type CommunityFieldInvite = {
@@ -77,5 +78,6 @@ export type CommunityFieldInvitationPreview = FieldTestSafety & {
   label: string;
   communityName: string;
   format: CommunityFieldTest["format"];
+  metricsVersion?: 1;
   expiresAt: number;
 };

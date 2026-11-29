@@ -124,6 +124,7 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
     <details class="studio-field-setup" open ${options.canCreate === false ? "hidden" : ""}>
       <summary>Siapkan uji lapangan</summary>
       <form class="studio-field-form">
+        <p>Ringkasan aktivitas tersedia setelah uji dihentikan dan minimal tiga peserta telah memulai permainan. Catatan uji disimpan hingga 30 hari.</p>
         <label class="rb-field"><span>Nama uji</span><input name="label" required maxlength="80" placeholder="Mis. Uji rute pagi"></label>
         <fieldset class="studio-field-checklist">
           <legend>Kesiapan lapangan</legend>

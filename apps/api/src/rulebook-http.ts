@@ -1,4 +1,5 @@
 import { createOsmPoiCurator, type OsmPoiCuratorOptions } from "./osm-poi-curator.js";
+import { isFieldTechnicalError } from "./field-metrics-events.js";
 import { maxBase64Length } from "./seek-photo.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -122,6 +123,14 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && path === fieldTestPath + "/metrics") {
+      const organizer = requireSignedIn(request, response, now());
+      if (!organizer) return;
+      const testId = url.searchParams.get("testId");
+      if (!isId(testId)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      const result = store.readFieldMetrics(organizer.cred, testId, now());
+      return json(response, result.ok ? 200 : result.status, result, privateResponse);
+    }
     if (request.method === "GET" && path === fieldTestPath) {
       const organizer = requireSignedIn(request, response, now());
       if (!organizer) return;
@@ -485,6 +494,17 @@ export function rulebookHandler(
     const ts = now();
 
     if (path === fieldTestPath) {
+      if (body.type === "record-error") {
+        const roomCode = normalizeRoomCode(body.roomCode);
+        if (!isId(roomCode) || !isId(body.actionId) || !isFieldTechnicalError(body.error)) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const principal = resolveReadCred(request, response, ts);
+        if (!principal || !store.recordFieldClientError(principal, roomCode, body.actionId, body.error, ts)) {
+          return json(response, 404, { error: "room-not-found" }, privateResponse);
+        }
+        return json(response, 200, { ok: true }, privateResponse);
+      }
       if (body.type === "preview-invite" || body.type === "join") {
         const token = body.token;
         if (typeof token !== "string" || !/^[a-zA-Z0-9_-]{43,64}$/.test(token)) {
@@ -534,6 +554,9 @@ export function rulebookHandler(
         result = store.openFieldRoom(organizer.cred, body.testId, resolveSeatName(null, organizer.user, "Koordinator"), ts, mode);
       } else if (body.type === "stop") {
         result = store.stopFieldTest(organizer.cred, body.testId, ts);
+      } else if (body.type === "delete-metrics") {
+        const deletion = store.deleteFieldMetrics(organizer.cred, body.testId, ts);
+        return json(response, deletion.ok ? 200 : deletion.status, deletion, privateResponse);
       } else if (body.type === "renew-invite" || body.type === "revoke-invite") {
         const roomCode = normalizeRoomCode(body.roomCode);
         if (!isId(roomCode)) return json(response, 400, { error: "invalid-request" }, privateResponse);

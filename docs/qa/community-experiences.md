@@ -14,6 +14,24 @@ Create a separate room for each group. Share the expiring invitation from Studio
 
 The field browser walkthrough supplies fixture coordinates through Chromium’s geolocation API. The server rejects the app's QA location shortcuts and time controls in field rooms. This evidence does not replace a physical pilot.
 
+## Field metrics
+
+New field iterations disclose collection in the invitation before participants consent. The version 1 contract records started rooms, distinct participants at the start, departures, terminal outcomes, check-in results, Claim challenge attempts and results, Seek clue activity, and a small set of recoverable device and connection errors. Gameplay events come from server actions and engine outcomes. Browser error reports have client provenance and may be absent if the connection fails.
+
+Events use the field iteration, frozen snapshot, room, and an iteration-scoped participant pseudonym. Retry keys deduplicate repeated actions. Metrics do not copy coordinates, hidden spots, photo proofs, answers, contacts, names, or device fingerprints. Simulated rooms, public rooms, and field iterations created before this disclosure stay outside collection. The gameplay path still succeeds if a metrics write fails. Collection is best effort and a storage outage may leave gaps, including missing start or terminal events. Client errors are sampled at most once per seat every 15 seconds per running server.
+
+The organizer metrics endpoint releases aggregate counts once the organizer closes the iteration and three distinct participants started within its retention window. Check-in success requires the engine to verify the attempt. Clue counts record accepted ask and answer actions. Simple visits to the UI contribute no events. Claim challenge completion follows engine lock or steal outcomes earned through a challenge.
+
+| Metric | Definition |
+| --- | --- |
+| Completion denominator | Field rooms that started. Lobby cancellations count only in terminal totals. |
+| Claim completion numerator | Started rooms ending by objective, an engine-determined final result, or the ordinary round timer. |
+| Hide & Seek completion numerator | Started rooms ending with a scored outcome. Head-start and regroup timeouts are interruptions. |
+| Duration | Mean elapsed time from the authoritative start to the recorded terminal event, for started rooms that ended. |
+| Participant starts and departures | Distinct iteration-scoped participants with the corresponding event in the retention window. |
+
+Organizers use `GET /api/rulebooks/field-tests/metrics?testId=<id>`. A community owner or the editor who created the iteration can access the summary and delete its metric data through `POST /api/rulebooks/field-tests` with `type: "delete-metrics"`. Deletion removes the events and disables collection for that iteration. A test-level deletion marker retains no participant data. Events expire exactly 30 days after their timestamp, and the service physically prunes expired rows on startup, during metrics activity, and on a periodic timer while the service runs. [Instrumentation issue #239](https://github.com/alvintriseptia/kelana-ria/issues/239)
+
 ## Creator revenue
 
 Settled marketplace purchases for individual editions create a single earnings entry attached to the purchased pack and version. The current fee is 15% of the gross amount, rounded to whole rupiah, and the creator's Studio receives the remainder according to the owner of that exact version. Existing ownership, entitlements, purchases, and individual earnings stay in place.

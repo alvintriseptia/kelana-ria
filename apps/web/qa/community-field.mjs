@@ -96,6 +96,7 @@ try {
       await page.goto(invite);
       await page.getByRole("heading", { name: "Rute Uji", exact: true }).waitFor();
       assert.ok(await page.getByText(ready.stopPlan, { exact: true }).isVisible());
+      assert.match(await page.locator("#field-invite-terms").textContent(), /30 hari/);
       assert.equal(await page.getByRole("button", { name: "Gabung ruang", exact: true }).isVisible(), false);
       if (slug === "claim") {
         await layout(page, "field-consent", 320);
@@ -112,6 +113,7 @@ try {
       await roomMenu.click();
       await page.getByText("Rencana lapangan", { exact: true }).click();
       assert.ok(await page.getByText(ready.stopPlan, { exact: true }).isVisible());
+      assert.match(await page.locator("#field-invite-terms").textContent(), /30 hari/);
       await roomMenu.click();
       const checkIn = page.locator("button[data-action='sim-start-checkin']");
       assert.match(await checkIn.textContent(), /^Check-in\b/i);

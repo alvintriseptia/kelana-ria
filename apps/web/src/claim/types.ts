@@ -41,6 +41,7 @@ export type ClaimRoomPayload = {
   qa?: true;
   draftPlaytest?: true;
   fieldPlaytest?: true;
+  metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;
   stateRev?: number;
   room: ClaimEngineRoomView;

@@ -1,3 +1,4 @@
+import { reportFieldDeviceError } from "./field-metrics-client";
 import type {
   GeoCoordinate,
   HideSeekQuestionFamily,
@@ -427,6 +428,7 @@ class SeekController {
       action: context.action,
       target: context.target,
     });
+    reportFieldDeviceError(this.liveSig.peek(), input, resolved.code, this.lifecycle.signal);
     batch(() => {
       if (resolved.staleTarget) {
         this.stationIdSig.value = "";
