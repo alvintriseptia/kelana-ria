@@ -10,7 +10,7 @@ import { contrastRatio } from "./contrast.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { buildCorruptPhotoFile, buildLargeTestPhotoFile } from "./photo-fixtures.mjs";
 import { exerciseInviteConfirmation } from "./rulebook-invite.mjs";
-import { moderateAdminPack, openAdminPanel, signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { moderateAdminPack, openAdminPanel, placeQaLandmarkInZone, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = path.join(root, "dist");
@@ -561,7 +561,7 @@ try {
   assert.ok(await pageVisitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await pageVisitor.screenshot({ path: path.join(results, "recap-public-shared.png"), fullPage: true });
   const sharedEditionLink = pageVisitor.getByTestId("shared-edition-link");
-  assert.equal(await sharedEditionLink.getAttribute("href"), "/?edition=official-jakarta-compact-claim&version=1");
+  assert.equal(await sharedEditionLink.getAttribute("href"), "/?edition=official-jakarta-compact-claim&version=2");
   await sharedEditionLink.click();
   await communitySection.waitFor();
   await communitySection.getByText(/Pemenang · Juara Blok M/).waitFor();
@@ -675,6 +675,7 @@ try {
   await pageCreator.click('button[data-map-tab="primary"]');
   await clickAndWaitPost(pageCreator, 'button[data-map-action="add-landmark"]');
   await pageCreator.waitForFunction(() => document.body.textContent.includes("Landmark Baru"));
+  await placeQaLandmarkInZone(pageCreator, "senopati-baru");
   await pageCreator.click('button[data-map-action="edit-challenges"]');
   await pageCreator.fill("#ed-chal-title", "Tantangan Call Your Shot Senopati");
   await pageCreator.fill("#ed-chal-answer", "rahasia-jawaban-senopati");
@@ -750,7 +751,7 @@ try {
     try {
       await shop.goto(catalogUrl(baseUrl));
       const group = shop.getByRole("region", { name: "Claim the City" });
-      await group.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').waitFor();
+      await group.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"][data-version="2"]').waitFor();
       assert.equal(await shop.getByRole("button", { name: /Pulihkan paket/i }).count(), 0, "Superseded Pulihkan paket button must be deleted");
       if (version === 1) {
         await shop.getByTestId("auth-chip-signin").waitFor();
@@ -1171,7 +1172,7 @@ try {
   const lG3 = await lG3Ctx.newPage();
   try {
     await lHost.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
-    await lHost.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').click();
+    await lHost.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"][data-version="2"]').click();
     await lHost.getByRole("button", { name: "Grup", exact: true }).click();
     await lHost.getByRole("button", { name: "Main Grup", exact: true }).click();
     await lHost.getByTestId("lobby-invite-card").waitFor();

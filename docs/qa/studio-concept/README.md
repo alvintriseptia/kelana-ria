@@ -137,3 +137,24 @@ field check in **Validasi & Ajukan**.
 The Studio browser suite includes the chat journey with recorded OSM fixtures.
 It covers draft-scoped guide storage, preview, selective apply and undo, and
 publication gates for both formats at all six authoring viewport sizes.
+
+### Claim zone boundaries
+
+In **Peta & Lokasi**, open **Zona**, select a zone, and choose **Gambar Batas
+Zona** or **Sunting Batas Zona**. Add and move corners on the map or use the
+latitude and longitude fields when the map is unavailable. You can insert a
+corner between two existing points, remove a corner, undo the last vertex
+change, and cancel the edit. **Simpan Batas Zona** closes the ring and saves the
+draft. The staged edit stays in the current browser tab when you change steps,
+resize, or reload while signed in. Signing out clears it.
+
+The validator checks that every zone has a closed ring that stays inside the
+play area, covers its assigned landmarks, and leaves the interiors of other
+zones clear. A finding in **Validasi & Ajukan** opens the relevant zone.
+Zones may share edges and leave gaps. Draw game boundaries for navigation and
+board display using the edition's authored landmarks. Claim scoring continues
+to use the landmark assignments.
+
+The production editor uses the existing map and inspector to preview saved and
+staged shapes. The Studio browser suite captures the zone editor on six
+viewport sizes and exercises coordinate input after map failure.

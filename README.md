@@ -106,3 +106,26 @@ Studio AI chat resolves guide place names through a bounded Overpass search.
 Set `NOMINATIM_API_URL` to use a configured Nominatim instance. When place
 lookup is unavailable, the API returns names for manual placement. Draft
 proposals require creator selection and field review before publication.
+
+### Claim zone geometry
+
+A Claim edition can carry `GeoSnapshot.claimZonePolygons`. Each entry names a
+zone ID from the pack and holds a closed coordinate ring. The first coordinate
+is repeated once at the end. The validator requires 3–48 corners per zone,
+supports up to 32 zones, rejects self-intersections and overlapping interiors,
+and checks that assigned landmarks are covered. Shared edges and uncovered
+parts of the play area are permitted. The shapes are game-defined territory
+and do not represent municipal boundaries or a GPS eligibility rule.
+
+The optional field is part of the canonical snapshot hash when present. An
+active Claim room exposes only the validated zone IDs and coordinates. Existing
+editions without polygons continue to play and show their zone list. New
+submissions and publications require complete valid geometry. A draft can
+still be saved with findings so a creator can fix the shape in Studio.
+
+Jakarta Compact and Wide version 2 add authored game boundaries based on their
+existing landmark coordinates. The `*.zones-v2.json` files pin the Pack and
+GeoSnapshot from version 1. The loader seeds version 2 with a new snapshot ID
+and hash and keeps version 1 available for existing links and rooms. Changes to
+a released shape require a new edition version. The boundary evidence is
+computed from authored coordinates and local browser fixtures.
