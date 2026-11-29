@@ -2353,7 +2353,7 @@ function ClaimPlayApp({
               onEnableLocation={() => liveLocationRef.current?.start()}
               onSelectLandmark={selectLandmark}
             />
-            <ClaimZoneList room={room} />
+            <ClaimZoneList room={room} boundariesAvailable={!!live.publicBoard.zonePolygons?.length} />
             <ClaimRivalPositionsList room={room} clockNowSig={clockNowSig} />
           </>
         )}

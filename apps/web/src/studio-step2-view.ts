@@ -1,3 +1,4 @@
+import { openedZoneRing, renderZoneGeometry, studioZoneShapes, type StudioZoneEdit } from "./studio-zone-editor";
 import type {
   ClaimLandmarkDefinition,
   ClaimZoneDefinition,
@@ -64,6 +65,7 @@ export type Step2State = {
   pointQuery: string;
   pointPage: number;
   zoneId: string | null;
+  zoneEdit?: StudioZoneEdit;
   vertex: number | null;
   editingChallenges: boolean;
   inspectorCollapsed: boolean;
@@ -483,6 +485,8 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
     ? `Ketuk posisi ${state.assistantPinName} di peta.` : "Ketuk peta untuk menambah titik."
     : state.mapMode === "move" ? "Ketuk lokasi baru untuk titik terpilih."
     : state.mapMode === "boundary" ? "Ketuk peta untuk menambah sudut batas."
+    : state.mapMode === "zone" ? state.zoneEdit?.tool === "move" ? "Ketuk posisi baru untuk sudut zona."
+      : state.zoneEdit?.tool === "append" ? "Ketuk peta untuk menambah sudut zona." : "Pilih sudut zona di peta atau daftar."
     : editable ? "Ketuk pin untuk menyunting, atau seret pin terpilih."
     : "Ketuk pin untuk melihat rincian titik.";
   const lastUndo = state.undoStack[state.undoStack.length - 1];
@@ -492,7 +496,7 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
         <p>${state.mapFailed ? "Pakai daftar lokasi untuk menyunting titik." : escapeText(mapAction)}</p>
       </div>
       ${!state.mapFailed && editable ? `<div class="studio-section-tabs studio-map-modes" role="group" aria-label="Mode interaksi peta">
-        <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" || state.assistantPinName ? "Kembali ke pilih titik" : "Pilih titik"}</button>
+        <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" || state.mapMode === "zone" || state.assistantPinName ? "Kembali ke pilih titik" : "Pilih titik"}</button>
         <button type="button" data-map-mode="add" aria-pressed="${state.mapMode === "add"}">Tambah di peta</button>
       </div>` : ""}
     </div>
@@ -619,6 +623,18 @@ function renderPointList(record: StudioVersionRecord, state: Step2State) {
   </section>`;
 }
 
+function renderZoneDirectory(record: StudioVersionRecord, state: Step2State) {
+  if (!isClaimStudioPack(record.pack)) return "";
+  return `<div class="studio-zone-directory" role="group" aria-label="Daftar zona">
+    ${record.pack.geography.zones.map(zone => {
+      const count = openedZoneRing(studioZoneShapes(record.snapshot).find(shape => shape.zoneId === zone.id)).length;
+      return `<button type="button" class="studio-tool" data-select-kind="zone" data-select-id="${escapeText(zone.id)}"
+        aria-pressed="${zone.id === state.zoneId}"><strong>${escapeText(zone.name)}</strong>
+        <small>${zone.id === state.zoneEdit?.zoneId ? "Sedang disunting" : count >= 3 ? `${count} sudut` : "Belum ada batas"}</small></button>`;
+    }).join("")}
+  </div>`;
+}
+
 function renderZoneEditor(record: StudioVersionRecord, state: Step2State, editable: boolean): string {
   if (!isClaimStudioPack(record.pack)) return "";
   const zone = record.pack.geography.zones.find(item => item.id === state.zoneId);
@@ -630,10 +646,11 @@ function renderZoneEditor(record: StudioVersionRecord, state: Step2State, editab
       <label class="rb-field"><span>Label zona</span><input id="ed-zone-label" value="${escapeText(zone.label)}" maxlength="3" ${dis}></label>
     </div>
     ${editable ? `<div class="rb-actions">
-      <button type="button" class="primary" data-map-action="save-zone">Simpan zona</button>
+      <button type="button" class="secondary" data-map-action="save-zone">Simpan nama dan label</button>
       <button type="button" class="secondary" data-map-action="delete-zone" data-zone-id="${escapeText(zone.id)}">Hapus zona</button>
-      <button type="button" class="secondary" data-map-action="new-zone">Zona baru</button>
+      <button type="button" class="studio-tool" data-map-action="new-zone">Zona baru</button>
     </div>` : ""}
+    ${renderZoneGeometry(zone.id, studioZoneShapes(record.snapshot).find(shape => shape.zoneId === zone.id), state.zoneEdit, editable, state.mapFailed)}
   </section>`;
   return editable ? `<section class="studio-point-inspector" aria-label="Tambah zona">
     <h4 tabindex="-1" data-studio-point-heading>Zona baru</h4>
@@ -711,7 +728,7 @@ export function renderStep2Bottom(
           ${renderClaimChallenges(record.pack, claimStep3, editable ? "" : "disabled", editable)}
         </fieldset>`
       : `<fieldset data-point-fields aria-label="Editor lokasi">
-      ${zoneView ? renderZoneEditor(record, state, editable) : boundaryView ? renderBoundaryEditor(record, state, editable)
+      ${zoneView ? (state.drawer === "points" ? "" : renderZoneDirectory(record, state)) + renderZoneEditor(record, state, editable) : boundaryView ? renderBoundaryEditor(record, state, editable)
         : renderInspector(record, currentPoint, editable, state.locatingGps)}
       ${editable && currentPoint && !zoneView && !boundaryView && !state.mapFailed
         ? `<button type="button" class="studio-tool" data-map-mode="move" aria-pressed="${state.mapMode === "move"}">Pindahkan titik di peta</button>` : ""}

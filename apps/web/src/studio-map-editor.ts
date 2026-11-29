@@ -1,10 +1,11 @@
+import { openedZoneRing, studioZoneShapes, type StudioZonePreview } from "./studio-zone-editor";
 import * as maplibregl from "maplibre-gl";
-import type { GeoCoordinate, MapConfig, StudioPoiCandidate } from "@kelana-ria/contracts";
+import { MAX_CLAIM_ZONE_POLYGONS, type GeoCoordinate, type MapConfig, type StudioPoiCandidate } from "@kelana-ria/contracts";
 import { absolutizeMapUrl, absolutizeStyleSpec, circlePolygon } from "./board-map";
 import type { StudioVersionRecord } from "./studio-types";
 import { isClaimStudioPack } from "./studio-types";
 
-export type StudioMapMode = "select" | "add" | "move" | "boundary";
+export type StudioMapMode = "select" | "add" | "move" | "boundary" | "zone";
 export type StudioMapLayer = "start" | "primary" | "poi" | "zone";
 export type StudioTransitMode = "mrt" | "lrt" | "krl" | "transjakarta";
 
@@ -27,6 +28,10 @@ export type StudioMapEditorOptions = {
   editable?: boolean;
   selectedTarget: { kind: "start" | "station" | "poi" | "landmark"; id: string } | null;
   transitStations?: StudioTransitPin[];
+  zoneSelected?: string | null;
+  zonePreview?: StudioZonePreview;
+  onSelectZone?: (id: string) => void;
+  onSelectZoneVertex?: (index: number) => void;
   onToggleTransitStation?: (stationId: string) => void;
   onMapClick: (coord: GeoCoordinate) => void;
   onSelectTarget: (target: { kind: "start" | "station" | "poi" | "landmark"; id: string }) => void;
@@ -42,6 +47,10 @@ export type StudioMapUpdate = Pick<
   | "editable"
   | "selectedTarget"
   | "transitStations"
+  | "zoneSelected"
+  | "zonePreview"
+  | "onSelectZone"
+  | "onSelectZoneVertex"
   | "onToggleTransitStation"
   | "onMapClick"
   | "onSelectTarget"
@@ -132,6 +141,42 @@ function buildGeoJson(
   }));
 
   return { boundaryFeatures, radiusFeatures, transitFeatures };
+}
+
+function zoneFeatures(record: StudioVersionRecord, selected?: string | null, preview?: StudioZonePreview): GeoJSON.Feature[] {
+  if (!isClaimStudioPack(record.pack)) return [];
+  const features: GeoJSON.Feature[] = [];
+  function add(zoneId: string, points: GeoCoordinate[], draft: boolean) {
+    const coordinates = points.map(({ longitude, latitude }) => [longitude, latitude]);
+    const properties = { zoneId, draft, selected: zoneId === selected };
+    if (coordinates.length >= 3) {
+      features.push({ type: "Feature", properties, geometry: {
+        type: "Polygon", coordinates: [[...coordinates, coordinates[0]]],
+      } });
+    } else if (coordinates.length === 2 && draft) {
+      features.push({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
+    }
+    if (draft) coordinates.forEach((coordinate, vertex) => features.push({
+      type: "Feature", properties: { ...properties, vertex, focus: vertex === preview?.vertex },
+      geometry: { type: "Point", coordinates: coordinate },
+    }));
+  }
+  for (const shape of studioZoneShapes(record.snapshot).slice(0, MAX_CLAIM_ZONE_POLYGONS)) {
+    if (shape.zoneId !== preview?.zoneId) add(shape.zoneId, openedZoneRing(shape), false);
+  }
+  if (preview) add(preview.zoneId, preview.points, true);
+  return features;
+}
+
+function mountZoneLayers(map: maplibregl.Map) {
+  map.addSource("studio-zone-shapes", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "studio-zone-fill", type: "fill", source: "studio-zone-shapes", filter: ["==", ["geometry-type"], "Polygon"],
+    paint: { "fill-color": ["case", ["get", "selected"], "#28755d", "#59857c"], "fill-opacity": ["case", ["get", "selected"], 0.23, 0.10] } });
+  map.addLayer({ id: "studio-zone-outline", type: "line", source: "studio-zone-shapes", filter: ["!=", ["geometry-type"], "Point"],
+    paint: { "line-color": ["case", ["get", "selected"], "#235f4d", "#4c6e65"], "line-width": ["case", ["get", "selected"], 3, 1.5] } });
+  map.addLayer({ id: "studio-zone-vertices", type: "circle", source: "studio-zone-shapes", filter: ["==", ["geometry-type"], "Point"],
+    paint: { "circle-radius": ["case", ["get", "focus"], 8, 6], "circle-color": ["case", ["get", "focus"], "#ffce55", "#ffffff"],
+      "circle-stroke-color": "#235f4d", "circle-stroke-width": 2 } });
 }
 
 function ensureOverlayLayers(
@@ -259,6 +304,10 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     editable: options.editable,
     selectedTarget: options.selectedTarget,
     transitStations: options.transitStations,
+    zoneSelected: options.zoneSelected,
+    zonePreview: options.zonePreview,
+    onSelectZone: options.onSelectZone,
+    onSelectZoneVertex: options.onSelectZoneVertex,
     onToggleTransitStation: options.onToggleTransitStation,
     onMapClick: options.onMapClick,
     onSelectTarget: options.onSelectTarget,
@@ -311,6 +360,12 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       current.selectedTarget,
       current.transitStations,
     );
+    const zoneSource = map.getSource<maplibregl.GeoJSONSource>("studio-zone-shapes");
+    if (zoneSource) {
+      const features = zoneFeatures(current.record, current.zoneSelected, current.zonePreview);
+      container.dataset.studioZoneFeatures = String(features.length);
+      zoneSource.setData({ type: "FeatureCollection", features });
+    }
     const boundarySrc = map.getSource<maplibregl.GeoJSONSource>("studio-boundary");
     if (boundarySrc) {
       boundarySrc.setData({ type: "FeatureCollection", features: boundaryFeatures as never });
@@ -483,6 +538,8 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
           current.transitStations,
         );
         ensureOverlayLayers(map, latestGeo);
+        if (isClaimStudioPack(current.record.pack)) mountZoneLayers(map);
+        syncSources();
         map.addSource("osm-poi-candidates", {
           type: "geojson",
           data: { type: "FeatureCollection", features: [] },
@@ -520,6 +577,22 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
           const hitId = hits[0]?.properties?.id;
           if (typeof hitId === "string" && hitId) {
             current.onToggleTransitStation(hitId);
+            return;
+          }
+        }
+        if (current.mode === "zone" && current.zonePreview?.tool === "select" && map?.getLayer("studio-zone-vertices")) {
+          const padding = new maplibregl.Point(12, 12);
+          const hits = map.queryRenderedFeatures([ev.point.sub(padding), ev.point.add(padding)], { layers: ["studio-zone-vertices"] });
+          const vertex = hits[0]?.properties?.vertex;
+          if (typeof vertex === "number") {
+            current.onSelectZoneVertex?.(vertex);
+            return;
+          }
+        }
+        if (current.mode === "select" && current.zoneSelected !== undefined && map?.getLayer("studio-zone-fill")) {
+          const zone = map.queryRenderedFeatures(ev.point, { layers: ["studio-zone-fill"] })[0]?.properties?.zoneId;
+          if (typeof zone === "string") {
+            current.onSelectZone?.(zone);
             return;
           }
         }
