@@ -530,7 +530,7 @@ export function rulebookStore(
   let fieldFeedback: ReturnType<typeof createFieldFeedbackStore> | undefined;
   try {
     fieldFeedback = createFieldFeedbackStore(db);
-    fieldFeedback.prune((options.now ?? Date.now)());
+    fieldFeedback.prune((options.now ?? Date.now)(), fieldTests.hasLobby);
   } catch {
     fieldFeedback = undefined;
     // Feedback storage is optional for gameplay.
@@ -553,7 +553,7 @@ export function rulebookStore(
       // The summary still applies its exact retention cutoff.
     }
     try {
-      fieldFeedback?.prune((options.now ?? Date.now)());
+      fieldFeedback?.prune((options.now ?? Date.now)(), fieldTests.hasLobby);
     } catch {
       // Retry pruning on the next interval.
     }
@@ -1687,7 +1687,7 @@ export function rulebookStore(
 
   function readParticipantFieldFeedback(principal: string, roomCode: string, now: number) {
     if (!fieldFeedback) return fieldFeedbackUnavailable;
-    fieldFeedback.prune(now);
+    fieldFeedback.prune(now, fieldTests.hasLobby);
     const state = feedbackSeat(fieldFeedback, principal, roomCode, now);
     if (!state) return { ok: false as const, status: 404, error: "room-not-found" };
     return { ok: true as const, feedback: state.mine };
@@ -1698,7 +1698,7 @@ export function rulebookStore(
     | { type: "survey"; response?: FieldFeedbackSurveyInput; revision: number }, now: number,
   ) {
     if (!fieldFeedback) return fieldFeedbackUnavailable;
-    fieldFeedback.prune(now);
+    fieldFeedback.prune(now, fieldTests.hasLobby);
     const state = feedbackSeat(fieldFeedback, principal, roomCode, now);
     if (!state) return { ok: false as const, status: 404, error: "room-not-found" };
     if (input.type === "survey" && !state.mine.surveyEligible) {
@@ -1727,7 +1727,7 @@ export function rulebookStore(
     const managed = managedFieldTest(principal, testId);
     if (!managed.ok) return managed;
     if (!fieldFeedback) return fieldFeedbackUnavailable;
-    fieldFeedback.prune(now);
+    fieldFeedback.prune(now, fieldTests.hasLobby);
     const { version, iteration, snapshotHash } = managed.test;
     return {
       ok: true as const,

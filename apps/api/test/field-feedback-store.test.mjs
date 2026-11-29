@@ -217,10 +217,14 @@ test("a guest alias reconciled before start retires the old credential and norma
   const tests = new Set([participant.testId]);
   store.reconcileParticipants(() => ({ from: participant.participantId, to: accountId }), tests, now);
   store.reconcileParticipants(() => ({ from: participant.participantId, to: "different-account" }), tests, now + 1);
+  const delayedStart = now + thirtyDays + 1;
+  store.prune(delayedStart, testId => testId === participant.testId);
   assert.equal(store.transferred(participant), true);
-  store.recordParticipants(participant.testId, participant.roomCode, now + 2, [
+  store.recordParticipants(participant.testId, participant.roomCode, delayedStart, [
     { seatId: "old-guest-seat", participantId: participant.participantId, surveyAt: null },
     { seatId: "existing-account-seat", participantId: accountId, surveyAt: null },
-  ], now + 2);
+  ], delayedStart);
   assert.deepEqual([...store.eligibleParticipants(participant.testId)], [accountId]);
+  store.prune(delayedStart + thirtyDays);
+  assert.equal(store.transferred(participant), false);
 });

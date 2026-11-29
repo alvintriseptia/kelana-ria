@@ -186,11 +186,12 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
       SELECT 1 FROM field_feedback AS feedback WHERE feedback.test_id = seat.test_id
     )
   `);
-  const deleteExpiredAliases = db.prepare(`
-    DELETE FROM field_feedback_aliases AS alias WHERE alias.changed_at <= ?
+  const expiringAliases = db.prepare(`
+    SELECT DISTINCT alias.test_id AS testId FROM field_feedback_aliases AS alias WHERE alias.changed_at <= ?
       AND NOT EXISTS (SELECT 1 FROM field_feedback_participants AS seat WHERE seat.test_id = alias.test_id)
       AND NOT EXISTS (SELECT 1 FROM field_feedback AS feedback WHERE feedback.test_id = alias.test_id)
   `);
+  const deleteExpiredAliases = db.prepare("DELETE FROM field_feedback_aliases WHERE test_id = ? AND changed_at <= ?");
 
   function writeTransaction<T>(action: () => T): T {
     const nested = db.isTransaction;
@@ -326,11 +327,13 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     });
   }
 
-  function prune(now: number) {
+  function prune(now: number, hasLobby?: (testId: string) => boolean) {
     const cutoff = now - fieldFeedbackRetentionMs;
     deleteExpired.run(cutoff);
     deleteExpiredParticipants.run(cutoff);
-    deleteExpiredAliases.run(cutoff);
+    for (const { testId } of expiringAliases.all(cutoff) as { testId: string }[]) {
+      if (!hasLobby?.(testId)) deleteExpiredAliases.run(testId, cutoff);
+    }
   }
 
   return {
