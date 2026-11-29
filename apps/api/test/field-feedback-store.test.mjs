@@ -228,3 +228,25 @@ test("a guest alias reconciled before start retires the old credential and norma
   store.prune(delayedStart + thirtyDays);
   assert.equal(store.transferred(participant), false);
 });
+
+test("experience analytics counts skipped questions and distinct respondents across rooms", t => {
+  const { store } = fixture(t);
+  const participantIds = [participant.participantId, "second", "third", "did-not-reply"];
+  store.recordParticipants(participant.testId, participant.roomCode, now,
+    participantIds.map(participantId => ({ seatId: participantId, participantId, surveyAt: now })), now);
+  for (const [index, participantId] of participantIds.slice(0, 3).entries()) {
+    assert.equal(store.setSurvey({ ...participant, participantId }, { discovered: index === 0 }, 0, now), "ok");
+  }
+  const otherRoom = { ...participant, roomCode: "ROOM-TWO" };
+  store.recordParticipants(participant.testId, otherRoom.roomCode, now,
+    [{ seatId: "seat", participantId: participant.participantId, surveyAt: now }], now);
+  assert.equal(store.setSurvey(otherRoom, { enjoyment: 4 }, 0, now), "ok");
+
+  const { surveys } = store.experienceAnalytics(participant.testId, true, 3);
+  assert.equal(surveys.eligibleParticipants, 4);
+  assert.equal(surveys.distinctRespondents, 3);
+  assert.equal(surveys.submittedSurveys, 4);
+  assert.equal(surveys.responseRate, 0.75);
+  assert.deepEqual(surveys.exploration.discovered, { state: "available", values: { yes: 1, no: 2, skipped: 1 } });
+  assert.deepEqual(surveys.enjoyment, { state: "insufficient-cohort" });
+});

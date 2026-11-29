@@ -3,7 +3,7 @@ import type {
   FieldCheckInKind, FieldMetricEventV1, FieldTechnicalError, FieldTerminalOutcome,
 } from "@kelana-ria/contracts";
 import type { createFieldMetricsStore } from "./field-metrics-store.js";
-import type { LiveSession } from "./rulebook-session-codec.js";
+import type { LiveClaimSession, LiveSession } from "./rulebook-session-codec.js";
 
 type Store = ReturnType<typeof createFieldMetricsStore>;
 type EventScope = Pick<FieldMetricEventV1, "version" | "testId" | "roomCode">;
@@ -42,17 +42,27 @@ function eventScope(session: LiveSession): EventScope | undefined {
   return { version: 1, testId: fieldTestId, roomCode };
 }
 
+function landmarkContext(session: LiveClaimSession, landmarkId: string | undefined) {
+  return landmarkId && session.match.pack.geography.landmarks.some(landmark => landmark.id === landmarkId)
+    ? { landmarkId } : {};
+}
+
 export function fieldParticipantId(testId: string, credentialHash: string): string {
   return createHash("sha256").update(testId).update("\0").update(credentialHash).digest("hex");
 }
 
-export function createFieldMetricsRecorder(store: Store, afterCommit: (write: () => void) => void) {
+export function createFieldMetricsRecorder(
+  store: Store, afterCommit: (write: () => void) => void,
+  canonicalParticipant?: (testId: string, participantId: string) => string,
+) {
   const progress = new WeakMap<LiveSession, Progress>();
 
   function enqueue(key: string, event: FieldMetricEventV1, now: number) {
     afterCommit(() => {
       try {
-        store.record(key, event, now);
+        const projected = canonicalParticipant && "participantId" in event
+          ? { ...event, participantId: canonicalParticipant(event.testId, event.participantId) } : event;
+        store.record(key, projected, now);
       } catch {
         // A telemetry write must never turn a committed gameplay action into a failure.
       }
@@ -98,6 +108,7 @@ export function createFieldMetricsRecorder(store: Store, afterCommit: (write: ()
         enqueue(`${scope.roomCode}:challenge:${index}`, {
           ...scope, at: event.at, type: "challenge", source: "server",
           outcome: result, participantId: fieldParticipantId(scope.testId, seat.credentialHash),
+          ...landmarkContext(session, event.landmarkId),
         }, now);
       }
       next.claimEvents = events.length;
@@ -107,7 +118,7 @@ export function createFieldMetricsRecorder(store: Store, afterCommit: (write: ()
 
   function action(
     session: LiveSession, seatId: string, credentialHash: string, actionId: string, type: string,
-    reply: { error?: string; distanceMeters?: number }, beganChallenge: boolean, now: number,
+    reply: { error?: string; distanceMeters?: number }, beganChallenge: boolean, now: number, landmarkId?: string,
   ) {
     const scope = eventScope(session);
     if (!scope || typeof actionId !== "string" || !actionId || actionId.length > 100) return;
@@ -122,9 +133,10 @@ export function createFieldMetricsRecorder(store: Store, afterCommit: (write: ()
     // Seeker updates validate freshness without using a fixed checkpoint.
     const verifiedGps = typeof distanceMeters === "number" || (type === "seeker-check-in" && !error);
     if (kind && (failedGps || verifiedGps)) {
-      enqueue(key("check-in"), { ...base, type: "check-in", kind, outcome: failedGps ? "rejected" : "verified" }, now);
+      const context = kind === "landmark" && session.format === "claim-the-city" ? landmarkContext(session, landmarkId) : {};
+      enqueue(key("check-in"), { ...base, ...context, type: "check-in", kind, outcome: failedGps ? "rejected" : "verified" }, now);
       if (!error && beganChallenge) {
-        enqueue(key("attempt"), { ...base, type: "challenge", outcome: "attempted" }, now);
+        enqueue(key("attempt"), { ...base, ...context, type: "challenge", outcome: "attempted" }, now);
       }
     }
     const technical = gpsUnavailable ? "gps-unavailable" : isFieldTechnicalError(error) ? error : undefined;

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type {
-  FieldFeedbackMine, FieldFeedbackReason, FieldFeedbackReportInput, FieldFeedbackSummary, FieldFeedbackSurveyInput,
+  FieldAnalyticsSample, FieldFeedbackMine, FieldFeedbackReason, FieldFeedbackReportInput, FieldFeedbackSummary,
+  FieldFeedbackSurveyInput, FieldReportAnalytics, FieldSurveyAnalytics,
 } from "@kelana-ria/contracts";
 
 const reportReasons = new Set<FieldFeedbackReason>([
@@ -283,6 +284,73 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     };
   }
 
+  function experienceAnalytics(testId: string, released: boolean, minimum: number): {
+    surveys: FieldSurveyAnalytics; reports: FieldReportAnalytics;
+  } {
+    if (!released) return { surveys: { state: "in-progress" }, reports: { state: "in-progress" } };
+    const eligibleIds = eligibleParticipants(testId);
+    const respondents = new Set<string>();
+    const surveyRows: { participantId: string; answers: FieldFeedbackSurveyInput }[] = [];
+    const tags = new Map<FieldFeedbackReason, { people: Set<string>; count: number }>();
+    for (const row of byTest.iterate(testId) as unknown as Iterable<FeedbackRow>) {
+      if (row.reason) {
+        const report = readReport(row);
+        if (!report) continue;
+        const tag = tags.get(report.reason) ?? { people: new Set<string>(), count: 0 };
+        tag.people.add(row.participantId);
+        tag.count++;
+        tags.set(report.reason, tag);
+      } else if (row.payload !== null && eligibleIds.has(row.participantId)) {
+        const answers = readSurvey(row.payload);
+        if (!answers) continue;
+        respondents.add(row.participantId);
+        surveyRows.push({ participantId: row.participantId, answers });
+      }
+    }
+    const publishedTags = [...tags].filter(([, tag]) => tag.people.size >= minimum);
+    const reports: FieldReportAnalytics = !tags.size ? { state: "no-data" }
+      : !publishedTags.length ? { state: "insufficient-cohort" }
+        : {
+            state: "available", publishedReports: publishedTags.reduce((total, [, tag]) => total + tag.count, 0),
+            byReason: Object.fromEntries(publishedTags.map(([reason, tag]) => [reason, tag.count])),
+          };
+    if (eligibleIds.size < minimum) return { surveys: { state: "insufficient-cohort" }, reports };
+
+    function sample<K extends typeof surveyQuestions[number], T>(
+      question: K, project: (answers: NonNullable<FieldFeedbackSurveyInput[K]>[], skipped: number) => T,
+    ): FieldAnalyticsSample<T> {
+      const people = new Set<string>();
+      const answers: NonNullable<FieldFeedbackSurveyInput[K]>[] = [];
+      for (const row of surveyRows) {
+        const answer = row.answers[question];
+        if (answer === undefined) continue;
+        people.add(row.participantId);
+        answers.push(answer);
+      }
+      if (!answers.length) return { state: "no-data" };
+      if (people.size < minimum) return { state: "insufficient-cohort" };
+      return { state: "available", values: project(answers, surveyRows.length - answers.length) };
+    }
+    const booleanSample = (question: typeof surveyBooleans[number]) => sample(question, (answers, skipped) => {
+      const yes = answers.filter(Boolean).length;
+      return { yes, no: answers.length - yes, skipped };
+    });
+    return {
+      reports,
+      surveys: {
+        state: "available", eligibleParticipants: eligibleIds.size, distinctRespondents: respondents.size,
+        submittedSurveys: surveyRows.length, responseRate: respondents.size / eligibleIds.size,
+        enjoyment: sample("enjoyment", (answers, skipped) => ({
+          mean: answers.reduce<number>((sum, value) => sum + value, 0) / answers.length, answered: answers.length, skipped,
+        })),
+        exploration: {
+          discovered: booleanSample("discovered"), learned: booleanSample("learned"),
+          exploreFurther: booleanSample("exploreFurther"), joinAgain: booleanSample("joinAgain"),
+        },
+      },
+    };
+  }
+
   function reconcileParticipants(
     ids: (testId: string) => { from: string; to: string }, knownTests: ReadonlySet<string> = new Set(), now = Date.now(),
   ) {
@@ -321,8 +389,7 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     writeTransaction(() => {
       for (const { seatId, participantId, surveyAt } of seats) {
         if (surveyAt !== null && surveyAt <= now - fieldFeedbackRetentionMs) continue;
-        const canonical = (priorAlias.get(testId, participantId)?.participantId as string | undefined) ?? participantId;
-        recordParticipant.run(testId, roomCode, seatId, canonical, startedAt, surveyAt);
+        recordParticipant.run(testId, roomCode, seatId, canonicalParticipant(testId, participantId), startedAt, surveyAt);
       }
     });
   }
@@ -336,11 +403,20 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     }
   }
 
+  function eligibleParticipants(testId: string) {
+    return new Set(eligible.all(testId).map(row => row.participantId as string));
+  }
+
+  function canonicalParticipant(testId: string, participantId: string): string {
+    return (priorAlias.get(testId, participantId)?.participantId as string | undefined) ?? participantId;
+  }
+
   return {
-    mine, setReport, setSurvey, summary, reconcileParticipants, recordParticipants, prune,
+    mine, setReport, setSurvey, summary, experienceAnalytics, reconcileParticipants, recordParticipants, prune,
     surveyAt: ({ testId, roomCode, participantId }: Scope) =>
       surveyAccess.get(testId, roomCode, participantId)?.surveyAt as number | null,
-    eligibleParticipants: (testId: string) => new Set(eligible.all(testId).map(row => row.participantId as string)),
+    eligibleParticipants,
+    canonicalParticipant,
     transferred: ({ testId, participantId }: Scope) => Boolean(priorAlias.get(testId, participantId)),
   };
 }

@@ -248,6 +248,7 @@ main:has(.studio-shell:is(.studio-shell-editor, .studio-shell-library)) {
 .studio-release-actions .studio-tool { justify-self: start; }
 .studio-release-actions .rb-card { gap: .55rem; }
 .studio-release-workspace .studio-stage-actions { grid-column: 1 / -1; }
+.studio-release-workspace > [data-studio-field-playtests] { grid-column: 1 / -1; min-inline-size: 0; }
 .studio-release-workspace .studio-stage-actions button { justify-self: start; }
 
 @media (min-width: 731px) {

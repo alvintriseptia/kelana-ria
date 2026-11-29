@@ -114,6 +114,7 @@ import {
   zoneDraftAccountPrefix, zoneDraftStorageKey,
 } from "./studio-zone-editor";
 import "./studio-workspace.css";
+import "./studio-field-analytics.css";
 import "./studio-ai-chat.css";
 import { createStudioChatState, renderStudioChatPanel } from "./studio-ai-chat";
 import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRows } from "./studio-chat-proposals";
@@ -1817,7 +1818,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
           ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
         </section>
-        ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         <section class="rb-card">
           <h4>Tinjauan</h4>
           <p>${pendingLocation ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
@@ -1825,6 +1825,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
         </section>
       </aside>
+      ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
       <div class="studio-stage-actions"><button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button></div>
     </div>
 

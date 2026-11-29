@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createFieldMetricsStore } from "../dist/field-metrics-store.js";
-import { createFieldMetricsRecorder } from "../dist/field-metrics-events.js";
+import { createFieldMetricsRecorder, fieldParticipantId } from "../dist/field-metrics-events.js";
 
 const start = 1_800_000_000_000;
 const thirtyDays = 30 * 24 * 60 * 60_000;
@@ -154,19 +154,213 @@ test("aggregates challenge, clue, departure, and technical error events by prove
   });
 });
 
+test("suppresses breakdowns that would reveal small remainders or sparse challenge results", t => {
+  const { store } = fixture(t);
+  cohort(store, claim);
+  cohort(store, seek);
+
+  const observations = [
+    { type: "check-in", kind: "landmark", landmarkId: "east", outcome: "verified", participantId: "first" },
+    { type: "check-in", kind: "landmark", landmarkId: "east", outcome: "verified", participantId: "first" },
+    { type: "check-in", kind: "landmark", landmarkId: "east", outcome: "rejected", participantId: "second" },
+    { type: "check-in", kind: "landmark", landmarkId: "east", outcome: "verified", participantId: "third" },
+    { type: "challenge", landmarkId: "east", outcome: "attempted", participantId: "first" },
+    { type: "challenge", landmarkId: "east", outcome: "attempted", participantId: "first" },
+    { type: "challenge", landmarkId: "east", outcome: "rejected", participantId: "second" },
+    { type: "check-in", kind: "landmark", landmarkId: "south", outcome: "verified", participantId: "first" },
+    { type: "challenge", landmarkId: "south", outcome: "attempted", participantId: "first" },
+    { type: "challenge", landmarkId: "south", outcome: "completed", participantId: "second" },
+    { type: "challenge", landmarkId: "south", outcome: "rejected", participantId: "third" },
+    { type: "check-in", kind: "landmark", landmarkId: "north", outcome: "verified", participantId: "third" },
+    { type: "check-in", kind: "landmark", outcome: "rejected", participantId: "third" },
+  ];
+  for (const [index, observation] of observations.entries()) {
+    record(store, claim, `observation-${index}`, observation);
+    record(store, seek, `observation-${index}`, observation);
+  }
+  const result = store.summary(claim, true, start);
+  assert.deepEqual(result.landmarkContext, { available: true, entries: [] });
+  assert.deepEqual(result.counts.checkIns.landmark, { verified: 5, rejected: 2 });
+  assert.deepEqual(result.counts.challenges, { attempted: 3, completed: 1, rejected: 2 });
+  assert.equal(Object.hasOwn(store.summary(seek, true, start), "landmarkContext"), false);
+  assert.equal(Object.hasOwn(store.summary(claim, true, start, false), "landmarkContext"), false);
+
+  for (const [landmarkId, participantIds] of [
+    ["south", ["second", "third"]], ["north", ["first", "second"]], [undefined, ["first", "second"]],
+  ]) {
+    for (const participantId of participantIds) {
+      record(store, claim, `additional-check-${landmarkId}-${participantId}`, {
+        type: "check-in", kind: "landmark", landmarkId, participantId, outcome: "verified",
+      });
+    }
+  }
+  for (const landmarkId of ["east", "south"]) {
+    for (const participantId of ["second", "third"]) {
+      record(store, claim, `additional-attempt-${landmarkId}-${participantId}`, {
+        type: "challenge", landmarkId, participantId, outcome: "attempted",
+      });
+    }
+  }
+  assert.deepEqual(store.summary(claim, true, start).landmarkContext, {
+    available: true,
+    entries: [
+      { landmarkId: "east", checkIns: { verified: 3, rejected: 1 }, challengeStarts: 4 },
+      { landmarkId: "north", checkIns: { verified: 3, rejected: 0 } },
+      { landmarkId: "south", checkIns: { verified: 3, rejected: 0 }, challengeStarts: 3 },
+    ],
+  });
+
+  const otherScope = { ...claim, testId: "other-claim-iteration", iteration: 4 };
+  cohort(store, otherScope);
+  record(store, otherScope, "first-visit", observations[0]);
+  assert.deepEqual(store.summary(otherScope, true, start).landmarkContext, { available: true, entries: [] });
+});
+
+test("migrates pre-context metrics without backfilling landmark observations", t => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE field_metric_events (
+      test_id TEXT NOT NULL, event_key TEXT NOT NULL, version INTEGER NOT NULL, room_code TEXT NOT NULL,
+      at INTEGER NOT NULL, type TEXT NOT NULL, source TEXT NOT NULL, participant_id TEXT, outcome TEXT,
+      duration_ms INTEGER, kind TEXT, error TEXT, PRIMARY KEY (test_id, event_key)
+    );
+  `);
+  const oldRow = db.prepare(`
+    INSERT INTO field_metric_events (test_id, event_key, version, room_code, at, type, source, participant_id, outcome, kind)
+    VALUES (?, ?, 1, 'room-one', ?, ?, 'server', ?, ?, ?)
+  `);
+  for (const participantId of ["first", "second", "third"]) {
+    oldRow.run(claim.testId, participantId, start, "participant-start", participantId, null, null);
+    oldRow.run(claim.testId, `check-${participantId}`, start, "check-in", participantId, "verified", "landmark");
+  }
+
+  const store = createFieldMetricsStore(db);
+  const historical = store.summary(claim, true, start);
+  assert.deepEqual(historical.counts.checkIns.landmark, { verified: 3, rejected: 0 });
+  assert.equal(Object.hasOwn(historical, "landmarkContext"), false);
+  record(store, claim, "new-visit", {
+    type: "check-in", kind: "landmark", landmarkId: "station", participantId: "first", outcome: "verified",
+  });
+
+  const restored = createFieldMetricsStore(db).summary(claim, true, start);
+  assert.deepEqual(restored.counts.checkIns.landmark, { verified: 4, rejected: 0 });
+  assert.deepEqual(restored.landmarkContext, { available: true, entries: [] });
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM field_metric_events WHERE landmark_id IS NULL").get().n, 6);
+});
+
+test("projects Claim landmark attempts only against the frozen pack geography", t => {
+  const { db, store } = fixture(t);
+  const recorder = createFieldMetricsRecorder(store, write => write());
+  const session = {
+    format: "claim-the-city",
+    pass: { fieldTestId: claim.testId, fieldMetricsVersion: 1, roomCode: "room-one" },
+    match: { pack: { geography: { landmarks: [{ id: "station" }] } } },
+  };
+  const action = (id, type, reply, beganChallenge, landmarkId, room = session) =>
+    recorder.action(room, "seat-1", "credential", id, type, reply, beganChallenge, start, landmarkId);
+  action("verified", "check-in-landmark", { distanceMeters: 4 }, true, "station");
+  action("rejected", "check-in-landmark", { error: "stale-fix" }, false, "station");
+  action("private", "check-in-landmark", { distanceMeters: 4 }, true, "private-input");
+  action("start", "check-in-start", { distanceMeters: 4 }, false, "station");
+  action("seek", "seeker-check-in", {}, false, "station", { ...session, format: "hide-and-seek" });
+  action("simulated", "check-in-landmark", { distanceMeters: 4 }, true, "station", { ...session, qa: {} });
+  action("disabled", "check-in-landmark", { distanceMeters: 4 }, true, "station",
+    { ...session, pass: { ...session.pass, fieldMetricsVersion: undefined } });
+
+  const events = db.prepare("SELECT type, outcome, landmark_id FROM field_metric_events ORDER BY rowid").all()
+    .map(row => [row.type, row.outcome, row.landmark_id]);
+  assert.deepEqual(events, [
+    ["check-in", "verified", "station"],
+    ["challenge", "attempted", "station"],
+    ["check-in", "rejected", "station"],
+    ["technical-error", null, null],
+    ["check-in", "verified", null],
+    ["challenge", "attempted", null],
+    ["check-in", "verified", null],
+    ["check-in", "verified", null],
+  ]);
+});
+
+test("projects challenge results from authoritative Claim events and skips instant lock", t => {
+  const { db, store } = fixture(t);
+  const recorder = createFieldMetricsRecorder(store, write => write());
+  const result = (type, landmarkId, at, extra) => ({ type, landmarkId, at, seatId: "seat-1", ...extra });
+  const session = {
+    format: "claim-the-city",
+    pass: { fieldTestId: claim.testId, fieldMetricsVersion: 1, roomCode: "room-one" },
+    match: {
+      pack: { geography: { landmarks: [{ id: "station" }, { id: "museum" }] } },
+      startedAt: null,
+      seats: [{ seatId: "seat-1", credentialHash: "credential" }],
+      events: [
+        result("claimed", "station", start),
+        result("challenge_failed", "station", start + 1, { detail: "private-answer" }),
+        result("locked", "museum", start + 2),
+        result("stolen", "station", start + 3),
+        result("card_played", "station", start + 4, { detail: "instant_lock" }),
+        result("locked", "station", start + 4),
+        result("challenge_failed", "private-id", start + 5),
+        result("locked", undefined, start + 6),
+      ],
+    },
+  };
+  recorder.lifecycle(session, start + 6);
+  recorder.lifecycle(session, start + 7);
+  const events = db.prepare("SELECT * FROM field_metric_events ORDER BY rowid").all();
+  assert.deepEqual(events.map(row => [row.outcome, row.landmark_id]), [
+    ["rejected", "station"], ["completed", "museum"], ["completed", "station"],
+    ["rejected", null], ["completed", null],
+  ]);
+  assert.equal(JSON.stringify(events).includes("private-answer"), false);
+});
+
+test("a recorder canonicalizes every participant observation before storage", t => {
+  const { db, store } = fixture(t);
+  const guest = fieldParticipantId(claim.testId, "guest-credential");
+  const account = fieldParticipantId(claim.testId, "account-credential");
+  const recorder = createFieldMetricsRecorder(store, write => write(), (testId, participantId) =>
+    testId === claim.testId && participantId === guest ? account : participantId);
+  const session = {
+    format: "claim-the-city",
+    pass: { fieldTestId: claim.testId, fieldMetricsVersion: 1, roomCode: "room-one" },
+    match: {
+      startedAt: start,
+      seats: [{ seatId: "seat-1", credentialHash: "guest-credential" }],
+      pack: { geography: { landmarks: [{ id: "station" }] } },
+      events: [{ type: "locked", at: start, seatId: "seat-1", landmarkId: "station" }],
+    },
+  };
+  recorder.lifecycle(session, start);
+  recorder.action(session, "seat-1", "guest-credential", "visit", "check-in-landmark", { distanceMeters: 5 }, true, start,
+    "station");
+  recorder.clientError(session, "seat-1", "guest-credential", "gps", "gps-denied", start);
+  const participants = db.prepare("SELECT type, participant_id FROM field_metric_events WHERE participant_id IS NOT NULL ORDER BY rowid").all();
+  assert.deepEqual(participants.map(row => [row.type, row.participant_id]), [
+    ["participant-start", account], ["challenge", account], ["check-in", account], ["challenge", account], ["technical-error", account],
+  ]);
+});
+
 test("excludes events at the exact retention cutoff and prunes expired rows", t => {
   const { db, store } = fixture(t);
   cohort(store, claim);
   cohort(store, seek, start + 1);
+  const laterClaim = { ...claim, testId: "later-claim" };
+  cohort(store, laterClaim, start + 1);
+  record(store, laterClaim, "first-visit", {
+    type: "check-in", kind: "landmark", landmarkId: "station", participantId: "first", outcome: "verified",
+  });
   const cutoff = start + thirtyDays;
   assert.equal(store.summary(claim, true, cutoff - 1).state, "available");
+  assert.deepEqual(store.summary(laterClaim, true, cutoff - 1).landmarkContext, { available: true, entries: [] });
   assert.equal(store.summary(claim, true, cutoff).state, "insufficient-cohort");
   assert.equal(store.summary(seek, true, cutoff).state, "available");
+  assert.equal(Object.hasOwn(store.summary(laterClaim, true, cutoff), "landmarkContext"), false);
 
   store.prune(cutoff);
   record(store, claim, "late-delivery", { type: "participant-start", participantId: "first" }, cutoff);
-  const eventTests = db.prepare("SELECT DISTINCT test_id FROM field_metric_events").all().map(row => row.test_id);
-  assert.deepEqual(eventTests, [seek.testId]);
+  const eventTests = db.prepare("SELECT DISTINCT test_id FROM field_metric_events ORDER BY test_id").all().map(row => row.test_id);
+  assert.deepEqual(eventTests, [laterClaim.testId, seek.testId]);
 });
 
 test("deletes a single iteration and its tombstone blocks new events after reopening the database", () => {

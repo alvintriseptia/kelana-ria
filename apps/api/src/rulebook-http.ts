@@ -137,6 +137,15 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && path === fieldTestPath + "/analytics") {
+      const timestamp = now();
+      const organizer = requireSignedIn(request, response, timestamp);
+      if (!organizer) return;
+      const testId = url.searchParams.get("testId");
+      if (!isId(testId)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      const result = store.readFieldExperienceAnalytics(organizer.cred, testId, timestamp);
+      return json(response, result.ok ? 200 : result.status, result, privateResponse);
+    }
     if (request.method === "GET" && path === fieldFeedbackPath) {
       const testId = url.searchParams.get("testId");
       const roomCode = normalizeRoomCode(url.searchParams.get("roomCode"));
