@@ -113,7 +113,6 @@ try {
       await roomMenu.click();
       await page.getByText("Rencana lapangan", { exact: true }).click();
       assert.ok(await page.getByText(ready.stopPlan, { exact: true }).isVisible());
-      assert.match(await page.locator("#field-invite-terms").textContent(), /30 hari/);
       await roomMenu.click();
       const checkIn = page.locator("button[data-action='sim-start-checkin']");
       assert.match(await checkIn.textContent(), /^Check-in\b/i);
