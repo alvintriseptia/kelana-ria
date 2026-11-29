@@ -62,6 +62,7 @@
   z-index: 5;
   pointer-events: none;
 }
+.cg-board .board-map-pin-zone[data-zone-geometry] { margin-top: 0; }
 .cg-board .board-map-pin-zone[data-zone-state="unclaimed"],
 .cg-zone-badge[data-zone-state="unclaimed"] { background: #f2f5f3; color: #40514a; }
 .cg-board .board-map-pin-zone[data-zone-state="tied"],

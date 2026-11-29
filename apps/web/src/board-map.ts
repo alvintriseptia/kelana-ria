@@ -3,6 +3,7 @@ import * as maplibregl from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import "maplibre-gl/dist/maplibre-gl.css";
 import type { GeoCoordinate, MapConfig, SeekDeductionOverlay, SeekMapPreview, SoloPoint } from "@kelana-ria/contracts";
+import { closedMapRing, territoryFeature, type BoardTerritory } from "./tactical-map-geometry";
 import { playerMapPalette, playerMapStyle } from "./player-map-style";
 import "./board-map.css";
 import "./board-map-tokens.css";
@@ -48,7 +49,9 @@ export type BoardMapOptions = {
   fitPadding?: maplibregl.PaddingOptions;
   focusPoints?: GeoCoordinate[];
   deductionBoundary?: GeoCoordinate[];
-  thermometer?: { start: GeoCoordinate; end?: GeoCoordinate };
+  gameBoundary?: GeoCoordinate[];
+  territories?: BoardTerritory[];
+  thermometer?: { start: GeoCoordinate; end?: GeoCoordinate; confirmed?: boolean };
   checkpoints: BoardMapPoint[];
   labels?: BoardMapPoint[];
   selectedId?: string;
@@ -71,6 +74,7 @@ export type BoardMapHandle = {
   focusQuestionPreview: (padding: maplibregl.PaddingOptions) => void;
   recenterToSelf: () => void;
   pulseDeduction: (geometry: SeekDeductionOverlay["type"]) => void;
+  pulseTerritories: (ids: string[]) => void;
   update: (next: BoardMapUpdateOptions) => void;
   destroy: () => void;
 };
@@ -306,7 +310,6 @@ function offlineVectorStyle(
         paint: {
           "line-color": "#7c3aed",
           "line-width": 2.5,
-          "line-dasharray": [4, 2],
         },
       },
     ],
@@ -387,6 +390,11 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
   let previewPadding: Required<maplibregl.PaddingOptions> | undefined;
   let deductionPulse: number | undefined;
   let resetDeductionPulse: (() => void) | undefined;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let territoryPulse: number | undefined;
+  let pulsingTerritories: string[] = [];
+  let lastSearchKey = "";
+  const geoSignatures = new Map<string, string>();
   const markerMap = new Map<string, BoardMarkerEntry>();
   let selfMarker: maplibregl.Marker | undefined;
   let selfMarkerEl: HTMLSpanElement | undefined;
@@ -451,15 +459,81 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     return b;
   }
 
+  function updateGeoSource(id: string, data: GeoJSON.FeatureCollection) {
+    const source = map?.getSource<maplibregl.GeoJSONSource>(id);
+    if (!source) return;
+    const key = JSON.stringify(data);
+    if (geoSignatures.get(id) === key) return;
+    geoSignatures.set(id, key);
+    source.setData(data);
+  }
+
+  function resetTerritoryPulse() {
+    window.clearTimeout(territoryPulse);
+    for (const id of pulsingTerritories) map?.removeFeatureState({ source: "claim-territories", id }, "pulse");
+    pulsingTerritories = [];
+  }
+
+  function stopTacticalMotion() {
+    if (!reducedMotion.matches) return;
+    window.clearTimeout(deductionPulse);
+    resetDeductionPulse?.();
+    resetDeductionPulse = undefined;
+    resetTerritoryPulse();
+  }
+  reducedMotion.addEventListener("change", stopTacticalMotion);
+
+  function syncTacticalSources() {
+    if (!map || !player) return;
+    const boundary = current.gameBoundary ?? current.deductionBoundary;
+    const territory = current.territories;
+    if (!boundary && !territory && !map.getSource("tactical-boundary")) return;
+    if (!map.getSource("tactical-boundary")) {
+      const empty = { type: "FeatureCollection" as const, features: [] };
+      const before = map.getLayer("radar-outline") ? "radar-outline" : undefined;
+      map.addSource("tactical-boundary", { type: "geojson", data: empty });
+      map.addSource("claim-territories", { type: "geojson", data: empty });
+      map.addLayer({
+        id: "claim-territory-fill", type: "fill", source: "claim-territories",
+        paint: {
+          "fill-color": ["match", ["get", "state"], "tied", "#b4864b", "controlled", ["get", "color"], "#719e90"],
+          "fill-opacity": ["case", ["boolean", ["feature-state", "pulse"], false], 0.42,
+            ["match", ["get", "state"], "controlled", 0.19, "tied", 0.16, 0.10]],
+          "fill-opacity-transition": { duration: 250 },
+        },
+      }, before);
+      map.addLayer({
+        id: "claim-territory-outline", type: "line", source: "claim-territories",
+        filter: ["!=", ["get", "state"], "tied"],
+        paint: { "line-color": ["get", "color"], "line-width": ["match", ["get", "state"], "controlled", 2, 1.25] },
+      }, before);
+      map.addLayer({
+        id: "claim-territory-contested-outline", type: "line", source: "claim-territories",
+        filter: ["==", ["get", "state"], "tied"],
+        paint: { "line-color": "#855c35", "line-width": 2.25, "line-dasharray": [2, 1.4] },
+      }, before);
+      map.addLayer({
+        id: "tactical-boundary-outline", type: "line", source: "tactical-boundary",
+        paint: { "line-color": "#365e53", "line-width": 1.75, "line-opacity": 0.8, "line-dasharray": [4, 2.5] },
+      }, before);
+    }
+    updateGeoSource("tactical-boundary", { type: "FeatureCollection", features: boundary && boundary.length >= 3
+      ? [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [closedMapRing(boundary)] } }] : [] });
+    updateGeoSource("claim-territories", { type: "FeatureCollection", features: (territory ?? []).map(territoryFeature) });
+    if (territory?.length) container.dataset.territoryCount = String(territory.length);
+    else delete container.dataset.territoryCount;
+  }
+
   function syncSources() {
     if (!map || !styleLoaded || destroyed) return;
+    syncTacticalSources();
     const radars = current.radarCircles ?? [];
     const overlays = current.deductionOverlays ?? [];
     const { circleFeatures, bisectorFeatures } = buildOverlayFeatures(radars, overlays, current.hidingZone);
 
     const corridorSrc = map.getSource<maplibregl.GeoJSONSource>("corridors");
     if (corridorSrc) {
-      corridorSrc.setData({
+      updateGeoSource("corridors", {
         type: "FeatureCollection",
         features: current.checkpoints.map((point) => ({
           type: "Feature" as const,
@@ -477,7 +551,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
     const radarsSrc = map.getSource<maplibregl.GeoJSONSource>("radars");
     if (radarsSrc) {
-      radarsSrc.setData({ type: "FeatureCollection", features: circleFeatures });
+      updateGeoSource("radars", { type: "FeatureCollection", features: circleFeatures });
     } else if (config.mode === "geoapify-vector" && circleFeatures.length > 0) {
       map.addSource("radars", {
         type: "geojson",
@@ -511,26 +585,27 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
       }
     }
 
-    const areaData: GeoJSON.FeatureCollection = current.deductionBoundary
-      ? searchArea(current.deductionBoundary, radars.filter((c) => !c.preview))
-      : { type: "FeatureCollection", features: [] };
-    const areaSrc = map.getSource<maplibregl.GeoJSONSource>("radar-search-area");
-    if (areaSrc) {
-      areaSrc.setData(areaData);
-    } else if (areaData.features.length > 0) {
-      map.addSource("radar-search-area", { type: "geojson", data: areaData });
-      map.addLayer(
-        {
-          id: "radar-search-shading",
-          type: "fill",
-          source: "radar-search-area",
+    const confirmedCircles = radars.filter(circle => !circle.preview);
+    const searchKey = JSON.stringify([current.deductionBoundary, confirmedCircles.map(({ center, radiusMeters, inside }) =>
+      [center.latitude, center.longitude, radiusMeters, inside])]);
+    if (searchKey !== lastSearchKey) {
+      lastSearchKey = searchKey;
+      const areaData: GeoJSON.FeatureCollection = current.deductionBoundary
+        ? searchArea(current.deductionBoundary, confirmedCircles)
+        : { type: "FeatureCollection", features: [] };
+      if (map.getSource("radar-search-area")) {
+        updateGeoSource("radar-search-area", areaData);
+      } else if (areaData.features.length > 0) {
+        map.addSource("radar-search-area", { type: "geojson", data: areaData });
+        map.addLayer({
+          id: "radar-search-shading", type: "fill", source: "radar-search-area",
           paint: {
-            "fill-color": ["case", ["get", "possible"], "#28a981", "#26384e"],
-            "fill-opacity": ["case", ["get", "possible"], 0.27, 0.34],
+            "fill-color": ["case", ["get", "possible"], "#71d1aa", "#283e51"],
+            "fill-opacity": ["case", ["get", "possible"], 0.20, 0.24],
           },
-        },
-        map.getLayer("radar-outline") ? "radar-outline" : undefined,
-      );
+        }, map.getLayer("radar-outline") ? "radar-outline" : undefined);
+      }
+      container.dataset.confirmedRadarCount = String(confirmedCircles.length);
     }
 
     const preview = radars.find((c) => c.preview);
@@ -555,7 +630,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
       : "#295c8d";
     const previewSrc = map.getSource<maplibregl.GeoJSONSource>("radar-preview");
     if (previewSrc) {
-      previewSrc.setData(previewData);
+      updateGeoSource("radar-preview", previewData);
       if (map.getLayer("radar-preview-fill")) map.setPaintProperty("radar-preview-fill", "fill-color", previewColor);
       if (map.getLayer("radar-preview-outline")) map.setPaintProperty("radar-preview-outline", "line-color", previewColor);
     } else if (preview) {
@@ -576,7 +651,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
     const bisectorsSrc = map.getSource<maplibregl.GeoJSONSource>("bisectors");
     if (bisectorsSrc) {
-      bisectorsSrc.setData({ type: "FeatureCollection", features: bisectorFeatures });
+      updateGeoSource("bisectors", { type: "FeatureCollection", features: bisectorFeatures });
     } else if (config.mode === "geoapify-vector" && bisectorFeatures.length > 0) {
       map.addSource("bisectors", {
         type: "geojson",
@@ -589,7 +664,6 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         paint: {
           "line-color": "#7c3aed",
           "line-width": 2.5,
-          "line-dasharray": [4, 2],
         },
       });
     }
@@ -600,7 +674,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
           features: [
             {
               type: "Feature",
-              properties: {},
+              properties: { confirmed: Boolean(current.thermometer.confirmed) },
               geometry: {
                 type: "LineString",
                 coordinates: [
@@ -612,16 +686,27 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
           ],
         }
       : { type: "FeatureCollection", features: [] };
+    if (current.thermometer?.end) {
+      container.dataset.thermometerTrack = current.thermometer.confirmed ? "confirmed" : "preview";
+    } else {
+      delete container.dataset.thermometerTrack;
+    }
     const thermSrc = map.getSource<maplibregl.GeoJSONSource>("thermometer-track");
     if (thermSrc) {
-      thermSrc.setData(thermData);
+      updateGeoSource("thermometer-track", thermData);
     } else if (current.thermometer?.end) {
       map.addSource("thermometer-track", { type: "geojson", data: thermData });
       map.addLayer({
         id: "thermometer-track-line",
         type: "line",
         source: "thermometer-track",
-        paint: { "line-color": "#9f214b", "line-width": 4, "line-dasharray": [2, 2] },
+        filter: ["==", ["get", "confirmed"], false],
+        paint: { "line-color": "#255d9f", "line-width": 3.5, "line-dasharray": [2, 2] },
+      });
+      map.addLayer({
+        id: "thermometer-track-confirmed", type: "line", source: "thermometer-track",
+        filter: ["==", ["get", "confirmed"], true],
+        paint: { "line-color": "#9f214b", "line-width": 3.5 },
       });
     }
 
@@ -792,7 +877,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
     const syncDataAttrs = (el: HTMLElement, next?: Record<string, string>) => {
       for (const attr of Array.from(el.attributes)) {
-        if (attr.name.startsWith("data-") && attr.name !== "data-map-point" && attr.name !== "data-game-motion" && (!next || !(attr.name in next))) {
+        if (attr.name.startsWith("data-") && attr.name !== "data-map-point" && attr.name !== "data-game-motion" && attr.name !== "data-zone-obscured" && (!next || !(attr.name in next))) {
           el.removeAttribute(attr.name);
         }
       }
@@ -834,7 +919,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
           existing.lat = item.lat;
           existing.lng = item.lng;
           existing.marker.setLngLat([item.lng, item.lat]);
-          tokenGeometryChanged ||= Boolean(existing.hitArea);
+          tokenGeometryChanged ||= Boolean(existing.hitArea) || item.dataAttrs?.["data-zone-geometry"] === "true";
         }
       } else {
         if (existing) {
@@ -844,6 +929,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         }
         const el = document.createElement(item.tag === "BUTTON" ? "button" : "span");
         const hitArea = item.token && item.tag === "BUTTON" ? document.createElement("span") : undefined;
+        if (item.dataAttrs?.["data-zone-geometry"] === "true") tokenGeometryChanged = true;
         if (hitArea) {
           tokenGeometryChanged = true;
           hitArea.className = "board-map-token-hit";
@@ -923,6 +1009,33 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     if (!player || !activeMap) return;
     const markers = [...markerMap.values()].flatMap(entry => entry.hitArea
       ? [{ area: entry.hitArea, center: activeMap.project([entry.lng, entry.lat]) }] : []);
+    const shownZones: Array<{ x: number; y: number; width: number }> = [];
+    const labelOffsets: maplibregl.PointLike[] = [
+      [0, 0], [0, -28], [0, 28], [-28, -28], [28, -28], [0, -52], [0, 52],
+    ];
+    for (const entry of markerMap.values()) {
+      if (entry.el.dataset.zoneGeometry !== "true") {
+        if (entry.el.hasAttribute("data-zone-obscured")) {
+          entry.el.removeAttribute("data-zone-obscured");
+          entry.marker.setOffset([0, 0]);
+        }
+        continue;
+      }
+      const point = activeMap.project([entry.lng, entry.lat]);
+      const width = entry.el.offsetWidth;
+      const offset = labelOffsets.find(candidate => {
+        const { x, y } = point.add(maplibregl.Point.convert(candidate));
+        return x >= width / 2 && x <= canvasHost.clientWidth - width / 2 && y >= 12 && y <= canvasHost.clientHeight - 12 &&
+          !markers.some(({ center }) => Math.abs(x - center.x) < width / 2 + 15 && Math.abs(y - center.y) < 23) &&
+          !shownZones.some(label => Math.abs(x - label.x) < (width + label.width) / 2 + 4 && Math.abs(y - label.y) < 24);
+      });
+      entry.el.toggleAttribute("data-zone-obscured", !offset);
+      if (offset) {
+        const shift = maplibregl.Point.convert(offset);
+        if (!entry.marker.getOffset().equals(shift)) entry.marker.setOffset(shift);
+        shownZones.push({ x: point.x + shift.x, y: point.y + shift.y, width });
+      }
+    }
     const r = TOKEN_HIT_RADIUS;
     for (const marker of markers) {
       const square: [number, number][] = [[-r, -r], [r, -r], [r, r], [-r, r]];
@@ -954,7 +1067,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     if (!map || !styleLoaded) return;
     const source = map.getSource<maplibregl.GeoJSONSource>("question-draft");
     if (source) {
-      source.setData(questionPreviewFeatures(questionPreview));
+      updateGeoSource("question-draft", questionPreviewFeatures(questionPreview));
     } else if (questionPreview) {
       map.addSource("question-draft", { type: "geojson", data: questionPreviewFeatures(questionPreview) });
       map.addLayer({
@@ -1113,7 +1226,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     focusQuestionPreview,
     recenterToSelf,
     pulseDeduction(geometry) {
-      if (!map || !styleLoaded || destroyed) return;
+      if (!map || !styleLoaded || destroyed || reducedMotion.matches) return;
       window.clearTimeout(deductionPulse);
       resetDeductionPulse?.();
       resetDeductionPulse = undefined;
@@ -1123,7 +1236,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         map.setPaintProperty("radar-search-shading", "fill-opacity", ["case", ["get", "possible"], 0.5, 0.46]);
         resetDeductionPulse = () => {
           currentMap.setPaintProperty("radar-search-shading", "fill-opacity-transition", { duration: 440 });
-          currentMap.setPaintProperty("radar-search-shading", "fill-opacity", ["case", ["get", "possible"], 0.27, 0.34]);
+          currentMap.setPaintProperty("radar-search-shading", "fill-opacity", ["case", ["get", "possible"], 0.20, 0.24]);
         };
       } else if (geometry === "bisector" || geometry === "voronoi") {
         const layer = geometry === "bisector" ? "bisector-lines" : "radar-outline";
@@ -1142,6 +1255,15 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         resetDeductionPulse = undefined;
       }, 55);
     },
+    pulseTerritories(ids) {
+      if (!map || destroyed || !map.getSource("claim-territories") ||
+          reducedMotion.matches) return;
+      const visible = new Set(current.territories?.map(zone => zone.id) ?? []);
+      resetTerritoryPulse();
+      pulsingTerritories = [...new Set(ids)].filter(id => visible.has(id));
+      for (const id of pulsingTerritories) map.setFeatureState({ source: "claim-territories", id }, { pulse: true });
+      if (pulsingTerritories.length) territoryPulse = window.setTimeout(resetTerritoryPulse, 360);
+    },
     update(next: BoardMapUpdateOptions) {
       if (destroyed) return;
       current = next;
@@ -1159,6 +1281,12 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     destroy() {
       destroyed = true;
       window.clearTimeout(deductionPulse);
+      window.clearTimeout(territoryPulse);
+      reducedMotion.removeEventListener("change", stopTacticalMotion);
+      geoSignatures.clear();
+      delete container.dataset.territoryCount;
+      delete container.dataset.confirmedRadarCount;
+      delete container.dataset.thermometerTrack;
       delete container.dataset.mapReady;
       delete container.dataset.questionPreview;
       delete container.dataset.selfLocation;

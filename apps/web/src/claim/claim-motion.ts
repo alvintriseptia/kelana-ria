@@ -2,6 +2,8 @@ import type { ClaimEngineRoomView, RoomActivityEvent } from "@kelana-ria/contrac
 import { animate } from "motion";
 import type { GameFxController } from "../game-fx-overlay";
 import { motionAllowed, motionEaseOut } from "../game-motion";
+import { claimZoneOwnership } from "./ClaimZoneOwnership";
+import { orderedTeamIds } from "./types";
 
 export function claimProgress(room: ClaimEngineRoomView) {
   const own = room.standings.find(score => score.teamId === room.teamId);
@@ -34,10 +36,21 @@ export function pulseClaimTargets(targets: NodeListOf<HTMLElement>) {
   void effect.finished.catch(() => undefined).finally(() => preference.removeEventListener("change", stop));
 }
 
+export function changedClaimZones(previous: ClaimEngineRoomView, room: ClaimEngineRoomView) {
+  const earlier = new Map(previous.zones.map(zone => [zone.zoneId, zone]));
+  const teams = orderedTeamIds(room.seats);
+  return room.zones.filter(zone => {
+    const old = earlier.get(zone.zoneId);
+    return old && (old.controllerTeamId !== zone.controllerTeamId ||
+      claimZoneOwnership(previous, old, teams).state !== claimZoneOwnership(room, zone, teams).state);
+  }).map(zone => zone.zoneId);
+}
+
 export function emitClaimBoardFx(
   fx: GameFxController,
   room: ClaimEngineRoomView,
   events: RoomActivityEvent[],
+  zoneChanges: string[],
   marker: (id: string) => HTMLElement | null,
 ) {
   const keyFor = (event: RoomActivityEvent) => `${room.code}/${room.seatId}/${event.sequence}`;
@@ -57,14 +70,15 @@ export function emitClaimBoardFx(
         ...(event.landmarkId && positionAt(marker(event.landmarkId))),
       });
     }
-    if (event.zoneId) {
-      const zone = room.zones.find(item => item.zoneId === event.zoneId);
-      if (zone) {
-        const title = zone.controllerTeamId === room.teamId ? "Zona Dikuasai!"
-          : zone.controllerTeamId ? "Zona Berpindah!" : "Zona Diperebutkan";
-        fx.emitBanner(`${keyFor(event)}/zone`, { title, subtitle: zone.name, tone: "zone", durationMs: 1450 });
-      }
-    }
+  }
+  if (room.isSolo) return;
+  for (const zoneId of zoneChanges) {
+    const zone = room.zones.find(item => item.zoneId === zoneId);
+    const event = events.filter(item => item.zoneId === zoneId).at(-1) ?? events.at(-1);
+    if (!zone || !event) continue;
+    const title = zone.controllerTeamId === room.teamId ? "Zona Dikuasai!"
+      : zone.controllerTeamId ? "Zona Berpindah!" : "Zona Netral";
+    fx.emitBanner(`${keyFor(event)}/zone/${zoneId}`, { title, subtitle: zone.name, tone: "zone", durationMs: 1450 });
   }
 }
 

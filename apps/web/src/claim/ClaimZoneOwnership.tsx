@@ -1,8 +1,9 @@
 import type { ClaimEngineRoomView, ClaimZoneStanding } from "@kelana-ria/contracts";
+import type { BoardTerritory } from "../tactical-map-geometry";
 import { teamVisual } from "../lobby-ui";
 import { orderedTeamIds } from "./types";
 
-export function claimZoneOwnership(room: ClaimEngineRoomView, zone: ClaimZoneStanding, teams: string[]) {
+export function claimZoneOwnership(room: ClaimEngineRoomView, zone: ClaimZoneStanding, teams: string[]): { state: BoardTerritory["state"]; label: string; visual?: ReturnType<typeof teamVisual> } {
   if (room.isSolo) {
     const reached = room.landmarks.some(landmark =>
       landmark.zoneId === zone.zoneId && landmark.status === "locked" && landmark.ownerTeamId === room.teamId,

@@ -28,7 +28,7 @@ import { ClaimLobbyView } from "./claim/ClaimLobbyView";
 import { ClaimRivalPositionsList, ClaimScorePanel } from "./claim/ClaimScorePanel";
 import { ClaimDraftBar } from "./claim/ClaimShared";
 import { claimZoneOwnership, ClaimZoneList } from "./claim/ClaimZoneOwnership";
-import { claimProgress, claimProgressLabel, emitClaimBoardFx, emitClaimProgressFx, pulseClaimTargets } from "./claim/claim-motion";
+import { claimProgress, claimProgressLabel, emitClaimBoardFx, emitClaimProgressFx, changedClaimZones, pulseClaimTargets } from "./claim/claim-motion";
 import {
   cardTargets,
   destructiveExitSpec,
@@ -82,6 +82,7 @@ import { openQuickGuideModal } from "./quick-guide";
 import { createRoomActivityUi, formatRelativeAge, freshnessBucket } from "./room-activity";
 import { createRoomEventBridge, type RoomConnectionState } from "./room-events";
 import { isSimulatedLocationAllowed } from "./runtime-config";
+import { territoryLabelAnchor } from "./tactical-map-geometry";
 import { InlineAlert } from "./ui/InlineAlert";
 import { MapHost } from "./ui/MapHost";
 import { mountPreact } from "./ui/mount";
@@ -355,6 +356,7 @@ function ClaimPlayApp({
   function buildClaimMapState(payload: ClaimRoomPayload): BoardMapUpdateOptions {
     const { room, publicBoard } = payload;
     const teams = orderedTeamIds(room.seats);
+    const polygons = new Map(publicBoard.zonePolygons?.map(({ zoneId, ring }) => [zoneId, ring]));
     const mapNow = clockNowSig.peek();
     const stateById = new Map(room.landmarks.map((lm) => [lm.landmarkId, lm]));
     const targets =
@@ -438,6 +440,13 @@ function ClaimPlayApp({
       checkInTarget,
       onRequestSelfLocation: () => liveLocationRef.current?.start(),
       onSelect: selectLandmark,
+      gameBoundary: publicBoard.boundaryPolygon,
+      territories: room.zones.flatMap(zone => {
+        const ring = polygons.get(zone.zoneId);
+        if (!ring) return [];
+        const { state, visual } = claimZoneOwnership(room, zone, teams);
+        return [{ id: zone.zoneId, ring, state, color: visual?.accent }];
+      }),
       checkpoints: [
         ...publicBoard.landmarks.map((lm) => {
           const st = stateById.get(lm.id);
@@ -478,8 +487,10 @@ function ClaimPlayApp({
         ...rivalPins,
       ],
       labels: room.zones.flatMap((zone) => {
-        const points = publicBoard.landmarks.filter((lm) => lm.zoneId === zone.zoneId);
-        if (points.length === 0) return [];
+        const ring = polygons.get(zone.zoneId);
+        const anchor = ring && territoryLabelAnchor(ring);
+        const points = anchor ? [] : publicBoard.landmarks.filter(lm => lm.zoneId === zone.zoneId);
+        if (!anchor && points.length === 0) return [];
         const { state, label, visual } = claimZoneOwnership(room, zone, teams);
         const markerState = visual && !room.isSolo ? `${visual.shape} ${visual.label}`
           : state === "unclaimed" ? (room.isSolo ? "Belum" : "Netral") : label;
@@ -489,11 +500,11 @@ function ClaimPlayApp({
             name: zone.name,
             x: 50,
             y: 50,
-            latitude: points.reduce((sum, point) => sum + point.latitude, 0) / points.length,
-            longitude: points.reduce((sum, point) => sum + point.longitude, 0) / points.length,
+            latitude: anchor?.latitude ?? points.reduce((sum, point) => sum + point.latitude, 0) / points.length,
+            longitude: anchor?.longitude ?? points.reduce((sum, point) => sum + point.longitude, 0) / points.length,
             markerText: `${zone.label} · ${markerState}`,
             markerKind: "zone",
-            dataAttrs: { "data-zone-state": state },
+            dataAttrs: { "data-zone-state": state, ...(anchor && { "data-zone-geometry": "true" }) },
             colors: visual && { foreground: visual.accent, background: visual.bg },
             label,
           },
@@ -1771,29 +1782,36 @@ function ClaimPlayApp({
       }
     }
 
+    const zoneChanges = effects.length && previous?.code === live.room.code && previous.seatId === live.room.seatId
+      ? changedClaimZones(previous, live.room)
+      : [];
     const mapHost = claimMapHostRef.current;
     const targetedCard = panel === "cards" && !folded ? selectedCardIdSig.value : "";
     const targetsChanged = targetedCard !== lastTargetedCard.current;
     lastTargetedCard.current = targetedCard;
     const marker = (id: string) => mapHost?.querySelector<HTMLElement>(`[data-map-point="${CSS.escape(id)}"]`) ?? null;
     if (mapFailedSig.value || !mapHost) {
-      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, () => null);
+      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, zoneChanges, () => null);
       return;
     }
     void syncClaimMapOverlay(mapHost, live).then(() => {
       const current = liveSig.peek()?.room;
       if (!mapHost.isConnected || current?.code !== live.room.code || current.seatId !== live.room.seatId) return;
       for (const effect of effects) {
-        const { kind, landmarkId, zoneId, sequence } = effect;
+        const { kind, landmarkId, sequence } = effect;
         if (
           landmarkId &&
           (kind === "claim" || kind === "lock" || kind === "steal" || kind === "card")
         ) {
           playGameMotion(marker(landmarkId), kind, sequence);
         }
-        if (zoneId) playGameMotion(marker(`zone:${zoneId}`), "zone", sequence);
       }
-      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, marker);
+      const lastEffect = effects.at(-1);
+      if (lastEffect && zoneChanges.length) {
+        claimMapHandleRef.current?.pulseTerritories(zoneChanges);
+        for (const zoneId of zoneChanges) playGameMotion(marker(`zone:${zoneId}`), "zone", lastEffect.sequence);
+      }
+      if (effects.length) emitClaimBoardFx(gameFx, live.room, effects, zoneChanges, marker);
       if (targetsChanged && targetedCard && selectedCardIdSig.peek() === targetedCard && !foldedSig.peek() && panelSig.peek() === "cards") {
         pulseClaimTargets(mapHost.querySelectorAll<HTMLElement>(".board-map-pin-eligible"));
       }

@@ -378,6 +378,8 @@ async function refreshSeekRoom(page) {
   const draft = (await choosePreview('button[data-item="rad-1km"]')).preview;
   const drawnPreview = pageG2.locator('[data-question-preview="1000"]');
   await drawnPreview.waitFor();
+  const seekerMap = pageG2.locator("[data-map-ready=true][data-confirmed-radar-count]");
+  assert.equal(await seekerMap.getAttribute("data-confirmed-radar-count"), "0");
   assert.equal(await canvas.evaluate(element => element.isConnected), true);
   assert.equal(await pageCreator.locator("[data-question-preview]").count(), 0);
   const hiderBefore = await pageCreator.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
@@ -392,6 +394,7 @@ async function refreshSeekRoom(page) {
   const askSentAt = Date.now();
   await clickAndWaitPost(pageG2, 'button[data-action="ask-clue"]');
   await drawnPreview.waitFor({ state: "detached" });
+  assert.equal(await seekerMap.getAttribute("data-confirmed-radar-count"), "0");
   const seekerAfter = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
   assert.deepEqual(seekerAfter.room.questions[0].referencePoint, draft.reference);
   assert.equal(seekerAfter.room.questions[0].radarRadiusMeters, draft.radiusMeters);
@@ -421,6 +424,7 @@ async function refreshSeekRoom(page) {
   await pageCreator.click('button[data-answer="no"]');
   assert.equal(await pageCreator.locator('button[data-action="answer-pending"]').isDisabled(), true);
   assert.equal(await pageCreator.locator('[data-correct="false"]').isVisible(), true);
+  assert.equal(await seekerMap.getAttribute("data-confirmed-radar-count"), "0");
   await pageCreator.screenshot({ path: path.join(results, "rulebook-seek-private-answer.png") });
   await pageCreator.click('button[data-answer="yes"]');
   assert.equal(await pageCreator.locator('[data-correct="true"]').isVisible(), true);
@@ -437,8 +441,10 @@ async function refreshSeekRoom(page) {
   assert.ok(Date.now() - answerSentAt < 2400, "Seeker must receive Hider answer via SSE before a 3-second poll cycle");
   const radarResult = pageG2.locator('.sg-map-result[data-game-motion^="update:"]');
   await radarResult.waitFor();
+  await pageG2.locator('[data-confirmed-radar-count="1"]').waitFor();
   assert.equal(await canvas.evaluate(element => element.isConnected), true);
   assert.match(await pageG2.locator('[data-activity-announcement][role="status"]').textContent(), /Jawaban sudah masuk/);
+  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png") });
   await answerNotice.getByRole("button", { name: "Buka", exact: true }).click();
   await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
   await refreshSeekRoom(pageG2);
@@ -536,6 +542,7 @@ async function refreshSeekRoom(page) {
   await clickAndWaitPost(pageG2, 'button[data-action="mark-thermometer-end"]');
   await pageG2.locator('[data-map-point="thermometer-b"]').waitFor();
   await pageG2.locator("[data-map-ready=true]").waitFor();
+  await pageG2.locator('[data-thermometer-track="preview"]').waitFor();
   const markerB = await pageG2.locator('[data-map-point="thermometer-b"]').boundingBox();
   const questionPanel = await pageG2.locator(".sg-dock").boundingBox();
   assert.ok(markerB.y + markerB.height < questionPanel.y);
@@ -567,6 +574,8 @@ async function refreshSeekRoom(page) {
 
   await refreshSeekRoom(pageG2);
   await pageG2.locator(".sg-map-result").filter({ hasText: "Termometer" }).waitFor();
+  await pageG2.locator('[data-thermometer-track="confirmed"]').waitFor();
+  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-thermometer-confirmed.png") });
   await pageG2.click('button[data-panel="ask"]');
   await pageG2.click('button[data-family="photo"]');
   await pageG2.click('button[data-item="photo-station"]');
