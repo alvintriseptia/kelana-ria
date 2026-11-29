@@ -1,5 +1,6 @@
 import copy from "./locales/id.json" with { type: "json" };
 import { initPwaInstallCapture } from "./pwa-install";
+import type { FieldExit } from "./field-feedback-entry";
 
 export type { GameConfiguration } from "@kelana-ria/contracts";
 
@@ -18,8 +19,8 @@ function navigateRoute(href: string) {
   void showRoute(true);
 }
 
-function returnToSetup() {
-  history.replaceState(null, "", "/catalog");
+function returnToSetup(fieldExit?: FieldExit) {
+  history.replaceState(fieldExit?.surveyRoomCode ? { surveyRoomCode: fieldExit.surveyRoomCode } : null, "", "/catalog");
   void showRoute(true);
 }
 
@@ -135,6 +136,15 @@ async function showRoute(focusHeading = false) {
           },
           openStudio,
         }, focusHeading);
+        const surveyRoomCode = history.state?.surveyRoomCode as unknown;
+        if (typeof surveyRoomCode === "string") {
+          const signal = routeEvents.signal;
+          void import("./field-feedback-entry")
+            .then(({ mountFieldExitOffer }) => mountFieldExitOffer(surveyRoomCode, signal, () => {
+              if (history.state?.surveyRoomCode === surveyRoomCode) history.replaceState(null, "");
+            }))
+            .catch(() => {});
+        }
       } else {
         const { mountLandingPage } = await import("./landing-page");
         if (currentNavigation !== navigation) return;
@@ -179,7 +189,7 @@ async function showRoute(focusHeading = false) {
       const { signal } = routeEvents;
       const retry = () => location.reload();
       play.querySelector<HTMLButtonElement>("#play-reload")!.addEventListener("click", retry, { signal });
-      play.querySelector<HTMLButtonElement>("#play-back")!.addEventListener("click", returnToSetup, { signal });
+      play.querySelector<HTMLButtonElement>("#play-back")!.addEventListener("click", () => returnToSetup(), { signal });
       window.addEventListener("online", retry, { once: true, signal });
     }
   }

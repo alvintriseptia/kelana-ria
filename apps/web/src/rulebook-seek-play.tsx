@@ -1,4 +1,5 @@
 import { reportFieldDeviceError } from "./field-metrics-client";
+import type { FieldExit } from "./field-feedback-entry";
 import type {
   GeoCoordinate,
   HideSeekQuestionFamily,
@@ -211,7 +212,7 @@ class SeekController {
 
   constructor(
     readonly root: HTMLElement,
-    readonly onBack: () => void,
+    readonly onBack: (fieldExit?: FieldExit) => void,
   ) {
     this.roomCode = new URLSearchParams(location.search).get("room") ?? "";
     this.joinCodeSig.value = this.roomCode;
@@ -1629,7 +1630,7 @@ class SeekController {
       clearActiveRoom(leavingCode);
       this.toast.resetDedupe();
       this.toast.show({ message: toastText, tone: "info", dedupeKey: `seek:leave:${leavingCode}` });
-      this.onBack();
+      this.onBack(current.fieldPlaytest && current.room.startedAt !== null ? { surveyRoomCode: leavingCode } : undefined);
     } catch (error) {
       if (!this.lifecycle.signal.aborted) {
         this.reportError(error, { surface: "lobby", action: "leave" }, "lobby");
@@ -3116,7 +3117,7 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
   return <SeekActiveGame ctrl={ctrl} payload={live} />;
 }
 
-export function mountRulebookSeekPlay(root: HTMLElement, onBack: () => void): () => void {
+export function mountRulebookSeekPlay(root: HTMLElement, onBack: (fieldExit?: FieldExit) => void): () => void {
   const ctrl = new SeekController(root, onBack);
   const unmount = mountPreact(root, () => <RulebookSeekApp ctrl={ctrl} />);
   return () => {

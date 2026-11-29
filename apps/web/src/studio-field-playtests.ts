@@ -99,6 +99,10 @@ function renderTest(test: CommunityFieldTest, invitations: Map<string, Community
       <span class="studio-field-state" data-stopped="${stopped}">${stopped ? "Dihentikan" : "Terbuka"}</span>
     </div>
     ${test.rooms.length ? `<ul class="studio-field-rooms" aria-label="Ruang untuk ${label}">${test.rooms.map(room => renderRoom(room, stopped, invitations.get(room.roomCode))).join("")}</ul>` : "<p>Belum ada ruang.</p>"}
+    <details class="studio-field-feedback" data-field-feedback>
+      <summary>Lihat masukan peserta</summary>
+      <div data-field-feedback-result></div>
+    </details>
     ${stopped ? "" : `<div class="studio-field-actions">
       ${test.modes.length > 1 ? `<label class="rb-field"><span>Mode ruang</span><select data-field-mode>
         ${test.modes.map(mode => `<option value="${mode}">${modes[mode]}</option>`).join("")}
@@ -113,6 +117,7 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
   const controller = new AbortController();
   const { signal } = controller;
   const invitations = new Map<string, CommunityFieldInvite>();
+  const feedbackRequests = new WeakMap<HTMLDetailsElement, AbortController>();
   let tests: CommunityFieldTest[] = [];
   let busy = false;
 
@@ -266,6 +271,29 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
   }, { signal });
 
   refresh.addEventListener("click", () => { void load().then(() => { if (!signal.aborted) refresh.focus(); }); }, { signal });
+
+  results.addEventListener("toggle", event => {
+    const details = event.target;
+    if (!(details instanceof HTMLDetailsElement) || !details.hasAttribute("data-field-feedback")) return;
+    const target = details.querySelector<HTMLElement>("[data-field-feedback-result]");
+    const testId = details.closest<HTMLElement>("[data-field-test]")?.dataset.fieldTest;
+    if (!target || !testId) return;
+    feedbackRequests.get(details)?.abort();
+    if (!details.open) {
+      target.replaceChildren();
+      return;
+    }
+    const request = new AbortController();
+    feedbackRequests.set(details, request);
+    const feedbackSignal = AbortSignal.any([signal, request.signal]);
+    void import("./studio-field-feedback")
+      .then(({ loadStudioFieldFeedback }) => {
+        if (details.open && !feedbackSignal.aborted) return loadStudioFieldFeedback(target, testId, feedbackSignal);
+      })
+      .catch(() => {
+        if (details.open && !feedbackSignal.aborted) target.textContent = "Masukan belum bisa dimuat. Buka bagian ini kembali.";
+      });
+  }, { capture: true, signal });
 
   results.addEventListener("click", async event => {
     const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-field-action]");

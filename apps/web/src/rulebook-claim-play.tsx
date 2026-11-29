@@ -1,4 +1,5 @@
 import { reportFieldDeviceError } from "./field-metrics-client";
+import type { FieldExit } from "./field-feedback-entry";
 import type {
   ClaimEngineRoomView,
   ClaimSeatPosition,
@@ -101,7 +102,7 @@ function ClaimPlayApp({
   lifetime,
 }: {
   root: HTMLElement;
-  onBack: () => void;
+  onBack: (fieldExit?: FieldExit) => void;
   lifetime: AbortController;
 }) {
   const initialRoomCode = new URLSearchParams(location.search).get("room") ?? "";
@@ -1395,7 +1396,7 @@ function ClaimPlayApp({
         dedupeKey: `claim:leave:${leavingCode}`,
       });
       if (!wasActiveSolo) {
-        onBack();
+        onBack(live.fieldPlaytest && live.room.startedAt !== null ? { surveyRoomCode: leavingCode } : undefined);
       }
     });
   }
@@ -2888,7 +2889,7 @@ function ClaimPinFreshnessSync({
   return null;
 }
 
-export function mountRulebookClaimPlay(root: HTMLElement, onBack: () => void): () => void {
+export function mountRulebookClaimPlay(root: HTMLElement, onBack: (fieldExit?: FieldExit) => void): () => void {
   const lifetime = new AbortController();
   const unmount = mountPreact(root, () => (
     <ClaimPlayApp root={root} onBack={onBack} lifetime={lifetime} />

@@ -1,0 +1,27 @@
+.field-feedback-trigger,
+.field-feedback-exit-offer button {
+  min-block-size: 44px;
+  min-inline-size: 44px;
+}
+
+.field-feedback-exit-offer {
+  position: fixed;
+  inset-inline-end: max(0.75rem, env(safe-area-inset-right));
+  inset-block-end: max(0.75rem, env(safe-area-inset-bottom));
+  z-index: 20;
+  width: min(24rem, calc(100% - 1.5rem));
+  padding: 0.85rem;
+  background: #f8f7ea;
+  color: #21362a;
+  box-shadow: 0 0.3rem 1.4rem #182c2138;
+}
+
+.field-feedback-exit-offer p {
+  margin: 0 0 0.55rem;
+}
+
+.field-feedback-exit-offer > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}

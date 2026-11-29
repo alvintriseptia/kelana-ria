@@ -1,3 +1,4 @@
+import { FieldFeedbackButton } from "../field-feedback-entry";
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
@@ -505,6 +506,9 @@ export function SeekRoomShellView({
               </li>
             ))}
           </ul>
+          {payload.fieldPlaytest && room.startedAt !== null && (
+            <FieldFeedbackButton roomCode={room.code} mode="survey" />
+          )}
           <PostMatchActions
             roomCode={room.code}
             packId={pass.packId}

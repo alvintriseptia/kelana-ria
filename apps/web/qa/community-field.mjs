@@ -133,11 +133,72 @@ try {
       assert.equal(fix.accuracy, 15);
       await page.evaluate(() => window.scrollTo(0, 0));
       await layout(page, `field-${slug}-room`, 390);
+      const fieldRoomCode = new URL(page.url()).searchParams.get("room");
+      assert.ok(fieldRoomCode);
+      const seatAction = async (context, type, fields = {}) => {
+        const response = await context.request.post(`${origin}/api/rulebooks`, {
+          data: { type: "room-action", roomCode: fieldRoomCode, action: { type, actionId: `feedback-${type}`, ...fields } },
+        });
+        const result = await response.json();
+        assert.equal(result.error, undefined, JSON.stringify(result));
+      };
+      for (const context of [owner, participant]) {
+        await seatAction(context, "check-in-start", { fix: { ...fix, timestamp: Date.now() } });
+        await seatAction(context, "ready", { ready: true });
+      }
+      await seatAction(owner, "start");
+      await page.reload();
+      await roomMenu.waitFor();
+      await roomMenu.click();
+      await page.getByRole("button", { name: "Laporkan kendala", exact: true }).click();
+      const report = page.getByRole("dialog", { name: "Laporkan kendala" });
+      await report.getByLabel("Jenis kendala").selectOption("inaccessible");
+      const target = report.getByLabel("Titik atau tantangan (opsional)");
+      await target.selectOption({ index: 1 });
+      const note = report.getByLabel("Catatan (opsional)");
+      await note.fill("Jalur pejalan kaki ditutup");
+      await page.route("**/api/rulebooks/field-tests/feedback", route => route.fulfill({
+        status: 503, contentType: "application/json", body: JSON.stringify({ error: "feedback-unavailable" }),
+      }), { times: 1 });
+      await report.getByRole("button", { name: "Kirim laporan", exact: true }).click();
+      await report.getByRole("alert").waitFor();
+      assert.equal(await note.inputValue(), "Jalur pejalan kaki ditutup");
+      await report.getByRole("button", { name: "Kirim laporan", exact: true }).click();
+      await report.getByText("Laporan tersimpan. Terima kasih!").waitFor();
+      await layout(page, `field-${slug}-report`, 320);
+      await page.keyboard.press("Escape");
+      await report.waitFor({ state: "hidden" });
+      assert.ok(await roomMenu.evaluate(element => element === document.activeElement), "Closing feedback should restore menu focus");
+      await roomMenu.click();
+      await page.getByTestId("menu-leave-btn").click();
+      await page.getByTestId("confirm-dialog-submit").click();
+      await page.waitForURL("**/catalog");
+      const offer = page.getByRole("region", { name: "Survei uji lapangan" });
+      await offer.getByRole("button", { name: "Isi survei singkat" }).click();
+      const survey = page.getByRole("dialog", { name: "Survei uji lapangan" });
+      await survey.getByLabel("Seberapa seru permainannya?").selectOption("5");
+      await survey.getByLabel("Menemukan tempat baru?").selectOption("yes");
+      await survey.getByRole("button", { name: "Kirim survei", exact: true }).click();
+      await survey.getByText("Survei tersimpan. Terima kasih!").waitFor();
+      await layout(page, `field-${slug}-survey`, 390);
+      const fieldResults = panel.getByText("Lihat masukan peserta", { exact: true });
+      await fieldResults.click();
+      await panel.getByText("1 peserta mengirim survei dari 2 yang memulai. Tingkat respons 50%.", { exact: true }).waitFor();
+      await panel.getByText("Laporan kendala (1)", { exact: true }).click();
+      assert.ok(await panel.getByText("Jalur pejalan kaki ditutup", { exact: true }).isVisible());
+      await page.reload();
+      await offer.getByRole("button", { name: "Isi survei singkat" }).click();
+      assert.equal(await survey.getByLabel("Seberapa seru permainannya?").inputValue(), "5");
+      await survey.getByRole("button", { name: "Tarik survei", exact: true }).click();
+      await survey.getByText("Masukan ditarik.").waitFor();
+      await survey.getByRole("button", { name: "Lewati", exact: true }).click();
+      await offer.getByRole("button", { name: "Lewati", exact: true }).click();
+      await offer.waitFor({ state: "hidden" });
     } finally {
       await participant.close();
     }
   }
-  console.log("Community field QA passed with fixture GPS (readiness, private consent, room label and no simulation controls)");
+  console.log("Community field QA passed with fixture GPS (readiness, consent, reports, safe exit, surveys, organizer review and withdrawal)");
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

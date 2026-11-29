@@ -1,5 +1,6 @@
 import { createOsmPoiCurator, type OsmPoiCuratorOptions } from "./osm-poi-curator.js";
 import { isFieldTechnicalError } from "./field-metrics-events.js";
+import { normalizeFieldReport, normalizeFieldSurvey } from "./field-feedback-store.js";
 import { maxBase64Length } from "./seek-photo.js";
 import { createHash, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -30,6 +31,7 @@ const knowledgePath = "/api/rulebooks/studio/knowledge";
 const chatPath = "/api/rulebooks/studio/ai-chat";
 const communityPath = "/api/rulebooks/communities";
 const fieldTestPath = "/api/rulebooks/field-tests";
+const fieldFeedbackPath = fieldTestPath + "/feedback";
 const privateResponse = { "Cache-Control": "private, no-store" };
 
 type Store = ReturnType<typeof rulebookStore>;
@@ -123,6 +125,24 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && path === fieldFeedbackPath) {
+      const testId = url.searchParams.get("testId");
+      const roomCode = normalizeRoomCode(url.searchParams.get("roomCode"));
+      const time = now();
+      if (testId && !roomCode && isId(testId)) {
+        const organizer = requireSignedIn(request, response, time);
+        if (!organizer) return;
+        const result = store.readOrganizerFieldFeedback(organizer.cred, testId, time);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      if (testId === null && isId(roomCode)) {
+        const principal = resolveReadCred(request, response, time);
+        if (!principal) return json(response, 404, { error: "room-not-found" }, privateResponse);
+        const result = store.readParticipantFieldFeedback(principal, roomCode, time);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      return json(response, 400, { error: "invalid-request" }, privateResponse);
+    }
     if (request.method === "GET" && path === fieldTestPath + "/metrics") {
       const organizer = requireSignedIn(request, response, now());
       if (!organizer) return;
@@ -429,7 +449,8 @@ export function rulebookHandler(
       return;
     }
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
-    const bodyLimit = path === communityPath || path === fieldTestPath ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
+    const bodyLimit = path === communityPath || path === fieldTestPath || path === fieldFeedbackPath
+      ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
     const raw = await requestBody(request, photoUpload ? maxBase64Length + 1024 : bodyLimit);
     if (raw === undefined) return json(response, 413, { error: "invalid-request" });
     let body: unknown;
@@ -492,6 +513,33 @@ export function rulebookHandler(
     }
 
     const ts = now();
+
+    if (path === fieldFeedbackPath) {
+      const roomCode = normalizeRoomCode(body.roomCode);
+      const { revision } = body;
+      if (!isId(roomCode) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 ||
+          (body.withdraw !== undefined && typeof body.withdraw !== "boolean")) {
+        return json(response, 400, { error: "invalid-request" }, privateResponse);
+      }
+      const principal = resolveReadCred(request, response, ts);
+      if (!principal) return json(response, 404, { error: "room-not-found" }, privateResponse);
+      const withdraw = body.withdraw === true;
+      if (body.type === "report") {
+        const report = normalizeFieldReport(body.report);
+        if (report) {
+          const result = store.writeParticipantFieldFeedback(principal, roomCode, { type: "report", report, revision, withdraw }, ts);
+          return json(response, result.ok ? 200 : result.status, result, privateResponse);
+        }
+      }
+      if (body.type === "survey") {
+        const survey = withdraw ? undefined : normalizeFieldSurvey(body.response);
+        if (withdraw || survey) {
+          const result = store.writeParticipantFieldFeedback(principal, roomCode, { type: "survey", response: survey, revision }, ts);
+          return json(response, result.ok ? 200 : result.status, result, privateResponse);
+        }
+      }
+      return json(response, 400, { error: "invalid-request" }, privateResponse);
+    }
 
     if (path === fieldTestPath) {
       if (body.type === "record-error") {

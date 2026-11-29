@@ -3,6 +3,7 @@ import type { Signal } from "@preact/signals";
 import { CardInfo } from "../card-info";
 import { seekCardRules } from "../card-rules";
 import { useEffect, useRef } from "preact/hooks";
+import { FieldFeedbackButton } from "../field-feedback-entry";
 import { formatRelativeAge, freshnessBucket } from "../room-activity";
 import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
@@ -215,6 +216,9 @@ export function SeekRoomMenu({
       </summary>
       <div class="sg-room-menu-actions">
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
+        {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={
+          payload.publicBoard.pois.map(({ id, name }) => ({ kind: "landmark", id, label: name }))
+        } />}
         {isDraft && !payload.fieldPlaytest && (
           <DraftStudioLink format="hide-and-seek" pass={payload.pass} menu />
         )}
