@@ -260,6 +260,44 @@ try {
   await validate(recover);
   await recover.getByRole("button", { name: "Buka Pasar Pesisir", exact: true }).waitFor();
 
+  const version = await visit(390, 844, "?format=claim&step=2");
+  const openNewVersion = async () => {
+    await version.locator("#more summary").click();
+    await click(version, "Buat Versi Baru");
+  };
+  const notes = version.locator("#object-notes");
+  const appliedNote = "Catatan akses dari trotoar umum.";
+  await click(version, "Detail");
+  await notes.fill(appliedNote);
+  await version.keyboard.press("Escape");
+  await openNewVersion();
+  const editPrompt = version.getByRole("dialog", { name: "Perubahan belum diterapkan" });
+  await editPrompt.waitFor();
+  await screenshot(version, "pending-note-new-version");
+  await version.keyboard.press("Escape");
+  await editPrompt.waitFor({ state: "hidden" });
+  await waitStep(version, 2);
+  assert.match(await version.locator(".mobile-draft:visible").textContent(), /v1$/);
+  await openNewVersion();
+  await click(version, "Buka Detail");
+  assert.equal(await notes.inputValue(), appliedNote);
+  await click(version, "Terapkan Perubahan");
+  await openNewVersion();
+  await waitStep(version, 1);
+  assert.match(await version.locator(".mobile-draft:visible").textContent(), /v2$/);
+  await step(version, 2).click();
+  await click(version, "Detail");
+  assert.equal(await notes.inputValue(), appliedNote);
+  await notes.fill("Catatan yang akan dibuang.");
+  await version.keyboard.press("Escape");
+  await openNewVersion();
+  await click(version, "Buang Perubahan Detail");
+  await waitStep(version, 1);
+  assert.match(await version.locator(".mobile-draft:visible").textContent(), /v3$/);
+  await step(version, 2).click();
+  await click(version, "Detail");
+  assert.equal(await notes.inputValue(), appliedNote);
+
   const readonly = await visit(320, 640, "?format=claim&step=1&state=readonly");
   assert.ok(await readonly.locator("#draft-title").isDisabled());
   await noOverflow(readonly);

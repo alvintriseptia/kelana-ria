@@ -131,18 +131,24 @@ function go(step, focus = true) {
   }
 }
 
-function goToStep(step) {
+function protectMapEdits(destination) {
   if (state.mode) {
-    openSheet("Akhiri pengeditan peta", '<p>Selesaikan atau batalkan gambar sebelum pindah langkah.</p>');
-    return;
+    openSheet("Akhiri pengeditan peta", '<p>Selesaikan atau batalkan gambar sebelum melanjutkan.</p>');
+    return true;
   }
-  if (step !== state.step && state.objectEdits.size) {
-    const [id] = state.objectEdits.keys();
-    openSheet("Perubahan belum diterapkan", '<p>Buka detail yang masih diedit atau buang perubahan pada detail objek.</p>' +
-      button("resume-object-edit", "Buka Detail", { attrs: `data-value="${id}"` }) +
-      button("discard-object-edits", "Buang Perubahan Detail", { className: "destructive", attrs: `data-value="${step}"` }));
-    return;
-  }
+  if (destination === state.step || !state.objectEdits.size) return false;
+  const [id] = state.objectEdits.keys();
+  const instruction = destination === "clone"
+    ? "Buka detail untuk menerapkan perubahan, atau buang perubahan detail untuk membuat versi baru."
+    : "Buka detail yang masih diedit atau buang perubahan pada detail objek.";
+  openSheet("Perubahan belum diterapkan", `<p>${instruction}</p>` +
+    button("resume-object-edit", "Buka Detail", { attrs: `data-value="${id}"` }) +
+    button("discard-object-edits", "Buang Perubahan Detail", { className: "destructive", attrs: `data-value="${destination}"` }));
+  return true;
+}
+
+function goToStep(step) {
+  if (protectMapEdits(step)) return;
   if (state.status === "dirty" || state.status === "failed") {
     saveThen(step);
     return;
@@ -606,7 +612,7 @@ function setAction(action, value) {
     case "discard-object-edits":
       state.objectEdits.clear();
       sheet.close();
-      return goToStep(Number(value));
+      return value === "clone" ? setAction("clone") : goToStep(Number(value));
     case "close-inspector": {
       closeInspector();
       const origin = state.inspectorOrigin;
@@ -784,6 +790,7 @@ function setAction(action, value) {
       render();
       return announce("Draf diajukan.");
     case "clone":
+      if (protectMapEdits("clone")) return;
       return startDraft(draft.format, false, { ...structuredClone(draft), version: draft.version + 1, status: "Draf", readOnly: false });
     case "export": {
       const link = document.createElement("a");
