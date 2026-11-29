@@ -1,0 +1,131 @@
+.studio-analytics,
+.studio-analytics :is(section, dl, div, dd) {
+  min-inline-size: 0;
+}
+
+.studio-analytics {
+  display: grid;
+  gap: .9rem;
+  padding: .7rem .85rem;
+  color: var(--studio-ink, #1c3829);
+  background: var(--rb-surface, #fffef7);
+  border: 1px solid var(--studio-rule, #ccd6c4);
+  border-radius: .75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-analytics-header,
+.studio-analytics-outcomes {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .75rem;
+}
+
+.studio-analytics-header {
+  justify-content: space-between;
+}
+
+.studio-analytics section {
+  display: grid;
+  gap: .5rem;
+  padding-block-start: .8rem;
+  border-block-start: 1px solid var(--studio-rule, #ccd6c4);
+}
+
+.studio-analytics h6 {
+  margin: 0;
+  color: var(--studio-ink, #1c3829);
+  font-size: 1rem;
+  letter-spacing: -.015em;
+}
+
+.studio-analytics dl,
+.studio-analytics-outcomes,
+.studio-analytics dd {
+  margin: 0;
+}
+
+.studio-analytics dl {
+  border: 0;
+  padding: 0;
+}
+
+.studio-analytics .studio-analytics-lines {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+
+.studio-analytics-quality {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  gap: .65rem;
+}
+
+.studio-analytics-quality dt,
+.studio-analytics-lines dt {
+  font-weight: 650;
+}
+
+.studio-analytics-quality dd {
+  margin-block-start: .18rem;
+  font-weight: 750;
+}
+
+.studio-analytics-quality small {
+  display: block;
+  font-weight: 600;
+}
+
+.studio-analytics-state,
+.studio-analytics small {
+  color: #486450;
+  font-size: .83rem;
+}
+
+.studio-analytics-outcomes {
+  padding: 0;
+  list-style: none;
+  font-size: .88rem;
+}
+
+.studio-analytics-outcomes li {
+  padding: .25rem .45rem;
+  border-radius: .35rem;
+  background: var(--studio-leaf, #eef3e8);
+}
+
+.studio-analytics-lines > div {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .2rem .7rem;
+  padding-block: .35rem;
+}
+
+.studio-analytics-lines > div + div {
+  border-block-start: 1px solid var(--studio-rule, #ccd6c4);
+}
+
+.studio-analytics-lines dd > span {
+  display: block;
+}
+
+.studio-analytics summary:focus-visible {
+  outline: 2px solid #2c655f;
+  outline-offset: 2px;
+}
+
+.studio-analytics-fold {
+  border-block-start: 1px solid var(--studio-rule, #ccd6c4);
+}
+
+@media (max-width: 530px) {
+  .studio-analytics {
+    padding-inline: .6rem;
+  }
+
+  .studio-analytics-lines > div {
+    display: grid;
+  }
+}

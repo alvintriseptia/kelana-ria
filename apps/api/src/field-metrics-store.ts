@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { FieldMetricCounts, FieldMetricEventV1, FieldMetricsSummary } from "@kelana-ria/contracts";
+import type { FieldLandmarkMetrics, FieldMetricCounts, FieldMetricEventV1, FieldMetricsSummary } from "@kelana-ria/contracts";
 
 const minimumCohort = 3;
 const retentionDays = 30;
@@ -9,6 +9,17 @@ const pruneIntervalMs = 60_000;
 
 type Scope = Pick<FieldMetricsSummary, "testId" | "packId" | "packVersion" | "iteration" | "snapshotHash" | "format">;
 type SessionEnd = Extract<FieldMetricEventV1, { type: "session-end" }>;
+type LandmarkCounts = {
+  landmarkId: string | null;
+  checkInParticipants: number;
+  challengeStartParticipants: number;
+  challengeResultParticipants: number;
+  verified: number;
+  checkInRejected: number;
+  attempted: number;
+  completed: number;
+  challengeRejected: number;
+};
 
 export function createFieldMetricsStore(db: DatabaseSync) {
   db.exec(`
@@ -25,6 +36,7 @@ export function createFieldMetricsStore(db: DatabaseSync) {
       duration_ms INTEGER,
       kind TEXT,
       error TEXT,
+      landmark_id TEXT,
       PRIMARY KEY (test_id, event_key)
     );
     CREATE INDEX IF NOT EXISTS field_metric_events_by_age ON field_metric_events (at);
@@ -37,10 +49,24 @@ export function createFieldMetricsStore(db: DatabaseSync) {
     );
   `);
 
+  // Serialize the schema check and upgrade when multiple processes open an older database.
+  const nested = db.isTransaction;
+  if (!nested) db.exec("BEGIN IMMEDIATE");
+  try {
+    const columns = db.prepare("PRAGMA table_info(field_metric_events)").all();
+    if (!columns.some(column => column.name === "landmark_id")) {
+      db.exec("ALTER TABLE field_metric_events ADD COLUMN landmark_id TEXT");
+    }
+    if (!nested) db.exec("COMMIT");
+  } catch (error) {
+    if (!nested) db.exec("ROLLBACK");
+    throw error;
+  }
+
   const insertEvent = db.prepare(`
     INSERT INTO field_metric_events (test_id, event_key, version, room_code, at, type, source, participant_id,
-      outcome, duration_ms, kind, error)
-    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+      outcome, duration_ms, kind, error, landmark_id)
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
     WHERE NOT EXISTS (SELECT 1 FROM field_metric_deletions WHERE test_id = ?)
     ON CONFLICT (test_id, event_key) DO NOTHING
   `);
@@ -59,6 +85,22 @@ export function createFieldMetricsStore(db: DatabaseSync) {
       outcome, duration_ms AS durationMs, kind, error
     FROM field_metric_events WHERE test_id = ? AND at > ? AND version = 1 AND type <> 'participant-start'
     ORDER BY at, rowid
+  `);
+  const landmarkCounts = db.prepare(`
+    SELECT landmark_id AS landmarkId,
+      COUNT(DISTINCT CASE WHEN type = 'check-in' THEN participant_id END) AS checkInParticipants,
+      COUNT(DISTINCT CASE WHEN type = 'challenge' AND outcome = 'attempted' THEN participant_id END) AS challengeStartParticipants,
+      COUNT(DISTINCT CASE WHEN type = 'challenge' AND outcome IN ('completed', 'rejected') THEN participant_id END) AS challengeResultParticipants,
+      COUNT(CASE WHEN type = 'check-in' AND outcome = 'verified' THEN 1 END) AS verified,
+      COUNT(CASE WHEN type = 'check-in' AND outcome = 'rejected' THEN 1 END) AS checkInRejected,
+      COUNT(CASE WHEN type = 'challenge' AND outcome = 'attempted' THEN 1 END) AS attempted,
+      COUNT(CASE WHEN type = 'challenge' AND outcome = 'completed' THEN 1 END) AS completed,
+      COUNT(CASE WHEN type = 'challenge' AND outcome = 'rejected' THEN 1 END) AS challengeRejected
+    FROM field_metric_events
+    WHERE test_id = ? AND at > ? AND version = 1
+      AND ((type = 'check-in' AND kind = 'landmark') OR type = 'challenge')
+    GROUP BY landmark_id
+    ORDER BY landmark_id
   `);
 
   let nextPruneAt = -Infinity;
@@ -79,9 +121,38 @@ export function createFieldMetricsStore(db: DatabaseSync) {
     const participantId = event.type === "session-start" || event.type === "session-end" ? null : event.participantId;
     const outcome = event.type === "session-end" || event.type === "check-in" || event.type === "challenge" ||
       event.type === "clue" ? event.outcome : null;
+    const landmarkId = event.type === "challenge" || (event.type === "check-in" && event.kind === "landmark")
+      ? event.landmarkId ?? null : null;
     insertEvent.run(event.testId, keyHash, event.version, event.roomCode, event.at, event.type, event.source,
       participantId, outcome, event.type === "session-end" ? event.durationMs ?? null : null,
-      event.type === "check-in" ? event.kind : null, event.type === "technical-error" ? event.error : null, event.testId);
+      event.type === "check-in" ? event.kind : null, event.type === "technical-error" ? event.error : null,
+      landmarkId, event.testId);
+  }
+
+  function summarizeLandmarks(testId: string, keepsAfter: number) {
+    const rows = landmarkCounts.all(testId, keepsAfter) as unknown as LandmarkCounts[];
+    if (!rows.some(row => row.landmarkId !== null)) return undefined;
+    // The iteration totals remain available. Releasing a partial breakdown
+    // alongside those totals would expose a small remainder by subtraction.
+    const safeBreakdown = (field: "checkInParticipants" | "challengeStartParticipants" | "challengeResultParticipants") =>
+      rows.every(row => row[field] === 0 || row[field] >= minimumCohort);
+    const showChecks = safeBreakdown("checkInParticipants");
+    const showStarts = safeBreakdown("challengeStartParticipants");
+    const showResults = safeBreakdown("challengeResultParticipants");
+    const entries: FieldLandmarkMetrics[] = [];
+    for (const row of rows) {
+      if (row.landmarkId === null) continue;
+      const entry: FieldLandmarkMetrics = { landmarkId: row.landmarkId };
+      if (showChecks && row.checkInParticipants) {
+        entry.checkIns = { verified: row.verified, rejected: row.checkInRejected };
+      }
+      if (showStarts && row.challengeStartParticipants) entry.challengeStarts = row.attempted;
+      if (showResults && (row.challengeResultParticipants || entry.challengeStarts !== undefined)) {
+        entry.challengeResults = { completed: row.completed, rejected: row.challengeRejected };
+      }
+      if (entry.checkIns || entry.challengeStarts !== undefined || entry.challengeResults) entries.push(entry);
+    }
+    return { available: true as const, entries };
   }
 
   function summary(scope: Scope, collecting: boolean, now: number, released = true): FieldMetricsSummary {
@@ -162,7 +233,8 @@ export function createFieldMetricsStore(db: DatabaseSync) {
       }
     }
     if (counts.duration.sampleCount) counts.duration.meanMs = durationTotal / counts.duration.sampleCount;
-    return { ...metadata, state: "available", counts };
+    const landmarkContext = format === "claim-the-city" ? summarizeLandmarks(testId, keepsAfter) : undefined;
+    return { ...metadata, state: "available", counts, ...(landmarkContext && { landmarkContext }) };
   }
 
   function remove(testId: string, now: number) {

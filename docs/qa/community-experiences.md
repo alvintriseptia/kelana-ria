@@ -42,6 +42,19 @@ A community owner or the editor who created the iteration can open **Lihat masuk
 
 The survey response rate divides distinct respondents by distinct participants who started rooms in the iteration. The service stores scoped pseudonyms and start or exit times for this calculation and to keep surveys reachable even after rooms close or the server restarts. It keeps all starts in the iteration while its feedback is retained, so nonresponses stay in the denominator. One participant can answer for each room they played. Skipped questions among submitted surveys count as missing. Reports remain separate from survey counts. [Feedback issue #240](https://github.com/alvintriseptia/kelana-ria/issues/240)
 
+## Studio experience analytics
+
+In **Validasi & Ajukan → Uji Lapangan**, open **Lihat analitik uji** on an iteration. The report uses its saved edition version and snapshot. Authorized organizers see gameplay outcomes and durations, self-reported enjoyment and exploration, verified check-ins, and categorized operational feedback. To read the notes that participants chose to share, open **Lihat masukan peserta** on the same iteration.
+
+The report releases after the organizer stops the iteration. Gameplay, survey responses, and field observations use a minimum cohort of three distinct participants. A specific question, check-in category for a landmark, challenge at a landmark, or report tag can be withheld if it has fewer than three contributors. A landmark breakdown stays hidden if subtracting it from the iteration totals would expose a small group. A reported zero has a measured denominator. Missing data and withheld data have their own states. The export contains only the report's aggregates and frozen public landmark labels.
+
+- **Sesi selesai** divides completed rooms by rooms that started. Claim's normal timer counts as completion. Head-start and regroup interruptions count as incomplete in Hide & Seek. Lobby cancellations appear in the outcome list.
+- **Rata-rata durasi** uses only started sessions with a terminal timestamp from the engine. The report shows the sample count.
+- **Eksplorasi menurut peserta** uses submitted answers. Percent response divides distinct respondents by distinct participants who started. Each question shows its own answered denominator and skipped count when there are enough responses.
+- **Titik dan tantangan** uses a verified or rejected device check-in at a frozen Claim landmark. For challenges at a landmark, the report shows starts and results separately. The success denominator is resolved challenges, which includes verified failures and bails. Card-only locks contribute no challenge result. Earlier events without a stored public landmark ID contribute to the global totals. Hide & Seek does not store hidden-location context.
+
+Run `npm run qa:rulebook-studio --workspace @kelana-ria/web` to exercise the report with field fixtures in both formats. The browser screenshots and export are verified with sandbox accounts. [Studio analytics issue #241](https://github.com/alvintriseptia/kelana-ria/issues/241)
+
 ## Creator revenue
 
 Settled marketplace purchases for individual editions create a single earnings entry attached to the purchased pack and version. The current fee is 15% of the gross amount, rounded to whole rupiah, and the creator's Studio receives the remainder according to the owner of that exact version. Existing ownership, entitlements, purchases, and individual earnings stay in place.

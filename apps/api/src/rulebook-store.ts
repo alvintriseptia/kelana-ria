@@ -22,6 +22,7 @@ import type {
   FieldFeedbackContext,
   FieldFeedbackReportInput,
   FieldFeedbackSurveyInput,
+  FieldExperienceAnalytics,
   FieldTechnicalError,
   GeoSnapshot,
   HideSeekCardCategory,
@@ -544,7 +545,8 @@ export function rulebookStore(
     fieldMetrics = undefined;
     // The session store remains available if analytics storage is unavailable.
   }
-  const metricEvents = fieldMetrics && createFieldMetricsRecorder(fieldMetrics, onCommit);
+  const metricEvents = fieldMetrics && createFieldMetricsRecorder(fieldMetrics, onCommit,
+    (testId, participantId) => fieldFeedback?.canonicalParticipant(testId, participantId) ?? participantId);
   const fieldErrorTimes = new WeakMap<LiveSession, Map<string, number>>();
   const fieldDataCleanup = setInterval(() => {
     try {
@@ -1595,22 +1597,77 @@ export function rulebookStore(
     return { ok: true, test } as const;
   }
 
-  function readFieldMetrics(principal: string, testId: string, now: number) {
-    const managed = managedFieldTest(principal, testId);
-    if (!managed.ok) return managed;
-    const test = managed.test;
+  function summarizeFieldMetrics(test: NonNullable<ReturnType<typeof fieldTests.get>>, now: number) {
     try {
-      if (fieldMetrics) return {
-        ok: true as const,
-        summary: fieldMetrics.summary({
-          testId, packId: test.packId, packVersion: test.version, iteration: test.iteration,
-          snapshotHash: test.snapshotHash, format: test.format,
-        }, test.metricsVersion === 1, now, test.stoppedAt !== null),
-      };
+      return fieldMetrics?.summary({
+        testId: test.id, packId: test.packId, packVersion: test.version, iteration: test.iteration,
+        snapshotHash: test.snapshotHash, format: test.format,
+      }, test.metricsVersion === 1, now, test.stoppedAt !== null);
     } catch {
       // Report analytics unavailability without leaking storage details.
     }
-    return { ok: false as const, status: 503 as const, error: "field-metrics-unavailable" };
+  }
+
+  function readFieldMetrics(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    const summary = summarizeFieldMetrics(managed.test, now);
+    if (!summary) return { ok: false as const, status: 503 as const, error: "field-metrics-unavailable" };
+    if (summary.state !== "available") return { ok: true as const, summary };
+    const { landmarkContext: _landmarkContext, ...iterationSummary } = summary;
+    return { ok: true as const, summary: iterationSummary };
+  }
+
+  function readFieldExperienceAnalytics(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    const test = managed.test;
+    const metrics = summarizeFieldMetrics(test, now);
+    const minimumCohort = metrics?.minimumCohort ?? 3;
+    const { packId, version, iteration, snapshotHash, format } = test;
+    const analytics: FieldExperienceAnalytics = {
+      testId, packId, packVersion: version, iteration, snapshotHash, format, minimumCohort,
+      gameplay: { state: "unavailable" },
+      surveys: { state: "unavailable" },
+      reports: { state: "unavailable" },
+      landmarks: { state: format === "hide-and-seek" ? "unsupported"
+        : metrics?.state === "available" ? "no-data" : metrics?.state ?? "unavailable" },
+    };
+    if (metrics?.state === "available") {
+      const { completion, duration, sessionsEnded, checkIns, technicalErrors } = metrics.counts;
+      analytics.gameplay = { state: "available", counts: { completion, duration, sessionsEnded, checkIns, technicalErrors } };
+    } else if (metrics) {
+      analytics.gameplay = { state: metrics.state };
+    }
+    if (format === "claim-the-city" && metrics?.state === "available" && !metrics.landmarkContext) {
+      const { checkIns, challenges } = metrics.counts;
+      if (checkIns.landmark.verified + checkIns.landmark.rejected +
+          challenges.attempted + challenges.completed + challenges.rejected > 0) {
+        analytics.landmarks = { state: "unavailable-context" };
+      }
+    }
+    if (metrics?.state === "available" && metrics.landmarkContext?.available) {
+      const frozen = fieldTests.frozenRules(testId)?.pack;
+      if (frozen && isClaimPack(frozen)) {
+        const landmarks = new Map(frozen.geography.landmarks.map(({ id, name }) => [id, name]));
+        const values = metrics.landmarkContext.entries.flatMap(entry => {
+          const name = landmarks.get(entry.landmarkId);
+          return name ? [{ ...entry, name }] : [];
+        });
+        analytics.landmarks = values.length ? { state: "available", values } : { state: "insufficient-cohort" };
+      }
+    }
+    try {
+      if (fieldFeedback) {
+        fieldFeedback.prune(now, fieldTests.hasLobby);
+        const { surveys, reports } = fieldFeedback.experienceAnalytics(testId, test.stoppedAt !== null, minimumCohort);
+        analytics.surveys = surveys;
+        analytics.reports = reports;
+      }
+    } catch {
+      // Gameplay metrics remain readable if the feedback store is unavailable.
+    }
+    return { ok: true as const, analytics };
   }
 
   function deleteFieldMetrics(principal: string, testId: string, now: number) {
@@ -2163,13 +2220,11 @@ export function rulebookStore(
       } catch {
         // Account migration stays available if feedback storage fails.
       }
-      onCommit(() => {
-        try {
-          fieldMetrics?.reconcileParticipants(migratedIds);
-        } catch {
-          // Account migration stays available if metric reconciliation fails.
-        }
-      });
+      try {
+        fieldMetrics?.reconcileParticipants(migratedIds);
+      } catch {
+        // The metrics savepoint isolates failures from account migration.
+      }
       const migrated = entitlements > 0 || drafts > 0 || migratedOrders > 0 || migratedRecaps > 0 || rooms > 0;
       return { migrated, entitlements, drafts, recaps: migratedRecaps, rooms };
     });
@@ -2308,7 +2363,8 @@ export function rulebookStore(
         const exp = expireClaimEngineMatch(session.match, now);
         const reply = applyClaimEngineAction(session.match, seatId, claimAction, now);
         if (!replay) metricEvents?.action(session, seatId, credHash, claimAction.actionId, claimAction.type, reply,
-          claimAction.type === "check-in-landmark" && Boolean(reply.room.ownActiveAttempt), now);
+          claimAction.type === "check-in-landmark" && Boolean(reply.room.ownActiveAttempt), now,
+          claimAction.type === "check-in-landmark" ? claimAction.landmarkId : undefined);
         const actChanged = session.activity.observeClaim(session.match, now);
         const pending = pendingClaimPhotos(session);
         let photoChanged = false;
@@ -3183,6 +3239,7 @@ export function rulebookStore(
     startPlaytest,
     listFieldTests,
     readFieldMetrics,
+    readFieldExperienceAnalytics,
     deleteFieldMetrics,
     recordFieldClientError,
     readParticipantFieldFeedback,

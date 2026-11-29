@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
@@ -79,6 +79,7 @@ try {
     const participant = await browser.newContext({
       viewport: { width: 390, height: 844 },
     });
+    const witness = await browser.newContext();
     // Supply fixture coordinates through the browser API the player uses on site.
     await participant.addInitScript(({ latitude, longitude }) => {
       const coords = { latitude, longitude, accuracy: 15 };
@@ -107,6 +108,10 @@ try {
       await page.getByLabel("Nama pemain").fill("Peserta QA");
       await page.getByRole("button", { name: "Gabung ruang", exact: true }).click();
       await page.getByTestId("field-playtest-badge").waitFor();
+      const witnessJoin = await witness.request.post(`${origin}/api/rulebooks/field-tests`, {
+        data: { type: "join", token: decodeURIComponent(new URL(invite).hash.slice(1)), consent: true, name: "Saksi QA" },
+      });
+      assert.equal(witnessJoin.status(), 200);
       assert.equal(await page.getByTestId("draft-playtest-bar").count(), 0);
       assert.equal(await page.getByTestId("seek-qa-badge").count(), 0);
       const roomMenu = page.locator(".sg-room-menu > summary").first();
@@ -142,11 +147,26 @@ try {
         const result = await response.json();
         assert.equal(result.error, undefined, JSON.stringify(result));
       };
-      for (const context of [owner, participant]) {
+      const cohort = [owner, participant, witness];
+      for (const context of cohort) {
         await seatAction(context, "check-in-start", { fix: { ...fix, timestamp: Date.now() } });
         await seatAction(context, "ready", { ready: true });
       }
       await seatAction(owner, "start");
+      const landmark = slug === "claim" ? record.pack.geography.landmarks[0] : undefined;
+      if (landmark) {
+        for (const context of cohort) {
+          const landmarkFix = { latitude: landmark.latitude, longitude: landmark.longitude, timestamp: Date.now(), accuracy: 10 };
+          await seatAction(context, "check-in-landmark", { landmarkId: landmark.id, fix: landmarkFix });
+          await seatAction(context, "bail-challenge", { landmarkId: landmark.id });
+        }
+      }
+      const analyticsToggle = panel.getByText("Lihat analitik uji", { exact: true });
+      const analytics = panel.getByTestId("studio-field-analytics");
+      await analyticsToggle.click();
+      await analytics.getByText("Ringkasan terbuka setelah penyelenggara menghentikan uji.", { exact: true }).first().waitFor();
+      assert.equal(await analytics.getByRole("button", { name: "Unduh ringkasan JSON" }).count(), 0);
+      await analyticsToggle.click();
       await page.reload();
       await roomMenu.waitFor();
       await roomMenu.click();
@@ -195,7 +215,7 @@ try {
       await layout(page, `field-${slug}-survey`, 390);
       const fieldResults = panel.getByText("Lihat masukan peserta", { exact: true });
       await fieldResults.click();
-      await panel.getByText("1 peserta mengirim survei dari 2 yang memulai. Tingkat respons 50%.", { exact: true }).waitFor();
+      await panel.getByText("1 peserta mengirim survei dari 3 yang memulai. Tingkat respons 33%.", { exact: true }).waitFor();
       await panel.getByText("Laporan kendala (1)", { exact: true }).click();
       assert.ok(await panel.getByText("Jalur pejalan kaki ditutup", { exact: true }).isVisible());
       await survey.getByRole("button", { name: "Selesai", exact: true }).click();
@@ -233,11 +253,45 @@ try {
       const canceled = page.getByTestId("canceled-room-card");
       await canceled.getByRole("button", { name: "Isi survei singkat", exact: true }).click();
       await survey.getByLabel("Seberapa seru permainannya?").waitFor();
+      for (const [i, context] of cohort.entries()) {
+        const endpoint = `${origin}/api/rulebooks/field-tests/feedback`;
+        const current = await context.request.get(endpoint + "?" + new URLSearchParams({ roomCode: fieldRoomCode }));
+        assert.equal(current.status(), 200);
+        const { feedback } = await current.json();
+        const answer = await context.request.post(endpoint, {
+          data: { type: "survey", roomCode: fieldRoomCode, revision: feedback.survey.revision,
+            response: { enjoyment: 3 + i, discovered: i !== 1, note: "Catatan peserta privat" } },
+        });
+        assert.equal(answer.status(), 200, await answer.text());
+      }
+      await analyticsToggle.click();
+      await analytics.getByText(/100% respons/).waitFor();
+      await analytics.getByText("Titik dan tantangan", { exact: true }).click();
+      await analytics.getByText(landmark?.name ?? /tanpa rincian lokasi persembunyian/, { exact: Boolean(landmark) }).waitFor();
+      const exportButton = analytics.getByRole("button", { name: "Unduh ringkasan JSON" });
+      const downloaded = ownerPage.waitForEvent("download");
+      await exportButton.click();
+      const exported = await readFile(await (await downloaded).path(), "utf8");
+      const downloadedAnalytics = JSON.parse(exported);
+      assert.equal(downloadedAnalytics.surveys.distinctRespondents, 3);
+      assert.equal(downloadedAnalytics.surveys.enjoyment.values.mean, 4);
+      assert.doesNotMatch(exported, /Catatan peserta privat|latitude|longitude|participantId|\bSaksi QA\b/);
+      const invitationLinks = panel.locator("input[readonly]");
+      for (const width of [320, 390, 1024]) {
+        await ownerPage.setViewportSize({ width, height: 844 });
+        if (width === 1024) {
+          assert.ok((await analytics.boundingBox())?.width >= 540, "Field analytics must use the content area on desktop");
+        }
+        assert.equal(await analytics.evaluate(node => getComputedStyle(node).display), "grid");
+        await analytics.locator("header").evaluate(node => node.scrollIntoView({ block: "start" }));
+        await layout(ownerPage, `field-${slug}-analytics`, width, [invitationLinks]);
+      }
     } finally {
       await participant.close();
+      await witness.close();
     }
   }
-  console.log("Community field QA passed with fixture GPS (readiness, consent, reports, safe exit, surveys, organizer review and withdrawal)");
+  console.log("Community field QA passed with fixture GPS (consent, feedback, organizer review, analytics, safe export)");
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

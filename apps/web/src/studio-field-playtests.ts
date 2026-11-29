@@ -99,9 +99,13 @@ function renderTest(test: CommunityFieldTest, invitations: Map<string, Community
       <span class="studio-field-state" data-stopped="${stopped}">${stopped ? "Dihentikan" : "Terbuka"}</span>
     </div>
     ${test.rooms.length ? `<ul class="studio-field-rooms" aria-label="Ruang untuk ${label}">${test.rooms.map(room => renderRoom(room, stopped, invitations.get(room.roomCode))).join("")}</ul>` : "<p>Belum ada ruang.</p>"}
-    <details class="studio-field-feedback" data-field-feedback>
+    <details class="studio-field-feedback" data-field-report="analytics">
+      <summary>Lihat analitik uji</summary>
+      <div data-field-report-result></div>
+    </details>
+    <details class="studio-field-feedback" data-field-report="feedback">
       <summary>Lihat masukan peserta</summary>
-      <div data-field-feedback-result></div>
+      <div data-field-report-result></div>
     </details>
     ${stopped ? "" : `<div class="studio-field-actions">
       ${test.modes.length > 1 ? `<label class="rb-field"><span>Mode ruang</span><select data-field-mode>
@@ -274,8 +278,8 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
 
   results.addEventListener("toggle", event => {
     const details = event.target;
-    if (!(details instanceof HTMLDetailsElement) || !details.hasAttribute("data-field-feedback")) return;
-    const target = details.querySelector<HTMLElement>("[data-field-feedback-result]");
+    if (!(details instanceof HTMLDetailsElement) || !details.hasAttribute("data-field-report")) return;
+    const target = details.querySelector<HTMLElement>("[data-field-report-result]");
     const testId = details.closest<HTMLElement>("[data-field-test]")?.dataset.fieldTest;
     if (!target || !testId) return;
     feedbackRequests.get(details)?.abort();
@@ -286,12 +290,20 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
     const request = new AbortController();
     feedbackRequests.set(details, request);
     const feedbackSignal = AbortSignal.any([signal, request.signal]);
-    void import("./studio-field-feedback")
-      .then(({ loadStudioFieldFeedback }) => {
-        if (details.open && !feedbackSignal.aborted) return loadStudioFieldFeedback(target, testId, feedbackSignal);
+    const analytics = details.dataset.fieldReport === "analytics";
+    const loader = analytics
+      ? import("./studio-field-analytics").then(module => module.loadStudioFieldAnalytics)
+      : import("./studio-field-feedback").then(module => module.loadStudioFieldFeedback);
+    void loader
+      .then(load => {
+        if (details.open && !feedbackSignal.aborted) return load(target, testId, feedbackSignal);
       })
       .catch(() => {
-        if (details.open && !feedbackSignal.aborted) target.textContent = "Masukan belum bisa dimuat. Buka bagian ini kembali.";
+        if (details.open && !feedbackSignal.aborted) {
+          target.textContent = analytics
+            ? "Analitik belum bisa dimuat. Buka bagian ini kembali."
+            : "Masukan belum bisa dimuat. Buka bagian ini kembali.";
+        }
       });
   }, { capture: true, signal });
 

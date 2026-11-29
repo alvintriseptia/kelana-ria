@@ -14,8 +14,8 @@ export type FieldMetricEventV1 = {
   | { type: "session-start"; source: "server" }
   | { type: "session-end"; source: "server"; outcome: FieldTerminalOutcome; durationMs?: number }
   | ({ type: "participant-start" | "participant-leave"; source: "server" } & Participant)
-  | ({ type: "check-in"; source: "server"; kind: FieldCheckInKind; outcome: "verified" | "rejected" } & Participant)
-  | ({ type: "challenge"; source: "server"; outcome: "attempted" | "completed" | "rejected" } & Participant)
+  | ({ type: "check-in"; source: "server"; kind: FieldCheckInKind; outcome: "verified" | "rejected"; landmarkId?: string } & Participant)
+  | ({ type: "challenge"; source: "server"; outcome: "attempted" | "completed" | "rejected"; landmarkId?: string } & Participant)
   | ({ type: "clue"; source: "server"; outcome: "asked" | "answered" } & Participant)
   | ({ type: "technical-error"; source: "server" | "client"; error: FieldTechnicalError } & Participant)
 );
@@ -33,6 +33,13 @@ export type FieldMetricCounts = {
   technicalErrors: Record<"client" | "server", Record<FieldTechnicalError, number>>;
 };
 
+export type FieldLandmarkMetrics = {
+  landmarkId: string;
+  checkIns?: FieldMetricCounts["checkIns"]["landmark"];
+  challengeStarts?: number;
+  challengeResults?: Pick<FieldMetricCounts["challenges"], "completed" | "rejected">;
+};
+
 export type FieldMetricsSummary = {
   version: 1;
   source: "field";
@@ -46,5 +53,5 @@ export type FieldMetricsSummary = {
   retentionDays: number;
 } & (
   | { state: "not-collected" | "in-progress" | "insufficient-cohort" | "deleted" }
-  | { state: "available"; counts: FieldMetricCounts }
+  | { state: "available"; counts: FieldMetricCounts; landmarkContext?: { available: true; entries: FieldLandmarkMetrics[] } }
 );
