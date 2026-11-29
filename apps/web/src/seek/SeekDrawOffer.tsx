@@ -1,6 +1,7 @@
 import type { SeekDeckHiderView } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { motionAllowed } from "../game-motion";
+import { GameMoveHeader } from "../ui/GameMoveHeader";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
 import { SeekDeadline, SeekRewardCard } from "./SeekShared";
 
@@ -23,13 +24,9 @@ export function SeekDrawOffer({
 }) {
   return (
     <>
-      <h2 id="sg-panel-title" tabIndex={-1}>
-        Pilih kartu untuk disimpan
-      </h2>
-      <p class="sg-reward-note">
-        Simpan {activeDraw.keepCount} dari {activeDraw.cards.length} ·{" "}
-        <SeekDeadline deadline={activeDraw.deadline} clockNowSig={clockNowSig} />
-      </p>
+      <GameMoveHeader symbol="▣" id="sg-panel-title" tabIndex={-1} title="Pilih kartu untuk disimpan"
+        context={<>Simpan {activeDraw.keepCount} dari {activeDraw.cards.length} ·{" "}
+          <SeekDeadline deadline={activeDraw.deadline} clockNowSig={clockNowSig} /></>} />
       <div
         class={`sg-reward-grid${deal !== null && motionAllowed() ? " sg-deal" : ""}`}
         data-count={activeDraw.cards.length}
@@ -45,7 +42,7 @@ export function SeekDrawOffer({
       <button
         type="button"
         class="sg-main"
-        data-action="confirm-draw"
+        data-press-spark data-action="confirm-draw"
         disabled={busy || keepIds.size !== activeDraw.keepCount}
         onClick={onConfirmDraw}
       >

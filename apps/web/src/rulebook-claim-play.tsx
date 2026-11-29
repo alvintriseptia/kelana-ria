@@ -83,14 +83,17 @@ import { createRoomActivityUi, formatRelativeAge, freshnessBucket } from "./room
 import { createRoomEventBridge, type RoomConnectionState } from "./room-events";
 import { isSimulatedLocationAllowed } from "./runtime-config";
 import { territoryLabelAnchor } from "./tactical-map-geometry";
+import { GameObjectiveBand } from "./ui/GameObjectiveBand";
 import { InlineAlert } from "./ui/InlineAlert";
 import { MapHost } from "./ui/MapHost";
+import { PlayPressSpark } from "./ui/PlayPressSpark";
 import { mountPreact } from "./ui/mount";
 import { PhaseCueStrip } from "./ui/PhaseCueStrip";
 import { useGameDockMotion } from "./ui/game-dock-motion";
 import "./rulebook-seek-play.css";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-claim-play.css";
+import "./ui/player-board.css";
 
 function ClaimPlayApp({
   root,
@@ -184,11 +187,11 @@ function ClaimPlayApp({
 
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const sheetExitRef = useRef<HTMLDivElement | null>(null);
-  const drawerScoreRef = useRef<HTMLSpanElement | null>(null);
-  const drawerScoreVisualRef = useRef<HTMLSpanElement | null>(null);
+  const objectiveScoreRef = useRef<HTMLSpanElement | null>(null);
+  const objectiveScoreVisualRef = useRef<HTMLSpanElement | null>(null);
   const cardsTabRef = useRef<HTMLButtonElement | null>(null);
   const newRewardOfferRef = useRef("");
-  const activityHostRef = useRef<HTMLElement | null>(null);
+  const activityHostRef = useRef<HTMLDivElement | null>(null);
 
   function currentSurface(): PlayerErrorSurface {
     const live = liveSig.value;
@@ -430,7 +433,7 @@ function ClaimPlayApp({
         y: 50,
       },
       startLabel: "Awal",
-      fitPadding: { top: 145, bottom: 205, left: 34, right: 34 },
+      fitPadding: { top: 32, bottom: 46, left: 33, right: 38 },
       selectedId: selectedRivalPinSeatIdSig.value
         ? `rival:${selectedRivalPinSeatIdSig.value}`
         : selectedIdSig.value,
@@ -1682,6 +1685,12 @@ function ClaimPlayApp({
   const panel = panelSig.value;
   const folded = foldedSig.value;
   const rememberSheetScroll = useGameDockMotion(panel, isActiveView && !folded, sheetRef, sheetExitRef, live?.room.code);
+  const activeAttempt = live?.room.ownActiveAttempt;
+  useLayoutEffect(() => {
+    if (!activeAttempt || !sheetRef.current) return;
+    sheetRef.current.scrollTop = 0;
+    rememberSheetScroll(0);
+  }, [activeAttempt?.landmarkId, activeAttempt?.challenge.id, activeAttempt?.currentStep]);
 
   // Sync toast layout, presence watcher, wake lock, and activity feed whenever room payload changes.
   useLayoutEffect(() => {
@@ -1729,14 +1738,10 @@ function ClaimPlayApp({
   useLayoutEffect(() => {
     if (!isActiveView || !live) return;
     const { room } = live;
-    const element = drawerScoreVisualRef.current;
+    const element = objectiveScoreVisualRef.current;
     const previous = previousMotionRoom.current;
     const next = claimProgress(room);
     if (!element) return;
-    if (panel === "score" && !folded) {
-      element.textContent = room.code;
-      return;
-    }
     element.textContent = claimProgressLabel(room, next);
     if (!previous || previous.code !== room.code || previous.seatId !== room.seatId || !pendingEffectsRef.current.length) return;
     const before = claimProgress(previous);
@@ -1755,6 +1760,12 @@ function ClaimPlayApp({
     return () => { preference.removeEventListener("change", settle); settle(); };
   }, [isActiveView, live, panel, folded]);
 
+  useEffect(() => {
+    const activity = activityUiRef.current;
+    activity?.mount(activityHostRef.current);
+    return () => activity?.mount(null);
+  }, [isActiveView]);
+
   // Keep persistent active Claim MapLibre instance synced in-place and fire committed pin/zone motion.
   useLayoutEffect(() => {
     if (!isActiveView || !live) return;
@@ -1769,7 +1780,7 @@ function ClaimPlayApp({
       const cardEffect = effects
         .filter((event) => event.kind === "draw" || event.kind === "card")
         .at(-1);
-      if (scoreEffect) playGameMotion(drawerScoreRef.current, "update", scoreEffect.sequence);
+      if (scoreEffect) playGameMotion(objectiveScoreRef.current, "update", scoreEffect.sequence);
       if (cardEffect) playGameMotion(cardsTabRef.current, "update", cardEffect.sequence);
       if (scoreEffect && previous?.code === live.room.code && previous.seatId === live.room.seatId) {
         emitClaimProgressFx(gameFx, live.room, previous, scoreEffect.sequence);
@@ -2303,7 +2314,7 @@ function ClaimPlayApp({
   const { room } = live;
   const mapFailed = mapFailedSig.value;
   const inlineError = inlineErrorSig.value;
-  const drawerScore = panel === "score" && !folded ? room.code : claimProgressLabel(room);
+  const objectiveScore = claimProgressLabel(room);
   const activeCardForFallback =
     panel === "cards"
       ? room.ownHand.find((item) => item.instanceId === selectedCardIdSig.value)
@@ -2318,79 +2329,15 @@ function ClaimPlayApp({
     : "";
 
   return (
-    <section class="sg-game cg-game" aria-label="Permainan Claim the City">
+    <section class="sg-game cg-game play-board-shell" aria-label="Permainan Claim the City">
       <GameFxOverlay controller={gameFx} />
-      <MapHost
-        id="rb-claim-map-host"
-        className="sg-board cg-board"
-        hidden={mapFailed}
-        onMount={(container) => {
-          claimMapHostRef.current = container;
-          const current = liveSig.value;
-          if (current && !mapFailedSig.value) {
-            void syncClaimMapOverlay(container, current);
-          }
-          return () => {
-            if (claimMapHostRef.current === container) {
-              claimMapHostRef.current = null;
-            }
-            destroyClaimMap();
-          };
-        }}
-      />
-
-      <aside class="cg-fallback" aria-label="Papan landmark" hidden={!mapFailed}>
-        {mapFailed && (
-          <>
-            <div class="cg-map-status">
-              <p role="status">Peta tidak tersedia.</p>
-              <button
-                type="button"
-                class="sg-quiet"
-                data-action="retry-map"
-                onClick={() => {
-                  mapFailedSig.value = false;
-                }}
-              >
-                Coba Lagi
-              </button>
-            </div>
-            <ClaimLandmarkList
-              payload={live}
-              selectedId={selectedIdSig.value}
-              selfFix={selfFixSig.value}
-              liveLocationStatus={liveLocationStatusSig.value}
-              landmarkSort={landmarkSortSig.value}
-              targets={fallbackTargets}
-              listLabel="Daftar Landmark"
-              busy={busySig.value}
-              onSortChange={(nextSort) => {
-                landmarkSortSig.value = nextSort;
-                if (nextSort === "nearest" && !selfFixSig.value) {
-                  liveLocationRef.current?.start();
-                }
-              }}
-              onEnableLocation={() => liveLocationRef.current?.start()}
-              onSelectLandmark={selectLandmark}
-            />
-            <ClaimZoneList room={room} boundariesAvailable={!!live.publicBoard.zonePolygons?.length} />
-            <ClaimRivalPositionsList room={room} clockNowSig={clockNowSig} />
-          </>
-        )}
-      </aside>
-
       <ClaimHud
         payload={live}
         clockNowSig={clockNowSig}
         connectionState={connectionStateSig.value}
-        mapFailed={mapFailed}
         wakeLockSupported={wakeLockSupported}
         wakeLockWanted={wakeLockWantedSig.value}
         busy={busySig.value}
-        onMountActivityHost={(host) => {
-          activityHostRef.current = host;
-          activityUiRef.current?.mount(host);
-        }}
         onOpenQuickGuide={handleOpenQuickGuide}
         onOpenActivity={handleOpenActivity}
         onToggleWakeLock={() => {
@@ -2404,13 +2351,84 @@ function ClaimPlayApp({
         onNavigateCatalog={handleNavigateCatalog}
         onConfirmLeave={handleConfirmLeave}
       />
+      <GameObjectiveBand
+        context={room.packMeta.title.replace(/ · Claim the City$/, "")}
+        objective={room.soloProgress ? "Kunci landmark dan jelajahi zona" : "Kuasai zona terbanyak"}
+      >
+        <span ref={objectiveScoreRef} class="play-objective-stat">
+          <span ref={objectiveScoreVisualRef} aria-hidden="true" />
+          <span class="sr-only">{objectiveScore}</span>
+        </span>
+      </GameObjectiveBand>
+      <div class="play-map-stage">
+        <MapHost
+          id="rb-claim-map-host"
+          className="sg-board cg-board"
+          hidden={mapFailed}
+          onMount={(container) => {
+            claimMapHostRef.current = container;
+            const current = liveSig.value;
+            if (current && !mapFailedSig.value) {
+              void syncClaimMapOverlay(container, current);
+            }
+            return () => {
+              if (claimMapHostRef.current === container) {
+                claimMapHostRef.current = null;
+              }
+              destroyClaimMap();
+            };
+          }}
+        />
+
+        <aside class="cg-fallback" aria-label="Papan landmark" hidden={!mapFailed}>
+          {mapFailed && (
+            <>
+              <div class="cg-map-status">
+                <p role="status">Peta tidak tersedia.</p>
+                <button
+                  type="button"
+                  class="sg-quiet"
+                  data-action="retry-map"
+                  onClick={() => {
+                    mapFailedSig.value = false;
+                  }}
+                >
+                  Coba Lagi
+                </button>
+              </div>
+              <ClaimLandmarkList
+                payload={live}
+                selectedId={selectedIdSig.value}
+                selfFix={selfFixSig.value}
+                liveLocationStatus={liveLocationStatusSig.value}
+                landmarkSort={landmarkSortSig.value}
+                targets={fallbackTargets}
+                listLabel="Daftar Landmark"
+                busy={busySig.value}
+                onSortChange={(nextSort) => {
+                  landmarkSortSig.value = nextSort;
+                  if (nextSort === "nearest" && !selfFixSig.value) {
+                    liveLocationRef.current?.start();
+                  }
+                }}
+                onEnableLocation={() => liveLocationRef.current?.start()}
+                onSelectLandmark={selectLandmark}
+              />
+              <ClaimZoneList room={room} boundariesAvailable={!!live.publicBoard.zonePolygons?.length} />
+              <ClaimRivalPositionsList room={room} clockNowSig={clockNowSig} />
+            </>
+          )}
+        </aside>
+        <div ref={activityHostRef} class="room-activity-host" />
+        {!mapFailed && <div class="cg-map-legend" aria-label="Legenda peta">
+          ● Belum diklaim <span>◆ Rentan</span> <span>■ Terkunci</span>
+          {!room.isSolo && <span>▲ Pemain</span>}
+        </div>}
+      </div>
 
       <div class="sg-dock cg-dock">
+        <PlayPressSpark />
         <div class="cg-drawer-bar">
-          <span ref={drawerScoreRef}>
-            <span ref={drawerScoreVisualRef} aria-hidden="true" />
-            <span class="sr-only">{drawerScore}</span>
-          </span>
           <button
             type="button"
             class="cg-fold"

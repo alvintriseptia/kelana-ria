@@ -146,6 +146,7 @@ function SeekDraftPreviewAndSubmit({
         <button
           type="button"
           class={startThermometer ? "sg-main" : "sg-pick"}
+          data-press-spark
           data-action={startThermometer ? "start-thermometer" : "mark-thermometer-end"}
           disabled={busy || blocked || !selected}
           onClick={startThermometer ? onStartThermometer : onMarkThermometerEnd}
@@ -158,7 +159,7 @@ function SeekDraftPreviewAndSubmit({
         <button
           type="button"
           class="sg-main"
-          data-action="ask-clue"
+          data-press-spark data-action="ask-clue"
           data-family={family}
           data-item={selected?.itemId ?? ""}
           data-preview-until={

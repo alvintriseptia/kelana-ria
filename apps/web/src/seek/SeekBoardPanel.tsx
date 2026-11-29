@@ -160,7 +160,7 @@ export function SeekBoardPanel({
         <button
           type="button"
           class={`sg-main${readyClass}`}
-          data-action="lock-anchor"
+          data-press-spark data-action="lock-anchor"
           data-station={selected.id}
           disabled={busy}
           onClick={() => onLockAnchor(selected.id)}
@@ -173,7 +173,7 @@ export function SeekBoardPanel({
         <button
           type="button"
           class={`sg-pick${readyClass}`}
-          data-action="seeker-check-in"
+          data-press-spark data-action="seeker-check-in"
           disabled={busy}
           onClick={onSeekerCheckIn}
         >
@@ -198,7 +198,7 @@ export function SeekBoardPanel({
           <button
             type="button"
             class="sg-main"
-            data-action="submit-found-code"
+            data-press-spark data-action="submit-found-code"
             disabled={busy}
             onClick={onSubmitFoundCode}
           >

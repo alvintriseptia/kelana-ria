@@ -2,6 +2,7 @@ import type { SeekEngineQuestion } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import type { RoomConnectionState } from "../room-events";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
+import { GameObjectiveBand } from "../ui/GameObjectiveBand";
 import { SeekDeadline, SeekRelativeAge, SeekRoomMenu } from "./SeekShared";
 import {
   answerText,
@@ -60,6 +61,11 @@ export function SeekHud({
   const station = [room.turnStartPoint, ...publicBoard.stations].find(
     (item) => item.id === room.seekerPosition?.stationId,
   );
+
+  const objective = room.phase === "head_start"
+    ? isHider ? (room.ownAnchorStationId ? "Tetap di zona sembunyi" : "Pilih lokasi sembunyi") : "Tunggu fase cari dimulai"
+    : isHider ? (room.questions.some(question => question.status === "pending") ? "Jawab petunjuk pencari" : "Jaga lokasi sembunyimu")
+    : "Persempit area pencarian";
 
   return (
     <div id="sg-hud-host">
@@ -126,6 +132,7 @@ export function SeekHud({
           />
         </div>
       </header>
+      <GameObjectiveBand context={room.packMeta.title.replace(/ · Hide & Seek$/, "")} objective={objective} />
 
       {isDraft && !payload.fieldPlaytest && (
         <div class="sg-location sg-draft-hud-bar" data-testid="draft-playtest-bar">
