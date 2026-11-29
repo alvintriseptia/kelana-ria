@@ -65,6 +65,7 @@ export type Step2State = {
   zoneId: string | null;
   vertex: number | null;
   editingChallenges: boolean;
+  inspectorCollapsed: boolean;
   saved: boolean;
   undoStack: Step2UndoEntry[];
   locatingGps: boolean;
@@ -482,9 +483,15 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
     : editable ? "Ketuk pin untuk menyunting, atau seret pin terpilih."
     : "Ketuk pin untuk melihat rincian titik.";
   const lastUndo = state.undoStack[state.undoStack.length - 1];
-  return `<div class="studio-map-caption">
-      <p>${state.mapFailed ? "Pakai daftar lokasi untuk menyunting titik." : mapAction}</p>
-      <span class="rb-badge" data-map-save-state role="status">${state.saved ? "Tersimpan" : "Belum disimpan"}</span>
+  return `<div class="studio-map-controlbar">
+      <div class="studio-map-caption">
+        <strong>Peta permainan</strong>
+        <p>${state.mapFailed ? "Pakai daftar lokasi untuk menyunting titik." : mapAction}</p>
+      </div>
+      ${!state.mapFailed && editable ? `<div class="studio-section-tabs studio-map-modes" role="group" aria-label="Mode interaksi peta">
+        <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" ? "Kembali ke pilih titik" : "Pilih titik"}</button>
+        <button type="button" data-map-mode="add" aria-pressed="${state.mapMode === "add"}">Tambah di peta</button>
+      </div>` : ""}
     </div>
     <div class="studio-map-tools" role="group" aria-label="Cari lokasi dan atur tampilan peta">
       <button type="button" class="studio-tool studio-find-location" data-map-drawer="points" aria-expanded="${state.drawer === "points"}">Cari lokasi</button>
@@ -495,11 +502,7 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
       ${editable ? `<button type="button" class="studio-tool" data-map-action="undo-map" data-testid="studio-map-undo" ${state.undoStack.length === 0 ? "disabled" : ""} aria-label="${lastUndo ? escapeText(`Urungkan: ${lastUndo.label}`) : "Urungkan"}">Urungkan${state.undoStack.length > 0 ? ` (${state.undoStack.length})` : ""}</button>` : ""}
     </div>
     ${state.gpsError ? `<p class="studio-gps-feedback studio-gps-error" role="alert" data-testid="studio-gps-status">${escapeText(state.gpsError)}</p>`
-      : state.gpsFeedback ? `<p class="studio-gps-feedback" role="status" data-testid="studio-gps-status">${escapeText(state.gpsFeedback)}</p>` : ""}
-    ${!state.mapFailed && editable ? `<div class="studio-section-tabs studio-map-modes" role="group" aria-label="Mode interaksi peta">
-      <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" ? "Kembali ke pilih titik" : "Pilih titik"}</button>
-      <button type="button" data-map-mode="add" aria-pressed="${state.mapMode === "add"}">Tambah di peta</button>
-    </div>` : ""}`;
+      : state.gpsFeedback ? `<p class="studio-gps-feedback" role="status" data-testid="studio-gps-status">${escapeText(state.gpsFeedback)}</p>` : ""}`;
 }
 
 function renderTransitModes(record: StudioVersionRecord, state: Step2State) {
@@ -686,11 +689,17 @@ export function renderStep2Bottom(
       claimStep3.challengeTarget = currentPoint.id;
     }
   }
-  return `<div class="studio-section-tabs studio-map-layers" role="group" aria-label="Jenis lokasi yang disunting">
+  return `<div class="studio-inspector-heading">
+      <h4>Lokasi &amp; area</h4>
+      <button type="button" class="studio-tool studio-inspector-toggle" data-map-action="toggle-inspector"
+        aria-controls="st-map-details" aria-expanded="${!state.inspectorCollapsed}">${state.inspectorCollapsed ? "Buka detail" : "Tutup detail"}</button>
+    </div>
+    <div class="studio-section-tabs studio-map-layers" role="group" aria-label="Jenis lokasi yang disunting">
       ${([["primary", claim ? "Landmark" : "Stasiun"], ["secondary", claim ? "Zona" : "POI"],
         ...(claim ? [["pois", "POI"]] as const : []), ["start", "Titik mulai"], ["boundary", "Batas"]] as const).map(([tab, label]) =>
           `<button type="button" data-map-tab="${tab}" aria-pressed="${state.subTab === tab}">${label}</button>`).join("")}
     </div>
+    <div id="st-map-details" class="studio-map-details" data-collapsed="${state.inspectorCollapsed}">
     ${state.drawer === "points" ? renderPointList(record, state) : ""}
     ${state.drawer === "transit" ? renderBuiltInTransitPanel(record, state, editable) : ""}
     ${showLandmarkChallenges && isClaimStudioPack(record.pack) && claimStep3
@@ -704,10 +713,11 @@ export function renderStep2Bottom(
       ${editable && currentPoint && !zoneView && !boundaryView && !state.mapFailed
         ? `<button type="button" class="studio-tool" data-map-mode="move" aria-pressed="${state.mapMode === "move"}">Pindahkan titik di peta</button>` : ""}
       ${addPoint ? `<button type="button" class="studio-tool" data-map-action="${poiView ? "add-poi" : claim ? "add-landmark" : "add-station"}">Tambah ${poiView ? "POI" : claim ? "landmark" : "stasiun"}</button>` : ""}
+      ${editable ? `<div class="studio-pending-detail" data-map-edits-note hidden>
+        <p>Perubahan detail belum diterapkan.</p>
+        <button type="button" class="studio-tool" data-map-action="discard-local">Batalkan perubahan detail</button>
+      </div>` : ""}
     </fieldset>`}
-    <div class="rb-sticky-footer studio-step-actions">
-      <button type="button" class="studio-tool" data-step="1">← Draf</button>
-      <button type="button" class="studio-tool" data-step="3">Aturan →</button>
     </div>`;
 }
 
@@ -717,15 +727,23 @@ export function renderStep2View(
   editable: boolean,
   claimStep3?: ClaimStep3State,
 ): string {
-  return `<div class="rb-card studio-map-editor" data-studio-slot="map-editor">
-    <div id="st-step2-top">${renderStep2Top(state, editable)}</div>
-    <div id="st-map-host" class="rb-map-host" data-testid="studio-map-host" ${state.mapFailed ? "hidden" : ""}></div>
-    <div id="st-map-fallback" data-testid="studio-map-fallback" ${state.mapFailed ? "" : "hidden"}>
-      <p role="status">Peta belum bisa dimuat. Pilih lokasi dari daftar untuk menyuntingnya.</p>
-      <button type="button" class="secondary" data-map-action="retry-map">Coba muat peta</button>
+  return `<div class="studio-map-editor" data-studio-slot="map-editor">
+    <section class="studio-map-board" aria-label="Peta permainan">
+      <div id="st-step2-top">${renderStep2Top(state, editable)}</div>
+      <div id="st-map-host" class="rb-map-host" data-testid="studio-map-host" ${state.mapFailed ? "hidden" : ""}></div>
+      <div id="st-map-fallback" data-testid="studio-map-fallback" ${state.mapFailed ? "" : "hidden"}>
+        <p role="status">Peta belum bisa dimuat. Pilih lokasi dari daftar untuk menyuntingnya.</p>
+        <button type="button" class="secondary" data-map-action="retry-map">Coba muat peta</button>
+      </div>
+    </section>
+    <aside class="studio-map-side" aria-label="Editor lokasi dan peta">
+      <div id="st-poi-drawer" hidden></div>
+      <div id="st-step2-bottom">${renderStep2Bottom(record, state, editable, claimStep3)}</div>
+    </aside>
+    <div class="studio-stage-actions">
+      <button type="button" class="studio-tool" data-step="1">← Draf &amp; Info</button>
+      <button type="button" class="primary" data-step="3">Aturan &amp; Kartu →</button>
     </div>
-    <div id="st-poi-drawer" hidden></div>
-    <div id="st-step2-bottom">${renderStep2Bottom(record, state, editable, claimStep3)}</div>
   </div>`;
 }
 

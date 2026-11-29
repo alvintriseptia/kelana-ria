@@ -84,7 +84,6 @@ export function renderSeekStep3(
   const session = state.subTab === "timers";
 
   return `<div class="rb-card" data-studio-slot="rules-builder">
-    <h3>Aturan</h3>
     <div class="studio-section-tabs" role="group" aria-label="Bagian aturan">
       <button type="button" data-s3-tab="timers" aria-pressed="${state.subTab === "timers"}">Sesi &amp; Waktu</button>
       <button type="button" data-s3-tab="book" aria-pressed="${state.subTab === "book"}">Pertanyaan</button>
@@ -194,7 +193,8 @@ function renderSeekBook(
     ${editable ? `<button type="button" class="secondary" data-s3-action="save-family-cfg">Simpan Pengaturan Kategori</button>` : ""}
 
     ${editable && ["photo", "matching", "measuring", "tentacles"].includes(family) ? '<div data-studio-ai="seek"></div>' : ""}
-    <details class="rb-accordion" data-studio-accordion="seek-book">
+    <div class="studio-content-workbench" data-has-editor="${editable}">
+    <details class="rb-accordion studio-content-list" data-studio-accordion="seek-book">
       <summary>Daftar Pertanyaan ${escapeText(familyLabel)} (${items.length})</summary>
       <ul class="rb-list">
         ${
@@ -259,6 +259,7 @@ function renderSeekBook(
           </div>`
         : ""
     }
+    </div>
   </section>`;
 }
 
@@ -335,7 +336,8 @@ function renderSeekDeck(
   return `<section class="studio-rule-panel" data-testid="seek-deck-panel" aria-label="Kartu">
     <h4>Kartu</h4>
     <p><small>Total kartu: <strong>${pack.deck.cards.reduce((s, c) => s + c.copies, 0)}</strong> · Batas di tangan: ${pack.deck.baseHandLimit} · Maks. kutukan pemblokir aktif: ${pack.deck.maxActiveBlockingCurses}</small></p>
-    <details class="rb-accordion" data-studio-accordion="seek-deck">
+    <div class="studio-content-workbench" data-has-editor="${editable}">
+    <details class="rb-accordion studio-content-list" data-studio-accordion="seek-deck">
       <summary>Daftar Kartu di Dek (${pack.deck.cards.length} jenis)</summary>
       <div class="st-card-stack">
         ${pack.deck.cards
@@ -425,6 +427,7 @@ function renderSeekDeck(
           </div>`
         : ""
     }
+    </div>
   </section>`;
 }
 

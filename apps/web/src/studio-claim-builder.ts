@@ -59,7 +59,6 @@ export function renderClaimStep3(
   const session = state.subTab === "session";
 
   return `<div class="rb-card" data-studio-slot="rules-builder">
-    <h3>Aturan</h3>
     <div class="studio-section-tabs" role="group" aria-label="Bagian aturan">
       <button type="button" data-c3-tab="session" aria-pressed="${state.subTab === "session"}">Sesi &amp; Skor</button>
       <button type="button" data-c3-tab="deck" aria-pressed="${state.subTab === "deck"}">Kartu</button>
@@ -71,7 +70,10 @@ export function renderClaimStep3(
         : renderClaimDeck(pack, state, dis, editable)
     }
 
-    <p class="studio-rule-note">Untuk menyunting tantangan, pilih landmark di Peta.</p>
+    <div class="studio-rule-link">
+      <div><strong>Tantangan lokasi</strong><p>Pilih landmark untuk menyunting soal dan melihat posisinya.</p></div>
+      <button type="button" class="secondary" data-action="open-landmark-challenges">Buka tantangan di Peta →</button>
+    </div>
     ${status ? `<p class="studio-save-feedback" role="status">${escapeText(status)}</p>` : ""}
     <div class="rb-sticky-footer studio-step-actions">
       ${editable && session ? `<button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button>` : ""}
@@ -444,7 +446,8 @@ function renderClaimDeck(
     </div>
     ${editable ? `<button type="button" class="secondary" data-c3-action="save-deck-cfg">Simpan Pengaturan Dek</button>` : ""}
 
-    <details class="rb-accordion" data-studio-accordion="claim-deck">
+    <div class="studio-content-workbench" data-has-editor="${editable}">
+    <details class="rb-accordion studio-content-list" data-studio-accordion="claim-deck">
       <summary>Daftar Kartu (${pack.tacticalDeck.cards.length} jenis)</summary>
       <div class="st-card-stack">
         ${pack.tacticalDeck.cards
@@ -510,6 +513,7 @@ function renderClaimDeck(
           </div>`
         : ""
     }
+    </div>
   </section>`;
 }
 
