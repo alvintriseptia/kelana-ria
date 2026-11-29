@@ -118,7 +118,7 @@ export function createCommunityStore(
     SELECT id, email, role, expires_at AS expiresAt FROM community_invites WHERE slug = ? AND expires_at > ? ORDER BY expires_at DESC
   `);
   const deleteInvite = db.prepare("DELETE FROM community_invites WHERE slug = ? AND id = ?");
-  const deleteEmailInvites = db.prepare("DELETE FROM community_invites WHERE slug = ? AND email = ?");
+  const deleteEmailInvites = db.prepare("DELETE FROM community_invites WHERE slug = ? AND email = ? RETURNING id");
   const pruneInvites = db.prepare("DELETE FROM community_invites WHERE expires_at <= ?");
 
   function profile(slug: string): StoredProfile | undefined {
@@ -201,7 +201,7 @@ export function createCommunityStore(
           const requestedRole = memberRole(body.role);
           if (!email || !requestedRole) return { status: 400, error: "invalid-community-invite" };
           pruneInvites.run(now);
-          deleteEmailInvites.run(slug, email);
+          deleteEmailInvites.all(slug, email);
           const invite = {
             id: randomUUID(), email, role: requestedRole, token: randomBytes(32).toString("base64url"),
             expiresAt: now + inviteDurationMs,
@@ -223,9 +223,9 @@ export function createCommunityStore(
             return { status: 409, error: "community-last-owner" };
           }
           deleteMember.run(slug, body.userId);
-          deleteEmailInvites.run(slug, member.email);
+          const revokedInvites = deleteEmailInvites.all(slug, member.email).map(invite => invite.id);
           onMemberRevoked(slug, body.userId);
-          return { status: 200, data: {} };
+          return { status: 200, data: { revokedInvites } };
         }
         default:
           return { status: 400, error: "invalid-request" };

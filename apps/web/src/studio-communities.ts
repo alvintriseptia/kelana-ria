@@ -154,13 +154,20 @@ export function mountStudioCommunities(
     busy = true;
     root.setAttribute("aria-busy", "true");
     const controls = root.querySelectorAll<HTMLButtonElement>("button:enabled");
+    const forms = root.querySelectorAll<HTMLFormElement>("form");
     controls.forEach(button => { button.disabled = true; });
+    forms.forEach(form => { form.inert = true; });
     showNotice("");
     try {
       const response = await fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal,
       });
-      const result = await response.json() as { error?: string; community?: StudioCommunity; invite?: typeof newInvite };
+      const result = await response.json() as {
+        error?: string;
+        community?: StudioCommunity;
+        invite?: CommunityInvitation & { token: string };
+        revokedInvites?: string[];
+      };
       if (signal.aborted) return;
       if (!response.ok) {
         showNotice(errors[result.error ?? ""] ?? "Perubahan belum tersimpan. Coba lagi.", true);
@@ -171,17 +178,33 @@ export function mountStudioCommunities(
         memberships = [...memberships.filter(item => item.slug !== community.slug), community];
         onMemberships(memberships);
         showNotice(body.type === "accept" ? `Bergabung dengan ${community.name}.` : "Profil komunitas tersimpan.");
-        await openCommunity(community.slug);
-      } else {
-        if (result.invite) newInvite = result.invite;
-        if (body.type === "revoke-invite" && body.inviteId === newInvite?.id) newInvite = undefined;
-        if (body.type === "revoke-member" && body.userId === userId) {
-          memberships = memberships.filter(item => item.slug !== selected);
-          onMemberships(memberships);
-          newInvite = undefined;
+        if (body.type === "update" && managed?.community.slug === community.slug) {
+          managed.community = community;
+          render();
+        } else {
+          await openCommunity(community.slug);
+        }
+      } else if (body.type === "revoke-member" && body.userId === userId) {
+        memberships = memberships.filter(item => item.slug !== selected);
+        onMemberships(memberships);
+        newInvite = undefined;
+        showNotice("Akses dicabut.");
+        await openCommunity(memberships[0]?.slug ?? "");
+      } else if (managed) {
+        if (result.invite) {
+          const { token, ...pendingInvite } = result.invite;
+          newInvite = { id: pendingInvite.id, token };
+          managed.invites = [pendingInvite, ...managed.invites.filter(item => item.email !== pendingInvite.email)];
+        } else {
+          const revoked = new Set<unknown>(result.revokedInvites);
+          revoked.add(body.inviteId);
+          managed.invites = managed.invites.filter(item => !revoked.has(item.id));
+          managed.members = managed.members.filter(member => member.userId !== body.userId);
+          if (newInvite && revoked.has(newInvite.id)) newInvite = undefined;
         }
         showNotice(result.invite ? "Kode siap dibagikan." : "Akses dicabut.");
-        await openCommunity(memberships.some(item => item.slug === selected) ? selected : memberships[0]?.slug ?? "");
+        const membersPanel = root.querySelector(".studio-community-members");
+        if (membersPanel) membersPanel.outerHTML = manageMemberships(managed, userId, newInvite?.token ?? "");
       }
       if (!signal.aborted) {
         const focus = result.invite ? ".studio-community-code input" : "[aria-pressed='true']";
@@ -192,6 +215,7 @@ export function mountStudioCommunities(
     } finally {
       root.removeAttribute("aria-busy");
       controls.forEach(button => { button.disabled = false; });
+      forms.forEach(form => { form.inert = false; });
       busy = false;
     }
   }
