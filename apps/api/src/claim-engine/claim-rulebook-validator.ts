@@ -1,3 +1,4 @@
+import { validateClaimZoneGeometry } from "./claim-zone-geometry.js";
 import { validateStudioAiDraft, validateStudioPoint } from "../studio-field-verification.js";
 import type {
   ClaimCardDefinition,
@@ -132,6 +133,7 @@ function countFeasibleSoloOpenings(
 export function validateClaimRulebook(
   pack: ClaimRulebookPack,
   snapshot: GeoSnapshot,
+  options: { requireZonePolygons?: boolean } = {},
 ): ClaimRulebookValidationResult {
   const errors: RulebookValidationIssue[] = [];
   const warnings: RulebookValidationIssue[] = [];
@@ -385,6 +387,10 @@ export function validateClaimRulebook(
       addError("insufficient-contested-zones", "geography.zones", "At least 2 zones must have >= 2 landmarks so leads can be contested.");
     }
   }
+
+  validateClaimZoneGeometry(
+    snapshot.claimZonePolygons, zoneIds, validLandmarks, boundaryValid ? boundary : undefined, Boolean(options.requireZonePolygons), addError,
+  );
 
   // --- Gate 3: Challenge Primitives & Anti-Grief ---
   const validateLeafPayload = (payload: ClaimLeafChallengePayload, path: string) => {

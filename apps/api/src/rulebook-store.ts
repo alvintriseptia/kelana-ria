@@ -282,9 +282,9 @@ function isClaimPack(pack: AnyRulebookPack): pack is ClaimRulebookPack {
   return pack.meta.format === "claim-the-city";
 }
 
-function validateAnyPack(pack: AnyRulebookPack, snapshot: GeoSnapshot): AnyRulebookValidationResult {
+function validateAnyPack(pack: AnyRulebookPack, snapshot: GeoSnapshot, requireZonePolygons = false): AnyRulebookValidationResult {
   return isClaimPack(pack)
-    ? validateClaimRulebook(pack, snapshot)
+    ? validateClaimRulebook(pack, snapshot, { requireZonePolygons })
     : validateHideSeekRulebook(pack, snapshot);
 }
 
@@ -1028,7 +1028,7 @@ export function rulebookStore(
           ? { ...pack.geography, geoSnapshotHash: normalizedSnapshot.hash }
           : pack.geography,
       } as AnyRulebookPack;
-      const validation = validateAnyPack(normalizedPack, normalizedSnapshot);
+      const validation = validateAnyPack(normalizedPack, normalizedSnapshot, true);
       const record: StoredRulebookRecord = {
         packId: normalizedPack.meta.packId,
         version,
@@ -1061,7 +1061,7 @@ export function rulebookStore(
       if (!canAuthor(rec, creatorCredential, true)) return { ok: false, error: "owner-only" };
       if (rec.status !== "draft" && rec.status !== "changes-requested") return { ok: false, error: "invalid-status" };
       if (rec.communitySlug && rec.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-      const validation = validateAnyPack(rec.pack, rec.snapshot);
+      const validation = validateAnyPack(rec.pack, rec.snapshot, true);
       if (!validation.ok) return { ok: false, error: "validation-failed", validation };
       rec.status = "submitted";
       rec.updatedAt = now;
@@ -1141,7 +1141,7 @@ export function rulebookStore(
       const note = (action === "pause" ? decision.reason : decision.note)?.trim() || null;
       if (action === "publish" || action === "resume") {
         if (record.communitySlug && record.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-        const validation = validateAnyPack(record.pack, record.snapshot);
+        const validation = validateAnyPack(record.pack, record.snapshot, action === "publish");
         if (!validation.ok) return { ok: false, error: "validation-failed", validation };
         record.status = "published";
         if (action === "publish") record.publishedAt = now;
@@ -2625,6 +2625,11 @@ export function rulebookStore(
           ? {
               publicBoard: {
                 startPoint: session.match.snapshot.startPoint,
+                ...(session.match.snapshot.claimZonePolygons?.length ? {
+                  zonePolygons: session.match.snapshot.claimZonePolygons.map(({ zoneId, ring }) => ({
+                    zoneId, ring: ring.map(({ latitude, longitude }) => ({ latitude, longitude })),
+                  })),
+                } : {}),
                 checkInRadiusMeters: session.match.pack.geography.checkInRadiusMeters,
                 maxGpsAccuracyMeters: session.match.pack.geography.maxGpsAccuracyMeters,
                 landmarks: session.match.pack.geography.landmarks.map((l) => {

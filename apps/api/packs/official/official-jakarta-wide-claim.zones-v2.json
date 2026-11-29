@@ -1,0 +1,160 @@
+{
+  "basePackSha256": "bdd95a7885720449f290a902806b9800e2bf45bf2253521e865e27d1a9581651",
+  "baseSnapshotHash": "20773fe9100691c81e1f120b8f057feedcbcbaf70ec731768b7d690aabbd1a60",
+  "zonePolygons": [
+    {
+      "zoneId": "blok-m",
+      "ring": [
+        {
+          "latitude": -6.247,
+          "longitude": 106.796
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.803
+        },
+        {
+          "latitude": -6.2392,
+          "longitude": 106.803
+        },
+        {
+          "latitude": -6.2392,
+          "longitude": 106.796
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.796
+        }
+      ]
+    },
+    {
+      "zoneId": "senayan",
+      "ring": [
+        {
+          "latitude": -6.228,
+          "longitude": 106.797
+        },
+        {
+          "latitude": -6.228,
+          "longitude": 106.804
+        },
+        {
+          "latitude": -6.216,
+          "longitude": 106.804
+        },
+        {
+          "latitude": -6.216,
+          "longitude": 106.797
+        },
+        {
+          "latitude": -6.228,
+          "longitude": 106.797
+        }
+      ]
+    },
+    {
+      "zoneId": "sudirman",
+      "ring": [
+        {
+          "latitude": -6.2035,
+          "longitude": 106.819
+        },
+        {
+          "latitude": -6.2035,
+          "longitude": 106.828
+        },
+        {
+          "latitude": -6.1845,
+          "longitude": 106.828
+        },
+        {
+          "latitude": -6.1845,
+          "longitude": 106.819
+        },
+        {
+          "latitude": -6.2035,
+          "longitude": 106.819
+        }
+      ]
+    },
+    {
+      "zoneId": "tanah-abang",
+      "ring": [
+        {
+          "latitude": -6.24,
+          "longitude": 106.78
+        },
+        {
+          "latitude": -6.239,
+          "longitude": 106.784
+        },
+        {
+          "latitude": -6.183,
+          "longitude": 106.8135
+        },
+        {
+          "latitude": -6.183,
+          "longitude": 106.808
+        },
+        {
+          "latitude": -6.205,
+          "longitude": 106.793
+        },
+        {
+          "latitude": -6.24,
+          "longitude": 106.78
+        }
+      ]
+    },
+    {
+      "zoneId": "manggarai-cikini",
+      "ring": [
+        {
+          "latitude": -6.212,
+          "longitude": 106.83
+        },
+        {
+          "latitude": -6.212,
+          "longitude": 106.853
+        },
+        {
+          "latitude": -6.188,
+          "longitude": 106.853
+        },
+        {
+          "latitude": -6.188,
+          "longitude": 106.83
+        },
+        {
+          "latitude": -6.212,
+          "longitude": 106.83
+        }
+      ]
+    },
+    {
+      "zoneId": "monas-kota",
+      "ring": [
+        {
+          "latitude": -6.178,
+          "longitude": 106.809
+        },
+        {
+          "latitude": -6.178,
+          "longitude": 106.83
+        },
+        {
+          "latitude": -6.132,
+          "longitude": 106.83
+        },
+        {
+          "latitude": -6.132,
+          "longitude": 106.809
+        },
+        {
+          "latitude": -6.178,
+          "longitude": 106.809
+        }
+      ]
+    }
+  ]
+}

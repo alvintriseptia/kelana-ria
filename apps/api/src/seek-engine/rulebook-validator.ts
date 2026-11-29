@@ -158,6 +158,7 @@ export function computeGeoSnapshotHash(snapshot: Omit<GeoSnapshot, "hash">): str
   const canonicalPayload = canonicalJson({
     id: snapshot.id,
     boundaryPolygon: snapshot.boundaryPolygon,
+    claimZonePolygons: snapshot.claimZonePolygons,
     startPoint: snapshot.startPoint,
     stations: snapshot.stations,
     pois: snapshot.pois,
