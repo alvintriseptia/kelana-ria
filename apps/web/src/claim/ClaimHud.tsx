@@ -1,5 +1,4 @@
 import type { Signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
 import type { RoomConnectionState } from "../room-events";
 import { ClaimCountdown, ClaimMoreMenu } from "./ClaimShared";
 import { phaseLabels, type ClaimRoomPayload } from "./types";
@@ -8,11 +7,9 @@ export function ClaimHud({
   payload,
   clockNowSig,
   connectionState,
-  mapFailed,
   wakeLockSupported,
   wakeLockWanted,
   busy,
-  onMountActivityHost,
   onOpenQuickGuide,
   onOpenActivity,
   onToggleWakeLock,
@@ -23,11 +20,9 @@ export function ClaimHud({
   payload: ClaimRoomPayload;
   clockNowSig: Signal<number>;
   connectionState: RoomConnectionState;
-  mapFailed: boolean;
   wakeLockSupported: boolean;
   wakeLockWanted: boolean;
   busy: boolean;
-  onMountActivityHost: (host: HTMLElement | null) => void;
   onOpenQuickGuide: () => void;
   onOpenActivity: () => void;
   onToggleWakeLock: () => void;
@@ -36,13 +31,6 @@ export function ClaimHud({
   onConfirmLeave: () => void;
 }) {
   const { room } = payload;
-  const boardTitle = room.packMeta.title.replace(/ · Claim the City$/, "");
-  const activityHostRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    onMountActivityHost(activityHostRef.current);
-    return () => onMountActivityHost(null);
-  }, []);
 
   return (
     <>
@@ -51,12 +39,10 @@ export function ClaimHud({
           <span class="sg-role-mark" aria-hidden="true">
             ◆
           </span>
-          <h1>
-            Claim the City <small>{room.isSolo ? "Solo" : "Grup"}</small>
-          </h1>
-          <p title={boardTitle}>{boardTitle}</p>
-          {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
-          <span class="sr-only">{phaseLabels[room.phase]}</span>
+          <h1>Claim the City</h1>
+          <p>{room.isSolo ? "Solo" : "Grup"} · {phaseLabels[room.phase]}
+            {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
+          </p>
         </div>
         <div class="sg-hud-actions">
           <div class="sg-timer cg-timer" aria-label="Waktu ronde">
@@ -80,15 +66,6 @@ export function ClaimHud({
           />
         </div>
       </header>
-      <div class="cg-map-legend" aria-label="Legenda peta" hidden={mapFailed}>
-        ● Belum diklaim <span>◆ Rentan</span> <span>■ Terkunci</span>
-        {!room.isSolo && (
-          <>
-            {" "}
-            <span>▲ Pemain</span>
-          </>
-        )}
-      </div>
       <div
         class="cg-conn-pill"
         data-cg-conn-pill
@@ -97,7 +74,6 @@ export function ClaimHud({
       >
         {connectionState === "offline" ? "Luring · menunggu koneksi" : "Menyambungkan ulang…"}
       </div>
-      <div ref={activityHostRef} class="room-activity-host" />
     </>
   );
 }

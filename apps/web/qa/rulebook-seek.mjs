@@ -668,8 +668,9 @@ async function refreshSeekRoom(page) {
   await pageG2.locator('[data-map-ready="true"]').waitFor();
   const cameraPin = pageG2.locator('[data-map-point="mrt-senayan"]');
   const pinPosition = () => cameraPin.evaluate(element => {
-    const { x, y } = element.getBoundingClientRect();
-    return { x, y };
+    const pin = element.getBoundingClientRect();
+    const map = element.closest(".board-map-canvas").getBoundingClientRect();
+    return { x: pin.x - map.x - map.width / 2, y: pin.y - map.y - map.height / 2 };
   });
   const cameraBeforeZoom = await pinPosition();
   await pageG2.locator('.maplibregl-ctrl-zoom-in').click();
@@ -682,7 +683,10 @@ async function refreshSeekRoom(page) {
       reject(new Error("The zoomed map pin did not settle"));
     }, 5000);
     function sample(now) {
-      const { x, y } = element.getBoundingClientRect();
+      const pin = element.getBoundingClientRect();
+      const map = element.closest(".board-map-canvas").getBoundingClientRect();
+      const x = pin.x - map.x - map.width / 2;
+      const y = pin.y - map.y - map.height / 2;
       if (x !== previous.x || y !== previous.y) unchangedSince = now;
       if (now - unchangedSince >= 150 && Math.hypot(x - beforeZoom.x, y - beforeZoom.y) > 3) {
         clearTimeout(deadline);

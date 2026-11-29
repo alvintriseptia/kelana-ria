@@ -40,3 +40,32 @@ python3 -m unittest discover -s factory -v
 ```
 
 The concept test writes screenshots to `apps/web/qa-results/gameplay-concept/`. It exercises keyboard and tap, 44 px hit targets, text contrast, safe areas with simulated 44/34 px insets, preserved board DOM, role privacy, reduced motion and recovery. The baseline Seek frames come from `qa:rulebook-seek`. The baseline Claim frames were captured from the same catalog and solo QA flow as `qa:rulebook-claim`, at landmark selection, after check-in, and when the reward opened, at 390 × 844 with animation disabled. The concept uses a static SVG illustration and browser-local state, so the production MapLibre and gameplay behavior are verified through the existing app suites.
+
+## Active player layouts for #223
+
+The Claim and Seek player routes use a shared header, objective band, framed MapLibre stage, and action dock. Claim keeps the active edition and current objective progress in the band. Seek keeps the role and phase in the header and updates the objective for head start, active search, or an incoming question. The board takes the remaining space between the objective and the dock. Opening a sheet resizes the map while preserving its camera center, zoom, and canvas. The compact list views remain available on map failure.
+
+Landmark details, active Claim challenges, and reward offers put the immediate task above the choice and confirmation. Reward count, selected state, and deadline use the server’s offer. The existing card-deal animation still originates from the tab. The selected card remains marked when motion is disabled. The local action spark acknowledges an enabled press, and confirmed changes still use the existing event FX. Reveal, keep, targeting, and play retain the authorized card data and controls.
+
+### Phone comparisons
+
+- [Claim board, check-in, rewards, and score](evidence/live-claim-board.webp)
+- [Seek role, answer, card reward, and confirmed deduction](evidence/live-seek-board.webp)
+- [Reduced motion at 320 × 640](evidence/live-compact-board.webp)
+
+The live frames use seeded Compact Claim and Seek rooms against in-memory API state. The map stage uses the offline-vector view with validated game geography. The concept frames use the fictional Kota Arunika board as documented above. Actual game results retain their Indonesian language, real edition names, server-derived timers, and actual card set.
+
+### Browser comparison
+
+`node apps/web/qa/player-board-layout.mjs` exercises both active games with a fresh software-rendered Chromium context for every run. It submits a solo Claim challenge and keeps its reward, or answers a Seek Radar question and keeps a hider reward. Each run measures frame gaps through the interaction, transferred JavaScript, JS heap during play, and a garbage-collected heap estimate after leaving the route. To test a built baseline with the same harness, set `PLAYER_BOARD_DIST` to its static directory. The screenshots include the normal 390 × 844 route and a separate reduced-motion 320 × 640 run. The results report local mobile emulation with no network or CPU throttling. Live device behavior and graphics-process memory are outside these samples.
+
+The 390 × 844 rows show medians of three samples. The 320 × 640 rows use one reduced-motion sample. The first run at each width also takes screenshots. Estimated missed frames use a nominal 60 Hz interval and observed animation-frame gaps. The local static server transfers uncompressed JavaScript. Heap includes JavaScript runtime allocations and excludes graphics memory.
+
+| Route and viewport | JS bytes before → after | Median gap ms | p95 gap ms | Sample FPS | Estimated missed frames | JS heap in play MiB | After exit MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Claim 390 × 844 | 2,008,027 → 2,009,808 | 16.7 → 16.7 | 83.4 → 66.7 | 35.1 → 42.0 | 73 → 42 | 15.3 → 13.0 | 1.9 → 2.1 |
+| Claim 320 × 640 | 2,008,027 → 2,009,808 | 16.7 → 16.7 | 33.3 → 16.8 | 53.2 → 58.3 | 10 → 2 | 14.2 → 11.6 | 1.8 → 1.7 |
+| Seek 390 × 844 | 2,012,949 → 2,014,866 | 16.7 → 16.7 | 50.0 → 33.3 | 47.5 → 51.0 | 38 → 27 | 14.2 → 12.5 | 1.8 → 1.9 |
+| Seek 320 × 640 | 2,012,949 → 2,014,866 | 16.7 → 16.7 | 33.3 → 16.8 | 53.4 → 57.4 | 23 → 9 | 13.2 → 12.6 | 1.9 → 1.8 |
+
+The motion-enabled Claim sample that captured screenshots had a p95 gap of 100 ms after the change and 83.4 ms before it. The medians across three runs were 66.7 ms and 83.4 ms. The measurements include browser work during real app requests and screenshots.

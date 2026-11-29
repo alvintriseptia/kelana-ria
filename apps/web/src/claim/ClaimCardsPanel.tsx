@@ -1,6 +1,7 @@
 import type { ClaimRewardOffer } from "@kelana-ria/contracts";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { animatePop, attachPress, motionAllowed } from "../game-motion";
+import { GameMoveHeader } from "../ui/GameMoveHeader";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
 import { CardInfo } from "../card-info";
 import { claimCardRules } from "../card-rules";
@@ -17,8 +18,8 @@ function ClaimRewardChoices({ offer, busy, canDeal, onPresented, onChoose }: {
   const [deal] = useState(() => canDeal && motionAllowed() ? offer.offerId : null);
   return (
     <section aria-labelledby="cg-reward-title" class="cg-reward-draw">
-      <h3 id="cg-reward-title">Pilih satu kartu hadiah</h3>
-      <p class="sg-reward-note">Pilih 1 dari {offer.cards.length} kartu</p>
+      <GameMoveHeader heading="h3" id="cg-reward-title" symbol="▣"
+        title="Pilih satu kartu hadiah" context={`${offer.cards.length} pilihan`} />
       <div class={`sg-reward-grid${deal !== null ? " sg-deal" : ""}`} data-count={offer.cards.length}>
         {offer.cards.map((item, index) => {
           const [label, art] = cardLabels[item.effect.primitive];
@@ -38,7 +39,7 @@ function ClaimRewardChoices({ offer, busy, canDeal, onPresented, onChoose }: {
           );
         })}
       </div>
-      <button type="button" class="sg-main" data-action="choose-claim-reward"
+      <button type="button" class="sg-main" data-press-spark data-action="choose-claim-reward"
         disabled={busy || !selected} onClick={() => onChoose(offer.offerId, selected)}>
         Simpan {selected ? 1 : 0}/1 kartu
       </button>
@@ -97,10 +98,7 @@ export function ClaimCardsPanel({
   if (!card) {
     return (
       <>
-        <div class="cg-section-title">
-          <h2>Kartu</h2>
-          <span class="rb-badge">{room.ownHand.length}</span>
-        </div>
+        <GameMoveHeader symbol="▣" title="Kartu di tangan" context={`${room.ownHand.length} kartu`} />
         {room.ownHand.length === 0 ? (
           <p>Kunci atau rebut landmark untuk menarik kartu.</p>
         ) : (
@@ -189,7 +187,7 @@ export function ClaimCardsPanel({
       <button
         type="button"
         class="sg-main"
-        data-action="play-card"
+        data-press-spark data-action="play-card"
         data-instance={card.instanceId}
         data-landmark={chosen && targetId ? targetId : ""}
         data-seat={rivalChosen ? selectedRivalId : ""}

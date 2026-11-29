@@ -70,10 +70,12 @@ import {
 } from "./seek/types";
 import { InlineAlert } from "./ui/InlineAlert";
 import { MapHost } from "./ui/MapHost";
+import { PlayPressSpark } from "./ui/PlayPressSpark";
 import { mountPreact } from "./ui/mount";
 import { PhaseCueStrip } from "./ui/PhaseCueStrip";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-seek-play.css";
+import "./ui/player-board.css";
 
 function isConfirmedClue({ status }: SeekEngineQuestion) {
   return status === "answered" || status === "timeout";
@@ -641,9 +643,8 @@ class SeekController {
   }
 
   previewPadding(host: HTMLElement) {
-    const dockTop = this.root.querySelector(".sg-dock")?.getBoundingClientRect().top ?? host.clientHeight;
-    const bottom = Math.max(160, Math.min(host.clientHeight - 215, host.clientHeight - dockTop + 24));
-    return { top: 136, bottom, left: 34, right: 45 };
+    const vertical = Math.min(34, Math.floor(host.clientHeight / 5));
+    return { top: vertical, bottom: vertical, left: 32, right: 42 };
   }
 
   async updateDraftPreview(updateLocation = false): Promise<void> {
@@ -1354,10 +1355,6 @@ class SeekController {
         ? [thermometer.start, thermometer.end]
         : undefined;
     this.focusedThermometer = thermKey;
-    const dockTop = this.root.querySelector(".sg-dock")?.getBoundingClientRect().top ?? host.clientHeight;
-    const bottom = focusPoints
-      ? Math.max(164, Math.min(host.clientHeight - 178, host.clientHeight - dockTop + 25))
-      : Math.min(228, Math.floor(host.clientHeight / 3));
     const canHide =
       room.role === "hider" &&
       ((room.phase === "head_start" && !room.ownAnchorStationId) || room.moveZoneUntil !== undefined);
@@ -1376,7 +1373,7 @@ class SeekController {
       focusPoints,
       start: point(room.turnStartPoint),
       startLabel: "Awal",
-      fitPadding: { top: 147, bottom, left: 36, right: 45 },
+      fitPadding: this.previewPadding(host),
       startSelectable:
         room.role === "seeker" ||
         (canHide && publicBoard.stations.some((station) => station.id === room.turnStartPoint.id)),
@@ -2692,8 +2689,7 @@ function SeekActiveGame({
   void radiusDraft;
 
   return (
-    <section class="sg-game" aria-label="Papan Hide & Seek" data-role={room.role}>
-      <MapHost id="sg-map" className="sg-board" onMount={handleMountMapHost} />
+    <section class="sg-game play-board-shell" aria-label="Papan Hide & Seek" data-role={room.role}>
       <SeekPinFreshnessSync
         seekerAt={room.seekerPosition?.at}
         clockNowSig={ctrl.clockNowSig}
@@ -2701,7 +2697,6 @@ function SeekActiveGame({
       />
       <GameFxOverlay controller={ctrl.fx} />
       <div ref={flightsHost} aria-hidden="true" />
-      <div ref={activityHostRef} class="room-activity-host" />
       <div ref={controlsRef} id="sg-controls">
         <SeekHud
           payload={payload}
@@ -2719,7 +2714,13 @@ function SeekActiveGame({
           onConfirmLeave={ctrl.handleConfirmLeave}
         />
 
+        <div class="play-map-stage" data-map-failed={mapFailed || undefined}>
+          <MapHost id="sg-map" className="sg-board" onMount={handleMountMapHost} />
+          <div ref={activityHostRef} class="room-activity-host" />
+        </div>
+
         <div class="sg-dock">
+          <PlayPressSpark />
           {activeCueKey && (
             <PhaseCueStrip
               cueKey={activeCueKey}

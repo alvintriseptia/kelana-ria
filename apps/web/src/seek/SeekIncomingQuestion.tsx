@@ -60,7 +60,7 @@ export function SeekIncomingQuestion({
       <div class="sg-detail-title">
         <SeekQuestionArt family={question.family} />
         <div>
-          <p class="sg-kicker">Pertanyaan masuk</p>
+          <p class="sg-kicker">Pertanyaan masuk · <SeekDeadline deadline={question.deadline} clockNowSig={clockNowSig} /></p>
           <h2 id="sg-panel-title" tabIndex={-1}>
             {question.label}
           </h2>
@@ -88,7 +88,7 @@ export function SeekIncomingQuestion({
           <button
             type="button"
             class="sg-main"
-            data-action="answer-photo"
+            data-press-spark data-action="answer-photo"
             data-qid={question.id}
             disabled={busy || photoDraft?.processing || !photoDraft?.prepared}
             onClick={() => onSubmitPhoto(question.id)}
@@ -128,7 +128,7 @@ export function SeekIncomingQuestion({
           <button
             type="button"
             class="sg-main"
-            data-action="answer-pending"
+            data-press-spark data-action="answer-pending"
             data-qid={question.id}
             disabled={busy || !answer || selectedAnswer !== answer.code}
             onClick={() => onSubmitAnswer(question.id)}
@@ -141,9 +141,6 @@ export function SeekIncomingQuestion({
       <SeekSlotAlert error={inlineError} slot="answer-photo" />
       <SeekSlotAlert error={inlineError} slot="answer-field" />
 
-      <p>
-        Jawab dalam <SeekDeadline deadline={question.deadline} clockNowSig={clockNowSig} />
-      </p>
     </>
   );
 }

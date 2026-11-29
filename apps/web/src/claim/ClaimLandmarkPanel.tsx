@@ -1,3 +1,4 @@
+import { GameMoveHeader } from "../ui/GameMoveHeader";
 import type {
   ClaimActiveAttemptView,
   ClaimEngineRoomView,
@@ -272,7 +273,7 @@ function ClaimLeafChallenge({
           <button
             type="button"
             class="primary"
-            data-action="submit-mcq"
+            data-press-spark data-action="submit-mcq"
             data-landmark={attempt.landmarkId}
             disabled={busy}
             onClick={() => onSubmitMcq(attempt.landmarkId, selectedChoice)}
@@ -304,7 +305,7 @@ function ClaimLeafChallenge({
           <button
             type="button"
             class="primary"
-            data-action="submit-input"
+            data-press-spark data-action="submit-input"
             data-landmark={attempt.landmarkId}
             disabled={busy}
             onClick={() => onSubmitInput(attempt.landmarkId, textDraft, inputRef.current)}
@@ -347,7 +348,7 @@ function ClaimLeafChallenge({
               <button
                 type="button"
                 class="primary"
-                data-action="submit-photo"
+                data-press-spark data-action="submit-photo"
                 data-landmark={attempt.landmarkId}
                 disabled={busy}
                 onClick={() => onSubmitPhoto(attempt.landmarkId)}
@@ -394,7 +395,7 @@ function ClaimLeafChallenge({
           <button
             type="button"
             class="primary"
-            data-action="submit-timed-gps"
+            data-press-spark data-action="submit-timed-gps"
             data-landmark={attempt.landmarkId}
             data-lat={leaf.subPoint?.latitude ?? 0}
             data-lng={leaf.subPoint?.longitude ?? 0}
@@ -429,7 +430,7 @@ function ClaimLeafChallenge({
           <button
             type="button"
             class="primary"
-            data-action="submit-photo"
+            data-press-spark data-action="submit-photo"
             data-landmark={attempt.landmarkId}
             disabled={busy}
             onClick={() => onSubmitPhoto(attempt.landmarkId)}
@@ -456,7 +457,7 @@ function ClaimLeafChallenge({
           <button
             type="button"
             class="primary"
-            data-action="submit-input"
+            data-press-spark data-action="submit-input"
             data-landmark={attempt.landmarkId}
             disabled={busy}
             onClick={() => onSubmitInput(attempt.landmarkId, textDraft, inputRef.current)}
@@ -511,19 +512,16 @@ export function ClaimActiveAttempt({
     publicBoard.landmarks.find((l) => l.id === attempt.landmarkId)?.name ?? attempt.landmarkId;
 
   return (
-    <div class="rb-card" data-testid="active-challenge-modal">
-      <div class="rb-badges">
-        <span class="rb-badge">
-          {attempt.isStealAttempt ? "⚡ Upaya Rebut & Kunci" : "🔓 Tantangan Kunci Landmark"}
-        </span>
-        <span class="rb-badge">{claimPrimitiveLabel(challengePayload.primitive)}</span>
-        {challengePayload.primitive === "multi_step" && (
-          <span class="rb-badge">Langkah {attempt.currentStep + 1}/2</span>
-        )}
-      </div>
-      <h3>
-        {attempt.challenge.title} · {lmName}
-      </h3>
+    <div class="rb-card play-active-challenge" data-testid="active-challenge-modal">
+      <GameMoveHeader
+        title={attempt.challenge.title}
+        heading="h3"
+        context={`${lmName} · ${claimPrimitiveLabel(challengePayload.primitive)}`}
+        symbol={attempt.isStealAttempt ? "⚡" : "■"}
+      />
+      {challengePayload.primitive === "multi_step" && (
+        <span class="rb-badge">Langkah {attempt.currentStep + 1}/2</span>
+      )}
       {attempt.hint && (
         <details class="rb-accordion" data-claim-hint>
           <summary>Petunjuk lokasi</summary>
@@ -703,28 +701,23 @@ export function ClaimLandmarkDetail({
 
   return (
     <div class="cg-selected" data-landmark-id={lm.landmarkId}>
-      <div class="cg-section-title">
-        <div class="rb-badges">
-          <span class="rb-badge">
-            {room.zones.find((zone) => zone.zoneId === lm.zoneId)?.label ?? lm.zoneId}
-          </span>
-          <span class="rb-badge">{landmarkStatus(lm)}</span>
-          {lm.ownerTeamId && <span class="rb-badge">{teamName(room, lm.ownerTeamId)}</span>}
-          {shielded && <span class="rb-badge rb-badge-warn">Perisai aktif</span>}
-          {lm.doubleWeighted && <span class="rb-badge rb-badge-paid">2× Bobot</span>}
-        </div>
-        <button
-          type="button"
-          class="sg-quiet"
-          data-action="clear-selected-landmark"
-          data-testid="claim-back-to-list"
-          disabled={busy}
-          onClick={onClearSelectedLandmark}
-        >
-          ← Daftar
-        </button>
+      <GameMoveHeader
+        title={meta.name}
+        context={room.zones.find(zone => zone.zoneId === lm.zoneId)?.name ?? lm.zoneId}
+        symbol={lm.status === "locked" ? "■" : lm.status === "claimed" ? "◆" : "●"}
+        action={
+          <button type="button" class="sg-quiet" data-action="clear-selected-landmark"
+            data-testid="claim-back-to-list" disabled={busy} onClick={onClearSelectedLandmark}>
+            ← Daftar
+          </button>
+        }
+      />
+      <div class="rb-badges play-move-badges">
+        <span class="rb-badge">{landmarkStatus(lm)}</span>
+        {lm.ownerTeamId && <span class="rb-badge">{teamName(room, lm.ownerTeamId)}</span>}
+        {shielded && <span class="rb-badge rb-badge-warn">Perisai aktif</span>}
+        {lm.doubleWeighted && <span class="rb-badge rb-badge-paid">2× Bobot</span>}
       </div>
-      <h2>{meta.name}</h2>
       {room.ownLearningExplanation?.landmarkId === lm.landmarkId && (
         <LearningExplanation text={room.ownLearningExplanation.text} />
       )}
@@ -773,7 +766,7 @@ export function ClaimLandmarkDetail({
         <button
           type="button"
           class={`sg-main${proximity.state === "ready" ? " loc-btn-ready" : ""}`}
-          data-action="checkin-landmark"
+          data-press-spark data-action="checkin-landmark"
           data-landmark={lm.landmarkId}
           disabled={busy}
           onClick={() => onCheckInLandmark(lm.landmarkId, effectiveHandId)}

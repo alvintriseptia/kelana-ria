@@ -475,23 +475,18 @@
   overflow: hidden;
   isolation: isolate;
   color: var(--sg-ink);
-  background: var(--sg-sky);
 }
 .sg-board, .sg-board .board-map-shell, .sg-board .board-map-canvas { position: absolute; inset: 0; }
 .sg-board { z-index: 0; }
-#sg-controls { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .sg-dock { pointer-events: auto; }
 .sg-board .board-map-shell { border: 0; border-radius: 0; display: block; }
 .sg-board .board-map-canvas { height: 100%; }
-.sg-board .maplibregl-ctrl-top-right { top: calc(66px + env(safe-area-inset-top)); }
 .sg-board .board-map-attribution {
   position: absolute; right: 4px; bottom: 0; z-index: 1;
   max-width: calc(100% - 8px); padding: 1px 5px; margin: 0;
   background: #fffffff2; border-radius: 5px; font-size: .65rem;
 }
 .sg-hud {
-  position: absolute;
-  inset: max(12px, env(safe-area-inset-top)) 12px auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -515,24 +510,11 @@
 .sg-timer { padding: 4px 11px; min-width: 63px; text-align: center; font: 700 1.65rem/1.25 "Barlow Condensed", sans-serif; font-variant-numeric: tabular-nums; }
 .sg-hud-actions { display: flex; gap: 8px; }
 .sg-location {
-  position: absolute; top: calc(max(12px, env(safe-area-inset-top)) + 64px); left: 12px;
-  margin: 0; padding: 5px 9px; font-size: .78rem; font-weight: 750;
-  max-width: calc(100% - 68px);
+  margin: 0;
+  font-size: .78rem;
+  font-weight: 750;
 }
-.sg-dock {
-  position: absolute;
-  inset: auto 10px max(40px, calc(env(safe-area-inset-bottom) + 33px));
-  width: min(480px, calc(100% - 20px));
-  margin-inline: auto;
-  max-height: calc(100% - 130px);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border: 2px solid var(--sg-ink);
-  border-radius: 23px;
-  background: var(--sg-cloud);
-  box-shadow: 0 6px 0 #123b34a0, 0 14px 35px #153a3838;
-}
+.sg-dock { display: flex; flex-direction: column; min-height: 0; }
 .sg-sheet { overflow: auto; overscroll-behavior: contain; min-height: 0; display: grid; gap: 10px; padding: 12px; }
 .sg-found-code {
   font-size: 1.75rem;
@@ -632,9 +614,6 @@
   position: fixed; display: none; pointer-events: none; z-index: 70;
   border-radius: 12px; background: #f2f7ed;
 }
-@media (min-width: 650px) {
-  .sg-dock { inset-inline: 18px auto; margin-inline: 0; }
-}
 @media (max-height: 680px) {
   .sg-question-card .sg-art { aspect-ratio: 1.85; }
 }
@@ -662,10 +641,6 @@
 .sg-clue-photo { display: block; max-width: 100%; max-height: 220px; border-radius: 10px; object-fit: contain; }
 
 .sg-map-result {
-  position: absolute;
-  top: calc(max(12px, env(safe-area-inset-top)) + 100px);
-  left: 12px;
-  max-width: calc(100% - 68px);
   margin: 0;
   padding: 5px 9px;
   border: 1px solid #085747;
