@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
@@ -16,11 +19,17 @@ const readiness = {
 for (const [format, mode] of [["claim-the-city", "claim"], ["hide-and-seek", "seek"]]) {
   test(`field feedback stays participant-scoped in ${format} and accepts surveys from early leavers`, async t => {
     let now = Date.UTC(2026, 10, 29);
-    const server = createSoloServer({ databasePath: ":memory:", now: () => now, allowSandboxAuthOtp: true });
+    const directory = await mkdtemp(join(tmpdir(), "kelana-feedback-test-"));
+    const options = { databasePath: join(directory, "feedback.sqlite"), now: () => now, allowSandboxAuthOtp: true };
+    let server = createSoloServer(options);
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-    t.after(() => new Promise(resolve => server.close(resolve)));
+    t.after(async () => {
+      await new Promise(resolve => server.close(resolve));
+      await rm(directory, { recursive: true, force: true });
+    });
     const fresh = () => makeClient(`http://127.0.0.1:${server.address().port}`);
-    const host = fresh(), guest = fresh(), other = fresh(), outsider = fresh();
+    let host = fresh(), guest = fresh();
+    const other = fresh(), outsider = fresh();
     await signInWithSandboxOtp(host, "feedback-organizer@kelana.test", "Kelana QA");
     await signInWithSandboxOtp(outsider, "feedback-outsider@kelana.test", "Di luar tim");
     const communitySlug = "uji-masukan";
@@ -80,6 +89,15 @@ for (const [format, mode] of [["claim-the-city", "claim"], ["hide-and-seek", "se
     assert.equal(afterSignIn.reports[0].note, revised.note);
     const action = (who, type, actionId, properties = {}) =>
       who.post(api, { type: "room-action", roomCode, action: { type, actionId, ...properties } });
+    const lobbyReport = { reason: "gps", note: "Sinyal berhenti di pintu masuk" };
+    assert.equal((await post(other, { type: "report", report: lobbyReport, revision: 0 })).status, 200);
+    assert.equal((await action(other, "leave", "lobby-exit")).body.error, undefined);
+    const departedLobby = await getMine(other);
+    assert.equal(departedLobby.surveyEligible, false);
+    assert.equal(departedLobby.reports.length, 1);
+    assert.equal((await post(other, { type: "report", report: lobbyReport, revision: departedLobby.reports[0].revision, withdraw: true })).status, 200);
+    assert.equal((await post(other, { type: "report", report: { reason: "other" }, revision: 0 })).status, 409);
+    assert.equal((await other.post(field, { type: "join", token, consent: true, name: "Tamu kembali" })).status, 200);
     const fix = { latitude: snapshot.startPoint.latitude, longitude: snapshot.startPoint.longitude, accuracy: 8, timestamp: now };
     for (const who of [host, guest, other]) {
       assert.equal((await action(who, "check-in-start", "in", { fix })).body.error, undefined);
@@ -95,6 +113,18 @@ for (const [format, mode] of [["claim-the-city", "claim"], ["hide-and-seek", "se
     assert.equal((await post(guest, survey)).status, 200);
     assert.equal((await host.post(field, { type: "stop", testId })).status, 200);
     assert.ok((await getMine(host)).surveyEligible);
+    await new Promise(resolve => server.close(resolve));
+    server = createSoloServer(options);
+    await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+    const restore = client => {
+      const next = fresh();
+      const cookie = [...client.cookies].map(([key, value]) => `${key}=${value}`).join("; ");
+      return { get: path => next.get(path, { cookie }), post: (path, body) => next.post(path, body, { cookie }) };
+    };
+    host = restore(host);
+    guest = restore(guest);
+    assert.equal((await guest.get(`${api}/rooms/${roomCode}`)).status, 404);
+    assert.equal((await getMine(guest)).survey.response.enjoyment, 4);
     const summary = (await host.get(resultsUrl)).body.summary;
     assert.equal(summary.snapshotHash, snapshot.hash);
     assert.equal(summary.eligibleParticipants, 3);
@@ -111,5 +141,9 @@ for (const [format, mode] of [["claim-the-city", "claim"], ["hide-and-seek", "se
     assert.equal(after.answeredSurveys, 0);
     assert.equal(after.reports.length, 0);
     assert.equal(after.distinctRespondents, 0);
+    now += 30 * 24 * 60 * 60_000;
+    const accountAfterRetention = fresh();
+    await signInWithSandboxOtp(accountAfterRetention, "feedback-former-guest@kelana.test", "Peserta terdaftar");
+    assert.equal((await post(accountAfterRetention, survey)).status, 404);
   });
 }

@@ -1630,7 +1630,7 @@ class SeekController {
       clearActiveRoom(leavingCode);
       this.toast.resetDedupe();
       this.toast.show({ message: toastText, tone: "info", dedupeKey: `seek:leave:${leavingCode}` });
-      this.onBack(current.fieldPlaytest && current.room.startedAt !== null ? { surveyRoomCode: leavingCode } : undefined);
+      this.onBack(current.fieldPlaytest ? { surveyRoomCode: leavingCode } : undefined);
     } catch (error) {
       if (!this.lifecycle.signal.aborted) {
         this.reportError(error, { surface: "lobby", action: "leave" }, "lobby");
@@ -1657,6 +1657,10 @@ class SeekController {
 
   handleNavigateCatalog = () => {
     const current = this.liveSig.peek();
+    if (current?.fieldPlaytest && current.room.outcome) {
+      this.onBack({ surveyRoomCode: current.room.code });
+      return;
+    }
     if (current?.pass.mode || current?.room.phase === "canceled") {
       this.onBack();
       return;

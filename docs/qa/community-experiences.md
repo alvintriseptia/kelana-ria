@@ -36,11 +36,11 @@ Organizers use `GET /api/rulebooks/field-tests/metrics?testId=<id>`. A community
 
 During a private field game, open the room menu and choose **Laporkan kendala**. Pick the type of issue and optionally attach a public Claim landmark, an active challenge you can see, or a public Hide & Seek point of interest. The immediate safety plan and leave action are always separate. Use the same form to update a report's note or withdraw it.
 
-The round result offers **Isi survei singkat**. Confirming an early exit from a started group room takes you to the catalog with the same optional survey. You can reopen the offer on that catalog entry after a reload until you choose **Lewati**. Every question is optional. You can update or withdraw a submitted survey.
+The round result, including an organizer stop, offers **Isi survei singkat**. After you leave, the catalog offers access to your submitted reports and to the survey if you started the round. You can reopen that catalog entry after a reload until you choose **Lewati**. The original room address also offers feedback access after closure. Every survey question is optional. You can update or withdraw a submitted survey.
 
 A community owner or the editor who created the iteration can open **Lihat masukan peserta** in Studio. Reports and surveys are private. The organizer receives the submitted text and selected public context, without names, player roles, positions, or participant identifiers. Avoid personal contact details or hiding locations in text. Feedback is available for 30 days after the most recent change and is excluded from publication and AI generation. Withdrawing removes submitted content and keeps only the minimum revision needed to reject delayed retries.
 
-The survey response rate divides distinct respondents by distinct participants who started rooms in the iteration. One participant can answer for each room they played. Skipped questions among submitted surveys count as missing. Reports remain separate from survey counts. [Feedback issue #240](https://github.com/alvintriseptia/kelana-ria/issues/240)
+The survey response rate divides distinct respondents by distinct participants who started rooms in the iteration. The service stores scoped pseudonyms and start or exit times for this calculation and to keep surveys reachable even after rooms close or the server restarts. It keeps all starts in the iteration while its feedback is retained, so nonresponses stay in the denominator. One participant can answer for each room they played. Skipped questions among submitted surveys count as missing. Reports remain separate from survey counts. [Feedback issue #240](https://github.com/alvintriseptia/kelana-ria/issues/240)
 
 ## Creator revenue
 

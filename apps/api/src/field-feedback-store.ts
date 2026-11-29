@@ -9,7 +9,7 @@ const reportReasons = new Set<FieldFeedbackReason>([
 const surveyBooleans = ["discovered", "learned", "exploreFurther", "joinAgain"] as const;
 const surveyQuestions = ["enjoyment", ...surveyBooleans] as const;
 const maxReportKeys = 12;
-const retentionMs = 30 * 24 * 60 * 60_000;
+export const fieldFeedbackRetentionMs = 30 * 24 * 60 * 60_000;
 
 function hasFields(input: unknown, allowed: readonly string[]): input is Record<string, unknown> {
   if (input === null || typeof input !== "object") return false;
@@ -116,6 +116,24 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     );
     CREATE INDEX IF NOT EXISTS field_feedback_by_participant ON field_feedback (test_id, participant_id);
     CREATE INDEX IF NOT EXISTS field_feedback_by_age ON field_feedback (changed_at);
+    CREATE TABLE IF NOT EXISTS field_feedback_participants (
+      test_id TEXT NOT NULL,
+      room_code TEXT NOT NULL,
+      seat_id TEXT NOT NULL,
+      participant_id TEXT NOT NULL,
+      started_at INTEGER NOT NULL,
+      survey_at INTEGER,
+      PRIMARY KEY (test_id, room_code, seat_id)
+    );
+    CREATE INDEX IF NOT EXISTS field_feedback_participants_by_identity
+      ON field_feedback_participants (test_id, participant_id, room_code);
+    CREATE TABLE IF NOT EXISTS field_feedback_aliases (
+      test_id TEXT NOT NULL,
+      former_id TEXT NOT NULL,
+      participant_id TEXT NOT NULL,
+      changed_at INTEGER NOT NULL,
+      PRIMARY KEY (test_id, former_id)
+    );
   `);
 
   // An empty reason identifies the survey. A null payload identifies a withdrawal.
@@ -140,7 +158,8 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
       (test_id, room_code, participant_id, reason, context_kind, context_id, payload, revision, retry_revision, changed_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const testIds = db.prepare("SELECT DISTINCT test_id AS testId FROM field_feedback");
+  const testIds = db.prepare(`SELECT test_id AS testId FROM field_feedback
+    UNION SELECT test_id FROM field_feedback_participants`);
   const byParticipant = db.prepare(`SELECT ${columns} FROM field_feedback WHERE test_id = ? AND participant_id = ?`);
   const moveRow = db.prepare("UPDATE field_feedback SET participant_id = ? WHERE rowid = ?");
   const mergeRow = db.prepare(`
@@ -148,6 +167,30 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
   `);
   const deleteRow = db.prepare("DELETE FROM field_feedback WHERE rowid = ?");
   const deleteExpired = db.prepare("DELETE FROM field_feedback WHERE changed_at <= ?");
+  const recordParticipant = db.prepare(`
+    INSERT INTO field_feedback_participants (test_id, room_code, seat_id, participant_id, started_at, survey_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (test_id, room_code, seat_id) DO UPDATE
+      SET survey_at = COALESCE(field_feedback_participants.survey_at, excluded.survey_at)
+  `);
+  const surveyAccess = db.prepare(`SELECT MIN(survey_at) AS surveyAt FROM field_feedback_participants
+    WHERE test_id = ? AND room_code = ? AND participant_id = ? AND survey_at IS NOT NULL`);
+  const eligible = db.prepare("SELECT DISTINCT participant_id AS participantId FROM field_feedback_participants WHERE test_id = ?");
+  const migrateParticipant = db.prepare("UPDATE field_feedback_participants SET participant_id = ? WHERE test_id = ? AND participant_id = ?");
+  const priorAlias = db.prepare("SELECT participant_id AS participantId FROM field_feedback_aliases WHERE test_id = ? AND former_id = ?");
+  const rememberAlias = db.prepare("INSERT OR IGNORE INTO field_feedback_aliases VALUES (?, ?, ?, ?)");
+  const deleteExpiredParticipants = db.prepare(`
+    DELETE FROM field_feedback_participants AS seat
+    WHERE COALESCE(seat.survey_at, seat.started_at) <= ?
+    AND NOT EXISTS (
+      SELECT 1 FROM field_feedback AS feedback WHERE feedback.test_id = seat.test_id
+    )
+  `);
+  const deleteExpiredAliases = db.prepare(`
+    DELETE FROM field_feedback_aliases AS alias WHERE alias.changed_at <= ?
+      AND NOT EXISTS (SELECT 1 FROM field_feedback_participants AS seat WHERE seat.test_id = alias.test_id)
+      AND NOT EXISTS (SELECT 1 FROM field_feedback AS feedback WHERE feedback.test_id = alias.test_id)
+  `);
 
   function writeTransaction<T>(action: () => T): T {
     const nested = db.isTransaction;
@@ -239,12 +282,20 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     };
   }
 
-  function reconcileParticipants(ids: (testId: string) => { from: string; to: string }) {
+  function reconcileParticipants(
+    ids: (testId: string) => { from: string; to: string }, knownTests: ReadonlySet<string> = new Set(), now = Date.now(),
+  ) {
     writeTransaction(() => {
-      for (const { testId } of testIds.all() as { testId: string }[]) {
+      const tests = new Set([...knownTests, ...testIds.all().map(row => row.testId as string)]);
+      for (const testId of tests) {
         const { from, to } = ids(testId);
         if (from === to) continue;
-        for (const row of byParticipant.all(testId, from) as FeedbackRow[]) {
+        const previous = priorAlias.get(testId, from)?.participantId;
+        if (previous && previous !== to) continue;
+        const result = migrateParticipant.run(to, testId, from);
+        const rows = byParticipant.all(testId, from) as FeedbackRow[];
+        if (knownTests.has(testId) || Number(result.changes) > 0 || rows.length) rememberAlias.run(testId, from, to, now);
+        for (const row of rows) {
           const collision = byKey.get(testId, row.roomCode, to, row.reason, row.contextKind, row.contextId) as
             FeedbackRow | undefined;
           if (!collision) {
@@ -262,9 +313,31 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     });
   }
 
-  function prune(now: number) {
-    deleteExpired.run(now - retentionMs);
+  function recordParticipants(
+    testId: string, roomCode: string, startedAt: number,
+    seats: { seatId: string; participantId: string; surveyAt: number | null }[], now: number,
+  ) {
+    writeTransaction(() => {
+      for (const { seatId, participantId, surveyAt } of seats) {
+        if (surveyAt !== null && surveyAt <= now - fieldFeedbackRetentionMs) continue;
+        const canonical = (priorAlias.get(testId, participantId)?.participantId as string | undefined) ?? participantId;
+        recordParticipant.run(testId, roomCode, seatId, canonical, startedAt, surveyAt);
+      }
+    });
   }
 
-  return { mine, setReport, setSurvey, summary, reconcileParticipants, prune };
+  function prune(now: number) {
+    const cutoff = now - fieldFeedbackRetentionMs;
+    deleteExpired.run(cutoff);
+    deleteExpiredParticipants.run(cutoff);
+    deleteExpiredAliases.run(cutoff);
+  }
+
+  return {
+    mine, setReport, setSurvey, summary, reconcileParticipants, recordParticipants, prune,
+    surveyAt: ({ testId, roomCode, participantId }: Scope) =>
+      surveyAccess.get(testId, roomCode, participantId)?.surveyAt as number | null,
+    eligibleParticipants: (testId: string) => new Set(eligible.all(testId).map(row => row.participantId as string)),
+    transferred: ({ testId, participantId }: Scope) => Boolean(priorAlias.get(testId, participantId)),
+  };
 }

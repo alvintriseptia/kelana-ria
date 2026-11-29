@@ -9,6 +9,7 @@ import {
   attachPress,
 } from "./game-motion";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
+import { FieldFeedbackActions } from "./field-feedback-entry";
 import type { LiveLocationStatus } from "./live-location";
 import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
 import { renderQrSvg } from "./qr-svg";
@@ -269,10 +270,12 @@ export function LobbySeatItem({
 export function CanceledRoomCard({
   roomCode,
   title,
+  fieldFeedback,
   onBackToCatalog,
 }: {
   roomCode: string;
   title: string;
+  fieldFeedback?: { started: boolean };
   onBackToCatalog: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -296,12 +299,13 @@ export function CanceledRoomCard({
           <span class="rb-badge">Kode: {roomCode}</span>
           <span class="rb-badge rb-badge-danger">Dibatalkan</span>
         </div>
-        <h2>Host membatalkan ruang ini</h2>
+        <h2>{fieldFeedback ? "Uji lapangan dihentikan" : "Host membatalkan ruang ini"}</h2>
         <p>
-          Lobi untuk <strong>{title}</strong> sudah ditutup oleh Host. Kamu bisa kembali ke katalog
+          {fieldFeedback?.started ? "Ruang" : "Lobi"} untuk <strong>{title}</strong> sudah ditutup oleh Host. Kamu bisa kembali ke katalog
           untuk membuat ruang baru atau bergabung ke ruang lain.
         </p>
         <div class="rb-actions">
+          {fieldFeedback && <FieldFeedbackActions roomCode={roomCode} survey={fieldFeedback.started} reports />}
           <button type="button" class="primary" data-nav="catalog" onClick={onBackToCatalog}>
             Kembali ke Katalog
           </button>

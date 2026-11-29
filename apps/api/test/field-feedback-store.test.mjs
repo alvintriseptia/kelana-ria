@@ -172,3 +172,55 @@ test("prunes records and tombstones 30 days from their last actual change", t =>
   store.prune(now + thirtyDays + 1);
   assert.deepEqual(store.mine(participant, false).reports, []);
 });
+
+test("persisted starts keep a single respondent across account aliases and later room updates", t => {
+  const { db, store } = fixture(t);
+  const account = { ...participant, participantId: "account-pseudonym" };
+  const seats = [
+    { seatId: "guest-seat", participantId: participant.participantId, surveyAt: null },
+    { seatId: "account-seat", participantId: account.participantId, surveyAt: null },
+  ];
+  store.recordParticipants(participant.testId, participant.roomCode, now, seats, now);
+  assert.equal(store.eligibleParticipants(participant.testId).size, 2);
+  store.reconcileParticipants(() => ({ from: participant.participantId, to: account.participantId }));
+  assert.equal(store.eligibleParticipants(participant.testId).size, 1);
+
+  const restored = createFieldFeedbackStore(db);
+  const close = now + 100;
+  restored.recordParticipants(participant.testId, participant.roomCode, now, seats.map(seat => ({ ...seat, surveyAt: close })), close);
+  assert.deepEqual([...restored.eligibleParticipants(participant.testId)], [account.participantId]);
+  assert.equal(restored.surveyAt(participant), null);
+  assert.equal(restored.surveyAt(account), close);
+  assert.equal(restored.setSurvey(account, { learned: true }, 0, close), "ok");
+  assert.equal(restored.summary(iteration, restored.eligibleParticipants(participant.testId)).responseRate, 1);
+  restored.prune(close + thirtyDays);
+  assert.equal(restored.eligibleParticipants(participant.testId).size, 0);
+  assert.equal(restored.surveyAt(account), null);
+});
+
+test("retained survey responses keep their full starting cohort", t => {
+  const { store } = fixture(t);
+  store.recordParticipants(participant.testId, participant.roomCode, now, [
+    { seatId: "one", participantId: participant.participantId, surveyAt: now },
+    { seatId: "two", participantId: "did-not-answer", surveyAt: now },
+  ], now);
+  assert.equal(store.setSurvey(participant, { learned: true }, 0, now + 1), "ok");
+  store.prune(now + thirtyDays);
+  assert.equal(store.summary(iteration, store.eligibleParticipants(participant.testId)).responseRate, 0.5);
+  store.prune(now + thirtyDays + 1);
+  assert.equal(store.eligibleParticipants(participant.testId).size, 0);
+});
+
+test("a guest alias reconciled before start retires the old credential and normalizes future enrollment", t => {
+  const { store } = fixture(t);
+  const accountId = "account-pseudonym";
+  const tests = new Set([participant.testId]);
+  store.reconcileParticipants(() => ({ from: participant.participantId, to: accountId }), tests, now);
+  store.reconcileParticipants(() => ({ from: participant.participantId, to: "different-account" }), tests, now + 1);
+  assert.equal(store.transferred(participant), true);
+  store.recordParticipants(participant.testId, participant.roomCode, now + 2, [
+    { seatId: "old-guest-seat", participantId: participant.participantId, surveyAt: null },
+    { seatId: "existing-account-seat", participantId: accountId, surveyAt: null },
+  ], now + 2);
+  assert.deepEqual([...store.eligibleParticipants(participant.testId)], [accountId]);
+});

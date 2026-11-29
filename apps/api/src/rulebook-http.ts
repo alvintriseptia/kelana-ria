@@ -16,7 +16,7 @@ import type {
   SeekMapPreviewRequest,
 } from "@kelana-ria/contracts";
 import { AUTH_SESSION_COOKIE, ensureAdmin } from "./auth-http.js";
-import { credential, hasJsonBody, isId, isObject, json, requestBody, setCredential } from "./http.js";
+import { clearCookie, credential, hasJsonBody, isId, isObject, json, requestBody, setCredential } from "./http.js";
 import type { MidtransNotificationPayload } from "./midtrans-adapter.js";
 import type { PlaySeekCardParams } from "./seek-engine/deck-engine.js";
 import type { GeoSeedRequest } from "./seek-engine/geo-seeder.js";
@@ -88,19 +88,31 @@ export function rulebookHandler(
     const existing = credential(request, cookieName);
     if (existing) return existing;
     const fresh = randomBytes(32).toString("base64url");
-    setCredential(request, response, cookieName, fresh, "/api/rulebooks", secureCookie);
+    setCredential(request, response, cookieName, fresh, "/api", secureCookie);
     return fresh;
+  }
+
+  function reconcileGuest(request: IncomingMessage, response: ServerResponse, user: AuthUser, ts: number): string {
+    const principal = `user:${user.userId}`;
+    const guest = credential(request, cookieName);
+    if (guest) {
+      // Existing browsers can still hold the old rulebook-scoped cookie.
+      store.migrateOwner(guest, principal, ts);
+      clearCookie(request, response, cookieName, "/api/rulebooks", secureCookie, "Strict");
+      clearCookie(request, response, cookieName, "/api", secureCookie, "Strict");
+    }
+    return principal;
   }
 
   function resolveReadCred(request: IncomingMessage, response: ServerResponse, ts: number): string | undefined {
     const user = resolveUser?.(request, response, ts);
-    if (user) return `user:${user.userId}`;
+    if (user) return reconcileGuest(request, response, user, ts);
     return credential(request, cookieName);
   }
 
   function resolveWriteSession(request: IncomingMessage, response: ServerResponse, ts: number): { cred: string; user: AuthUser | null } {
     const user = resolveUser?.(request, response, ts) ?? null;
-    if (user) return { cred: `user:${user.userId}`, user };
+    if (user) return { cred: reconcileGuest(request, response, user, ts), user };
     return { cred: ensureGuestCred(request, response), user: null };
   }
 

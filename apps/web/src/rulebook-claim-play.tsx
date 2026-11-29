@@ -1396,13 +1396,17 @@ function ClaimPlayApp({
         dedupeKey: `claim:leave:${leavingCode}`,
       });
       if (!wasActiveSolo) {
-        onBack(live.fieldPlaytest && live.room.startedAt !== null ? { surveyRoomCode: leavingCode } : undefined);
+        onBack(live.fieldPlaytest ? { surveyRoomCode: leavingCode } : undefined);
       }
     });
   }
 
   function handleNavigateCatalog() {
     const live = liveSig.value;
+    if (live?.fieldPlaytest && live.room.outcome) {
+      onBack({ surveyRoomCode: live.room.code });
+      return;
+    }
     if (live?.pass.mode || live?.room.phase === "canceled") {
       onBack();
       return;
@@ -1848,6 +1852,7 @@ function ClaimPlayApp({
       <CanceledRoomCard
         roomCode={live.room.code}
         title={live.room.packMeta.title}
+        fieldFeedback={live.fieldPlaytest ? { started: live.room.startedAt !== null } : undefined}
         onBackToCatalog={handleNavigateCatalog}
       />
     );

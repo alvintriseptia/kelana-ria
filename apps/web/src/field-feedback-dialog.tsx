@@ -9,12 +9,22 @@ import { fetchApiJson } from "./player-errors";
 import { mountPreactOverlay } from "./ui/mount";
 import "./field-feedback.css";
 
-type Options = { roomCode: string; mode: FieldFeedbackMode; targets?: FieldFeedbackTarget[]; restoreFocus: HTMLElement };
+type Options = {
+  roomCode: string; mode: FieldFeedbackMode; targets?: FieldFeedbackTarget[];
+  manageOnly: boolean; restoreFocus: HTMLElement;
+};
 type ApiReply = { feedback?: FieldFeedbackMine; error?: string };
 const endpoint = "/api/rulebooks/field-tests/feedback";
 const contextKey = (context?: FieldFeedbackContext) => context ? JSON.stringify([context.kind, context.id]) : "";
+const saveErrors: Record<string, string> = {
+  "feedback-stale": "Masukan sudah berubah. Muat ulang untuk melihat isian terbaru.",
+  "feedback-context-unavailable": "Titik atau tantangan ini sudah tidak tersedia.",
+  "feedback-limit": "Batas laporan tercapai. Kamu masih bisa memperbarui laporan yang sudah ada.",
+  "report-not-available": "Sesi ini sudah ditutup. Kamu masih bisa mengubah laporan yang pernah dikirim.",
+  "survey-not-available": "Survei belum tersedia atau masa pengisiannya sudah habis.",
+};
 
-function FeedbackDialog({ roomCode, mode, targets = [], onClose }: Omit<Options, "restoreFocus"> & { onClose: () => void }) {
+function FeedbackDialog({ roomCode, mode, targets = [], manageOnly, onClose }: Omit<Options, "restoreFocus"> & { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<AbortController | null>(null);
   const titleId = useId();
@@ -64,11 +74,7 @@ function FeedbackDialog({ roomCode, mode, targets = [], onClose }: Omit<Options,
       const { ok, data } = await fetchApiJson<ApiReply>(endpoint, { signal, body: { roomCode, ...body, withdraw } });
       if (signal?.aborted) return;
       if (!ok || !data.feedback) {
-        setError(data.error === "feedback-stale"
-          ? "Masukan sudah berubah. Muat ulang untuk melihat isian terbaru."
-          : data.error === "feedback-context-unavailable" ? "Titik atau tantangan ini sudah tidak tersedia."
-            : data.error === "feedback-limit" ? "Batas laporan tercapai. Kamu masih bisa memperbarui laporan yang sudah ada."
-              : "Masukan belum tersimpan. Coba lagi.");
+        setError(saveErrors[data.error ?? ""] ?? "Masukan belum tersimpan. Coba lagi.");
         return;
       }
       setMine(data.feedback);
@@ -122,7 +128,7 @@ function FeedbackDialog({ roomCode, mode, targets = [], onClose }: Omit<Options,
       onClose();
     }}>
       <header>
-        <h2 id={titleId}>{survey ? "Survei uji lapangan" : "Laporkan kendala"}</h2>
+        <h2 id={titleId}>{survey ? "Survei uji lapangan" : manageOnly ? "Kelola laporan" : "Laporkan kendala"}</h2>
         <button class="secondary" type="button" aria-label="Tutup formulir" onClick={onClose}>×</button>
       </header>
       <p>Opsional. Penyelenggara uji dapat membaca masukan ini selama 30 hari. Hindari nama, nomor kontak, dan lokasi persembunyian.</p>
@@ -163,8 +169,8 @@ function FeedbackDialog({ roomCode, mode, targets = [], onClose }: Omit<Options,
       ) : <p>Survei tersedia setelah permainan selesai atau setelah kamu keluar dari ronde.</p>)}
       {mine && !survey && (
         <>
-          <p>Untuk segera keluar, gunakan rencana lapangan dan tombol keluar di menu ruang.</p>
-          <form key={formKey} onSubmit={reportForm}>
+          {!manageOnly && <p>Untuk segera keluar, gunakan rencana lapangan dan tombol keluar di menu ruang.</p>}
+          {(!manageOnly || editing) && <form key={formKey} onSubmit={reportForm}>
             <label><span>Jenis kendala</span>
               <select name="reason" required disabled={Boolean(editing)}>
                 <option value="" selected={!editing}>Pilih kendala</option>
@@ -184,10 +190,11 @@ function FeedbackDialog({ roomCode, mode, targets = [], onClose }: Omit<Options,
                 {editing ? "Batalkan perubahan" : "Tutup"}
               </button>
             </div>
-          </form>
+          </form>}
+          {manageOnly && !mine.reports.some(report => !report.withdrawn) && <p>Belum ada laporan yang bisa diubah.</p>}
           {mine.reports.some(report => !report.withdrawn) && <ul class="field-feedback-reports" aria-label="Laporanmu">
             {mine.reports.filter(report => !report.withdrawn).map(report => {
-              const label = targets.find(target => contextKey(target) === contextKey(report.context))?.label;
+              const label = targets.find(target => contextKey(target) === contextKey(report.context))?.label ?? report.context?.id;
               return <li key={report.reason + contextKey(report.context)}>
                 <strong>{fieldFeedbackReasons[report.reason]}{label ? ` · ${label}` : ""}</strong>
                 {report.note && <p>{report.note}</p>}

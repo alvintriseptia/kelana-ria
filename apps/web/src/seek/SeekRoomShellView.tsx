@@ -131,6 +131,7 @@ export function SeekRoomShellView({
       <CanceledRoomCard
         roomCode={room.code}
         title={room.packMeta.title}
+        fieldFeedback={payload.fieldPlaytest ? { started: room.startedAt !== null } : undefined}
         onBackToCatalog={onNavigateCatalog}
       />
     );

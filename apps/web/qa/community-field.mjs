@@ -135,9 +135,9 @@ try {
       await layout(page, `field-${slug}-room`, 390);
       const fieldRoomCode = new URL(page.url()).searchParams.get("room");
       assert.ok(fieldRoomCode);
-      const seatAction = async (context, type, fields = {}) => {
+      const seatAction = async (context, type, fields = {}, code = fieldRoomCode) => {
         const response = await context.request.post(`${origin}/api/rulebooks`, {
-          data: { type: "room-action", roomCode: fieldRoomCode, action: { type, actionId: `feedback-${type}`, ...fields } },
+          data: { type: "room-action", roomCode: code, action: { type, actionId: `feedback-${type}`, ...fields } },
         });
         const result = await response.json();
         assert.equal(result.error, undefined, JSON.stringify(result));
@@ -169,11 +169,23 @@ try {
       await page.keyboard.press("Escape");
       await report.waitFor({ state: "hidden" });
       assert.ok(await roomMenu.evaluate(element => element === document.activeElement), "Closing feedback should restore menu focus");
+      const guestCookie = (await participant.cookies()).find(cookie => cookie.name === "kelana_rulebook");
+      assert.equal(guestCookie?.path, "/api");
+      if (slug === "seek") {
+        // Recreate the cookie scope shipped before account migration was repaired.
+        await participant.clearCookies({ name: guestCookie.name });
+        await participant.addCookies([{ ...guestCookie, path: "/api/rulebooks" }]);
+      }
+      const auth = await signInQaContext(participant, origin, `field-${slug}-guest@kelana.test`, "Peserta QA");
+      assert.equal(auth.migrated, slug === "claim");
+      await page.reload();
+      await roomMenu.waitFor();
+      assert.equal((await participant.cookies()).some(cookie => cookie.name === "kelana_rulebook"), false);
       await roomMenu.click();
       await page.getByTestId("menu-leave-btn").click();
       await page.getByTestId("confirm-dialog-submit").click();
       await page.waitForURL("**/catalog");
-      const offer = page.getByRole("region", { name: "Survei uji lapangan" });
+      const offer = page.getByRole("region", { name: "Masukan uji lapangan" });
       await offer.getByRole("button", { name: "Isi survei singkat" }).click();
       const survey = page.getByRole("dialog", { name: "Survei uji lapangan" });
       await survey.getByLabel("Seberapa seru permainannya?").selectOption("5");
@@ -186,6 +198,13 @@ try {
       await panel.getByText("1 peserta mengirim survei dari 2 yang memulai. Tingkat respons 50%.", { exact: true }).waitFor();
       await panel.getByText("Laporan kendala (1)", { exact: true }).click();
       assert.ok(await panel.getByText("Jalur pejalan kaki ditutup", { exact: true }).isVisible());
+      await survey.getByRole("button", { name: "Selesai", exact: true }).click();
+      await offer.getByRole("button", { name: "Kelola laporan", exact: true }).click();
+      const manage = page.getByRole("dialog", { name: "Kelola laporan" });
+      await manage.getByText("Jalur pejalan kaki ditutup", { exact: true }).waitFor();
+      await manage.getByRole("button", { name: "Tarik laporan", exact: true }).click();
+      await manage.getByText("Masukan ditarik.").waitFor();
+      await manage.getByRole("button", { name: "Tutup formulir", exact: true }).click();
       await page.reload();
       await offer.getByRole("button", { name: "Isi survei singkat" }).click();
       assert.equal(await survey.getByLabel("Seberapa seru permainannya?").inputValue(), "5");
@@ -194,6 +213,26 @@ try {
       await survey.getByRole("button", { name: "Lewati", exact: true }).click();
       await offer.getByRole("button", { name: "Lewati", exact: true }).click();
       await offer.waitFor({ state: "hidden" });
+
+      const testId = await panel.locator("[data-field-test]").getAttribute("data-field-test");
+      const opened = await post("/field-tests", { type: "open-room", testId, mode: "group" });
+      assert.equal(opened.status(), 200);
+      const canceledRoom = (await opened.json()).invitation;
+      const joined = await participant.request.post(`${origin}/api/rulebooks/field-tests`, {
+        data: { type: "join", token: canceledRoom.token, consent: true, name: "Peserta QA" },
+      });
+      assert.equal(joined.status(), 200);
+      for (const context of [owner, participant]) {
+        await seatAction(context, "check-in-start", { fix: { ...fix, timestamp: Date.now() } }, canceledRoom.roomCode);
+        await seatAction(context, "ready", { ready: true }, canceledRoom.roomCode);
+      }
+      await seatAction(owner, "start", {}, canceledRoom.roomCode);
+      await page.goto(`${origin}/?play=rulebook-${slug}&room=${canceledRoom.roomCode}`);
+      await roomMenu.waitFor();
+      assert.equal((await post("/field-tests", { type: "stop", testId })).status(), 200);
+      const canceled = page.getByTestId("canceled-room-card");
+      await canceled.getByRole("button", { name: "Isi survei singkat", exact: true }).click();
+      await survey.getByLabel("Seberapa seru permainannya?").waitFor();
     } finally {
       await participant.close();
     }
