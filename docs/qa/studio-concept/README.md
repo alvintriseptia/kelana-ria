@@ -118,3 +118,22 @@ Build the baseline from `e02fe46` to compare the previous production layout
 with the current build. The fixtures are cloned from the real official packs
 through the production editor and use local offline map data. The screenshots
 and automated browser interactions are simulated QA evidence.
+
+### Asisten AI
+
+Open **Asisten AI** in any of the four steps of an editable draft. Paste a guide
+or attach a PDF, TXT, or Markdown file up to 2 MiB. The guide shelf belongs to
+the current draft version. The assistant shows whether the reply came from the
+live provider or the simulation fallback and how many guide passages were used.
+
+Review the proposed changes before applying them. Checked locations appear on the
+existing map as preview rings. Locations that could not be resolved open the
+manual pin tool with their name prefilled. An explicit apply saves the checked
+changes as one batch. **Urungkan** in Peta restores the last batch while it is
+still the latest saved change. Apply or cancel pending location edits before
+using undo. Imported OSM locations and observation challenges still require a
+field check in **Validasi & Ajukan**.
+
+The Studio browser suite includes the chat journey with recorded OSM fixtures.
+It covers draft-scoped guide storage, preview, selective apply and undo, and
+publication gates for both formats at all six authoring viewport sizes.

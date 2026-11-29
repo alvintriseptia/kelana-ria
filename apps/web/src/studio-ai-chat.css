@@ -1,0 +1,118 @@
+.studio-ai-trigger { min-width: 44px; }
+.studio-ai-chat {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: .75rem;
+  padding: .8rem;
+  border: 1px solid var(--studio-rule);
+  border-radius: .9rem;
+  background: var(--studio-paper);
+  color: var(--studio-ink);
+  overflow-wrap: anywhere;
+}
+.studio-ai-chat h4, .studio-ai-chat h5 { margin: 0; font-size: 1rem; }
+.studio-ai-chat h4 { font: 700 1.6rem/1 "Barlow Condensed", sans-serif; }
+.studio-ai-chat-head,
+.studio-ai-actions,
+.studio-ai-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+}
+.studio-ai-chat-head {
+  position: sticky;
+  top: -.8rem;
+  z-index: 1;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--studio-rule);
+  background: var(--studio-paper);
+}
+.studio-ai-chat :is(button, .studio-ai-file) { min-width: 44px; min-height: 44px; }
+.studio-ai-shelf, .studio-ai-thread, .studio-ai-compose, .studio-ai-proposals, .studio-ai-unresolved, .studio-ai-shelf form {
+  display: grid;
+  min-width: 0;
+  gap: .5rem;
+}
+.studio-ai-shelf {
+  padding: .6rem;
+  border: 1px solid var(--studio-rule);
+  border-radius: .7rem;
+  background: var(--studio-leaf);
+}
+.studio-ai-shelf ul { margin: 0; padding: 0; list-style: none; display: grid; gap: .35rem; }
+.studio-ai-shelf li, .studio-ai-proposal {
+  border: 1px solid var(--studio-rule);
+  border-radius: .65rem;
+  background: var(--studio-paper);
+}
+.studio-ai-shelf li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .3rem;
+  padding-inline: .5rem;
+}
+.studio-ai-file {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  padding-inline: .65rem;
+  color: var(--studio-ink);
+  font-weight: 750;
+  cursor: pointer;
+}
+.studio-ai-file:focus-within { outline: 2px solid #a34e24; outline-offset: 2px; }
+.studio-ai-file:has(input:disabled) { opacity: .55; cursor: default; }
+.studio-ai-quick { display: grid; gap: .3rem; justify-items: stretch; }
+.studio-ai-quick .studio-tool { border: 1px solid var(--studio-rule); text-align: start; }
+.studio-ai-thread > p { padding: .6rem .7rem; border-radius: .75rem; font-size: .9rem; white-space: pre-wrap; }
+.studio-ai-thread [data-chat-turn="assistant"] { background: var(--studio-leaf); }
+.studio-ai-thread [data-chat-turn="user"] { background: #e4eef3; margin-inline-start: 1rem; }
+.studio-ai-proposal {
+  min-height: 44px;
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: center;
+  padding: .3rem .55rem .3rem 0;
+  cursor: pointer;
+}
+.studio-ai-proposal > input { justify-self: center; accent-color: var(--rb-forest); }
+.studio-ai-proposal > span { display: grid; gap: .15rem; min-width: 0; }
+.studio-ai-proposal:has(input:checked) { background: var(--studio-leaf); border-color: #8ba782; }
+.studio-ai-proposal small, .studio-ai-shelf small { color: var(--studio-muted); }
+.studio-ai-unresolved {
+  padding: .6rem;
+  border: 1px solid #c08f51;
+  border-radius: .65rem;
+  background: #fff1d8;
+}
+.studio-ai-unresolved p { font-size: .86rem; }
+.studio-ai-compose textarea, .studio-ai-shelf textarea { width: 100%; max-width: 100%; }
+.studio-ai-compose > button { justify-self: end; }
+
+@media (min-width: 1100px) {
+  .studio-map-side[data-assistant-active] > :is(#st-step2-bottom, #st-poi-drawer) { display: none; }
+  .studio-map-side[data-assistant-active] .studio-ai-chat { padding: 0; border: 0; }
+  .studio-map-side[data-assistant-active] .studio-ai-chat-head { top: 0; }
+  .studio-shell-editor .studio-workspace:has(> .studio-ai-dock:not([hidden])) {
+    grid-template-columns: clamp(136px, 13vw, 206px) minmax(0, 1fr) minmax(295px, 330px);
+  }
+  .studio-ai-dock:not([hidden]) { position: sticky; top: 1rem; max-height: 84dvh; overflow-y: auto; min-width: 0; }
+}
+
+@media (max-width: 1099px) {
+  .studio-ai-dock:not([hidden]) {
+    position: fixed;
+    z-index: 36;
+    right: max(.65rem, env(safe-area-inset-right));
+    bottom: max(.65rem, env(safe-area-inset-bottom));
+    width: min(420px, calc(100% - 1.3rem));
+    max-height: min(77dvh, 720px);
+    overflow-y: auto;
+    border: 1px solid var(--studio-rule);
+    border-radius: .9rem;
+    box-shadow: 0 9px 36px #20362c45;
+  }
+}

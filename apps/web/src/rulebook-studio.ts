@@ -1,5 +1,8 @@
-import { effect } from "@preact/signals";
+import { effect, signal as preactSignal } from "@preact/signals";
 import type {
+  StudioChatProposal,
+  StudioChatResponse,
+  StudioResolvedPinpoint,
   AuthAdminsReply,
   AuthMeReply,
   ClaimCardEffect,
@@ -106,6 +109,9 @@ import {
 import "./rulebook-seek-play.css";
 import "./studio-entry.css";
 import "./studio-workspace.css";
+import "./studio-ai-chat.css";
+import { createStudioChatState, renderStudioChatPanel } from "./studio-ai-chat";
+import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRows } from "./studio-chat-proposals";
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
@@ -239,6 +245,14 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   const studioPanelUnmounts: (() => void)[] = [];
   let ideaState = studioIdeaState();
   let ideaKey = "";
+  const assistantDock = document.createElement("div");
+  assistantDock.id = "st-ai-dock";
+  assistantDock.className = "studio-ai-dock";
+  assistantDock.hidden = true;
+  const assistantOnMap = preactSignal(false);
+  let assistant: ReturnType<typeof createStudioChatState> | undefined;
+  let assistantKey = "";
+  let stopAssistant: (() => void) | undefined;
   const step2: Step2State = {
     mapMode: "select",
     subTab: "primary",
@@ -370,6 +384,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     mapCfgPromise = null;
     step2.drawer = null;
     step2.inspectorCollapsed = false;
+    step2.assistantPinName = undefined;
     step2.pointQuery = "";
     step2.transitQuery = "";
     step2.transitFilter = "all";
@@ -728,7 +743,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       stopPoiPreview = effect(() => {
         const candidates = drawer.candidates.value;
         const selected = drawer.selected.value;
-        studioMapHandle?.setPoiCandidates(candidates, selected);
+        if (!assistant?.open.peek()) studioMapHandle?.setPoiCandidates(candidates, selected);
       });
     }
     poiDrawer.update(active, savingMap);
@@ -1045,10 +1060,29 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     if (step2.mapMode === "add") {
       const undoEntry = snapshotStep2Undo(latest, "Tambah titik di peta");
-      const msg = addPointAtCoordInDraft(pack, snap, coord, "di peta");
+      const name = step2.assistantPinName;
+      if (name && !pointInBoundary(coord, snap.boundaryPolygon)) {
+        step2.undoStack.pop();
+        step2.gpsError = "Pilih titik di dalam batas permainan.";
+        render();
+        return;
+      }
+      let msg: string;
+      if (name) {
+        step2.selected = addAssistantPoint(pack, snap, isClaimStudioPack(pack) ? "landmark" : "poi", coord, name);
+        msg = `${name} ditambahkan dari peta.`;
+      } else {
+        msg = addPointAtCoordInDraft(pack, snap, coord, "di peta");
+      }
       step2.gpsFeedback = "";
       step2.gpsError = "";
-      void persistStep2WithUndo(pack, snap, undoEntry, msg);
+      void persistStep2WithUndo(pack, snap, undoEntry, msg).then(saved => {
+        if (saved && name && step2.assistantPinName === name) {
+          step2.mapMode = "select";
+          step2.assistantPinName = undefined;
+          render();
+        }
+      });
       return;
     }
     if (step2.mapMode === "move" && step2.selected) {
@@ -1099,7 +1133,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         onSelectTarget: handleStep2SelectTarget,
         onMoveTarget: handleStep2MoveTarget,
         onMapClick: handleStep2MapClick,
-        onSelectPoiCandidate: id => poiDrawer?.focusCandidate(id),
+        onSelectPoiCandidate: id => {
+          if (assistant?.open.peek()) focusField(`[data-chat-proposal="${CSS.escape(id)}"]`);
+          else poiDrawer?.focusCandidate(id);
+        },
         onError: mapFailed,
       });
       if (reqId !== studioMapReq) {
@@ -1107,7 +1144,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         return;
       }
       studioMapHandle = handle;
-      if (poiDrawer) handle.setPoiCandidates(poiDrawer.candidates.value, poiDrawer.selected.value);
+      updateAssistantPins();
     } catch {
       mapFailed();
     }
@@ -1120,6 +1157,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }
 
   function clearStagedMapEdits() {
+    destroyAssistant();
     mapEdits.clear();
     mapEditsByDraft.clear();
     step2.saved = true;
@@ -1762,6 +1800,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const mapFindingsOpen = root.querySelector<HTMLDetailsElement>("[data-map-validation]")?.open;
     renderShell();
     if (signal.aborted) return;
+    syncAssistant();
     syncValidationFeedback();
     const mapFindings = root.querySelector<HTMLDetailsElement>("[data-map-validation]");
     if (mapFindingsOpen && mapFindings) mapFindings.open = true;
@@ -1781,6 +1820,122 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (checklist) studioPanelUnmounts.push(mountPreact(checklist, () => renderStudioChecklist(record)));
     const host = root.querySelector<HTMLElement>(`#${step === 2 ? "st-map-slot" : "st-editor-fields"} [data-studio-ai]`);
     if (host) mountIdeas(host, record);
+  }
+
+  function updateAssistantPins() {
+    const open = assistant?.open.value;
+    const selected = assistant?.selected.value;
+    const proposals = assistant?.response.value?.proposals ?? [];
+    if (!studioMapHandle || step !== 2) return;
+    if (open && selected) {
+      studioMapHandle.setPoiCandidates(chatProposalPins(chatProposalRows(proposals).filter(row => selected.has(row.key))), null);
+    } else {
+      studioMapHandle.setPoiCandidates(poiDrawer?.candidates.value ?? [], poiDrawer?.selected.value ?? null);
+    }
+  }
+
+  function destroyAssistant() {
+    assistant?.lifetime.abort();
+    stopAssistant?.();
+    stopAssistant = undefined;
+    assistant = undefined;
+    assistantKey = "";
+    assistantDock.parentElement?.removeAttribute("data-assistant-active");
+    assistantDock.hidden = true;
+    assistantDock.remove();
+  }
+
+  function layoutAssistant() {
+    const open = assistant?.open.peek() ?? false;
+    const onMap = step === 2;
+    assistantOnMap.value = onMap;
+    const workspace = root.querySelector(".studio-workspace");
+    const side = onMap ? root.querySelector(".studio-map-side") : null;
+    const parent = side ?? workspace;
+    if (parent && assistantDock.parentElement !== parent) {
+      assistantDock.parentElement?.removeAttribute("data-assistant-active");
+      parent.append(assistantDock);
+    }
+    assistantDock.hidden = !open;
+    side?.toggleAttribute("data-assistant-active", open);
+    root.querySelector('[data-action="studio-assistant"]')?.setAttribute("aria-expanded", String(open));
+    updateAssistantPins();
+  }
+
+  function toggleAssistant(open: boolean) {
+    if (!assistant) return;
+    assistant.open.value = open;
+    layoutAssistant();
+    if (open) {
+      focusField("#st-ai-heading");
+      void assistant.loadDocs();
+    } else focusField('[data-action="studio-assistant"]');
+  }
+
+  async function openAssistantMap() {
+    const source = assistant;
+    if (!(await flushDirtyFormIfNeeded())) throw new Error("Simpan perubahan aturan sebelum membuka peta.");
+    if (!source || source !== assistant) throw new Error("Buka kembali draf sebelum membuka peta.");
+    if (step !== 2) {
+      step = 2;
+      setValidationFeedback(null);
+      render();
+      focusField("#st-ai-heading");
+    }
+  }
+
+  async function manualAssistantPin(place: StudioResolvedPinpoint) {
+    await openAssistantMap();
+    const current = currentDraft();
+    if (!current || !isEditable(current) || step2.mapFailed) throw new Error("Muat kembali peta untuk menandai lokasi.");
+    if (isClaimStudioPack(current.pack) && !current.pack.geography.zones.length) throw new Error("Tambahkan zona di peta terlebih dahulu.");
+    if (assistant) assistant.open.value = false;
+    step2.mapMode = "add";
+    step2.assistantPinName = place.name;
+    step2.subTab = isClaimStudioPack(current.pack) ? "primary" : "secondary";
+    step2.drawer = null;
+    step2.editingChallenges = false;
+    render();
+    focusField('[data-map-mode="add"]');
+  }
+
+  async function saveAssistantProposals(proposals: StudioChatProposal[], result: StudioChatResponse) {
+    const source = assistant;
+    if (!(await flushDirtyFormIfNeeded())) throw new Error("Simpan perubahan editor sebelum menerapkan usulan.");
+    const draft = currentDraft();
+    if (!source || source !== assistant || !draft || !isEditable(draft) || busy || savingMap || savingForm) throw new Error("Buka kembali draf sebelum menerapkan usulan.");
+    const next = applyChatProposals(draft, proposals, result.attribution);
+    if (!next.changed) return 0;
+    const undo = snapshotStep2Undo(draft, "Usulan Asisten AI");
+    const saved = await persistStep2WithUndo(next.pack, next.snapshot, undo, "Usulan Asisten AI tersimpan.");
+    if (!saved) throw new Error("Usulan belum tersimpan. Periksa koneksi dan coba lagi.");
+    const updated = currentDraft();
+    if (updated?.packId === draft.packId && updated.version === draft.version) {
+      undo.assistantRevision = { pack: JSON.stringify(updated.pack), snapshotHash: updated.snapshot.hash };
+    }
+    return next.changed;
+  }
+
+  function syncAssistant() {
+    const draft = currentDraft();
+    if (view !== "editor" || !draft || !isEditable(draft) || authRequired) {
+      destroyAssistant();
+      return;
+    }
+    const key = `${authState?.user?.userId ?? ""}:${draft.packId}@${draft.version}`;
+    if (key !== assistantKey) {
+      destroyAssistant();
+      assistantKey = key;
+      const state = createStudioChatState(draft);
+      assistant = state;
+      const unmount = mountPreact(assistantDock, () => renderStudioChatPanel({
+        state, close: () => toggleAssistant(false), apply: saveAssistantProposals, manual: manualAssistantPin,
+        showMap: openAssistantMap, onMap: assistantOnMap,
+      }));
+      const stopPreview = effect(updateAssistantPins);
+      stopAssistant = () => { stopPreview(); unmount(); };
+    }
+    layoutAssistant();
   }
 
   function mountIdeas(host: HTMLElement, record: StudioVersionRecord) {
@@ -1954,7 +2109,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           : `<button type="button" class="secondary" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`}
         ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
         ${renderAccountChip(authState)}
-        ${editor ? '<div data-studio-assistant-slot hidden></div>' : ""}
+        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false">Asisten AI</button>' : ""}
         ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
           <summary aria-label="Alat Lanjutan">⋯</summary>
           <div class="studio-more-popover" role="menu">
@@ -2444,6 +2599,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       }
       return;
     }
+    if (btn.dataset.action === "studio-assistant" && assistant) {
+      toggleAssistant(!assistant.open.value);
+      return;
+    }
     if (btn.dataset.action === "open-landmark-challenges") {
       void (async () => {
         if (!(await flushDirtyFormIfNeeded())) return;
@@ -2618,6 +2777,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     if (btn.dataset.mapMode) {
       step2.mapMode = btn.dataset.mapMode as StudioMapMode;
+      if (step2.mapMode !== "add") step2.assistantPinName = undefined;
       if (step2.mapMode === "add") step2.editingChallenges = false;
       if (step2.mapMode === "add" && (step2.subTab === "start" || step2.subTab === "boundary" ||
           (format === "claim-the-city" && step2.subTab === "secondary"))) step2.subTab = "primary";
@@ -2630,6 +2790,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       step2.inspectorCollapsed = false;
       step2.subTab = btn.dataset.mapTab as Step2State["subTab"];
       step2.mapMode = "select";
+      step2.assistantPinName = undefined;
       step2.pointQuery = "";
       step2.pointPage = 0;
       openAccordions.delete("coord-inspector");
@@ -3165,8 +3326,16 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         };
 
         if (mapAction === "undo-map") {
-          const prev = step2.undoStack.pop();
+          const prev = step2.undoStack.at(-1);
           if (!prev) return;
+          if (prev.assistantRevision && (mapEdits.size ||
+              prev.assistantRevision.pack !== JSON.stringify(active.pack) || prev.assistantRevision.snapshotHash !== active.snapshot.hash)) {
+            errorMsg = mapEdits.size ? "Terapkan atau batalkan perubahan detail sebelum mengurungkan usulan." :
+              "Draf sudah berubah setelah usulan diterapkan. Sunting perubahan tersebut langsung di draf.";
+            render();
+            return;
+          }
+          step2.undoStack.pop();
           const backupSelected = step2.selected ? { ...step2.selected } : null;
           const backupSubTab = step2.subTab;
           const backupZoneId = step2.zoneId;
@@ -3181,6 +3350,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           mapEdits.clear();
           step2.saved = true;
           const ok = await persistDraft(prev.pack, prev.snapshot, "Perubahan terakhir diurungkan.");
+          if (ok && prev.assistantRevision && assistant) assistant.batchApplied.value = false;
           if (!ok) {
             step2.undoStack.push(prev);
             step2.selected = backupSelected;
@@ -3756,6 +3926,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     });
   }, { signal });
 
+  root.addEventListener("keydown", event => {
+    if (event.key === "Escape" && assistant?.open.peek() && assistantDock.contains(event.target as Node)) {
+      event.preventDefault();
+      toggleAssistant(false);
+    }
+  }, { signal });
+
   root.addEventListener("toggle", event => {
     const details = event.target;
     if (!(details instanceof HTMLDetailsElement) || !details.isConnected || !details.dataset.adminInspect) return;
@@ -3834,6 +4011,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   void refresh();
   return () => {
     lifetime.abort();
+    destroyAssistant();
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();
     closeDeleteDraftDialog();
     closeReviewDialog();

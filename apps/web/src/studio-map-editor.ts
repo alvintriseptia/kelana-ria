@@ -48,9 +48,11 @@ export type StudioMapUpdate = Pick<
   | "onMoveTarget"
 >;
 
+type StudioMapCandidate = Pick<StudioPoiCandidate, "osmId" | "latitude" | "longitude">;
+
 export type StudioMapEditorHandle = {
   update: (next: StudioMapUpdate) => void;
-  setPoiCandidates: (candidates: readonly StudioPoiCandidate[], selectedId: string | null) => void;
+  setPoiCandidates: (candidates: readonly StudioMapCandidate[], selectedId: string | null) => void;
   recenter: () => void;
   panTo: (coord: GeoCoordinate, zoom?: number) => void;
   destroy: () => void;
@@ -285,12 +287,14 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     radiusSrc.setData({ type: "FeatureCollection", features: features as never });
   }
 
-  let poiCandidates: readonly StudioPoiCandidate[] = [];
+  let poiCandidates: readonly StudioMapCandidate[] = [];
   let selectedPoiId: string | null = null;
 
   function syncPoiCandidates() {
     const source = map?.getSource<maplibregl.GeoJSONSource>("osm-poi-candidates");
-    source?.setData({
+    if (!source) return;
+    container.dataset.studioPreviewCount = String(poiCandidates.length);
+    source.setData({
       type: "FeatureCollection",
       features: poiCandidates.map(candidate => ({
         type: "Feature",
