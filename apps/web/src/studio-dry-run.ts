@@ -37,6 +37,9 @@ export type ValidationJumpTarget = {
 
 export function resolveValidationJump(path: string, format: RulebookFormat, fieldVerification = false): ValidationJumpTarget {
   const p = path.toLowerCase();
+  if (p.startsWith("snapshot.claimzonepolygons") && format === "claim-the-city") {
+    return { step: 2, label: "Batas zona", step2Tab: "secondary", focusSelector: "#st-zone-shape-heading" };
+  }
   if (fieldVerification) {
     if (p.startsWith("snapshot.pois[")) return { step: 2, label: "Cek lokasi", step2Tab: format === "claim-the-city" ? "pois" : "secondary", focusSelector: "#ed-field-note" };
     if (p.startsWith("snapshot.stations[") || p.startsWith("geography.landmarks[")) {

@@ -105,3 +105,4 @@ export * from "./rulebook-activity.js";
 export type * from "./auth.js";
 export type * from "./studio-cocreator.js";
 export type * from "./community.js";
+export { MAX_CLAIM_ZONE_POLYGONS, MAX_CLAIM_ZONE_VERTICES } from "./rulebook.js";

@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import {
-  adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, signInQaContext, startDraft,
+  adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, placeQaLandmarkInZone, signInQaContext, startDraft,
 } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -356,6 +356,16 @@ async function exerciseAiStudio(page, adminStorageState) {
   await go(2);
   const drawer = page.getByRole("region", { name: "Kurasi POI" });
   await page.getByRole("button", { name: "Kurasi POI", exact: true }).press("Enter");
+  // Keep the recorded field-verification exercise inside an authored zone.
+  await page.route("**/api/rulebooks/studio/curate-pois", async route => {
+    const response = await route.fetch();
+    const fixture = await response.json();
+    const candidate = {
+      ...fixture.candidates[0], latitude: -6.2455, longitude: 106.8025,
+      suggestedZoneId: "blok-m", alreadyInDraft: false,
+    };
+    await route.fulfill({ response, json: { ...fixture, candidates: [candidate] } });
+  }, { times: 1 });
   await drawer.getByRole("button", { name: "Cari POI di Area" }).click();
   const [importResponse] = await Promise.all([saveResponse("save-draft"),
     drawer.getByRole("button", { name: "+ Jadikan Landmark", exact: true }).first().click()]);
@@ -1224,13 +1234,14 @@ try {
   await page.fill("#ed-new-zone-label", "KM");
   await clickAndWaitStudioSave(page, 'button[data-map-action="add-zone"]');
   await page.locator("[data-map-validation] > summary").click();
-  await page.locator('button[data-jump-zone="kemang"]').press("Enter");
+  await page.locator('button[data-jump-zone="kemang"][data-jump-path^="geography.zones"]').first().press("Enter");
   assert.equal(await page.inputValue("#ed-zone-name"), "Kemang");
   await page.click('button[data-map-tab="primary"]');
   await clickAndWaitStudioSave(page, 'button[data-map-action="add-landmark"]');
   await page.waitForSelector('[data-testid="step2-inspector"] input[data-field="name"]');
   await page.fill('[data-testid="step2-inspector"] input[data-field="name"]', "Landmark Kemang QA Persistent");
   await clickAndWaitStudioSave(page, 'button[data-map-action="apply-selected"]');
+  await placeQaLandmarkInZone(page, "kemang");
   assert.equal(await page.locator('button[data-jump-zone="kemang"]').count(), 0);
   assert.equal(await fixedPin.evaluate(pin => pin.style.transform), pinTransform, "Editing retains the map camera");
 

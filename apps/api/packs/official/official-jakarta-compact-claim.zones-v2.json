@@ -1,0 +1,114 @@
+{
+  "basePackSha256": "d8093d44d41dfd915e63d6ecdec40d30e3071c5d9925c8f7382ab4e682dd7463",
+  "baseSnapshotHash": "1adfaa62539911067e34692b6b19ab4c55ea6437cb696b40a1fa8702308c56bc",
+  "zonePolygons": [
+    {
+      "zoneId": "blok-m",
+      "ring": [
+        {
+          "latitude": -6.247,
+          "longitude": 106.796
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.803
+        },
+        {
+          "latitude": -6.2392,
+          "longitude": 106.803
+        },
+        {
+          "latitude": -6.2392,
+          "longitude": 106.796
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.796
+        }
+      ]
+    },
+    {
+      "zoneId": "mayestik-rawa",
+      "ring": [
+        {
+          "latitude": -6.247,
+          "longitude": 106.788
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.7958
+        },
+        {
+          "latitude": -6.239,
+          "longitude": 106.7958
+        },
+        {
+          "latitude": -6.239,
+          "longitude": 106.807
+        },
+        {
+          "latitude": -6.233,
+          "longitude": 106.807
+        },
+        {
+          "latitude": -6.233,
+          "longitude": 106.788
+        },
+        {
+          "latitude": -6.247,
+          "longitude": 106.788
+        }
+      ]
+    },
+    {
+      "zoneId": "senayan",
+      "ring": [
+        {
+          "latitude": -6.228,
+          "longitude": 106.797
+        },
+        {
+          "latitude": -6.228,
+          "longitude": 106.804
+        },
+        {
+          "latitude": -6.216,
+          "longitude": 106.804
+        },
+        {
+          "latitude": -6.216,
+          "longitude": 106.797
+        },
+        {
+          "latitude": -6.228,
+          "longitude": 106.797
+        }
+      ]
+    },
+    {
+      "zoneId": "kebayoran",
+      "ring": [
+        {
+          "latitude": -6.239,
+          "longitude": 106.78
+        },
+        {
+          "latitude": -6.239,
+          "longitude": 106.783
+        },
+        {
+          "latitude": -6.205,
+          "longitude": 106.8005
+        },
+        {
+          "latitude": -6.205,
+          "longitude": 106.796
+        },
+        {
+          "latitude": -6.239,
+          "longitude": 106.78
+        }
+      ]
+    }
+  ]
+}

@@ -38,7 +38,7 @@ function startMatch(store, format, members) {
   }
   const room = act(store, roomCode, host, start, { type: "start" });
   assert.equal(room.phase, claim ? "active" : "head_start");
-  return { roomCode, room };
+  return { roomCode, room, edition };
 }
 
 function seekTurn(store, code, hider, seeker, at, answer = false) {
@@ -76,7 +76,7 @@ test("private rulebook recaps persist authoritative results exactly once and sur
     assert.deepEqual(soloRecap.soloProgress, soloEnd.soloProgress);
     assert.equal(soloRecap.outcome.soloWon, false);
     assert.equal(soloRecap.completedAt, soloEnd.outcome.at);
-    assert.equal(soloRecap.editionVersion, 1);
+    assert.equal(soloRecap.editionVersion, solo.edition.version);
 
     group = startMatch(store, "claim", [[guest, "Pemain B"], [third, "Pemain C"]]);
     const { landmarks } = store.viewRoom(group.roomCode, host, start).publicBoard;

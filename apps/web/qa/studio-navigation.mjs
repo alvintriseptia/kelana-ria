@@ -62,3 +62,39 @@ export async function buyPublishedDraft(page, packId, version = 1) {
   await page.getByRole("button", { name: "Beli paket · Uji pembayaran" }).click();
   await page.getByRole("button", { name: "Simulasikan pembayaran berhasil" }).click();
 }
+
+export async function addQaZoneVertex(page, latitude, longitude) {
+  const vertex = page.locator("[data-zone-vertex]");
+  if (await vertex.count()) await vertex.selectOption("");
+  await page.fill("#ed-zone-vertex-lat", String(latitude));
+  await page.fill("#ed-zone-vertex-lng", String(longitude));
+  await page.locator('[data-zone-edit="coordinates"]').press("Enter");
+}
+
+export async function placeQaLandmarkInZone(page, zoneId) {
+  async function save(selector) {
+    const [response] = await Promise.all([
+      page.waitForResponse(item => item.url().endsWith("/api/rulebooks") && item.request().method() === "POST" &&
+        item.request().postDataJSON().type === "save-draft"),
+      page.locator(selector).click(),
+    ]);
+    if (!response.ok()) throw new Error(`Could not save QA zone fixture: ${await response.text()}`);
+    await page.getByTestId("studio-save-status").filter({ hasNotText: "Menyimpan…" }).waitFor();
+  }
+
+  const center = { latitude: -6.255, longitude: 106.822 };
+  const coords = page.getByTestId("step2-inspector").getByTestId("coord-advanced");
+  if (await coords.getAttribute("open") === null) await coords.locator("summary").click();
+  await page.fill("#ed-lm-lat", String(center.latitude));
+  await page.fill("#ed-lm-lng", String(center.longitude));
+  await save('[data-map-action="apply-selected"]');
+  await page.locator('[data-map-tab="secondary"]').click();
+  await page.locator(`[data-select-kind="zone"][data-select-id="${zoneId}"]`).click();
+  await page.locator('[data-zone-edit="begin"]').click();
+  for (const [lat, lng] of [
+    [-6.257, 106.82], [-6.257, 106.824], [-6.253, 106.824], [-6.253, 106.82],
+  ]) await addQaZoneVertex(page, lat, lng);
+  await save('[data-zone-edit="finish"]');
+  await page.locator('[data-zone-edit="begin"]').waitFor();
+  await page.locator('[data-map-tab="primary"]').click();
+}

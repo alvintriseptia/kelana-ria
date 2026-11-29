@@ -21,11 +21,14 @@ export function claimZoneOwnership(room: ClaimEngineRoomView, zone: ClaimZoneSta
     : { state: "unclaimed", label: "Belum dikuasai" };
 }
 
-export function ClaimZoneList({ room }: { room: ClaimEngineRoomView }) {
+export function ClaimZoneList({
+  room, boundariesAvailable,
+}: { room: ClaimEngineRoomView; boundariesAvailable: boolean }) {
   const teams = orderedTeamIds(room.seats);
   return (
     <>
       <h3>Kepemilikan Zona</h3>
+      {!boundariesAvailable && <p class="cg-rank-rule">Batas zona belum tersedia untuk edisi ini.</p>}
       <ul class="rb-list cg-zone-list" aria-label="Kepemilikan Zona">
         {room.zones.map(zone => {
           const { state, label, visual } = claimZoneOwnership(room, zone, teams);

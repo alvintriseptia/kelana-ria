@@ -11,6 +11,7 @@ The PRD defines each scenario. Issues own implementation and evidence. An issue 
 | [#6 Capture live generation and walking-route evidence](https://github.com/alvintriseptia/kelana-ria/issues/6) | §7, A13, A14, A16 |
 | [#7 Observe a first-time player using Compact Claim](https://github.com/alvintriseptia/kelana-ria/issues/7) | §§8–10, A11, A16, A27 |
 | [#8 Review and publish a versioned creator pack](https://github.com/alvintriseptia/kelana-ria/issues/8) | §8.1, A28, A31 |
+| [#231 Author and validate Claim zone polygons](https://github.com/alvintriseptia/kelana-ria/issues/231) | §§3, 8.1, A28, A31 |
 | [#9 Settle one sandbox order and unlock one room](https://github.com/alvintriseptia/kelana-ria/issues/9) | §8.1, A29, A30, A31 |
 | [#10 Resolve contested Compact claims across two devices](https://github.com/alvintriseptia/kelana-ria/issues/10) | §§3,5–6, A02, A08, A09, A10, A12 |
 | [#11 Play a two-turn private Hide & Seek match](https://github.com/alvintriseptia/kelana-ria/issues/11) | §§3–4, A03, A04, A05, A07, A15, A25 |

@@ -315,7 +315,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       const guestPage = await guestCtx.newPage();
       try {
         await hostPage.goto(`${configuredBase}/catalog`, { waitUntil: "networkidle" });
-        await hostPage.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').click();
+        await hostPage.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"][data-version="2"]').click();
         await hostPage.getByRole("button", { name: "Grup", exact: true }).click();
         await hostPage.getByRole("button", { name: "Main Grup", exact: true }).click();
         await hostPage.getByTestId("lobby-invite-card").waitFor();

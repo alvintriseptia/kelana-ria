@@ -55,10 +55,20 @@ export type GeoPoi = GeoCoordinate & StudioPointProvenance & {
   attributes?: Record<string, string>;
 };
 
+export type ClaimZonePolygon = {
+  zoneId: string;
+  /** A single closed ring, with the first coordinate repeated as the last. */
+  ring: GeoCoordinate[];
+};
+
+export const MAX_CLAIM_ZONE_POLYGONS = 32;
+export const MAX_CLAIM_ZONE_VERTICES = 48;
+
 export type GeoSnapshot = {
   id: string;
   hash: string;
   boundaryPolygon: GeoCoordinate[];
+  claimZonePolygons?: ClaimZonePolygon[];
   startPoint: GeoStartPoint;
   stations: GeoStation[];
   pois: GeoPoi[];

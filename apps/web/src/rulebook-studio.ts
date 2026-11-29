@@ -1,3 +1,4 @@
+import { MAX_CLAIM_ZONE_VERTICES } from "@kelana-ria/contracts";
 import { effect, signal as preactSignal } from "@preact/signals";
 import type {
   StudioChatProposal,
@@ -108,6 +109,10 @@ import {
 } from "./studio-types";
 import "./rulebook-seek-play.css";
 import "./studio-entry.css";
+import {
+  changeZoneEdit, clearZoneEdits, openedZoneRing, readZoneEdit, studioZoneShapes, validZoneCoordinate, writeZoneEdit,
+  zoneDraftAccountPrefix, zoneDraftStorageKey,
+} from "./studio-zone-editor";
 import "./studio-workspace.css";
 import "./studio-ai-chat.css";
 import { createStudioChatState, renderStudioChatPanel } from "./studio-ai-chat";
@@ -253,6 +258,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   const assistantOnMap = preactSignal(false);
   let assistant: ReturnType<typeof createStudioChatState> | undefined;
   let assistantKey = "";
+  let zoneStorageKey = "";
   let stopAssistant: (() => void) | undefined;
   const step2: Step2State = {
     mapMode: "select",
@@ -391,6 +397,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     step2.transitFilter = "all";
     step2.pointPage = 0;
     step2.zoneId = null;
+    zoneStorageKey = "";
+    step2.zoneEdit = undefined;
     step2.vertex = null;
     step2.editingChallenges = false;
     step2.saved = mapEdits.size === 0;
@@ -449,7 +457,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function editorSaveStatusInfo(): { state: "saving" | "dirty" | "saved" | "failed"; text: string } {
     if (savingForm || savingMap) return { state: "saving", text: "Menyimpan…" };
     if (saveFailed) return { state: "failed", text: "Penyimpanan gagal" };
-    if (formDirty || !step2.saved) return { state: "dirty", text: "Belum disimpan" };
+    if (formDirty || !step2.saved || step2.zoneEdit) return { state: "dirty", text: "Belum disimpan" };
     return { state: "saved", text: "Tersimpan ✓" };
   }
 
@@ -466,8 +474,22 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
   }
 
+  function validationZoneId(path: string) {
+    const prefix = "snapshot.claimZonePolygons.";
+    return path.startsWith(prefix) ? path.slice(prefix.length) : "";
+  }
+
   function validationMessage(issue: RulebookValidationIssue, label: string): string {
     if (issue.path === "geography.hidingZoneRadiusMeters") return "Atur radius zona sembunyi antara 100 dan 5.000 meter.";
+    const zoneMessages: Record<string, string> = {
+      "missing-zone-polygon": "Gambar batas untuk zona ini.",
+      "invalid-zone-polygon": "Buat batas tertutup dengan 3–48 sudut tanpa garis berpotongan.",
+      "zone-polygon-outside-boundary": "Geser sudut zona ke dalam batas permainan.",
+      "overlapping-zone-polygons": "Pisahkan area zona yang bertumpuk. Garis tepinya boleh bersentuhan.",
+      "landmark-outside-zone-polygon": `${issue.message.split(" must be inside")[0]} perlu berada di dalam batas zona ini.`,
+      "zone-boundary-invalid": "Perbaiki batas permainan sebelum menggambar zona.",
+    };
+    if (zoneMessages[issue.code]) return zoneMessages[issue.code];
     if (issue.code === "empty-zone") {
       const name = /"([^"]+)"/.exec(issue.message)?.[1];
       return name ? `Tambahkan landmark ke zona ${name} atau hapus zona tersebut.` : "Tambahkan landmark ke zona yang masih kosong.";
@@ -509,7 +531,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       ${errors.map(error => {
         const fieldVerification = /^(?:unverified-(?:osm|ai)|unedited-ai|unreviewed-challenge|osm-verification-note)/.test(error.code);
         const target = resolveValidationJump(error.path, format, fieldVerification);
-        const zone = error.code === "empty-zone" ? /"([^"]+)"/.exec(error.message)?.[1] ?? "" : "";
+        const zone = validationZoneId(error.path) || (error.code === "empty-zone" ? /"([^"]+)"/.exec(error.message)?.[1] ?? "" : "");
         return `<li><div>${escapeText(validationMessage(error, target.label))}</div>
           <button type="button" class="secondary" data-jump-path="${escapeText(error.path)}" data-jump-zone="${escapeText(zone)}"
             ${fieldVerification ? "data-field-verification" : ""}>${escapeText(`Lompat & Perbaiki (${target.label})`)} →</button>
@@ -1043,6 +1065,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function handleStep2MapClick(coord: GeoCoordinate) {
     if (savingMap) return;
     step2.lastClickedCoord = coord;
+    if (step2.mapMode === "zone" && step2.subTab === "secondary" && step2.zoneEdit) {
+      const edit = step2.zoneEdit;
+      if (edit.tool === "append") changeZoneCoordinate(coord, true);
+      else if (edit.tool === "move" && edit.vertex !== null) changeZoneCoordinate(coord);
+      return;
+    }
     const latest = currentDraft();
     if (!latest || !isEditable(latest) || step2.mapMode === "select") {
       render();
@@ -1128,6 +1156,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         editable: isEditable(latest),
         selectedTarget: selected,
         transitStations: buildTransitOverlayPins(latest, step2),
+        ...zoneMapOptions(),
         onToggleTransitStation: (stationId) => {
           void handleToggleTransitStation(stationId);
         },
@@ -1158,6 +1187,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }
 
   function clearStagedMapEdits() {
+    const account = authState?.user?.userId;
+    if (account) clearZoneEdits(zoneDraftAccountPrefix(account));
+    zoneStorageKey = "";
+    step2.zoneEdit = undefined;
     destroyAssistant();
     mapEdits.clear();
     mapEditsByDraft.clear();
@@ -1763,6 +1796,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
     }
     const editable = isEditable(active);
+    const pendingLocation = !step2.saved || !!step2.zoneEdit;
     const validating = savingForm || busy || validationFeedback?.state === "pending";
     return `<div class="studio-release-workspace" data-studio-slot="dry-run-panel">
       <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
@@ -1786,9 +1820,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         <section class="rb-card">
           <h4>Tinjauan</h4>
-          <p>${!step2.saved ? "Simpan detail lokasi yang masih diedit sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
-          ${!step2.saved ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
-          ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${!step2.saved ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
+          <p>${pendingLocation ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
+          ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
+          ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
         </section>
       </aside>
       <div class="studio-stage-actions"><button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button></div>
@@ -1800,6 +1834,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function render() {
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();
     const mapFindingsOpen = root.querySelector<HTMLDetailsElement>("[data-map-validation]")?.open;
+    restoreZoneEdit();
     renderShell();
     if (signal.aborted) return;
     syncAssistant();
@@ -1823,6 +1858,135 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (checklist) studioPanelUnmounts.push(mountPreact(checklist, () => renderStudioChecklist(record)));
     const host = root.querySelector<HTMLElement>(`#${step === 2 ? "st-map-slot" : "st-editor-fields"} [data-studio-ai]`);
     if (host) mountIdeas(host, record);
+  }
+
+  function restoreZoneEdit() {
+    const draft = currentDraft();
+    const account = authState?.user?.userId;
+    if (!draft || !account || !isEditable(draft) || !isClaimStudioPack(draft.pack)) return;
+    const key = zoneDraftStorageKey(account, draft.packId, draft.version);
+    if (key === zoneStorageKey) return;
+    zoneStorageKey = key;
+    const staged = readZoneEdit(key);
+    if (staged && draft.pack.geography.zones.some(zone => zone.id === staged.zoneId)) {
+      step2.zoneEdit = staged;
+      step2.zoneId = staged.zoneId;
+      step2.subTab = "secondary";
+      step2.mapMode = "zone";
+    }
+  }
+
+  function renderZoneEdit(control?: string) {
+    if (zoneStorageKey) writeZoneEdit(zoneStorageKey, step2.zoneEdit);
+    render();
+    if (control) focusField(control, "#st-zone-shape-heading");
+  }
+
+  function selectZone(id: string) {
+    const draft = currentDraft();
+    if (!draft || !isClaimStudioPack(draft.pack) || !draft.pack.geography.zones.some(zone => zone.id === id)) return;
+    step2.zoneId = id;
+    step2.drawer = null;
+    step2.inspectorCollapsed = false;
+    step2.mapMode = step2.zoneEdit?.zoneId === id ? "zone" : "select";
+    render();
+    focusField("#st-zone-shape-heading", "[data-studio-point-heading]");
+  }
+
+  function selectZoneVertex(vertex: number | null, focus = true) {
+    const edit = step2.zoneEdit;
+    if (!edit || (vertex !== null && (vertex < 0 || vertex >= edit.points.length))) return;
+    edit.vertex = vertex;
+    renderZoneEdit(focus ? "[data-zone-vertex]" : undefined);
+  }
+
+  function zoneMapOptions() {
+    const visible = format === "claim-the-city" && step2.subTab === "secondary";
+    return {
+      zoneSelected: visible ? step2.zoneId : undefined,
+      zonePreview: visible && step2.zoneEdit?.zoneId === step2.zoneId ? step2.zoneEdit : undefined,
+      onSelectZone: selectZone,
+      onSelectZoneVertex: selectZoneVertex,
+    };
+  }
+
+  function changeZoneCoordinate(coord: GeoCoordinate, forceAppend = false, focus?: string) {
+    const edit = step2.zoneEdit;
+    if (!edit || edit.zoneId !== step2.zoneId || !validZoneCoordinate(coord)) return;
+    const vertex = forceAppend || edit.vertex === null ? edit.points.length : edit.vertex;
+    if (vertex >= MAX_CLAIM_ZONE_VERTICES) return;
+    const points = edit.points.slice();
+    points[vertex] = coord;
+    changeZoneEdit(edit, { points, vertex });
+    errorMsg = "";
+    renderZoneEdit(focus);
+  }
+
+  async function handleZoneEdit(action: string) {
+    const active = currentDraft();
+    if (!active || step !== 2 || !isEditable(active) || !isClaimStudioPack(active.pack)) return;
+    if (action === "resume" && step2.zoneEdit) {
+      selectZone(step2.zoneEdit.zoneId);
+      return;
+    }
+    const zoneId = step2.zoneId;
+    if (!zoneId) return;
+    if (action === "begin" && !step2.zoneEdit) {
+      const points = openedZoneRing(studioZoneShapes(active.snapshot).find(shape => shape.zoneId === zoneId));
+      step2.zoneEdit = { zoneId, points, vertex: points.length ? 0 : null, tool: points.length ? "select" : "append", undo: [] };
+      step2.mapMode = "zone";
+      renderZoneEdit("#st-zone-shape-heading");
+      return;
+    }
+    const edit = step2.zoneEdit;
+    if (!edit || edit.zoneId !== zoneId) return;
+    const focus = `[data-zone-edit="${action}"]`;
+    if (action === "append" || action === "move" || action === "select") {
+      edit.tool = action;
+      step2.mapMode = "zone";
+      renderZoneEdit(focus);
+    } else if (action === "cancel") {
+      step2.zoneEdit = undefined;
+      step2.mapMode = "select";
+      errorMsg = "";
+      renderZoneEdit('[data-zone-edit="begin"]');
+    } else if (action === "coordinates") {
+      const latitude = root.querySelector<HTMLInputElement>("#ed-zone-vertex-lat")?.valueAsNumber ?? NaN;
+      const longitude = root.querySelector<HTMLInputElement>("#ed-zone-vertex-lng")?.valueAsNumber ?? NaN;
+      if (!validZoneCoordinate({ latitude, longitude })) {
+        errorMsg = "Isi lintang dan bujur yang valid sebelum menerapkan sudut.";
+        renderZoneEdit("#ed-zone-vertex-lat");
+        return;
+      }
+      changeZoneCoordinate({ latitude, longitude }, false, focus);
+    } else if (action === "undo") {
+      const previous = edit.undo.pop();
+      if (!previous) return;
+      edit.points = previous.points;
+      edit.vertex = previous.vertex;
+      renderZoneEdit(focus);
+    } else if (action === "remove" && edit.vertex !== null) {
+      const points = edit.points.filter((_, index) => index !== edit.vertex);
+      changeZoneEdit(edit, { points, vertex: points.length ? Math.min(edit.vertex, points.length - 1) : null });
+      renderZoneEdit("[data-zone-vertex]");
+    } else if (action === "insert" && edit.vertex !== null && edit.points.length >= 2 && edit.points.length < MAX_CLAIM_ZONE_VERTICES) {
+      const [a, b] = [edit.points[edit.vertex], edit.points[(edit.vertex + 1) % edit.points.length]];
+      const points = edit.points.slice();
+      const vertex = edit.vertex + 1;
+      points.splice(vertex, 0, { latitude: (a.latitude + b.latitude) / 2, longitude: (a.longitude + b.longitude) / 2 });
+      changeZoneEdit(edit, { points, vertex });
+      renderZoneEdit("[data-zone-vertex]");
+    } else if (action === "finish" && edit.points.length >= 3) {
+      const snapshot = structuredClone(active.snapshot);
+      const shapes = studioZoneShapes(snapshot).filter(shape => shape.zoneId !== zoneId);
+      snapshot.claimZonePolygons = [...shapes, { zoneId, ring: [...edit.points, { ...edit.points[0] }] }];
+      const undo = snapshotStep2Undo(active, "Batas zona");
+      if (await persistStep2WithUndo(structuredClone(active.pack), snapshot, undo, "Batas zona tersimpan.")) {
+        step2.zoneEdit = undefined;
+        step2.mapMode = "select";
+        renderZoneEdit('[data-zone-edit="begin"]');
+      }
+    }
   }
 
   function updateAssistantPins() {
@@ -2237,6 +2401,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
             editable,
             selectedTarget: ensureStep2Selection(active, step2),
             transitStations: buildTransitOverlayPins(active, step2),
+            ...zoneMapOptions(),
             onToggleTransitStation: (stationId) => {
               void handleToggleTransitStation(stationId);
             },
@@ -2447,7 +2612,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       }
       return;
     }
-    if ((target instanceof HTMLInputElement || target instanceof HTMLSelectElement) && target.closest("[data-point-fields]")) {
+    if ((target instanceof HTMLInputElement || target instanceof HTMLSelectElement) && target.closest("[data-point-fields]") && !target.closest("[data-zone-shape]")) {
       const key = mapEditKey();
       const fields = mapEdits.get(key) ?? new Map<string, string>();
       fields.set(target.id, target instanceof HTMLInputElement && target.type === "checkbox"
@@ -2473,6 +2638,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }, { signal });
 
   root.addEventListener("change", (event) => {
+    if (event.target instanceof HTMLSelectElement && event.target.matches("[data-zone-vertex]")) {
+      selectZoneVertex(event.target.value === "" ? null : Number(event.target.value));
+      return;
+    }
     const target = event.target as HTMLElement | null;
     if (target && target.id && view === "editor" && AUTO_SAVE_FIELD_IDS.has(target.id)) {
       const active = currentDraft();
@@ -2678,6 +2847,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         setValidationFeedback(null);
         step = target.step;
         if (target.step2Tab) {
+          step2.mapMode = "select";
           step2.inspectorCollapsed = false;
           step2.editingChallenges = target.focusSelector === "#ed-chal-target" || target.focusSelector === "#ed-chal-notes";
           const active = currentDraft();
@@ -2714,7 +2884,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
             if (item) claimStep3.challengePrimitive = item.payload.primitive;
           }
           if (active && target.step2Tab === "secondary") {
-            if (isClaimStudioPack(active.pack)) step2.zoneId = jumpZone || active.pack.geography.zones[index]?.id || null;
+            if (isClaimStudioPack(active.pack)) {
+              step2.zoneId = active.pack.geography.zones.find(zone => zone.id === jumpZone || zone.name === jumpZone)?.id ??
+                active.pack.geography.zones[index]?.id ?? null;
+              step2.mapMode = step2.zoneEdit?.zoneId === step2.zoneId ? "zone" : "select";
+            }
             else if (active.snapshot.pois[index]) step2.selected = { kind: "poi", id: active.snapshot.pois[index].id };
           }
           if (active && target.step2Tab === "start") step2.selected = { kind: "start", id: active.snapshot.startPoint.id };
@@ -2832,11 +3006,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       root.querySelector<HTMLButtonElement>(`[data-map-mode="${step2.mapMode}"]`)?.focus({ preventScroll: true });
       return;
     }
+    if (btn.dataset.zoneEdit) {
+      void handleZoneEdit(btn.dataset.zoneEdit);
+      return;
+    }
     if (btn.dataset.mapTab) {
       step2.editingChallenges = false;
       step2.inspectorCollapsed = false;
       step2.subTab = btn.dataset.mapTab as Step2State["subTab"];
       step2.mapMode = "select";
+      if (step2.subTab === "secondary" && format === "claim-the-city") {
+        step2.zoneId = step2.zoneEdit?.zoneId ?? step2.zoneId;
+        if (step2.zoneEdit) step2.mapMode = "zone";
+      }
       step2.assistantPinName = undefined;
       step2.pointQuery = "";
       step2.pointPage = 0;
@@ -2876,8 +3058,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         handleStep2SelectTarget({ kind: btn.dataset.selectKind as Step2Target["kind"], id: btn.dataset.selectId });
         return;
       }
-      if (btn.dataset.selectKind === "zone") step2.zoneId = btn.dataset.selectId;
-      else step2.vertex = Number(btn.dataset.selectId);
+      if (btn.dataset.selectKind === "zone") {
+        selectZone(btn.dataset.selectId);
+        return;
+      }
+      step2.vertex = Number(btn.dataset.selectId);
       step2.drawer = null;
       render();
       root.querySelector<HTMLElement>("[data-studio-point-heading]")?.focus();
@@ -3353,7 +3538,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         return;
       }
       if (mapAction === "new-zone" || mapAction === "new-vertex") {
-        if (mapAction === "new-zone") step2.zoneId = null;
+        if (mapAction === "new-zone") {
+          step2.zoneId = null;
+          step2.mapMode = "select";
+        }
         else step2.vertex = null;
         render();
         root.querySelector<HTMLElement>("[data-studio-point-heading]")?.focus();
@@ -3671,7 +3859,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           const undoEntry = snapshotStep2Undo(active, "Hapus zona");
           pack.geography.zones = pack.geography.zones.filter((z) => z.id !== zId);
           step2.zoneId = null;
-          await persistStep2WithUndo(pack, snap, undoEntry, `Zona ${zId} dihapus.`, editKey);
+          if (snap.claimZonePolygons) snap.claimZonePolygons = studioZoneShapes(snap).filter(shape => shape.zoneId !== zId);
+          const deleted = await persistStep2WithUndo(pack, snap, undoEntry, `Zona ${zId} dihapus.`, editKey);
+          if (deleted && step2.zoneEdit?.zoneId === zId) {
+            step2.zoneEdit = undefined;
+            step2.mapMode = "select";
+            renderZoneEdit();
+          }
           return;
         }
         if (mapAction === "add-vertex" || mapAction === "save-vertex") {
@@ -3773,6 +3967,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         if (res.ok) {
           versions = versions.filter((v) => !(v.packId === target.packId && v.version === target.version));
           mapEditsByDraft.delete(`${target.packId}@${target.version}`);
+          const account = authState?.user?.userId;
+          if (account) writeZoneEdit(zoneDraftStorageKey(account, target.packId, target.version));
           statusMsg = `Draf ${target.title} (v${target.version}) berhasil dihapus.`;
           await refresh();
           closeDeleteDraftDialog();

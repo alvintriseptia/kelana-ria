@@ -3,6 +3,7 @@
 
 import type {
   CurseClearCondition,
+  ClaimZonePolygon,
   GeoCoordinate,
   GeoStartPoint,
   RulebookMeta,
@@ -475,6 +476,7 @@ export type ClaimEngineActionReply = {
 };
 
 export type ClaimPublicBoard = {
+  zonePolygons?: ClaimZonePolygon[];
   startPoint: GeoStartPoint;
   checkInRadiusMeters: number;
   maxGpsAccuracyMeters: number;

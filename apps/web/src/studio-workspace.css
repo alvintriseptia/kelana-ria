@@ -306,3 +306,45 @@ main:has(.studio-shell:is(.studio-shell-editor, .studio-shell-library)) {
   color: #64431f;
   font-size: .84rem;
 }
+
+.studio-zone-directory, .studio-zone-shape {
+  display: grid;
+  gap: .55rem;
+  min-width: 0;
+}
+
+.studio-zone-directory > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .45rem;
+  background: var(--studio-paper);
+  text-align: start;
+}
+
+.studio-zone-directory small {
+  color: var(--studio-muted);
+  font-size: .75rem;
+}
+
+.studio-zone-shape {
+  padding: .65rem;
+  border: 1px solid var(--studio-rule);
+  border-radius: .65rem;
+  background: var(--studio-leaf);
+}
+
+.studio-zone-shape h5 {
+  margin: 0;
+  font-size: .95rem;
+}
+
+.studio-zone-shape > p {
+  color: var(--studio-muted);
+  font-size: .85rem;
+}
+
+.studio-zone-shape .studio-zone-stage {
+  font-weight: 750;
+  color: #63501f;
+}
