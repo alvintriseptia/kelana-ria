@@ -149,7 +149,13 @@ async function run(mode, returnSize, reducedMotion, index) {
         await card.press("Enter");
         await capture("reward");
         await clickPost(page, "choose-claim-reward");
+        const handCard = page.locator("button.cg-tactic").first();
+        await handCard.waitFor();
         await capture("hand");
+        await handCard.click();
+        const eligible = page.locator("button.board-map-pin-eligible").first();
+        if (await eligible.count()) await eligible.press("Enter");
+        await capture("target");
         await page.getByRole("button", { name: "Skor", exact: true }).click();
         await capture("score");
       } else {
