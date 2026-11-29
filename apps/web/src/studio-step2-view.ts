@@ -46,6 +46,7 @@ export type Step2UndoEntry = {
   zoneId: string | null;
   vertex: number | null;
   label: string;
+  assistantRevision?: { pack: string; snapshotHash: string };
 };
 
 export type Step2State = {
@@ -66,6 +67,7 @@ export type Step2State = {
   vertex: number | null;
   editingChallenges: boolean;
   inspectorCollapsed: boolean;
+  assistantPinName?: string;
   saved: boolean;
   undoStack: Step2UndoEntry[];
   locatingGps: boolean;
@@ -477,7 +479,8 @@ function fieldVerificationBadge(point?: StudioPointProvenance) {
 }
 
 export function renderStep2Top(state: Step2State, editable: boolean): string {
-  const mapAction = state.mapMode === "add" ? "Ketuk peta untuk menambah titik."
+  const mapAction = state.mapMode === "add" ? state.assistantPinName
+    ? `Ketuk posisi ${state.assistantPinName} di peta.` : "Ketuk peta untuk menambah titik."
     : state.mapMode === "move" ? "Ketuk lokasi baru untuk titik terpilih."
     : state.mapMode === "boundary" ? "Ketuk peta untuk menambah sudut batas."
     : editable ? "Ketuk pin untuk menyunting, atau seret pin terpilih."
@@ -486,10 +489,10 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
   return `<div class="studio-map-controlbar">
       <div class="studio-map-caption">
         <strong>Peta permainan</strong>
-        <p>${state.mapFailed ? "Pakai daftar lokasi untuk menyunting titik." : mapAction}</p>
+        <p>${state.mapFailed ? "Pakai daftar lokasi untuk menyunting titik." : escapeText(mapAction)}</p>
       </div>
       ${!state.mapFailed && editable ? `<div class="studio-section-tabs studio-map-modes" role="group" aria-label="Mode interaksi peta">
-        <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" ? "Kembali ke pilih titik" : "Pilih titik"}</button>
+        <button type="button" data-map-mode="select" aria-pressed="${state.mapMode === "select"}">${state.mapMode === "move" || state.mapMode === "boundary" || state.assistantPinName ? "Kembali ke pilih titik" : "Pilih titik"}</button>
         <button type="button" data-map-mode="add" aria-pressed="${state.mapMode === "add"}">Tambah di peta</button>
       </div>` : ""}
     </div>
