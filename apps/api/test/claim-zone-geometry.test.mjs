@@ -123,6 +123,8 @@ test("room payload offers only public geometry for v2 and Studio keeps missing-s
     assert.equal(created.status, 200);
     const view = await creator.get(`${route}/rooms/${created.body.roomCode}`);
     assert.equal(view.status, 200);
+    assert.deepEqual(view.body.publicBoard.boundaryPolygon, compact(version).snapshot.boundaryPolygon);
+    assert.ok(view.body.publicBoard.boundaryPolygon.every(point => Object.keys(point).sort().join() === "latitude,longitude"));
     if (version === 1) assert.equal(view.body.publicBoard.zonePolygons, undefined);
     else {
       assert.deepEqual(view.body.publicBoard.zonePolygons, compact(2).snapshot.claimZonePolygons);

@@ -88,6 +88,10 @@ try {
   await clickAndWaitPost(pageSolo, 'button[data-action="start-match"]');
   await pageSolo.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
   await pageSolo.locator("#rb-claim-map-host[data-map-ready=true]").waitFor();
+  const soloTerritory = pageSolo.locator('[data-map-point="zone:blok-m"][data-zone-state="unclaimed"]');
+  await soloTerritory.waitFor({ state: "attached" });
+  await pageSolo.locator("#rb-claim-map-host[data-territory-count]").waitFor();
+  await pageSolo.screenshot({ path: path.join(results, "rulebook-claim-tactical-solo-neutral.png") });
   const claimCanvas = await pageSolo.locator("#rb-claim-map-host .maplibregl-canvas").elementHandle();
   assert.equal(await pageSolo.getByRole("list", { name: "Daftar Landmark" }).count(), 0);
   assert.ok(await pageSolo.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -127,6 +131,8 @@ try {
   await pageSolo.waitForFunction(() => document.body.textContent.includes("1/4 terkunci"));
   await assertCleanUiCopy(pageSolo, "claim active board after lock");
   await pageSolo.locator('[data-map-point="m-bloc"][data-game-motion^="lock:"]').waitFor();
+  await soloTerritory.waitFor({ state: "detached" });
+  await pageSolo.locator('[data-map-point="zone:blok-m"][data-zone-state="controlled"]').waitFor({ state: "attached" });
   const claimFx = pageSolo.getByTestId("game-fx-overlay");
   const lockStamp = claimFx.locator(".gfx-stamp--lock");
   await lockStamp.waitFor();
@@ -328,14 +334,16 @@ try {
 
   // Ensure P2's map & SSE stream are active, then P1 claims & bails taman-literasi -> P2 receives update via SSE (< 1.5s) while MapLibre stays connected
   await pageP2.locator("#rb-claim-map-host[data-map-ready=true]").waitFor();
+  await pageP2.locator("#rb-claim-map-host[data-territory-count]").waitFor();
+  await pageP2.screenshot({ path: path.join(results, "rulebook-claim-tactical-neutral.png") });
   const p2MapCanvas = await pageP2.locator("#rb-claim-map-host .maplibregl-canvas").elementHandle();
   const p2Zone = pageP2.locator('[data-map-point="zone:blok-m"]');
-  await pageP2.getByRole("img", { name: "Blok M (Belum dikuasai)" }).waitFor();
+  await pageP2.getByRole("img", { name: "Blok M (Belum dikuasai)", includeHidden: true }).waitFor({ state: "attached" });
   const p2ZoneNode = await p2Zone.elementHandle();
   assert.ok(await contrastRatio(p2Zone) >= 4.5);
   await checkIn(pageP1, "taman-literasi");
   await pageP1.waitForSelector('button[data-action="bail-challenge"]');
-  await pageP2.getByRole("img", { name: "Blok M (Dikuasai Tim 1)" }).waitFor();
+  await pageP2.getByRole("img", { name: "Blok M (Dikuasai Tim 1)", includeHidden: true }).waitFor({ state: "attached" });
   const teamOneColor = await p2Zone.evaluate(el => getComputedStyle(el).color);
   const bailSentAt = Date.now();
   await clickAndWaitPost(pageP1, 'button[data-action="bail-challenge"]');
@@ -369,7 +377,7 @@ try {
   assert.equal(await pageP2.locator('[data-map-point="taman-literasi"][data-game-motion^="steal:"]').count(), 0);
   assert.equal(await pageP2.locator("[data-game-motion], [data-fx-kind]").count(), 0);
   assert.match(await stealNotice.innerText(), /berpindah tim.*Penguasaan zona berubah/);
-  await pageP2.getByRole("img", { name: "Blok M (Dikuasai Tim 2)" }).waitFor();
+  await pageP2.getByRole("img", { name: "Blok M (Dikuasai Tim 2)", includeHidden: true }).waitFor({ state: "attached" });
   assert.ok(await p2ZoneNode.evaluate(el => el.isConnected), "Control changes preserve the marker node");
   const teamTwoColor = await p2Zone.evaluate(el => getComputedStyle(el).color);
   assert.notEqual(teamTwoColor, teamOneColor);
@@ -443,7 +451,8 @@ try {
   await checkIn(pageP1, "m-bloc");
   await clickAndWaitPost(pageP1, 'button[data-action="bail-challenge"]');
   for (const p of [pageP1, pageP2]) {
-    await p.getByRole("img", { name: "Blok M (Seri)" }).waitFor();
+    await p.getByRole("img", { name: "Blok M (Seri)", includeHidden: true }).waitFor({ state: "attached" });
+    if (p === pageP1) await p.screenshot({ path: path.join(results, "rulebook-claim-tactical-tied.png") });
     await p.getByRole("button", { name: "Skor", exact: true }).click();
     const zoneRow = p.getByRole("list", { name: "Kepemilikan Zona" }).locator('[data-zone-id="blok-m"]');
     assert.equal(await zoneRow.getByText("Seri", { exact: true }).count(), 1);
@@ -457,6 +466,8 @@ try {
   await pageP3.route("**/qa-unavailable-group-map", route => route.abort());
   await pageP3.reload();
   const fallback = pageP3.getByRole("complementary", { name: "Papan landmark" });
+  await fallback.waitFor();
+  await pageP3.screenshot({ path: path.join(results, "rulebook-claim-tactical-fallback.png") });
   const fallbackZone = fallback.getByRole("list", { name: "Kepemilikan Zona" }).locator('[data-zone-id="blok-m"]');
   await fallbackZone.getByText("Seri", { exact: true }).waitFor();
   await fallback.getByRole("list", { name: "Daftar Landmark" }).waitFor();
@@ -465,7 +476,7 @@ try {
   await checkIn(pageP2, "blok-m-plaza");
   await clickAndWaitPost(pageP2, 'button[data-action="bail-challenge"]');
   await fallbackZone.getByText(/Dikuasai Tim 2/).waitFor();
-  const p1Zone = pageP1.getByRole("img", { name: "Blok M (Dikuasai Tim 2)" });
+  const p1Zone = pageP1.getByRole("img", { name: "Blok M (Dikuasai Tim 2)", includeHidden: true });
   const p1Badge = pageP1.getByRole("list", { name: "Kepemilikan Zona" }).locator('[data-zone-id="blok-m"] [data-zone-state="controlled"]');
   await p1Badge.getByText(/Dikuasai Tim 2/).waitFor();
   for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
@@ -1454,6 +1465,12 @@ try {
     await pmHostCtx.request.post(`${baseUrl}/api/rulebooks`, {
       data: { type: "room-action", roomCode: freeCode, action: { type: "start", actionId: "pm-free-start" } },
     });
+    const replayUrl = `${baseUrl}/?play=rulebook-claim&room=${freeCode}`;
+    await pmHost.goto(replayUrl, { waitUntil: "domcontentloaded" });
+    await pmHost.locator("#rb-claim-map-host[data-map-ready=true]").waitFor();
+    assert.equal(await pmHost.locator("[data-territory-count]").count(), 0);
+    await pmHost.getByRole("button", { name: "Skor", exact: true }).click();
+    await pmHost.getByText("Batas zona belum tersedia untuk edisi ini.").waitFor();
     now += 3 * 60 * 60 * 1000;
     await pmHost.goto(`${baseUrl}/?play=rulebook-claim&room=${freeCode}`, { waitUntil: "networkidle" });
     await pmHost.getByTestId("claim-outcome").waitFor();

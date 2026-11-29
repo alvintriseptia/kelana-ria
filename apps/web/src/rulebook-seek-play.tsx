@@ -7,6 +7,7 @@ import type {
   RulebookEntitlementSummary,
   SeekBoardPoint,
   SeekDeckHiderView,
+  SeekEngineQuestion,
   SeekEngineRoomView,
   SeekMapPreview,
   SeekPublicBoard,
@@ -73,6 +74,10 @@ import { mountPreact } from "./ui/mount";
 import { PhaseCueStrip } from "./ui/PhaseCueStrip";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-seek-play.css";
+
+function isConfirmedClue({ status }: SeekEngineQuestion) {
+  return status === "answered" || status === "timeout";
+}
 
 /**
  * Leaf subscriber that keeps the imperative MapLibre seeker pin's freshness class
@@ -1292,8 +1297,10 @@ class SeekController {
     const seeker = room.seekerPosition;
     const clues = room.questions.filter((question) => question.askedAt >= (room.deductionResetAt ?? 0));
     const pending = clues.find((question) => question.status === "pending");
-    const overlays = clues.flatMap((question) => (question.overlay ? [question.overlay] : []));
-    const radarCircles = clues.flatMap((question) =>
+    const confirmed = clues.filter(isConfirmedClue);
+    const overlays = confirmed.flatMap(question => question.overlay ? [question.overlay] : []);
+    const comparison = overlays.filter(overlay => overlay.type === "distance_compare").at(-1);
+    const radarCircles = confirmed.flatMap((question) =>
       question.overlay?.type === "circle"
         ? [
             {
@@ -1324,12 +1331,13 @@ class SeekController {
         : [];
     const lastThermometer = [...clues]
       .reverse()
-      .find((question) => question.thermometerStart && question.status !== "vetoed");
+      .find(question => question.thermometerStart && (question.status === "pending" || question.overlay?.type === "bisector"));
     const thermEnd = this.thermometerEndSig.peek();
     const thermometer = room.thermometerStart
       ? { start: room.thermometerStart, end: thermEnd }
       : lastThermometer?.thermometerStart
-        ? { start: lastThermometer.thermometerStart, end: lastThermometer.referencePoint }
+        ? { start: lastThermometer.thermometerStart, end: lastThermometer.referencePoint,
+            confirmed: lastThermometer.overlay?.type === "bisector" && confirmed.includes(lastThermometer) }
         : undefined;
     const thermKey = thermometer?.end
       ? JSON.stringify([
@@ -1342,7 +1350,7 @@ class SeekController {
         ])
       : "";
     const focusPoints =
-      thermometer?.end && thermKey !== this.focusedThermometer
+      thermometer?.end && thermEnd && room.thermometerStart && thermKey !== this.focusedThermometer
         ? [thermometer.start, thermometer.end]
         : undefined;
     this.focusedThermometer = thermKey;
@@ -1390,7 +1398,8 @@ class SeekController {
             markerKind: "station" as const,
             markerText: station.id === room.ownAnchorStationId ? "◆" : "•",
             statusTag: station.id === room.ownAnchorStationId ? "locked" as const : undefined,
-            label: station.id === room.ownAnchorStationId ? "Lokasi terkunci" : undefined,
+            label: station.id === room.ownAnchorStationId ? "Lokasi terkunci"
+              : candidates && !candidates.has(station.id) ? "Di luar hasil petunjuk" : undefined,
           })),
         ...(seeker
           ? (() => {
@@ -1411,6 +1420,11 @@ class SeekController {
               ];
             })()
           : []),
+        ...(comparison ? [{
+          ...point({ ...comparison.seekerPoint, id: "clue-reference", name: "Titik pembanding" }),
+          markerKind: "thermometer" as const,
+          markerText: "≈",
+        }] : []),
         ...(thermometer
           ? [
               {
@@ -2505,6 +2519,7 @@ function SeekActiveGame({
     .reverse()
     .find(
       (question) =>
+        isConfirmedClue(question) &&
         question.answerLabel &&
         question.overlay &&
         question.askedAt >= (room.deductionResetAt ?? 0),
@@ -2622,11 +2637,14 @@ function SeekActiveGame({
             ctrl.liveSig.peek()?.room.code === room.code
           ) {
             ctrl.mapHandle?.pulseDeduction(geometry);
-            if (geometry === "station_filter" || geometry === "distance_compare") {
-              const pins = mapHost.querySelectorAll<HTMLElement>(".board-map-pin-station");
-              pins.forEach((marker, index) => {
-                playGameMotion(marker, "update", deduction.sequence, Math.min(index, 15) * 0.038);
-              });
+            const overlay = latest?.overlay;
+            if (overlay?.type === "station_filter") {
+              const affected = new Set(overlay.eliminatedStationIds);
+              const pins = Array.from(mapHost.querySelectorAll<HTMLElement>(".board-map-pin-station"))
+                .filter(marker => affected.has(marker.dataset.mapPoint ?? "")).slice(0, 12);
+              pins.forEach((marker, index) => playGameMotion(marker, "update", deduction.sequence, index * 0.038));
+            } else if (overlay?.type === "distance_compare") {
+              playGameMotion(mapHost.querySelector('[data-map-point="clue-reference"]'), "update", deduction.sequence);
             }
           }
         });

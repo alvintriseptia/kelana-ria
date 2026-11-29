@@ -2718,6 +2718,7 @@ export function rulebookStore(
           ? {
               publicBoard: {
                 startPoint: session.match.snapshot.startPoint,
+                boundaryPolygon: session.match.snapshot.boundaryPolygon.map(({ latitude, longitude }) => ({ latitude, longitude })),
                 ...(session.match.snapshot.claimZonePolygons?.length ? {
                   zonePolygons: session.match.snapshot.claimZonePolygons.map(({ zoneId, ring }) => ({
                     zoneId, ring: ring.map(({ latitude, longitude }) => ({ latitude, longitude })),

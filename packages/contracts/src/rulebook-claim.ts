@@ -476,6 +476,7 @@ export type ClaimEngineActionReply = {
 };
 
 export type ClaimPublicBoard = {
+  boundaryPolygon?: GeoCoordinate[];
   zonePolygons?: ClaimZonePolygon[];
   startPoint: GeoStartPoint;
   checkInRadiusMeters: number;

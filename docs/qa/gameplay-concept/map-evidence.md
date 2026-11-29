@@ -53,3 +53,37 @@ The fixture style transfers were identical per pair at 977 B for Claim and 906 B
 Compared with `8647979`, the lazy map JavaScript grew by 1,593 B gzip and the map CSS grew by 1,245 B gzip, including all seven inlined SVGs. The original SVG source totals 2,331 B and adds zero HTTP requests. The worker bytes are identical. The catalog cold-load median was 45,155 B of transferred JavaScript against its 100 KiB budget.
 
 Live verification still needs the project's server-side `GEOAPIFY_API_KEY`. The public provider endpoint returned HTTP 401 without it. The comparisons use local OSM tiles and the production proxy's URL rewriting. Live provider glyphs, sprites, quota consumption and phone performance remain unmeasured. [Integration evidence](../live-integration-evidence.md)
+
+## Tactical overlays for #232
+
+The Claim board renders the edition boundary and validated zone rings from the room’s public GeoSnapshot projection. The engine still determines landmark membership and zone control. Editions without zone rings show the edition outline and existing ownership list. They have no territory fill. Open zones use a green-gray wash, ties use a dashed ochre outline, and controlled zones use the existing team accent, symbol, and label. Solo labels read **Tercapai** after a landmark locks in the zone. Label placement starts inside each ring and moves a short distance on screen to clear nearby tokens. Dense areas use the ownership list when the map has insufficient space for a label.
+
+The pastel basemap sits below the tactical fill and outline layers, the Seek search shading, confirmed clue outlines, drafts, and check-in and GPS indicators. Interactive markers sit above the rendered map. Landmark and station buttons retain their 44 px hit area and switch to a smaller illustration below zoom 14 or where hit areas overlap. The original attribution and map controls stay available.
+
+Seek uses blue dashes for a question draft or the measured Thermometer path, and solid lines for confirmed Radar, Thermometer, and Tentacles geometry. A lighter green wash shows the possible Radar area and a muted wash shows excluded space. Matching and distance clues use the server-derived candidate stations and the authorized comparison point. The hider’s pending Radar answer preview remains private. Rejected answers leave the confirmed map unchanged. A timeout affects the map only when the server resolves it with geometry. A deduction reset clears earlier clues.
+
+Room updates keep the same canvas and camera. Stable GeoJSON sources update when the geometry or visible state changes. Claim pulses each changed zone once per update. The weight of a claim can change while the zone controller and map label stay the same. Seek feedback uses the committed clue layer or relevant pins. Reduced motion keeps the static states and cancels active map pulses.
+
+### MapLibre evidence addendum
+
+- [Claim and Seek before and after on local OSM tiles](evidence/tactical-before-after.webp)
+- [Claim territory states on the player route](evidence/tactical-claim-states.webp)
+- [Seek preview and confirmed states on the player route](evidence/tactical-seek-states.webp)
+- [Approved interaction concept and comparison frames](README.md)
+
+The before/after fixture uses simulated overlay geometry to compare the same Jakarta and Bandung tiles, camera, and interactions. The player-route frames use test room transitions and the offline-vector style. Claim territory geometry in the player-route frames comes from the official Compact v2 snapshot. Full-size screenshots from the game suites appear in the Factory CI browser artifact.
+
+### Tactical performance comparison
+
+The comparison runs the same pinned Chromium and SwiftShader, one process at a time. It samples 44 frame gaps during a pan with repeated selection updates. The last columns report frame gaps over 25 ms and Chromium’s JS heap estimate, which excludes GPU memory. These values are local browser samples. No live provider requests occurred.
+
+| Player map | Tile requests | Tile bytes | Ready ms | Median gap ms | p95 gap ms | Gaps over 25 ms | JS heap MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Claim 390 × 844 | 4 | 18,630 | 570 → 494 | 17 → 17 | 33 → 50 | 9 → 10 | 8.7 → 9.2 |
+| Claim 320 × 640 | 1 | 14,232 | 270 → 350 | 17 → 17 | 17 → 17 | 0 → 0 | 8.1 → 9.0 |
+| Claim offline 320 × 640 | 0 | 0 | 199 → 229 | 17 → 17 | 33 → 33 | 4 → 7 | 8.6 → 11.2 |
+| Seek 390 × 844 | 2 | 14,945 | 363 → 302 | 17 → 17 | 50 → 50 | 10 → 6 | 11.7 → 9.1 |
+| Seek 320 × 640 | 2 | 19,273 | 303 → 399 | 17 → 17 | 17 → 17 | 1 → 1 | 8.6 → 8.6 |
+| Seek offline 320 × 640 | 0 | 0 | 275 → 217 | 17 → 17 | 33 → 50 | 4 → 4 | 8.7 → 8.4 |
+
+Use `PLAYER_MAP_TACTICAL=1 node apps/web/qa/player-map.mjs` for the tactical fixture. Set `PLAYER_MAP_DIST` to a built baseline and `PLAYER_MAP_OUTPUT` to a separate result directory for the before run. The harness verifies tile counts and bytes, camera stability, one canvas, map errors, and teardown. Live tiles and device performance remain pending under the original integration evidence.

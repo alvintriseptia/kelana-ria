@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { GeoJSONVT } from "@maplibre/geojson-vt";
 import { fromGeojsonVt } from "@maplibre/vt-pbf";
 import { validateStyleMin } from "@maplibre/maplibre-gl-style-spec";
@@ -10,8 +11,13 @@ import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { playerMapStyle } from "../src/player-map-style.ts";
 
-const dist = new URL("../dist/", import.meta.url);
-const output = new URL("../qa-results/player-map/", import.meta.url);
+const dist = process.env.PLAYER_MAP_DIST
+  ? pathToFileURL(resolve(process.env.PLAYER_MAP_DIST) + "/")
+  : new URL("../dist/", import.meta.url);
+const output = process.env.PLAYER_MAP_OUTPUT
+  ? pathToFileURL(resolve(process.env.PLAYER_MAP_OUTPUT) + "/")
+  : new URL("../qa-results/player-map/", import.meta.url);
+const tacticalComparison = process.env.PLAYER_MAP_TACTICAL === "1";
 const manifest = JSON.parse(await readFile(new URL(".vite/manifest.json", dist), "utf8"));
 const bundle = manifest["src/board-map.ts"];
 const cities = {
@@ -36,7 +42,7 @@ const styleFor = (upstream, mode) => ({
   sources: {
     openmaptiles: { type: "vector", url: `${upstream}/tilejson/${mode}.json` },
     "fixture-route": { type: "geojson", data: feature(cities[mode].walk) },
-    ...(mode === "claim" && { "fixture-territory": {
+    ...(mode === "claim" && !tacticalComparison && { "fixture-territory": {
       type: "geojson",
       data: { type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[
         [106.7949, -6.2427], [106.7992, -6.2428], [106.7991, -6.2393], [106.7952, -6.2392], [106.7949, -6.2427],
@@ -51,7 +57,7 @@ const styleFor = (upstream, mode) => ({
     { id: "highway-primary-casing", type: "line", source: "openmaptiles", "source-layer": "transportation", filter: ["==", ["get", "class"], "primary"], paint: { "line-width": 6, "line-color": "#dc9962" } },
     { id: "highway-minor", type: "line", source: "openmaptiles", "source-layer": "transportation", filter: ["!=", ["get", "class"], "primary"], paint: { "line-width": 4, "line-color": "#fff" } },
     { id: "highway-primary", type: "line", source: "openmaptiles", "source-layer": "transportation", filter: ["==", ["get", "class"], "primary"], paint: { "line-width": 4, "line-color": "#facd91" } },
-    ...(mode === "claim" ? [{ id: "fixture-territory", type: "fill", source: "fixture-territory", paint: { "fill-color": "#417453", "fill-opacity": 0.2 } }] : []),
+    ...(mode === "claim" && !tacticalComparison ? [{ id: "fixture-territory", type: "fill", source: "fixture-territory", paint: { "fill-color": "#417453", "fill-opacity": 0.2 } }] : []),
     { id: "fixture-route", type: "line", source: "fixture-route", paint: { "line-width": 4, "line-color": "#245d46", "line-dasharray": [1, 1] } },
   ],
 });
@@ -122,6 +128,11 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
   try {
     const tileStart = tileTransfers.length;
     const external = [];
+    const mapErrors = [];
+    page.on("pageerror", error => mapErrors.push(error.message));
+    page.on("console", message => {
+      if (message.type() === "error") mapErrors.push(message.text());
+    });
     page.on("request", request => { if (new URL(request.url()).origin !== origin) external.push(request.url()); });
     await page.route(`${origin}/map-preview`, r => r.fulfill({ contentType: "text/html", body: `<!doctype html>
       <html lang="id"><meta name="viewport" content="width=device-width,initial-scale=1"><meta charset="utf-8">
@@ -137,17 +148,30 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
       window.mountFixtureMap = mountBoardMap;</script></html>` }));
     await page.goto(`${origin}/map-preview`);
     await page.waitForFunction(() => window.mountFixtureMap);
-    await page.evaluate(async ({ center, theme, zoom, offline, start, checkpoints, radarCircles, deductionBoundary }) => {
+    await page.evaluate(async ({ center, theme, zoom, offline, start, checkpoints, radarCircles, deductionBoundary, territories, gameBoundary }) => {
       const container = document.querySelector("#map");
       const config = await (await fetch("/api/map/config")).json();
-      const params = { start, startSelectable: true, startLabel: "Awal", checkpoints, radarCircles, deductionBoundary,
+      const params = { start, startSelectable: true, startLabel: "Awal", checkpoints, radarCircles, deductionBoundary, territories, gameBoundary,
         camera: { center, zoom }, selfLocation: { longitude: center[0] - 0.001, latitude: center[1] + 0.0015, accuracy: 15 },
         onSelect: id => { window.selected = id; } };
       performance.mark("map-start");
       window.handle = window.mountFixtureMap({ ...params, container, config: offline ? { ...config, mode: "offline-vector" } : config, theme });
-      window.updateFixtureMap = () => window.handle.update({ ...params, selectedId: checkpoints[0].id });
+      let updates = 0;
+      window.updateFixtureMap = () => {
+        const selectedId = checkpoints[updates++ % checkpoints.length].id;
+        window.handle.update({ ...params, selectedId });
+      };
     }, {
       center: cities[mode].center, theme, zoom, offline,
+      ...(mode === "claim" && tacticalComparison && {
+        gameBoundary: [[106.793, -6.246], [106.802, -6.246], [106.802, -6.237], [106.793, -6.237]]
+          .map(([longitude, latitude]) => ({ longitude, latitude })),
+        territories: [
+          { id: "west", state: "unclaimed", ring: [[106.794, -6.2428], [106.797, -6.2428], [106.797, -6.2393], [106.794, -6.2393]] },
+          { id: "east", state: "controlled", color: "#176f51", ring: [[106.797, -6.2428], [106.8, -6.2428], [106.8, -6.2393], [106.797, -6.2393]] },
+          { id: "south", state: "tied", ring: [[106.794, -6.245], [106.8, -6.245], [106.8, -6.2428], [106.794, -6.2428]] },
+        ].map(zone => ({ ...zone, ring: zone.ring.map(([longitude, latitude]) => ({ longitude, latitude })) })),
+      }),
       start: mode === "claim" ? mapPoint("start", "Blok M", 106.7977, -6.2412) : mapPoint("start", "Balai Kota", 107.609, -6.912),
       checkpoints: mode === "claim" ? [
         mapPoint("park", "Taman Ayodya", 106.7942, -6.2442, { markerKind: "landmark", landmarkArt: "park", selectable: true, label: "Tim 1 · Terkunci", markerText: "◆ ■", statusTag: "locked", colors: { foreground: "#104a40", background: "#eaf5ec" } }),
@@ -186,7 +210,11 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
         assert.equal(await page.evaluate(() => window.selected), pointId);
       }
     }
-    await page.evaluate(() => window.updateFixtureMap());
+    assert.ok(await page.evaluate(() => {
+      const before = JSON.stringify(window.handle.getCamera());
+      for (let index = 0; index < 10; index++) window.updateFixtureMap();
+      return JSON.stringify(window.handle.getCamera()) === before;
+    }), "Unchanged map data and marker selection must preserve the camera");
     assert.ok(await canvas.evaluate(el => el === document.querySelector(".maplibregl-canvas")));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(await page.locator(".board-map-attribution a").count(), offline ? 3 : 4);
@@ -199,17 +227,22 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
         jsBytes: group(r => /\.(?:m?js)$/.test(r.name)), cssBytes: group(r => /\.css$/.test(r.name)),
         heapBytes: performance.memory?.usedJSHeapSize ?? null };
     });
-    const tileBytes = tileTransfers.slice(tileStart);
-    assert.equal(tileBytes.some(bytes => bytes > 0), !offline);
     const mapCenter = await page.locator(".board-map-canvas").boundingBox();
     const perfSample = page.evaluate(() => new Promise(resolve => {
       const times = [];
       const frame = now => {
         times.push(now);
-        if (times.length < 24) requestAnimationFrame(frame);
-        else {
+        if (times.length < 45) {
+          if (times.length % 4 === 0) window.updateFixtureMap();
+          requestAnimationFrame(frame);
+        } else {
           const gaps = times.slice(1).map((time, i) => time - times[i]).sort((a, b) => a - b);
-          resolve(Math.round(gaps[Math.floor(gaps.length * 0.95)]));
+          resolve({
+            panFrameMedianMs: Math.round(gaps[Math.floor(gaps.length * 0.5)]),
+            panFrameP95Ms: Math.round(gaps[Math.ceil(gaps.length * 0.95) - 1]),
+            gapsOver25Ms: gaps.filter(gap => gap > 25).length,
+            sampledGaps: gaps.length,
+          });
         }
       };
       requestAnimationFrame(frame);
@@ -218,9 +251,14 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
     await page.mouse.down();
     await page.mouse.move(mapCenter.x + mapCenter.width / 2 + 32, mapCenter.y + mapCenter.height / 2 - 24, { steps: 12 });
     await page.mouse.up();
-    const panFrameP95Ms = await perfSample;
+    const frames = await perfSample;
+    const tileBytes = tileTransfers.slice(tileStart);
+    assert.equal(tileBytes.some(bytes => bytes > 0), !offline);
+    assert.deepEqual(mapErrors, [], "MapLibre reported an error");
+    await page.evaluate(() => window.handle.destroy());
+    assert.equal(await page.locator(".maplibregl-canvas").count(), 0);
     report.frames.push({ label, loadMs: Math.round(loadMs), tileRequests: tileBytes.length,
-      tileBytes: tileBytes.reduce((sum, bytes) => sum + bytes, 0), panFrameP95Ms, ...counters });
+      tileBytes: tileBytes.reduce((sum, bytes) => sum + bytes, 0), ...frames, ...counters });
   } finally {
     await page.close();
   }

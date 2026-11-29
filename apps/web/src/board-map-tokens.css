@@ -100,3 +100,5 @@
   box-shadow: none;
   animation: none;
 }
+
+.board-map-pin-zone[data-zone-obscured] { visibility: hidden; }
