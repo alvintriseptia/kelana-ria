@@ -18,11 +18,14 @@ const MIME_TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+const communityRoute = /^\/komunitas\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/;
+
 function cacheControlFor(pathname: string): string {
   if (pathname.startsWith("/assets/")) return "public, max-age=31536000, immutable";
   if (
     pathname === "/" ||
     pathname === "/catalog" ||
+    communityRoute.test(pathname) ||
     pathname === "/index.html" ||
     pathname === "/sw.js" ||
     pathname === "/manifest.webmanifest"
@@ -51,7 +54,7 @@ export function staticHandler(staticDir: string) {
     }
     if (decodedPath.includes("\0") || decodedPath.includes("\\")) return false;
 
-    const relativePath = decodedPath === "/" || decodedPath === "/catalog" ? "/index.html" : decodedPath;
+    const relativePath = decodedPath === "/" || decodedPath === "/catalog" || communityRoute.test(decodedPath) ? "/index.html" : decodedPath;
     if (relativePath.split("/").some((segment) => segment === "..")) return false;
 
     const candidate = resolve(rootDir, `.${relativePath}`);

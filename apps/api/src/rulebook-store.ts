@@ -13,6 +13,8 @@ import type {
   ClaimRulebookPack,
   ClaimRulebookValidationResult,
   ClaimSeatPosition,
+  CommunityBrand,
+  CommunityRole,
   GeoCoordinate,
   GeoSnapshot,
   HideSeekCardCategory,
@@ -48,6 +50,7 @@ import {
   type MidtransNotificationPayload,
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
+import { createCommunityStore } from "./community-store.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
 import { loadOfficialClaimPacks, loadOfficialSeekPacks } from "./official-packs.js";
 import { createRoomActivity } from "./rulebook-activity.js";
@@ -122,6 +125,7 @@ export type StoredRulebookRecord = {
   isOfficial: boolean;
   status: PackVersionStatus;
   ownerHash: string;
+  communitySlug?: string;
   pack: AnyRulebookPack;
   snapshot: GeoSnapshot;
   updatedAt: number;
@@ -138,6 +142,7 @@ export type HideSeekPublicListing = {
   format: "hide-and-seek";
   isOfficial: boolean;
   status: "published";
+  community?: CommunityBrand;
   title: string;
   byline: string;
   summary: string;
@@ -171,6 +176,7 @@ export type ClaimPublicListing = {
   format: "claim-the-city";
   isOfficial: boolean;
   status: "published";
+  community?: CommunityBrand;
   title: string;
   byline: string;
   summary: string;
@@ -490,14 +496,28 @@ export function rulebookStore(
   `);
 
   const studioKnowledge = createStudioRagStore(db);
-  const ownVersion = db.prepare(`
-    SELECT format FROM rulebook_versions WHERE pack_id = ? AND version = ? AND owner_hash = ? AND is_official = 0
-  `);
+  const communities = createCommunityStore(db, transact, (slug, userId) => {
+    const credentialHash = digest(`user:${userId}`);
+    closeDraftPlaytests(({ pass, match }) =>
+      match.seats.some(seat => seat.isHost && seat.credentialHash === credentialHash) &&
+      getRecord(pass.packId, pass.version)?.communitySlug === slug);
+  });
+
+  function communityRole(credential: string, slug: string): CommunityRole | undefined {
+    if (credential.startsWith("user:")) return communities.role(slug, credential.slice(5));
+  }
+
+  function canAuthor(record: StoredRulebookRecord, credential: string, ownerOnly = false): boolean {
+    if (record.isOfficial) return false;
+    if (!record.communitySlug) return record.ownerHash === digest(credential);
+    const role = communityRole(credential, record.communitySlug);
+    return role === "owner" || (!ownerOnly && role === "editor");
+  }
+
   function ownedStudioDraft(credential: string, packId: string, version: number) {
-    const ownerHash = digest(credential);
-    const record = ownVersion.get(packId, version, ownerHash) as { format: RulebookFormat } | undefined;
-    if (!record) return undefined;
-    return { ownerHash, packId, version, format: record.format };
+    const record = getRecord(packId, version);
+    if (!record || !canAuthor(record, credential)) return undefined;
+    return { ownerHash: record.ownerHash, packId, version, format: record.format };
   }
 
   const officialSeekLoaded = loadOfficialSeekPacks(options.officialPacksDir);
@@ -841,19 +861,28 @@ export function rulebookStore(
 
   function creatorStudio(creatorCredential: string) {
     const ownerHash = digest(creatorCredential);
-    const versions = allRecords().filter(record => record.ownerHash === ownerHash && !record.isOfficial);
-    const owned = new Set(versions.map(record => `${record.packId}@${record.version}`));
+    const memberships = credentialCommunities(creatorCredential);
+    const communitySlugs = new Set(memberships.map(community => community.slug));
+    const versions = allRecords().filter(record => !record.isOfficial &&
+      (record.communitySlug ? communitySlugs.has(record.communitySlug) : record.ownerHash === ownerHash));
+    const owned = new Set(versions.filter(record => !record.communitySlug).map(record => `${record.packId}@${record.version}`));
     const earnings = listEarnings().filter(entry => owned.has(`${entry.packId}@${entry.version}`));
-    return { versions, earnings };
+    return { versions, earnings, communities: memberships };
+  }
+
+  function credentialCommunities(credential: string) {
+    return credential.startsWith("user:") ? communities.list(credential.slice(5)) : [];
   }
 
   function listEarnings() {
     return (listEarningsStmt.all() as { payload: string }[]).map(row => JSON.parse(row.payload) as PackEarningsEntry);
   }
 
-  function listPublicListings(format?: RulebookFormat, everyVersion = false): RulebookPublicListing[] {
+  function listPublicListings(format?: RulebookFormat, everyVersion = false, communitySlug?: string): RulebookPublicListing[] {
     const officialSeekIds = new Set<string>();
-    const published = allRecords().filter((r) => r.status === "published" && (!format || r.format === format));
+    const brands = new Map<string, CommunityBrand | undefined>();
+    const published = allRecords().filter(r => r.status === "published" &&
+      (!format || r.format === format) && (!communitySlug || r.communitySlug === communitySlug));
     if (everyVersion) published.sort((a, b) => (b.publishedAt ?? b.updatedAt) - (a.publishedAt ?? a.updatedAt)
       || a.packId.localeCompare(b.packId) || b.version - a.version);
     return published
@@ -863,13 +892,21 @@ export function rulebookStore(
         officialSeekIds.add(r.packId);
         return true;
       })
-      .map((r) => (r.format === "claim-the-city" ? toPublicClaimListing(r) : toPublicSeekListing(r)));
+      .map(r => {
+        const listing = r.format === "claim-the-city" ? toPublicClaimListing(r) : toPublicSeekListing(r);
+        if (!r.communitySlug) return listing;
+        if (!brands.has(r.communitySlug)) brands.set(r.communitySlug, communities.publicBrand(r.communitySlug));
+        const brand = brands.get(r.communitySlug);
+        return brand ? { ...listing, community: brand } : listing;
+      });
   }
 
   function cloneOfficialTemplate(
     templatePackId: string,
     creatorCredential: string,
-    overrides: { packId: string; title: string; byline: string; priceIdr: number; autoAllocatePackId?: boolean },
+    overrides: {
+      packId: string; title: string; byline: string; priceIdr: number; autoAllocatePackId?: boolean; communitySlug?: string;
+    },
     now: number,
   ): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string } {
     const template = allRecords().find((r) => r.packId === templatePackId && r.isOfficial && r.status === "published");
@@ -877,8 +914,13 @@ export function rulebookStore(
     if (!overrides.packId.trim() || !overrides.title.trim() || !overrides.byline.trim()) {
       return { ok: false, error: "invalid-metadata" };
     }
-    const ownerHash = digest(creatorCredential);
     return transact(() => {
+      const communitySlug = overrides.communitySlug;
+      if (communitySlug) {
+        if (communityRole(creatorCredential, communitySlug) !== "owner") return { ok: false, error: "community-owner-only" };
+        if (overrides.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
+      }
+      const ownerHash = digest(communitySlug ? `community:${communitySlug}` : creatorCredential);
       let packId = overrides.packId;
       const previous = latestRecord(packId);
       let version = nextVersionFor(packId, previous);
@@ -888,7 +930,7 @@ export function rulebookStore(
           packId = `${overrides.packId}-${suffix}`;
           version = nextVersionFor(packId, latestRecord(packId));
         }
-      } else if (previous && (previous.isOfficial || previous.ownerHash !== ownerHash || previous.format !== template.format)) {
+      } else if (previous && (previous.isOfficial || previous.ownerHash !== ownerHash || previous.communitySlug !== communitySlug || previous.format !== template.format)) {
         return { ok: false, error: "pack-unavailable" };
       }
       const clonedPack: AnyRulebookPack = {
@@ -910,6 +952,7 @@ export function rulebookStore(
         isOfficial: false,
         status: "draft",
         ownerHash,
+        ...(communitySlug ? { communitySlug } : {}),
         pack: clonedPack,
         snapshot: structuredClone(template.snapshot),
         updatedAt: now,
@@ -931,43 +974,48 @@ export function rulebookStore(
   ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string } {
     if (!pack?.meta?.packId) return { ok: false, error: "invalid-metadata" };
     if (pack.meta.isOfficial) return { ok: false, error: "cannot-author-official-pack" };
-    const ownerHash = digest(creatorCredential);
-    const existing = getRecord(pack.meta.packId, pack.meta.version);
-    if (existing && (existing.ownerHash !== ownerHash || (existing.status !== "draft" && existing.status !== "changes-requested"))) {
-      return { ok: false, error: "version-immutable" };
-    }
-    const previous = existing ?? latestRecord(pack.meta.packId);
-    if (previous && (previous.isOfficial || previous.ownerHash !== ownerHash || previous.format !== pack.meta.format)) {
-      return { ok: false, error: "pack-unavailable" };
-    }
-    const version = existing?.version ?? nextVersionFor(pack.meta.packId, previous);
-    const normalizedSnapshot: GeoSnapshot = options?.rehashSnapshot
-      ? { ...snapshot, hash: computeGeoSnapshotHash(snapshot) }
-      : snapshot;
-    const normalizedPack = {
-      ...pack,
-      meta: { ...pack.meta, version, isOfficial: false },
-      geography: options?.rehashSnapshot
-        ? { ...pack.geography, geoSnapshotHash: normalizedSnapshot.hash }
-        : pack.geography,
-    } as AnyRulebookPack;
-    const validation = validateAnyPack(normalizedPack, normalizedSnapshot);
-    const record: StoredRulebookRecord = {
-      packId: normalizedPack.meta.packId,
-      version,
-      format: normalizedPack.meta.format,
-      isOfficial: false,
-      status: "draft",
-      ownerHash,
-      pack: normalizedPack,
-      snapshot: normalizedSnapshot,
-      updatedAt: now,
-      publishedAt: null,
-      reviewNote: null,
-      pausedReason: null,
-    };
-    saveRecord(record);
-    return { ok: true, record, validation };
+    return transact(() => {
+      const existing = getRecord(pack.meta.packId, pack.meta.version);
+      if (existing && (!canAuthor(existing, creatorCredential) || (existing.status !== "draft" && existing.status !== "changes-requested"))) {
+        return { ok: false, error: "version-immutable" };
+      }
+      const previous = existing ?? latestRecord(pack.meta.packId);
+      if (previous && (!canAuthor(previous, creatorCredential, !existing) || previous.format !== pack.meta.format)) {
+        return { ok: false, error: "pack-unavailable" };
+      }
+      const communitySlug = previous?.communitySlug;
+      if (communitySlug && pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
+      const ownerHash = previous?.ownerHash ?? digest(creatorCredential);
+      const version = existing?.version ?? nextVersionFor(pack.meta.packId, previous);
+      const normalizedSnapshot: GeoSnapshot = options?.rehashSnapshot
+        ? { ...snapshot, hash: computeGeoSnapshotHash(snapshot) }
+        : snapshot;
+      const normalizedPack = {
+        ...pack,
+        meta: { ...pack.meta, version, isOfficial: false },
+        geography: options?.rehashSnapshot
+          ? { ...pack.geography, geoSnapshotHash: normalizedSnapshot.hash }
+          : pack.geography,
+      } as AnyRulebookPack;
+      const validation = validateAnyPack(normalizedPack, normalizedSnapshot);
+      const record: StoredRulebookRecord = {
+        packId: normalizedPack.meta.packId,
+        version,
+        format: normalizedPack.meta.format,
+        isOfficial: false,
+        status: "draft",
+        ownerHash,
+        ...(communitySlug ? { communitySlug } : {}),
+        pack: normalizedPack,
+        snapshot: normalizedSnapshot,
+        updatedAt: now,
+        publishedAt: null,
+        reviewNote: null,
+        pausedReason: null,
+      };
+      saveRecord(record);
+      return { ok: true, record, validation };
+    });
   }
 
   function submitDraft(
@@ -976,16 +1024,19 @@ export function rulebookStore(
     version: number,
     now: number,
   ): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string; validation?: AnyRulebookValidationResult } {
-    const rec = getRecord(packId, version);
-    if (!rec || rec.isOfficial) return { ok: false, error: "not-found" };
-    if (rec.ownerHash !== digest(creatorCredential)) return { ok: false, error: "owner-only" };
-    if (rec.status !== "draft" && rec.status !== "changes-requested") return { ok: false, error: "invalid-status" };
-    const validation = validateAnyPack(rec.pack, rec.snapshot);
-    if (!validation.ok) return { ok: false, error: "validation-failed", validation };
-    rec.status = "submitted";
-    rec.updatedAt = now;
-    saveRecord(rec);
-    return { ok: true, record: rec };
+    return transact(() => {
+      const rec = getRecord(packId, version);
+      if (!rec || rec.isOfficial) return { ok: false, error: "not-found" };
+      if (!canAuthor(rec, creatorCredential, true)) return { ok: false, error: "owner-only" };
+      if (rec.status !== "draft" && rec.status !== "changes-requested") return { ok: false, error: "invalid-status" };
+      if (rec.communitySlug && rec.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
+      const validation = validateAnyPack(rec.pack, rec.snapshot);
+      if (!validation.ok) return { ok: false, error: "validation-failed", validation };
+      rec.status = "submitted";
+      rec.updatedAt = now;
+      saveRecord(rec);
+      return { ok: true, record: rec };
+    });
   }
 
   function deleteDraft(
@@ -998,49 +1049,45 @@ export function rulebookStore(
     if (!packId || !Number.isInteger(version) || version < 1) {
       return { ok: false, status: 400, error: "invalid-request" };
     }
-    const ownerHash = digest(creatorCredential);
     return transact(() => {
       const rec = getRecord(packId, version);
       if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
-      if (rec.ownerHash !== ownerHash) return { ok: false, status: 403, error: "forbidden" };
+      if (!canAuthor(rec, creatorCredential, true)) return { ok: false, status: 403, error: "forbidden" };
       if (rec.status !== "draft" && rec.status !== "changes-requested") {
         return { ok: false, status: 400, error: "invalid-status" };
       }
-      studioKnowledge.clearStudioDocs({ ownerHash, packId, version });
+      studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
-      const closedPlaytestRooms: string[] = [];
-      for (const [code, session] of liveRooms.entries()) {
-        if (
-          session.pass.draftPlaytest &&
-          session.pass.packId === packId &&
-          session.pass.version === version
-        ) {
-          closedPlaytestRooms.push(code);
-          deleteAllRoomPhotosStmt.run(code);
-          deleteLiveRoomStmt.run(code);
-        }
-      }
-      if (closedPlaytestRooms.length > 0) {
-        onCommit(() => {
-          for (const code of closedPlaytestRooms) {
-            liveRooms.delete(code);
-            presenceMetaByRoom.delete(code);
-            const subs = roomSubscribers.get(code);
-            if (subs) {
-              for (const sub of [...subs]) {
-                try {
-                  sub.onClose?.();
-                } catch {
-                  // Ignore stream close errors during draft cleanup.
-                }
-              }
-              roomSubscribers.delete(code);
-            }
-          }
-        });
-      }
+      const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
     });
+  }
+
+  function closeDraftPlaytests(matches: (session: LiveSession) => boolean): string[] {
+    const closed: string[] = [];
+    for (const [code, session] of liveRooms) {
+      if (!session.pass.draftPlaytest || !matches(session)) continue;
+      closed.push(code);
+      deleteAllRoomPhotosStmt.run(code);
+      deleteLiveRoomStmt.run(code);
+    }
+    if (closed.length) onCommit(() => {
+      for (const code of closed) {
+        liveRooms.delete(code);
+        presenceMetaByRoom.delete(code);
+        const subscribers = roomSubscribers.get(code);
+        if (!subscribers) continue;
+        for (const subscriber of [...subscribers]) {
+          try {
+            subscriber.onClose?.();
+          } catch {
+            // Finish cleanup even when a stream has already disconnected.
+          }
+        }
+        roomSubscribers.delete(code);
+      }
+    });
+    return closed;
   }
 
   function reviewVersion(
@@ -1059,6 +1106,7 @@ export function rulebookStore(
 
       const note = (action === "pause" ? decision.reason : decision.note)?.trim() || null;
       if (action === "publish" || action === "resume") {
+        if (record.communitySlug && record.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
         const validation = validateAnyPack(record.pack, record.snapshot);
         if (!validation.ok) return { ok: false, error: "validation-failed", validation };
         record.status = "published";
@@ -1328,42 +1376,44 @@ export function rulebookStore(
     if (!packId || !Number.isInteger(version) || version < 1) {
       return { ok: false, status: 400, error: "invalid-request" };
     }
-    const rec = getRecord(packId, version);
-    if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
-    const hostHash = digest(principal);
-    if (access === "creator" && rec.ownerHash !== hostHash) return { ok: false, status: 403, error: "forbidden" };
-    if (access === "admin" && rec.status !== "submitted" && rec.status !== "published" && rec.status !== "paused") {
-      return { ok: false, status: 400, error: "invalid-status" };
-    }
-    const validation = validateAnyPack(rec.pack, rec.snapshot);
-    if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
-    let mode: RulebookPlayMode | undefined = requestedMode;
-    if (rec.format === "claim-the-city") {
-      if (mode && !supportsMode(rec.pack, mode)) {
+    return transact(() => {
+      const rec = getRecord(packId, version);
+      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      const hostHash = digest(principal);
+      if (access === "creator" && !canAuthor(rec, principal)) return { ok: false, status: 403, error: "forbidden" };
+      if (access === "admin" && rec.status !== "submitted" && rec.status !== "published" && rec.status !== "paused") {
+        return { ok: false, status: 400, error: "invalid-status" };
+      }
+      const validation = validateAnyPack(rec.pack, rec.snapshot);
+      if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
+      let mode: RulebookPlayMode | undefined = requestedMode;
+      if (rec.format === "claim-the-city") {
+        if (mode && !supportsMode(rec.pack, mode)) {
+          return { ok: false, status: 400, error: "mode-unavailable" };
+        }
+        if (!mode) {
+          mode = rec.pack.session.minPlayers <= 1 ? "solo" : "group";
+        }
+      } else if (mode === "solo") {
         return { ok: false, status: 400, error: "mode-unavailable" };
+      } else {
+        mode = undefined;
       }
-      if (!mode) {
-        mode = rec.pack.session.minPlayers <= 1 ? "solo" : "group";
-      }
-    } else if (mode === "solo") {
-      return { ok: false, status: 400, error: "mode-unavailable" };
-    } else {
-      mode = undefined;
-    }
-    const session = instantiateRoom(rec, hostHash, hostName, now, null, true, mode, null, true);
-    const room =
-      session.format === "claim-the-city"
-        ? viewClaimEngineMatch(session.match, "seat-1", now)
-        : viewSeekEngineMatch(session.match, "seat-1", now);
-    return {
-      ok: true,
-      roomCode: session.pass.roomCode,
-      format: rec.format,
-      qa: true,
-      draftPlaytest: true,
-      pass: session.pass,
-      room,
-    };
+      const session = instantiateRoom(rec, hostHash, hostName, now, null, true, mode, null, true);
+      const room =
+        session.format === "claim-the-city"
+          ? viewClaimEngineMatch(session.match, "seat-1", now)
+          : viewSeekEngineMatch(session.match, "seat-1", now);
+      return {
+        ok: true,
+        roomCode: session.pass.roomCode,
+        format: rec.format,
+        qa: true,
+        draftPlaytest: true,
+        pass: session.pass,
+        room,
+      };
+    });
   }
 
   async function createOrder(
@@ -2603,10 +2653,11 @@ export function rulebookStore(
     readPublicRecap: (shareId: string) => recaps.getPublic(shareId),
     listPublicRecaps: (packId?: string, editionVersion?: number) => recaps.listPublic(packId, editionVersion),
     creatorStudio,
+    communities,
     ownedStudioDraft,
     loadStudioChatDraft: (credential: string, packId: string, version: number) => {
       const record = getRecord(packId, version);
-      return record?.ownerHash === digest(credential) && !record.isOfficial &&
+      return record && canAuthor(record, credential) &&
         (record.status === "draft" || record.status === "changes-requested")
         ? record : undefined;
     },
@@ -2616,7 +2667,14 @@ export function rulebookStore(
         const scope = ownedStudioDraft(credential, packId, version);
         return scope && studioKnowledge.ingestStudioDoc(scope, input);
       }),
-    deleteStudioDoc: (credential: string, docId: string) => studioKnowledge.deleteStudioDoc(digest(credential), docId),
+    deleteStudioDoc: (credential: string, docId: string) => transact(() => {
+      const docScope = studioKnowledge.findDocScope(docId);
+      if (!docScope) return false;
+      const scope = ownedStudioDraft(credential, docScope.packId, docScope.version);
+      // Preserve document ownership for existing individual creators after migration.
+      const ownerHash = scope?.ownerHash ?? digest(credential);
+      return docScope.ownerHash === ownerHash && studioKnowledge.deleteStudioDoc(ownerHash, docId);
+    }),
     listOrders: () => (listOrdersStmt.all() as { payload: string }[]).map((r) => JSON.parse(r.payload) as PackOrderSummary),
     listEarnings,
     getPassByRoomCode,

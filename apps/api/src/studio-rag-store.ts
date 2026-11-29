@@ -189,6 +189,9 @@ export function createStudioRagStore(db: DatabaseSync, rerank?: StudioRagReranke
   `);
   const putDoc = db.prepare("INSERT INTO studio_guide_docs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   const putChunk = db.prepare("INSERT INTO studio_guide_chunks(doc_id, title, body) VALUES (?, ?, ?)");
+  const docScope = db.prepare(
+    "SELECT owner_hash AS ownerHash, pack_id AS packId, version FROM studio_guide_docs WHERE doc_id = ?",
+  );
   const deleteDoc = db.prepare("DELETE FROM studio_guide_docs WHERE owner_hash = ? AND doc_id = ?");
   const deleteDraftDocs = db.prepare("DELETE FROM studio_guide_docs WHERE owner_hash = ? AND pack_id = ? AND version = ?");
   const scopedChunks = `
@@ -315,6 +318,7 @@ export function createStudioRagStore(db: DatabaseSync, rerank?: StudioRagReranke
   return {
     ingestStudioDoc, readStudioDocChunks, retrieveStudioContext,
     listStudioDocs: (scope: StudioDraftScope) => (listDocs.all(...scopeArgs(scope)) as DocRow[]).map(summary),
+    findDocScope: (docId: string) => docScope.get(docId) as StudioDraftScope | undefined,
     deleteStudioDoc: (ownerHash: string, docId: string) => Number(deleteDoc.run(ownerHash, docId).changes) > 0,
     clearStudioDocs: (scope: StudioDraftScope) => { deleteDraftDocs.run(...scopeArgs(scope)); },
   };

@@ -18,6 +18,7 @@ export type StudioVersionRecord = {
   status: string;
   pack: StudioPack;
   snapshot: GeoSnapshot;
+  communitySlug?: string;
   reviewNote: string | null;
   pausedReason?: string | null;
 };

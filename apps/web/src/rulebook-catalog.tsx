@@ -2,6 +2,7 @@ import type {
   ActiveRulebookRoomPhase,
   ActiveRulebookRoomSummary,
   AuthMeReply,
+  CommunityBrand,
   HideSeekCardCategory,
   HideSeekQuestionFamily,
   HideSeekRepeatCostMode,
@@ -105,6 +106,7 @@ export type CatalogEdition = {
   version: number;
   title: string;
   byline: string;
+  community?: CommunityBrand;
   summary: string;
   cityLabel: string;
   priceIdr: number;
@@ -405,6 +407,7 @@ function EditionCard({
         <p>
           v{item.version} · {playerRange(item.minPlayers, item.maxPlayers)}
         </p>
+        {item.community && <p class="cat-community-brand">{item.community.name}</p>}
         <div class="cat-card-footer">
           <span>{roundTime(item)}</span>
           <strong>
@@ -970,7 +973,15 @@ function CatalogApp({
           <p>{gameOverviews[item.format]}</p>
         </section>
         {item.summary && <p class="cat-description">{item.summary}</p>}
-        {item.byline && <p class="cat-byline">Oleh {item.byline}</p>}
+        {item.community ? (
+          <div class="cat-byline cat-community-byline">
+            {item.community.logoUrl && <img src={item.community.logoUrl} alt="" width={36} height={36} referrerPolicy="no-referrer" />}
+            <p>
+              {item.byline && item.byline !== item.community.name ? `Oleh ${item.byline} bersama ` : "Oleh "}
+              <a href={`/komunitas/${encodeURIComponent(item.community.slug)}`}>{item.community.name}</a>
+            </p>
+          </div>
+        ) : item.byline && <p class="cat-byline">Oleh {item.byline}</p>}
         <section class="cat-rules" aria-label="Aturan edisi">
           <h2>Aturan edisi</h2>
           <p>{objective(item, effectiveMode)}</p>
