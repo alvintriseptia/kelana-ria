@@ -1,4 +1,5 @@
 import { reportFieldDeviceError } from "./field-metrics-client";
+import type { FieldExit } from "./field-feedback-entry";
 import type {
   ClaimEngineRoomView,
   ClaimSeatPosition,
@@ -101,7 +102,7 @@ function ClaimPlayApp({
   lifetime,
 }: {
   root: HTMLElement;
-  onBack: () => void;
+  onBack: (fieldExit?: FieldExit) => void;
   lifetime: AbortController;
 }) {
   const initialRoomCode = new URLSearchParams(location.search).get("room") ?? "";
@@ -1395,13 +1396,17 @@ function ClaimPlayApp({
         dedupeKey: `claim:leave:${leavingCode}`,
       });
       if (!wasActiveSolo) {
-        onBack();
+        onBack(live.fieldPlaytest ? { surveyRoomCode: leavingCode } : undefined);
       }
     });
   }
 
   function handleNavigateCatalog() {
     const live = liveSig.value;
+    if (live?.fieldPlaytest && live.room.outcome) {
+      onBack({ surveyRoomCode: live.room.code });
+      return;
+    }
     if (live?.pass.mode || live?.room.phase === "canceled") {
       onBack();
       return;
@@ -1847,6 +1852,7 @@ function ClaimPlayApp({
       <CanceledRoomCard
         roomCode={live.room.code}
         title={live.room.packMeta.title}
+        fieldFeedback={live.fieldPlaytest ? { started: live.room.startedAt !== null } : undefined}
         onBackToCatalog={handleNavigateCatalog}
       />
     );
@@ -2888,7 +2894,7 @@ function ClaimPinFreshnessSync({
   return null;
 }
 
-export function mountRulebookClaimPlay(root: HTMLElement, onBack: () => void): () => void {
+export function mountRulebookClaimPlay(root: HTMLElement, onBack: (fieldExit?: FieldExit) => void): () => void {
   const lifetime = new AbortController();
   const unmount = mountPreact(root, () => (
     <ClaimPlayApp root={root} onBack={onBack} lifetime={lifetime} />

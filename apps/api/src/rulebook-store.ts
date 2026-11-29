@@ -19,6 +19,9 @@ import type {
   CommunityFieldTest,
   CommunityRole,
   GeoCoordinate,
+  FieldFeedbackContext,
+  FieldFeedbackReportInput,
+  FieldFeedbackSurveyInput,
   FieldTechnicalError,
   GeoSnapshot,
   HideSeekCardCategory,
@@ -57,6 +60,7 @@ import {
 } from "./midtrans-adapter.js";
 import { createFieldMetricsStore } from "./field-metrics-store.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
+import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
 import { createCommunityFieldStore, readFieldTestReadiness } from "./community-field-store.js";
 import { createCommunityStore } from "./community-store.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
@@ -523,6 +527,15 @@ export function rulebookStore(
     }
   });
   const fieldTests = createCommunityFieldStore(db);
+  let fieldFeedback: ReturnType<typeof createFieldFeedbackStore> | undefined;
+  try {
+    fieldFeedback = createFieldFeedbackStore(db);
+    fieldFeedback.prune((options.now ?? Date.now)(), fieldTests.hasLobby);
+  } catch {
+    fieldFeedback = undefined;
+    // Feedback storage is optional for gameplay.
+  }
+  const feedbackProjection = new WeakMap<LiveSession, { startedAt: number; ended: number | null; leaves: number }>();
   let fieldMetrics: ReturnType<typeof createFieldMetricsStore> | undefined;
   try {
     fieldMetrics = createFieldMetricsStore(db);
@@ -533,11 +546,16 @@ export function rulebookStore(
   }
   const metricEvents = fieldMetrics && createFieldMetricsRecorder(fieldMetrics, onCommit);
   const fieldErrorTimes = new WeakMap<LiveSession, Map<string, number>>();
-  const metricsCleanup = fieldMetrics && setInterval(() => {
+  const fieldDataCleanup = setInterval(() => {
     try {
       fieldMetrics?.prune((options.now ?? Date.now)());
     } catch {
       // The summary still applies its exact retention cutoff.
+    }
+    try {
+      fieldFeedback?.prune((options.now ?? Date.now)(), fieldTests.hasLobby);
+    } catch {
+      // Retry pruning on the next interval.
     }
   }, 60_000).unref();
 
@@ -805,6 +823,7 @@ export function rulebookStore(
     const session = deserializeLiveSession(parsed, rec.pack, rec.snapshot, roomPhotos);
     session.stateRev = Math.max(session.stateRev, row.state_rev);
     liveRooms.set(row.room_code, session);
+    observeFieldFeedback(session, initNow);
   }
   for (const row of listCatalogRoomsStmt.all() as { request_key: string; room_code: string }[]) {
     if (liveRooms.has(row.room_code)) catalogRooms.set(row.request_key, row.room_code);
@@ -824,6 +843,28 @@ export function rulebookStore(
     }
   }
 
+  function observeFieldFeedback(session: LiveSession, now: number) {
+    const testId = session.pass.fieldTestId;
+    const { startedAt, outcome } = session.match;
+    if (!fieldFeedback || !testId || startedAt === null || session.qa) return;
+    const ended = outcome?.at ?? null;
+    const claimSeats = session.format === "claim-the-city" ? session.match.seats : undefined;
+    const leaves = claimSeats?.filter(seat => seat.leftAt != null).length ?? 0;
+    const previous = feedbackProjection.get(session);
+    if (previous?.startedAt === startedAt && previous.ended === ended && previous.leaves === leaves) return;
+    const seats = session.match.seats.map(({ seatId, credentialHash }, index) => ({
+      seatId,
+      participantId: fieldParticipantId(testId, credentialHash),
+      surveyAt: claimSeats?.[index]?.leftAt ?? ended,
+    }));
+    try {
+      fieldFeedback.recordParticipants(testId, session.pass.roomCode, startedAt, seats, now);
+      onCommit(() => feedbackProjection.set(session, { startedAt, ended, leaves }));
+    } catch {
+      // The feedback savepoint isolates failures from the gameplay transaction.
+    }
+  }
+
   function persistLiveSession(session: LiveSession, now: number, bumpRev: boolean) {
     if (bumpRev) {
       session.stateRev += 1;
@@ -833,6 +874,7 @@ export function rulebookStore(
     }
     if (session.pass.fieldTestId) {
       metricEvents?.lifecycle(session, now);
+      observeFieldFeedback(session, now);
       const players = session.format === "claim-the-city" ? session.match.seats.filter(seat => seat.leftAt == null).length :
         session.match.seats.length;
       fieldTests.updateRoom(session.pass.roomCode, session.match.phase, players);
@@ -1601,6 +1643,98 @@ export function rulebookStore(
     return true;
   }
 
+  function feedbackSeat(
+    feedback: ReturnType<typeof createFieldFeedbackStore>, principal: string, roomCode: string, now: number,
+  ) {
+    const session = liveRooms.get(roomCode);
+    const testId = session?.pass.fieldTestId ?? fieldTests.testIdForRoom(roomCode);
+    if (!testId || session?.qa) return;
+    const credentialHash = digest(principal);
+    const scope = { testId, roomCode, participantId: fieldParticipantId(testId, credentialHash) };
+    if (feedback.transferred(scope)) return;
+    const seatId = authorizedRoomSeat(session, credentialHash);
+    if (session && seatId) {
+      if (session.format === "claim-the-city") syncClaimReadState(session, now);
+      else syncSeekReadState(session, now);
+      observeFieldFeedback(session, now);
+    }
+    const mine = feedback.mine(scope, false);
+    const surveyAt = feedback.surveyAt(scope);
+    mine.surveyEligible = typeof surveyAt === "number" &&
+      (surveyAt > now - fieldFeedbackRetentionMs || Boolean(mine.survey.response));
+    if (!seatId && !mine.surveyEligible && !mine.reports.length) return;
+    const canReport = Boolean(seatId && session && !session.match.outcome &&
+      session.pass.createdAt > now - fieldFeedbackRetentionMs);
+    // A removed lobby guest can manage an existing report. A departed or archived starting seat can also survey.
+    return { scope, session, seatId, mine, canReport };
+  }
+
+  function fieldFeedbackContextVisible(
+    state: NonNullable<ReturnType<typeof feedbackSeat>>, context: FieldFeedbackContext, now: number,
+  ): boolean {
+    const { session, seatId } = state;
+    if (!session || !seatId) return false;
+    if (context.kind === "landmark") {
+      const landmarks = session.format === "claim-the-city" ? session.match.pack.geography.landmarks
+        : session.match.snapshot.pois;
+      return landmarks.some(item => item.id === context.id);
+    }
+    if (session.format !== "claim-the-city") return false;
+    return viewClaimEngineMatch(session.match, seatId, now).ownActiveAttempt?.challenge.id === context.id;
+  }
+
+  const fieldFeedbackUnavailable = { ok: false, status: 503, error: "feedback-unavailable" } as const;
+
+  function readParticipantFieldFeedback(principal: string, roomCode: string, now: number) {
+    if (!fieldFeedback) return fieldFeedbackUnavailable;
+    fieldFeedback.prune(now, fieldTests.hasLobby);
+    const state = feedbackSeat(fieldFeedback, principal, roomCode, now);
+    if (!state) return { ok: false as const, status: 404, error: "room-not-found" };
+    return { ok: true as const, feedback: state.mine };
+  }
+
+  function writeParticipantFieldFeedback(principal: string, roomCode: string, input:
+    | { type: "report"; report: FieldFeedbackReportInput; revision: number; withdraw: boolean }
+    | { type: "survey"; response?: FieldFeedbackSurveyInput; revision: number }, now: number,
+  ) {
+    if (!fieldFeedback) return fieldFeedbackUnavailable;
+    fieldFeedback.prune(now, fieldTests.hasLobby);
+    const state = feedbackSeat(fieldFeedback, principal, roomCode, now);
+    if (!state) return { ok: false as const, status: 404, error: "room-not-found" };
+    if (input.type === "survey" && !state.mine.surveyEligible) {
+      return { ok: false as const, status: 409, error: "survey-not-available" };
+    }
+    if (input.type === "report") {
+      const { reason, context } = input.report;
+      const own = state.mine.reports.find(report =>
+        report.reason === reason && report.context?.kind === context?.kind && report.context?.id === context?.id);
+      if (!state.canReport && (!own || (own.withdrawn && !input.withdraw))) {
+        return { ok: false as const, status: 409, error: "report-not-available" };
+      }
+      if (context && !own && !fieldFeedbackContextVisible(state, context, now)) {
+        return { ok: false as const, status: 400, error: "feedback-context-unavailable" };
+      }
+    }
+    const result = input.type === "report"
+      ? fieldFeedback.setReport(state.scope, input.report, input.revision, input.withdraw, now)
+      : fieldFeedback.setSurvey(state.scope, input.response, input.revision, now);
+    if (result === "limit") return { ok: false as const, status: 409, error: "feedback-limit" };
+    if (result === "stale") return { ok: false as const, status: 409, error: "feedback-stale" };
+    return { ok: true as const, feedback: fieldFeedback.mine(state.scope, state.mine.surveyEligible) };
+  }
+
+  function readOrganizerFieldFeedback(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    if (!fieldFeedback) return fieldFeedbackUnavailable;
+    fieldFeedback.prune(now, fieldTests.hasLobby);
+    const { version, iteration, snapshotHash } = managed.test;
+    return {
+      ok: true as const,
+      summary: fieldFeedback.summary({ testId, packVersion: version, iteration, snapshotHash }, fieldFeedback.eligibleParticipants(testId)),
+    };
+  }
+
   function openFieldRoom(
     principal: string,
     testId: string,
@@ -2003,15 +2137,17 @@ export function rulebookStore(
       const migratedRecaps = recaps.migrateParticipant(fromHash, toHash);
 
       let rooms = 0;
+      const feedbackTests = new Set<string>();
       for (const session of liveRooms.values()) {
         const seats = session.match.seats;
         const alreadyInRoom = seats.some((s) => s.credentialHash === toHash);
         let roomChanged = false;
         for (const seat of seats) {
-          if (seat.credentialHash === fromHash && !alreadyInRoom) {
-            seat.credentialHash = toHash;
-            roomChanged = true;
-          }
+          if (seat.credentialHash !== fromHash) continue;
+          if (session.pass.fieldTestId) feedbackTests.add(session.pass.fieldTestId);
+          if (alreadyInRoom) continue;
+          seat.credentialHash = toHash;
+          roomChanged = true;
         }
         if (roomChanged) {
           persistLiveSession(session, now, false);
@@ -2019,11 +2155,17 @@ export function rulebookStore(
         }
       }
 
+      const migratedIds = (testId: string) => ({
+        from: fieldParticipantId(testId, fromHash), to: fieldParticipantId(testId, toHash),
+      });
+      try {
+        fieldFeedback?.reconcileParticipants(migratedIds, feedbackTests, now);
+      } catch {
+        // Account migration stays available if feedback storage fails.
+      }
       onCommit(() => {
         try {
-          fieldMetrics?.reconcileParticipants(testId => ({
-            from: fieldParticipantId(testId, fromHash), to: fieldParticipantId(testId, toHash),
-          }));
+          fieldMetrics?.reconcileParticipants(migratedIds);
         } catch {
           // Account migration stays available if metric reconciliation fails.
         }
@@ -3043,6 +3185,9 @@ export function rulebookStore(
     readFieldMetrics,
     deleteFieldMetrics,
     recordFieldClientError,
+    readParticipantFieldFeedback,
+    writeParticipantFieldFeedback,
+    readOrganizerFieldFeedback,
     createFieldTest,
     openFieldRoom,
     manageFieldInvite,
@@ -3071,7 +3216,7 @@ export function rulebookStore(
     advanceQaClock,
     seedGeoFromOfficialFixture,
     close: () => {
-      if (metricsCleanup) clearInterval(metricsCleanup);
+      clearInterval(fieldDataCleanup);
       for (const subs of [...roomSubscribers.values()]) {
         for (const sub of [...subs]) {
           try {

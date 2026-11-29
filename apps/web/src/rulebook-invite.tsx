@@ -1,6 +1,7 @@
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import { render } from "preact";
 import { getCachedAuth } from "./auth-modal";
+import { fieldFeedbackAvailability, type FieldFeedbackAvailability } from "./field-feedback-entry";
 import { readRememberedGuestName, saveRememberedGuestName } from "./guest-name";
 import { fetchApiJson } from "./player-errors";
 import { RulebookInviteView } from "./rulebook-invite-view";
@@ -28,6 +29,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
   let state: "loading" | "ready" | "missing" | "full" | "closed" | "error" = "loading";
   let joining = false;
   let errorMessage: string | undefined;
+  let fieldFeedback: FieldFeedbackAvailability | undefined;
   const cachedAuth = getCachedAuth();
   let playerName = cachedAuth?.user?.displayName ?? readRememberedGuestName();
 
@@ -41,6 +43,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
       playerName={playerName}
       joining={joining}
       errorMessage={errorMessage}
+      fieldFeedback={fieldFeedback}
       onNameChange={name => { playerName = name; paint(); }}
       onConfirm={() => void join()}
       onRetry={() => void readInvite()}
@@ -50,6 +53,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
 
   async function readInvite() {
     errorMessage = undefined;
+    fieldFeedback = undefined;
     state = "loading";
     paint();
     if (!roomCode) {
@@ -79,6 +83,10 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
       state = "error";
     }
     paint();
+    if (state === "closed" || state === "missing") {
+      fieldFeedback = await fieldFeedbackAvailability(roomCode, signal);
+      if (state === "closed" || state === "missing") paint();
+    }
   }
 
   async function join() {

@@ -1,6 +1,7 @@
 import type { ClaimEngineRoomView } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { LobbyTeamChip, PostMatchActions } from "../lobby-ui";
+import { FieldFeedbackButton } from "../field-feedback-entry";
 import { claimDecidingMetric, claimResultReasons } from "../rulebook-claim-result";
 import { ClaimRelativeAge, LearningExplanation } from "./ClaimShared";
 import { ClaimZoneList } from "./ClaimZoneOwnership";
@@ -159,6 +160,9 @@ export function ClaimScorePanel({
       )}
       <ClaimZoneList room={room} boundariesAvailable={!!payload.publicBoard.zonePolygons?.length} />
       <ClaimRivalPositionsList room={room} clockNowSig={clockNowSig} />
+      {payload.fieldPlaytest && room.outcome && room.startedAt !== null && (
+        <FieldFeedbackButton roomCode={room.code} mode="survey" />
+      )}
       {room.outcome && (
         <PostMatchActions
           roomCode={room.code}

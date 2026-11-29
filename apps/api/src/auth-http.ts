@@ -187,6 +187,7 @@ export function authHandler(options: AuthHandlerOptions) {
       const guestToken = credential(request, GUEST_RULEBOOK_COOKIE);
       if (guestToken && onAuthenticated) {
         migrated = onAuthenticated(guestToken, `user:${verified.user.userId}`, ts);
+        clearCookie(request, response, GUEST_RULEBOOK_COOKIE, "/api", secureCookie, "Strict");
       }
 
       json(response, 200, {

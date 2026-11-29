@@ -108,6 +108,8 @@ export function createCommunityFieldStore(db: DatabaseSync) {
   `);
   const listRoomCodes = db.prepare("SELECT room_code AS roomCode FROM community_field_rooms WHERE test_id = ? ORDER BY rowid");
   const roomExists = db.prepare("SELECT 1 FROM community_field_rooms WHERE room_code = ?");
+  const roomTest = db.prepare("SELECT test_id AS testId FROM community_field_rooms WHERE room_code = ?");
+  const openLobby = db.prepare("SELECT 1 FROM community_field_rooms WHERE test_id = ? AND phase = 'lobby' LIMIT 1");
   const insertRoom = db.prepare("INSERT INTO community_field_rooms (room_code, test_id, phase, players, capacity) VALUES (?, ?, 'lobby', 1, ?)");
   const updateRoom = db.prepare("UPDATE community_field_rooms SET phase = ?, players = ? WHERE room_code = ? AND phase <> 'stopped'");
   const updateInvite = db.prepare("UPDATE community_field_rooms SET invite_hash = ?, invite_expires_at = ? WHERE room_code = ?");
@@ -168,6 +170,8 @@ export function createCommunityFieldStore(db: DatabaseSync) {
     list: (userId: string) => (listTests.all(userId) as TestRow[]).map(decodeTest),
     roomCodes: (testId: string) => listRoomCodes.all(testId).map(row => row.roomCode as string),
     hasRoom: (roomCode: string) => Boolean(roomExists.get(roomCode)),
+    testIdForRoom: (roomCode: string) => roomTest.get(roomCode)?.testId as string | undefined,
+    hasLobby: (testId: string) => Boolean(openLobby.get(testId)),
     addRoom: (testId: string, roomCode: string, capacity: number) => insertRoom.run(roomCode, testId, capacity),
     updateRoom: (roomCode: string, phase: string, players: number) => updateRoom.run(phase, players, roomCode),
     revokeInvite: (roomCode: string) => updateInvite.run(null, null, roomCode),

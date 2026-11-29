@@ -1,5 +1,6 @@
 import type { Signal } from "@preact/signals";
 import { useRef } from "preact/hooks";
+import { FieldFeedbackButton, type FieldFeedbackTarget } from "../field-feedback-entry";
 import { formatRelativeAge, freshnessBucket } from "../room-activity";
 import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
@@ -209,6 +210,13 @@ export function ClaimMoreMenu({
 }) {
   const detailsRef = useRef<HTMLDetailsElement | null>(null);
   const exitSpec = destructiveExitSpec(payload);
+  const attempt = payload.room.ownActiveAttempt;
+  const feedbackTargets: FieldFeedbackTarget[] = payload.fieldPlaytest
+    ? payload.publicBoard.landmarks.map(({ id, name }) => ({ kind: "landmark", id, label: name }))
+    : [];
+  if (payload.fieldPlaytest && attempt) {
+    feedbackTargets.push({ kind: "challenge", id: attempt.challenge.id, label: attempt.challenge.title });
+  }
   const closeMenu = () => {
     detailsRef.current?.removeAttribute("open");
   };
@@ -220,6 +228,7 @@ export function ClaimMoreMenu({
       </summary>
       <div class="sg-room-menu-actions">
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
+        {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={feedbackTargets} />}
         {isDraftPlaytest(payload) && !payload.fieldPlaytest && (
           <DraftStudioLink format={payload.format} pass={payload.pass} menu />
         )}

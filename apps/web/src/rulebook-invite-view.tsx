@@ -1,5 +1,6 @@
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import { formatHeroCardSvg } from "./format-art";
+import { FieldFeedbackActions, type FieldFeedbackAvailability } from "./field-feedback-entry";
 import { InlineAlert } from "./ui/InlineAlert";
 import "./player-toast.css";
 import "./rulebook-invite.css";
@@ -19,6 +20,7 @@ export function RulebookInviteView({
   playerName,
   joining = false,
   errorMessage,
+  fieldFeedback,
   onNameChange,
   onConfirm,
   onRetry,
@@ -31,6 +33,7 @@ export function RulebookInviteView({
   playerName: string;
   joining?: boolean;
   errorMessage?: string;
+  fieldFeedback?: FieldFeedbackAvailability;
   onNameChange: (name: string) => void;
   onConfirm: () => void;
   onRetry: () => void;
@@ -88,6 +91,7 @@ export function RulebookInviteView({
           </label>
         )}
         <div class="rulebook-invite-actions">
+          {fieldFeedback && <FieldFeedbackActions roomCode={roomCode} {...fieldFeedback} />}
           <button
             type="button"
             class="secondary"
