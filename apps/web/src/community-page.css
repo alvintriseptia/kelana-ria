@@ -1,0 +1,85 @@
+.community-page {
+  display: grid;
+  gap: .8rem;
+  max-width: 960px;
+  margin-inline: auto;
+  color: #163429;
+}
+.community-page :is(h1, h2, p) { margin: 0; }
+.community-page h1 { font-size: clamp(1.8rem, 5vw, 3.5rem); line-height: 1.03; overflow-wrap: anywhere; }
+.community-page h2 { font-size: clamp(1.25rem, 3vw, 1.75rem); }
+.community-page p { max-width: 65ch; overflow-wrap: anywhere; }
+.community-back, .community-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  width: fit-content;
+  padding-inline: .65rem;
+  border-radius: .55rem;
+  color: #174832;
+  font-weight: 700;
+}
+.community-profile {
+  background: #fffef5;
+  border: 1px solid #c3d3c5;
+  border-radius: 1rem;
+  overflow: hidden;
+  box-shadow: 0 6px 22px #263b2720;
+}
+.community-banner {
+  height: clamp(92px, 23vw, 226px);
+  background-color: #b3d8cd;
+}
+.community-banner img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.community-profile-copy {
+  display: grid;
+  gap: .75rem;
+  padding: clamp(1rem, 3vw, 1.8rem);
+}
+.community-banner + .community-profile-copy .community-logo { margin-top: -2.9rem; }
+.community-logo {
+  background: #fffef5;
+  border: 3px solid #fffef5;
+  border-radius: .8rem;
+  object-fit: cover;
+}
+.community-links, .community-edition-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.community-links a { background: #e6f0db; text-decoration-thickness: 1px; text-underline-offset: 4px; }
+.community-editions { display: grid; gap: .85rem; margin-block: 1.65rem 2rem; }
+.community-edition-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(255px, 100%), 1fr));
+  gap: .8rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.community-edition-list li { display: grid; min-width: 0; }
+.community-edition {
+  display: grid;
+  gap: .4rem;
+  align-content: start;
+  padding: .9rem;
+  border: 1px solid #bbcbb8;
+  border-radius: .85rem;
+  background: #fffef5;
+  color: #163429;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.community-edition:hover strong { text-decoration: underline; text-underline-offset: 3px; }
+.community-edition strong { font-size: 1.18rem; }
+.community-edition-format {
+  justify-self: start;
+  border-radius: .35rem;
+  background: #f3dda9;
+  padding: .16rem .45rem;
+  font-size: .8rem;
+  font-weight: 725;
+}
+.community-edition.hide-and-seek .community-edition-format { background: #c5dfd6; }
+.community-edition :is(p, span:not(.community-edition-format)) { color: #355240; }

@@ -46,6 +46,23 @@ async function showRoute(focusHeading = false) {
   if (practice.open) practice.close();
   const url = new URL(location.href);
   const params = url.searchParams;
+  const community = /^\/komunitas\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(url.pathname);
+  if (community) {
+    setup.hidden = false;
+    play.hidden = true;
+    setup.innerHTML = '<p role="status">Membuka komunitas…</p>';
+    try {
+      const { mountCommunityPage } = await import("./community-page");
+      if (currentNavigation === navigation) {
+        await mountCommunityPage(setup, community[1], routeEvents.signal, focusHeading);
+      }
+    } catch {
+      if (currentNavigation === navigation) {
+        setup.innerHTML = '<p role="alert">Profil belum bisa dimuat.</p><a href="/catalog">Kembali ke katalog</a>';
+      }
+    }
+    return;
+  }
   if (params.has("recap") || params.has("recaps") || params.has("shared")) {
     setup.hidden = true;
     play.hidden = false;

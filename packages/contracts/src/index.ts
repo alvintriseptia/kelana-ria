@@ -104,3 +104,4 @@ export type * from "./rulebook-recap.js";
 export * from "./rulebook-activity.js";
 export type * from "./auth.js";
 export type * from "./studio-cocreator.js";
+export type * from "./community.js";

@@ -233,3 +233,20 @@
   .cat-resume-cta { flex-basis: 100%; }
 }
 
+
+.cat-card-copy .cat-community-brand {
+  color: #275c45;
+  font-weight: 690;
+  overflow-wrap: anywhere;
+}
+.cat-community-byline { display: flex; align-items: center; gap: .55rem; }
+.cat-community-byline img { object-fit: cover; border-radius: .5rem; }
+.cat-community-byline p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cat-community-byline a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #174832;
+  font-weight: 725;
+  text-underline-offset: 4px;
+}

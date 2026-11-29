@@ -27,6 +27,7 @@ const cookieName = "kelana_rulebook";
 const SSE_KEEPALIVE_MS = 20_000;
 const knowledgePath = "/api/rulebooks/studio/knowledge";
 const chatPath = "/api/rulebooks/studio/ai-chat";
+const communityPath = "/api/rulebooks/communities";
 const privateResponse = { "Cache-Control": "private, no-store" };
 
 type Store = ReturnType<typeof rulebookStore>;
@@ -120,6 +121,26 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && (path === communityPath || path.startsWith(communityPath + "/"))) {
+      if (path === communityPath && url.searchParams.get("mine") === "1") {
+        const signedIn = requireSignedIn(request, response, now());
+        if (!signedIn) return;
+        return json(response, 200, { communities: store.communities.list(signedIn.user.userId) }, privateResponse);
+      }
+      const slug = path.slice(communityPath.length + 1);
+      if (!isId(slug)) return json(response, 404, { error: "community-not-found" });
+      if (url.searchParams.get("manage") === "1") {
+        const signedIn = requireSignedIn(request, response, now());
+        if (!signedIn) return;
+        const result = store.communities.manage(slug, signedIn.user.userId, now());
+        return result ? json(response, 200, result, privateResponse)
+          : json(response, 403, { error: "community-owner-only" }, privateResponse);
+      }
+      const community = store.communities.publicProfile(slug);
+      return community
+        ? json(response, 200, { community, editions: store.listPublicListings(undefined, true, slug) })
+        : json(response, 404, { error: "community-not-found" });
+    }
     if (request.method === "GET" && path === knowledgePath) {
       const signedIn = requireSignedIn(request, response, now());
       if (!signedIn) return;
@@ -204,17 +225,18 @@ export function rulebookHandler(
       if (role === "writer") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
-        const { versions, earnings } = store.creatorStudio(signedIn.cred);
+        const { versions, earnings, communities } = store.creatorStudio(signedIn.cred);
         const ownership = store.getCallerOwnership(signedIn.cred, ts);
         json(response, 200, {
           role,
           listings,
           versions: versions.filter(record => !format || record.format === format).map(studioRecord),
           earnings,
+          communities,
           ownedPackIds: ownership.ownedPackIds,
           entitlements: ownership.entitlements,
           isAdmin: signedIn.user.role === "admin",
-        });
+        }, privateResponse);
         return;
       }
       const member = resolveReadCred(request, response, ts);
@@ -392,7 +414,7 @@ export function rulebookHandler(
       return;
     }
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
-    const bodyLimit = isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
+    const bodyLimit = path === communityPath ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
     const raw = await requestBody(request, photoUpload ? maxBase64Length + 1024 : bodyLimit);
     if (raw === undefined) return json(response, 413, { error: "invalid-request" });
     let body: unknown;
@@ -455,6 +477,15 @@ export function rulebookHandler(
     }
 
     const ts = now();
+
+    if (path === communityPath) {
+      const signedIn = requireSignedIn(request, response, ts);
+      if (!signedIn) return;
+      const result = store.communities.change(signedIn.user, body, ts);
+      return result.status === 200
+        ? json(response, 200, { ok: true, ...result.data }, privateResponse)
+        : json(response, result.status, { error: result.error }, privateResponse);
+    }
 
     if (path === "/api/rulebooks/studio/curate-pois") {
       const signedIn = requireSignedIn(request, response, ts);
@@ -622,6 +653,8 @@ export function rulebookHandler(
       if (type === "clone-official") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
+        const communitySlug = body.communitySlug;
+        if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
         const res = store.cloneOfficialTemplate(
           String(body.templatePackId ?? ""),
           signedIn.cred,
@@ -631,6 +664,7 @@ export function rulebookHandler(
             byline: String(body.byline ?? ""),
             priceIdr: Number(body.priceIdr ?? 0),
             autoAllocatePackId: body.autoAllocatePackId === true,
+            communitySlug,
           },
           ts,
         );

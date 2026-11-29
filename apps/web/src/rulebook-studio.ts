@@ -8,6 +8,7 @@ import type {
   ClaimCardEffect,
   ClaimChallengePrimitive,
   ClaimRulebookPack,
+  StudioCommunity,
   CurseClearCondition,
   GeoAttribution,
   GeoCoordinate,
@@ -114,10 +115,13 @@ import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRo
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
+import { mountStudioCommunities } from "./studio-communities";
 
-type StudioView = "home" | "format" | "template" | "import" | "editor" | "review";
+type StudioView = "home" | "format" | "template" | "import" | "editor" | "review" | "community";
 type StudioTemplate = { packId: string; title: string; format: RulebookFormat; isOfficial: boolean };
-type CloneFields = { templatePackId: string; packId: string; title: string; byline: string; priceIdr: string };
+type CloneFields = {
+  templatePackId: string; packId: string; title: string; byline: string; priceIdr: string; communitySlug?: string;
+};
 type DraftValidation = { ok: boolean; errors: RulebookValidationIssue[]; warnings?: RulebookValidationIssue[] };
 type ValidationFeedback = {
   state: "pending" | "passed" | "findings" | "failed";
@@ -194,7 +198,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let format: RulebookFormat = params.get("format") === "hide-and-seek" ? "hide-and-seek" : "claim-the-city";
   const requestedView = params.get("studio");
   let view: StudioView = requestedView === "format" || requestedView === "template" || requestedView === "import" ||
-      requestedView === "editor" || requestedView === "review" ? requestedView : "home";
+      requestedView === "editor" || requestedView === "review" || requestedView === "community" ? requestedView : "home";
   let step: StudioStep = 1;
   let cloneFields: CloneFields | undefined;
   let packIdManual = false;
@@ -203,6 +207,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let versions: StudioVersionRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
+  let communities: StudioCommunity[] = [];
   let isAdmin = false;
   let reviewVersions: AdminReviewRecord[] = [];
   const review: AdminReviewState = {
@@ -1170,6 +1175,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     };
     versions = [];
     earnings = [];
+    communities = [];
     clearReview();
     isAdmin = false;
     errorMsg = "";
@@ -1212,7 +1218,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           reviewVersions = data.versions ?? [];
         }
       } else {
-        const data = await apiJson<{ versions?: StudioVersionRecord[]; earnings?: StudioEarningsRecord[]; listings?: StudioTemplate[]; isAdmin?: boolean; error?: string }>(
+        const data = await apiJson<{ versions?: StudioVersionRecord[]; earnings?: StudioEarningsRecord[]; communities?: StudioCommunity[]; listings?: StudioTemplate[]; isAdmin?: boolean; error?: string }>(
           "/api/rulebooks?role=writer",
         );
         if (seq !== refreshSeq || signal.aborted) return;
@@ -1223,6 +1229,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         authRequired = false;
         versions = data.versions ?? [];
         earnings = data.earnings ?? [];
+        communities = data.communities ?? [];
         const official = (data.listings ?? []).filter(item => item.isOfficial);
         templates = official.filter((item, i) => official.findIndex(template => template.packId === item.packId) === i);
         isAdmin = Boolean(data.isAdmin);
@@ -1241,6 +1248,14 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
 
   function isEditable(rec: StudioVersionRecord): boolean {
     return rec.status === "draft" || rec.status === "changes-requested";
+  }
+
+  function draftCommunity(record: StudioVersionRecord) {
+    return communities.find(community => community.slug === record.communitySlug);
+  }
+
+  function canManageDraft(record: StudioVersionRecord): boolean {
+    return !record.communitySlug || draftCommunity(record)?.role === "owner";
   }
 
   function isStepDone(stepNum: StudioStep, rec: StudioVersionRecord | undefined): boolean {
@@ -1283,15 +1298,21 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       format === "claim-the-city" ? "Senopati Claim" : "Senopati Seek";
     const defaultByline = authState?.user?.displayName?.trim() || "Kreator Kelana";
     const defaultPackId = slugifyPackTitle(defaultTitle);
-    const fields = cloneFields ?? {
+    const fields: CloneFields = cloneFields ?? {
       templatePackId: "",
       packId: defaultPackId,
       title: defaultTitle,
       byline: defaultByline,
       priceIdr: "30000",
     };
+    const ownedCommunities = communities.filter(community => community.role === "owner");
     return `<div class="rb-card" data-testid="clone-template-card">
       <h3>Mulai dari Templat Resmi</h3>
+      ${ownedCommunities.length ? `<label class="rb-field"><span>Pemilik draf</span>
+        <select id="st-community"><option value="">Pribadi</option>
+          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}" ${fields.communitySlug === community.slug ? "selected" : ""}>${escapeText(community.name)}</option>`).join("")}
+        </select>
+      </label>` : ""}
       <div class="rb-grid-2">
         <label class="rb-field"><span>Templat Resmi</span>
           <select id="st-template">
@@ -1300,7 +1321,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         </label>
         <label class="rb-field"><span>Judul Paket</span><input id="st-title" value="${escapeText(fields.title)}"></label>
         <label class="rb-field"><span>Nama Kreator</span><input id="st-byline" value="${escapeText(fields.byline)}"></label>
-        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000"><small>Setelah terbit, paket bisa dijual sekali beli di katalog.</small></label>
+        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${fields.communitySlug ? "readonly" : ""}><small id="st-price-help">${fields.communitySlug ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
       </div>
       <details class="rb-accordion studio-slug-accordion" data-testid="pack-id-advanced">
         <summary>ID Paket (Lanjutan) · <code data-testid="slug-preview">${escapeText(fields.packId)}</code></summary>
@@ -1325,13 +1346,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       <section class="rb-card studio-identity">
         <div class="studio-identity-form">
         <h4>Identitas paket</h4>
-        ${editable ? "" : `<p>Versi ini terkunci. Buat versi berikutnya untuk melanjutkan penyuntingan.</p>
-          <button type="button" class="primary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>`}
+        ${editable ? "" : canManageDraft(active) ? `<p>Versi ini terkunci. Buat versi berikutnya untuk melanjutkan penyuntingan.</p>
+          <button type="button" class="primary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>` : "<p>Versi ini terkunci. Pemilik komunitas dapat membuat versi berikutnya.</p>"}
         <div class="rb-grid-2">
           <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
           <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
           <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
-          <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled}><small>Setelah terbit, paket bisa dijual sekali beli di katalog.</small></label>
+          <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? "readonly" : ""}><small>${active.communitySlug ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
         </div>
         <label class="rb-field"><span>Ringkasan Paket</span><input id="ed-meta-summary" value="${escapeText(active.pack.meta.summary)}" ${disabled}></label>
         </div>
@@ -1437,6 +1458,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }
 
   function renderEntry(): string {
+    if (view === "community") return loading || !authState?.user
+      ? '<p role="status">Memuat komunitas…</p>' : '<div data-studio-communities></div>';
     if (view === "format") return `<div class="st-format-grid" role="group" aria-label="Pilih format permainan">
       ${(Object.keys(formatLabels) as RulebookFormat[]).map(item => `<button type="button" class="st-format-card" data-format="${item}">
         ${formatHeroCardSvg(item)}<strong>${escapeText(formatLabels[item])}</strong>
@@ -1452,17 +1475,20 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       <div class="rb-card studio-home">
         <div class="studio-library-heading">
           <h3>Draf Saya</h3>
-          <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+          <div class="rb-actions">
+            ${loading ? "" : '<button type="button" class="secondary" data-studio-view="community">Komunitas</button>'}
+            <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+          </div>
         </div>
         ${loading ? '<p role="status">Memuat draf…</p>' : versions.length ? `<ul class="studio-drafts">
           ${versions.map(record => `<li class="studio-draft-item">
             <button type="button" class="secondary studio-draft" data-draft="${escapeText(record.packId)}@${record.version}">
               <span class="studio-draft-art">${formatHeroCardSvg(record.format)}</span>
               <span class="studio-draft-copy"><strong>${escapeText(record.pack.meta.title)}</strong>
-              <small>${escapeText(formatLabels[record.format])} · v${record.version}</small>
+              <small>${escapeText(formatLabels[record.format])} · v${record.version}${record.communitySlug ? ` · ${escapeText(draftCommunity(record)?.name ?? record.communitySlug)}` : ""}</small>
               <span class="studio-version-badge" data-version-state="${escapeText(record.status)}">${escapeText(statusLabel(record.status))}</span></span>
             </button>
-            ${isEditable(record)
+            ${isEditable(record) && canManageDraft(record)
               ? `<button type="button" class="secondary studio-draft-delete" data-action="confirm-delete-draft" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Hapus draf ${escapeText(record.pack.meta.title)}">Hapus</button>`
               : ""}
           </li>`).join("")}
@@ -1760,7 +1786,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           <h4>Tinjauan</h4>
           <p>${!step2.saved ? "Simpan detail lokasi yang masih diedit sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
           ${!step2.saved ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
-          ${editable ? `<button type="button" class="primary" data-action="submit-draft" ${!step2.saved ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : ""}
+          ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${!step2.saved ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
         </section>
       </aside>
       <div class="studio-stage-actions"><button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button></div>
@@ -1781,6 +1807,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     for (const host of root.querySelectorAll<HTMLElement>("[data-studio-provenance]")) {
       const record = reviewVersions.find(item => `${item.packId}@${item.version}` === host.dataset.studioProvenance);
       if (record) studioPanelUnmounts.push(mountPreact(host, () => renderStudioProvenance(record)));
+    }
+    const communityHost = root.querySelector<HTMLElement>("[data-studio-communities]");
+    if (communityHost && authState?.user) {
+      studioPanelUnmounts.push(mountStudioCommunities(communityHost, communities, authState.user.userId, memberships => {
+        communities = memberships;
+      }));
     }
     const record = currentDraft();
     if (!record) return;
@@ -2065,6 +2097,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     bodySlot.hidden = editor && step === 2;
     const heading = {
       home: "Studio Kreator", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
+      community: "Komunitas",
       editor: active?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
     const saveInfo = editorSaveStatusInfo();
@@ -2089,7 +2122,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         <div class="studio-draft-ident">
           ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>` : ""}
           <div><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
-          ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}</p>`
+          ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}${active.communitySlug ? ` · ${escapeText(draftCommunity(active)?.name ?? active.communitySlug)}` : ""}</p>`
             : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}</div>
         </div>
         ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
@@ -2126,7 +2159,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     stepperSlot.innerHTML = renderStepper(active);
     stepHeading.innerHTML = `<div class="studio-stage-heading">
       <h3 id="st-current-step-heading" tabindex="-1">${escapeText(STEP_META[step - 1].label)}</h3>
-      ${!isEditable(active) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
+      ${!isEditable(active) && canManageDraft(active) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
       ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
       ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
       ${step !== 4 ? renderValidationResult() : ""}
@@ -2400,6 +2433,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         formDirty = true;
         updateEditorSavePill();
       }
+    }
+    if (target instanceof HTMLSelectElement && target.id === "st-community") {
+      const community = communities.find(item => item.slug === target.value && item.role === "owner");
+      const price = root.querySelector<HTMLInputElement>("#st-price");
+      const byline = root.querySelector<HTMLInputElement>("#st-byline");
+      if (price) {
+        if (community && !price.readOnly) price.dataset.individualPrice = price.value;
+        price.value = community ? "0" : price.dataset.individualPrice ?? "30000";
+        price.readOnly = Boolean(community);
+      }
+      if (byline) byline.value = community?.name ?? authState?.user?.displayName ?? "Kreator Kelana";
+      const help = root.querySelector("#st-price-help");
+      if (help) help.textContent = community ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog.";
     }
     if (target instanceof HTMLSelectElement && target.id === "st-transit-filter") {
       step2.transitFilter = target.value as Step2State["transitFilter"];
@@ -3750,11 +3796,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           title,
           byline: root.querySelector<HTMLInputElement>("#st-byline")?.value.trim() ?? "",
           priceIdr: root.querySelector<HTMLInputElement>("#st-price")?.value ?? "",
+          communitySlug: root.querySelector<HTMLSelectElement>("#st-community")?.value || undefined,
         };
         const res = await apiJson<{ ok?: boolean; record?: StudioVersionRecord; error?: string }>("/api/rulebooks", {
           type: "clone-official",
           ...cloneFields,
           autoAllocatePackId: !packIdManual,
+          communitySlug: cloneFields.communitySlug,
           priceIdr: Number(cloneFields.priceIdr),
         });
         if (res.ok && res.record) {
@@ -3762,6 +3810,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         } else {
           errorMsg = res.error === "pack-unavailable" ? "ID paket ini sudah dipakai. Gunakan ID paket lain."
             : res.error === "invalid-metadata" ? "Isi ID paket, judul, dan nama kreator."
+            : res.error === "community-owner-only" ? "Pilih komunitas yang Anda miliki."
+            : res.error === "community-paid-disabled" ? "Edisi komunitas hanya tersedia gratis."
             : "Draf belum bisa dibuat. Periksa templat, lalu coba lagi.";
           render();
         }
