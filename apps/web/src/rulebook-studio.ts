@@ -208,6 +208,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
   let communities: StudioCommunity[] = [];
+  let fieldPlaytests: { key: string; element: HTMLElement; unmount?: () => void } | undefined;
   let isAdmin = false;
   let reviewVersions: AdminReviewRecord[] = [];
   const review: AdminReviewState = {
@@ -1777,11 +1778,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
         <section class="rb-card">
           <h4>Uji permainan</h4>
-          <p>Coba alur pemain dengan draf ini.</p>
+          <p>Simulasikan alur pemain dengan lokasi dan jam uji.</p>
           <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
           <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
           ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
         </section>
+        ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         <section class="rb-card">
           <h4>Tinjauan</h4>
           <p>${!step2.saved ? "Simpan detail lokasi yang masih diedit sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
@@ -1801,6 +1803,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     renderShell();
     if (signal.aborted) return;
     syncAssistant();
+    syncFieldPlaytests();
     syncValidationFeedback();
     const mapFindings = root.querySelector<HTMLDetailsElement>("[data-map-validation]");
     if (mapFindingsOpen && mapFindings) mapFindings.open = true;
@@ -1832,6 +1835,50 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     } else {
       studioMapHandle.setPoiCandidates(poiDrawer?.candidates.value ?? [], poiDrawer?.selected.value ?? null);
     }
+  }
+
+  function destroyFieldPlaytests() {
+    fieldPlaytests?.unmount?.();
+    fieldPlaytests?.element.remove();
+    fieldPlaytests = undefined;
+  }
+
+  function syncFieldPlaytests() {
+    const record = currentDraft();
+    if (view !== "editor" || authRequired || !record?.communitySlug) {
+      destroyFieldPlaytests();
+      return;
+    }
+    const canCreate = isEditable(record);
+    const key = `${selectedKey}:${canCreate}`;
+    if (fieldPlaytests && fieldPlaytests.key !== key) destroyFieldPlaytests();
+    const slot = root.querySelector("[data-studio-field-playtests]");
+    if (!slot) return;
+    if (fieldPlaytests) {
+      slot.append(fieldPlaytests.element);
+      return;
+    }
+    const mounted = { key, element: document.createElement("div"), unmount: undefined as (() => void) | undefined };
+    fieldPlaytests = mounted;
+    slot.append(mounted.element);
+    mounted.element.innerHTML = '<p role="status">Memuat uji lapangan…</p>';
+    void import("./studio-field-playtests").then(({ mountStudioFieldPlaytests }) => {
+      if (signal.aborted || fieldPlaytests !== mounted) return;
+      mounted.unmount = mountStudioFieldPlaytests(mounted.element, {
+        packId: record.packId,
+        version: record.version,
+        format: record.format,
+        canCreate,
+        saveIfDirty: async () => step2.saved && await flushDirtyFormIfNeeded(),
+        openRoom: (roomFormat, roomCode) => {
+          const playRoute = roomFormat === "claim-the-city" ? "rulebook-claim" : "rulebook-seek";
+          location.assign(`/?play=${playRoute}&room=${encodeURIComponent(roomCode)}`);
+        },
+      });
+    }).catch(() => {
+      if (fieldPlaytests !== mounted || signal.aborted) return;
+      mounted.element.innerHTML = '<p role="alert">Uji lapangan belum bisa dimuat. Muat ulang halaman untuk mencoba lagi.</p>';
+    });
   }
 
   function destroyAssistant() {
@@ -3734,7 +3781,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           errorMsg =
             res.error === "invalid-status"
               ? "Hanya draf yang belum diterbitkan yang dapat dihapus."
-              : res.error ?? "Gagal menghapus draf.";
+              : res.error === "field-tests-open"
+                ? "Hentikan uji lapangan di Validasi & Ajukan sebelum menghapus draf."
+                : res.error ?? "Gagal menghapus draf.";
           render();
           closeDeleteDraftDialog(true);
         }
@@ -4011,6 +4060,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   void refresh();
   return () => {
     lifetime.abort();
+    destroyFieldPlaytests();
     destroyAssistant();
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();
     closeDeleteDraftDialog();

@@ -55,6 +55,7 @@ export function ClaimHud({
             Claim the City <small>{room.isSolo ? "Solo" : "Grup"}</small>
           </h1>
           <p title={boardTitle}>{boardTitle}</p>
+          {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
           <span class="sr-only">{phaseLabels[room.phase]}</span>
         </div>
         <div class="sg-hud-actions">

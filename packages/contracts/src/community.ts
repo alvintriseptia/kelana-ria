@@ -29,3 +29,53 @@ export type CommunityInvitation = {
   role: CommunityRole;
   expiresAt: number;
 };
+
+export type FieldTestReadiness = {
+  publicAccess: boolean;
+  openingHours: boolean;
+  startAndRegroup: boolean;
+  organizerContact: string;
+  weatherPlan: string;
+  stopPlan: string;
+};
+
+export type FieldTestSafety = Pick<FieldTestReadiness, "organizerContact" | "weatherPlan" | "stopPlan">;
+
+export type CommunityFieldRoom = {
+  roomCode: string;
+  phase: string;
+  players: number;
+  capacity: number;
+  canOpen: boolean;
+  inviteExpiresAt: number | null;
+};
+
+export type CommunityFieldTest = {
+  id: string;
+  communitySlug: string;
+  packId: string;
+  version: number;
+  format: "claim-the-city" | "hide-and-seek";
+  title: string;
+  label: string;
+  iteration: number;
+  createdAt: number;
+  stoppedAt: number | null;
+  modes: ("group" | "solo")[];
+  snapshotHash: string;
+  rooms: CommunityFieldRoom[];
+};
+
+export type CommunityFieldInvite = {
+  roomCode: string;
+  token: string;
+  expiresAt: number;
+};
+
+export type CommunityFieldInvitationPreview = FieldTestSafety & {
+  title: string;
+  label: string;
+  communityName: string;
+  format: CommunityFieldTest["format"];
+  expiresAt: number;
+};

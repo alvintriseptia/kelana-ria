@@ -204,6 +204,10 @@ function closeMatch(
   return purgeAllPhotos(match);
 }
 
+export function cancelSeekEngineMatch(match: SeekEngineMatch, now: number): void {
+  closeMatch(match, "canceled", "canceled", now);
+}
+
 function pickMatchWinner(turns: SeekEngineTurnResult[]): string | null {
   if (turns.length === 0) return null;
   // Aggregate per hider in case fixed_turns has multiple entries, or single turn per hider

@@ -6,6 +6,7 @@ import type {
   ClaimPublicBoard,
   ClaimSanitizedLeafChallenge,
   GeoCoordinate,
+  FieldTestSafety,
   RoomActivityFeed,
   RulebookPlayMode,
 } from "@kelana-ria/contracts";
@@ -39,6 +40,8 @@ export type ClaimRoomPayload = {
   format: "claim-the-city";
   qa?: true;
   draftPlaytest?: true;
+  fieldPlaytest?: true;
+  fieldSafety?: FieldTestSafety;
   stateRev?: number;
   room: ClaimEngineRoomView;
   publicBoard: ClaimPublicBoard;
@@ -175,7 +178,7 @@ export function isDraftPlaytest(payload: ClaimRoomPayload | null): boolean {
 }
 
 export function isQaRoom(payload: ClaimRoomPayload | null): boolean {
-  return Boolean(payload?.qa || isDraftPlaytest(payload));
+  return !payload?.fieldPlaytest && Boolean(payload?.qa || isDraftPlaytest(payload));
 }
 
 export function resolveQaCoord(payload: ClaimRoomPayload, qaLocationId: string): GeoCoordinate | null {

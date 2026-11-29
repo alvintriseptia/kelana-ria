@@ -14,6 +14,9 @@ import type {
   ClaimRulebookValidationResult,
   ClaimSeatPosition,
   CommunityBrand,
+  CommunityFieldInvitationPreview,
+  CommunityFieldInvite,
+  CommunityFieldTest,
   CommunityRole,
   GeoCoordinate,
   GeoSnapshot,
@@ -35,6 +38,7 @@ import type {
 } from "@kelana-ria/contracts";
 import {
   applyClaimEngineAction,
+  cancelClaimEngineMatch,
   createClaimEngineMatch,
   expireClaimEngineMatch,
   findClaimEngineSeat,
@@ -50,6 +54,7 @@ import {
   type MidtransNotificationPayload,
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
+import { createCommunityFieldStore, readFieldTestReadiness } from "./community-field-store.js";
 import { createCommunityStore } from "./community-store.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
 import { loadOfficialClaimPacks, loadOfficialSeekPacks } from "./official-packs.js";
@@ -86,6 +91,7 @@ import { computeGeoSnapshotHash, haversineMeters, validateHideSeekRulebook } fro
 import {
   activeHiderSeatId,
   applySeekEngineAction,
+  cancelSeekEngineMatch,
   createSeekEngineMatch,
   expireSeekEngineMatch,
   findSeekEngineSeat,
@@ -252,8 +258,12 @@ export type RulebookRoomPass = {
   minPlayers?: number;
   paid: boolean;
   draftPlaytest?: boolean;
+  fieldTestId?: string;
   createdAt: number;
 };
+
+type FieldTestFailure = { ok: false; status: 400 | 403 | 404 | 409; error: string };
+type FieldTestResult = { ok: true; test: CommunityFieldTest } | FieldTestFailure;
 
 type RulebookOrder = PackOrderSummary & { mode?: RulebookPlayMode };
 
@@ -501,7 +511,14 @@ export function rulebookStore(
     closeDraftPlaytests(({ pass, match }) =>
       match.seats.some(seat => seat.isHost && seat.credentialHash === credentialHash) &&
       getRecord(pass.packId, pass.version)?.communitySlug === slug);
+    const now = (options.now ?? Date.now)();
+    for (const session of liveRooms.values()) {
+      const testId = session.pass.fieldTestId;
+      if (testId && session.match.seats.some(seat => seat.isHost && seat.credentialHash === credentialHash) &&
+          fieldTests.get(testId)?.communitySlug === slug) stopFieldRoom(session, now);
+    }
   });
+  const fieldTests = createCommunityFieldStore(db);
 
   function communityRole(credential: string, slug: string): CommunityRole | undefined {
     if (credential.startsWith("user:")) return communities.role(slug, credential.slice(5));
@@ -711,7 +728,7 @@ export function rulebookStore(
   }
 
   const liveRooms = new Map<string, LiveSession>();
-  const roomSubscribers = new Map<string, Set<{ onEvent: (event: RoomStreamEvent) => void; onClose?: () => void }>>();
+  const roomSubscribers = new Map<string, Set<{ credentialHash: string; onEvent: (event: RoomStreamEvent) => void; onClose?: () => void }>>();
   const presenceMetaByRoom = new Map<string, Map<string, { lastPingAt: number; lastBroadcastAt: number }>>();
   const catalogRooms = new Map<string, string>();
   const pendingOrders = new Map<string, ReturnType<typeof createOrder>>();
@@ -721,23 +738,30 @@ export function rulebookStore(
   function emitRoomEvent(roomCode: string, event: RoomStreamEvent) {
     const subs = roomSubscribers.get(roomCode);
     if (!subs || subs.size === 0) return;
+    const session = liveRooms.get(roomCode);
     for (const sub of [...subs]) {
       try {
-        sub.onEvent(event);
+        if (session?.pass.fieldTestId && !authorizedRoomSeat(session, sub.credentialHash)) {
+          subs.delete(sub);
+          sub.onClose?.();
+        } else {
+          sub.onEvent(event);
+        }
       } catch {
         // Broken client streams must never disrupt committed room mutations.
       }
     }
+    if (subs.size === 0) roomSubscribers.delete(roomCode);
   }
 
   function wipeClaimPresence(session: LiveClaimSession, now: number) {
     const roomCode = session.pass.roomCode;
     const hadPositions = session.seatPositions.size > 0;
     session.seatPositions.clear();
-    presenceMetaByRoom.delete(roomCode);
-    if (hadPositions) {
-      onCommit(() => emitRoomEvent(roomCode, { type: "presence", positions: [], now }));
-    }
+    onCommit(() => {
+      presenceMetaByRoom.delete(roomCode);
+      if (hadPositions) emitRoomEvent(roomCode, { type: "presence", positions: [], now });
+    });
   }
 
   // Rehydrate photos, active rooms, catalog room idempotency mappings, and unexpired pending orders.
@@ -753,7 +777,8 @@ export function rulebookStore(
   for (const row of listLiveRoomsStmt.all() as { room_code: string; state_rev: number; touch_seq: number; payload: string }[]) {
     if (row.touch_seq > touchSeq) touchSeq = row.touch_seq;
     const parsed = JSON.parse(row.payload) as SerializedLiveSession;
-    const rec = getRecord(parsed.pass.packId, parsed.pass.version);
+    const rec = parsed.pass.fieldTestId ? fieldTests.frozenRules(parsed.pass.fieldTestId) :
+      getRecord(parsed.pass.packId, parsed.pass.version);
     if (!rec) continue;
     const roomPhotos = photosByRoom.get(row.room_code) ?? new Map<string, Buffer>();
     const session = deserializeLiveSession(parsed, rec.pack, rec.snapshot, roomPhotos);
@@ -784,6 +809,12 @@ export function rulebookStore(
       const roomCode = session.pass.roomCode;
       const event: RoomStreamEvent = { type: "rev", stateRev: session.stateRev, now };
       onCommit(() => emitRoomEvent(roomCode, event));
+    }
+    if (session.pass.fieldTestId) {
+      const players = session.format === "claim-the-city" ? session.match.seats.filter(seat => seat.leftAt == null).length :
+        session.match.seats.length;
+      fieldTests.updateRoom(session.pass.roomCode, session.match.phase, players);
+      if (session.match.phase !== "lobby") fieldTests.revokeInvite(session.pass.roomCode);
     }
     if (session.match.outcome) {
       if (session.format === "claim-the-city") wipeClaimPresence(session, now);
@@ -1056,6 +1087,9 @@ export function rulebookStore(
       if (rec.status !== "draft" && rec.status !== "changes-requested") {
         return { ok: false, status: 400, error: "invalid-status" };
       }
+      if (rec.communitySlug && fieldTests.hasOpenTest(rec.communitySlug, packId, version)) {
+        return { ok: false, status: 400, error: "field-tests-open" };
+      }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
@@ -1066,7 +1100,7 @@ export function rulebookStore(
   function closeDraftPlaytests(matches: (session: LiveSession) => boolean): string[] {
     const closed: string[] = [];
     for (const [code, session] of liveRooms) {
-      if (!session.pass.draftPlaytest || !matches(session)) continue;
+      if (!session.pass.draftPlaytest || session.pass.fieldTestId || !matches(session)) continue;
       closed.push(code);
       deleteAllRoomPhotosStmt.run(code);
       deleteLiveRoomStmt.run(code);
@@ -1173,7 +1207,7 @@ export function rulebookStore(
   }
 
   function instantiateRoom(
-    rec: StoredRulebookRecord,
+    rec: Pick<StoredRulebookRecord, "packId" | "version" | "format" | "pack" | "snapshot">,
     hostCredentialHash: string,
     hostName: string,
     now: number,
@@ -1182,6 +1216,7 @@ export function rulebookStore(
     mode?: RulebookPlayMode,
     entitlementId: string | null = null,
     draftPlaytest = false,
+    fieldTestId?: string,
   ): LiveSession {
     return transact(() => {
       const prefix = rec.format === "claim-the-city" ? "RC" : "RB";
@@ -1192,6 +1227,7 @@ export function rulebookStore(
         liveRooms.has(roomCode) ||
         getPassByCodeStmt.get(roomCode) ||
         getLiveRoomStmt.get(roomCode) ||
+        fieldTests.hasRoom(roomCode) ||
         recaps.has(roomCode)
       );
       const passId = `pass-${randomBytes(5).toString("hex")}`;
@@ -1208,6 +1244,7 @@ export function rulebookStore(
         ...(mode ? { mode } : {}),
         paid: !draftPlaytest && (orderId !== null || entitlementId !== null),
         ...(draftPlaytest ? { draftPlaytest: true } : {}),
+        ...(fieldTestId ? { fieldTestId } : {}),
         createdAt: now,
       };
 
@@ -1258,6 +1295,7 @@ export function rulebookStore(
       }
 
       if (!qa && !draftPlaytest) insertPassStmt.run(pass.passId, pass.orderId, pass.roomCode, JSON.stringify(pass));
+      if (fieldTestId) fieldTests.addRoom(fieldTestId, roomCode, pass.maxPlayers);
       persistLiveSession(session, now, false);
       onCommit(() => liveRooms.set(roomCode, session));
       return session;
@@ -1414,6 +1452,177 @@ export function rulebookStore(
         room,
       };
     });
+  }
+
+  function summarizeFieldTest(
+    test: NonNullable<ReturnType<typeof fieldTests.get>>,
+    principal: string,
+    now: number,
+    openedRoomCode?: string,
+  ): CommunityFieldTest {
+    const credentialHash = digest(principal);
+    const summary = fieldTests.summarize(test, now);
+    const rooms = summary.rooms.map(room => ({
+      ...room,
+      canOpen: room.roomCode === openedRoomCode || Boolean(authorizedRoomSeat(liveRooms.get(room.roomCode), credentialHash)),
+    }));
+    return { ...summary, rooms };
+  }
+
+  function listFieldTests(principal: string): CommunityFieldTest[] {
+    if (!principal.startsWith("user:")) return [];
+    const now = (options.now ?? Date.now)();
+    return fieldTests.list(principal.slice(5)).map(test => {
+      if (test.stoppedAt === null) {
+        for (const code of fieldTests.roomCodes(test.id)) {
+          const session = liveRooms.get(code);
+          if (session?.format === "claim-the-city") syncClaimReadState(session, now);
+          else if (session) syncSeekReadState(session, now);
+        }
+      }
+      return summarizeFieldTest(test, principal, now);
+    });
+  }
+
+  function createFieldTest(
+    principal: string,
+    input: { packId: string; version: number; label: unknown; readiness: unknown },
+    now: number,
+  ): FieldTestResult {
+    const { packId, version } = input;
+    if (!packId || !Number.isSafeInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    return transact(() => {
+      const rec = getRecord(packId, version);
+      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      if (!rec.communitySlug || !communityRole(principal, rec.communitySlug)) {
+        return { ok: false, status: 403, error: "forbidden" };
+      }
+      if (rec.status !== "draft" && rec.status !== "changes-requested") {
+        return { ok: false, status: 400, error: "invalid-status" };
+      }
+      const label = typeof input.label === "string" ? input.label.trim() : "";
+      if (!label || label.length > 80) return { ok: false, status: 400, error: "invalid-field-label" };
+      const readiness = readFieldTestReadiness(input.readiness);
+      if (!readiness) return { ok: false, status: 400, error: "invalid-field-readiness" };
+      if (!validateAnyPack(rec.pack, rec.snapshot).ok) return { ok: false, status: 400, error: "validation-failed" };
+      const modes = (["group", "solo"] as const).filter(mode => supportsMode(rec.pack, mode));
+      const test = fieldTests.createTest(
+        { communitySlug: rec.communitySlug, packId, creatorUserId: principal.slice(5), createdAt: now },
+        { version, format: rec.format, title: rec.pack.meta.title, label, modes, snapshotHash: rec.snapshot.hash, readiness },
+        { pack: rec.pack, snapshot: rec.snapshot },
+      );
+      return { ok: true, test: summarizeFieldTest(test, principal, now) };
+    });
+  }
+
+  function managedFieldTest(principal: string, testId: string) {
+    const test = fieldTests.get(testId);
+    if (!test) return { ok: false, status: 404, error: "field-test-not-found" } as const;
+    const role = communityRole(principal, test.communitySlug);
+    if (role !== "owner" && (role !== "editor" || test.creatorUserId !== principal.slice(5))) {
+      return { ok: false, status: 403, error: "forbidden" } as const;
+    }
+    return { ok: true, test } as const;
+  }
+
+  function openFieldRoom(
+    principal: string,
+    testId: string,
+    hostName: string,
+    now: number,
+    requestedMode?: RulebookPlayMode,
+  ): { ok: true; test: CommunityFieldTest; invitation: CommunityFieldInvite } | FieldTestFailure {
+    return transact(() => {
+      const result = managedFieldTest(principal, testId);
+      if (!result.ok) return result;
+      const { test } = result;
+      if (test.stoppedAt !== null) return { ok: false, status: 409, error: "field-test-stopped" };
+      const rules = fieldTests.frozenRules(testId);
+      if (!rules) return { ok: false, status: 404, error: "field-test-not-found" };
+      const { packId, version, format } = test;
+      const mode = requestedMode ?? test.modes[0];
+      if (!test.modes.includes(mode)) return { ok: false, status: 400, error: "mode-unavailable" };
+      const session = instantiateRoom({ packId, version, format, ...rules }, digest(principal), hostName, now,
+        null, false, format === "claim-the-city" ? mode : undefined, null, true, testId);
+      const invitation = fieldTests.issueInvite(session.pass.roomCode, now);
+      return { ok: true, test: summarizeFieldTest(test, principal, now, session.pass.roomCode), invitation };
+    });
+  }
+
+  function manageFieldInvite(
+    principal: string,
+    testId: string,
+    roomCode: string,
+    action: "renew" | "revoke",
+    now: number,
+  ): { ok: true; test: CommunityFieldTest; invitation?: CommunityFieldInvite } | FieldTestFailure {
+    return transact(() => {
+      const result = managedFieldTest(principal, testId);
+      if (!result.ok) return result;
+      const { test } = result;
+      if (test.stoppedAt !== null) return { ok: false, status: 409, error: "field-test-stopped" };
+      const code = normalizeRoomCode(roomCode);
+      if (!fieldTests.roomCodes(testId).includes(code)) return { ok: false, status: 404, error: "field-room-not-found" };
+      if (action === "revoke") {
+        fieldTests.revokeInvite(code);
+        return { ok: true, test: summarizeFieldTest(test, principal, now) };
+      }
+      if (liveRooms.get(code)?.match.phase !== "lobby") return { ok: false, status: 409, error: "field-room-closed" };
+      const invitation = fieldTests.issueInvite(code, now);
+      return { ok: true, test: summarizeFieldTest(test, principal, now), invitation };
+    });
+  }
+
+  function stopFieldTest(principal: string, testId: string, now: number): FieldTestResult {
+    return transact(() => {
+      const result = managedFieldTest(principal, testId);
+      if (!result.ok) return result;
+      const { test } = result;
+      if (test.stoppedAt !== null) return { ok: true, test: summarizeFieldTest(test, principal, now) };
+      fieldTests.stop(testId, now);
+      for (const code of fieldTests.roomCodes(testId)) {
+        const session = liveRooms.get(code);
+        if (session) stopFieldRoom(session, now);
+      }
+      return { ok: true, test: summarizeFieldTest({ ...test, stoppedAt: now }, principal, now) };
+    });
+  }
+
+  function stopFieldRoom(session: LiveSession, now: number) {
+    if (session.match.outcome) return;
+    const { roomCode } = session.pass;
+    // Publish the terminal room only after the stop is committed.
+    const closed = deserializeLiveSession(structuredClone(serializeLiveSession(session)),
+      session.match.pack, session.match.snapshot, new Map(session.photos));
+    if (closed.format === "claim-the-city") {
+      cancelClaimEngineMatch(closed.match, now);
+      closed.activity.observeClaim(closed.match, now);
+    } else {
+      cancelSeekEngineMatch(closed.match, now);
+      closed.activity.observeSeek(closed.match, closed.deck, now);
+    }
+    onCommit(() => liveRooms.set(roomCode, closed));
+    persistLiveSession(closed, now, true);
+    fieldTests.updateRoom(roomCode, "stopped", 0);
+  }
+
+  function lobbyFieldInvite(token: string, now: number) {
+    const invitation = fieldTests.invitation(token, now);
+    if (!invitation) return;
+    const session = liveRooms.get(invitation.roomCode);
+    if (session?.pass.fieldTestId === invitation.testId && session.match.phase === "lobby") return invitation;
+  }
+
+  function previewFieldInvite(token: string, now: number): CommunityFieldInvitationPreview | undefined {
+    const invitation = lobbyFieldInvite(token, now);
+    if (!invitation) return;
+    const test = fieldTests.get(invitation.testId);
+    if (!test) return;
+    const { title, label, format, readiness: { organizerContact, weatherPlan, stopPlan } } = test;
+    return { title, label, format, organizerContact, weatherPlan, stopPlan,
+      communityName: invitation.communityName, expiresAt: invitation.expiresAt };
   }
 
   async function createOrder(
@@ -1756,17 +1965,51 @@ export function rulebookStore(
     credential: string,
     name: string,
     now: number,
+  ) {
+    return assignRoomSeat(normalizeRoomCode(roomCode), credential, name, now);
+  }
+
+  function joinFieldTest(token: string, principal: string, name: string, now: number): ReturnType<typeof joinRoom> {
+    const invitation = lobbyFieldInvite(token, now);
+    if (!invitation) return { ok: false, error: "field-invite-unavailable" };
+    return assignRoomSeat(invitation.roomCode, principal, name, now, invitation.testId);
+  }
+
+  function authorizedRoomSeat(session: LiveSession | undefined, credentialHash: string): string | undefined {
+    if (!session) return undefined;
+    if (session.format === "hide-and-seek") return findSeekEngineSeat(session.match, credentialHash);
+    if (!session.pass.fieldTestId) return findClaimEngineSeat(session.match, credentialHash);
+    const seat = session.match.seats.find(item => item.credentialHash === credentialHash);
+    if (seat?.leftAt != null) return undefined;
+    return seat?.seatId;
+  }
+
+  function assignRoomSeat(
+    roomCode: string,
+    credential: string,
+    name: string,
+    now: number,
+    fieldTestId?: string,
   ):
     | { ok: true; format: RulebookFormat; roomCode: string; seatId: string; room: SeekEngineRoomView | ClaimEngineRoomView }
     | { ok: false; error: string } {
-    const normalizedCode = normalizeRoomCode(roomCode);
-    const session = liveRooms.get(normalizedCode);
-    if (!session) return { ok: false, error: "room-not-found" };
+    const live = liveRooms.get(roomCode);
+    if (!live || (fieldTestId && live.pass.fieldTestId !== fieldTestId)) {
+      return { ok: false, error: fieldTestId ? "field-invite-unavailable" : "room-not-found" };
+    }
     const credHash = digest(credential);
+    const existingSeat = authorizedRoomSeat(live, credHash);
+    if (!existingSeat && live.pass.fieldTestId && !fieldTestId) return { ok: false, error: "room-not-found" };
+    const session = fieldTestId && !existingSeat
+      ? deserializeLiveSession(structuredClone(serializeLiveSession(live)), live.match.pack, live.match.snapshot, new Map(live.photos))
+      : live;
+    const saveSeat = () => transact(() => {
+      if (session !== live) onCommit(() => liveRooms.set(roomCode, session));
+      persistLiveSession(session, now, true);
+    });
     if (session.format === "claim-the-city") {
-      const existingSeat = findClaimEngineSeat(session.match, credHash);
       if (existingSeat) {
-        touchLiveRoom(normalizedCode, session);
+        touchLiveRoom(roomCode, session);
         return {
           ok: true,
           format: "claim-the-city",
@@ -1778,8 +2021,8 @@ export function rulebookStore(
       const assignedSeatId = nextSeatId(session.match.seats);
       const joined = joinClaimEngineMatch(session.match, { seatId: assignedSeatId, name, credentialHash: credHash });
       if (!joined.ok) return joined;
-      transact(() => persistLiveSession(session, now, true));
-      touchLiveRoom(normalizedCode, session);
+      saveSeat();
+      touchLiveRoom(roomCode, session);
       return {
         ok: true,
         format: "claim-the-city",
@@ -1788,9 +2031,8 @@ export function rulebookStore(
         room: viewClaimEngineMatch(session.match, assignedSeatId, now),
       };
     }
-    const existingSeat = findSeekEngineSeat(session.match, credHash);
     if (existingSeat) {
-      touchLiveRoom(normalizedCode, session);
+      touchLiveRoom(roomCode, session);
       return {
         ok: true,
         format: "hide-and-seek",
@@ -1802,8 +2044,8 @@ export function rulebookStore(
     const assignedSeatId = nextSeatId(session.match.seats);
     const joined = joinSeekEngineMatch(session.match, { seatId: assignedSeatId, name, credentialHash: credHash });
     if (!joined.ok) return joined;
-    transact(() => persistLiveSession(session, now, true));
-    touchLiveRoom(normalizedCode, session);
+    saveSeat();
+    touchLiveRoom(roomCode, session);
     return {
       ok: true,
       format: "hide-and-seek",
@@ -1824,7 +2066,7 @@ export function rulebookStore(
     if (!session) return { error: "room-not-found" };
     const credHash = digest(credential);
     if (session.format === "claim-the-city") {
-      const seatId = findClaimEngineSeat(session.match, credHash);
+      const seatId = authorizedRoomSeat(session, credHash);
       if (!seatId) return { error: "not-a-member" };
       const claimAction = action as ClaimEngineAction;
       const photoId = claimAction.type === "submit-challenge" || claimAction.type === "submit-curse-photo"
@@ -1884,7 +2126,8 @@ export function rulebookStore(
         }
         const tracking = effectiveOpponentTracking(session.match);
         reply.room.opponentTracking = tracking;
-        if (session.match.phase === "active" && !session.match.outcome && tracking.mode !== "off") {
+        if (session.match.phase === "active" && !session.match.outcome && tracking.mode !== "off" &&
+            (!session.pass.fieldTestId || claimAction.type !== "leave")) {
           reply.room.seatPositions = [...session.seatPositions.values()];
         }
         return reply;
@@ -1958,10 +2201,10 @@ export function rulebookStore(
 
   function qaLocation(roomCode: string, credential: string, locationId: string, now: number): LocationFix | undefined {
     const session = liveRooms.get(roomCode);
-    if (!session?.qa) return undefined;
+    if (!session?.qa || session.pass.fieldTestId) return undefined;
     const credHash = digest(credential);
     if (session.format === "claim-the-city") {
-      if (!findClaimEngineSeat(session.match, credHash)) return undefined;
+      if (!authorizedRoomSeat(session, credHash)) return undefined;
       const { match } = session;
       const point = [match.snapshot.startPoint, ...match.pack.geography.landmarks].find(
         (checkpoint) => checkpoint.id === locationId,
@@ -1984,7 +2227,7 @@ export function rulebookStore(
     now: number,
   ) {
     const session = liveRooms.get(roomCode);
-    if (!session?.qa) return { error: "qa-room-required" };
+    if (!session?.qa || session.pass.fieldTestId) return { error: "qa-room-required" };
     const { qa } = session;
     if (session.format === "claim-the-city") {
       const { match } = session;
@@ -2165,7 +2408,7 @@ export function rulebookStore(
   ) {
     const session = liveRooms.get(roomCode);
     if (!session || session.format !== "claim-the-city") return { error: "room-not-found" };
-    const seatId = findClaimEngineSeat(session.match, digest(credential));
+    const seatId = authorizedRoomSeat(session, digest(credential));
     if (!seatId) return { error: "not-a-member" };
     const photoId = randomUUID();
     const action: ClaimEngineAction = "landmarkId" in target
@@ -2185,7 +2428,7 @@ export function rulebookStore(
     const session = liveRooms.get(roomCode);
     if (!session) return undefined;
     if (session.format === "claim-the-city") {
-      const seatId = findClaimEngineSeat(session.match, digest(credential));
+      const seatId = authorizedRoomSeat(session, digest(credential));
       if (!seatId) return undefined;
       syncClaimReadState(session, now);
       if (!session.photos.has(photoId)) return undefined;
@@ -2330,10 +2573,11 @@ export function rulebookStore(
     const { format, match, pass } = session;
     const credHash = digest(credential);
     const seatId = session.format === "claim-the-city"
-      ? findClaimEngineSeat(session.match, credHash)
+      ? authorizedRoomSeat(session, credHash)
       : findSeekEngineSeat(session.match, credHash);
     const title = !pass.draftPlaytest || seatId ? match.pack.meta.title : undefined;
     if (seatId) return { status: "member", format, title };
+    if (pass.fieldTestId) return undefined;
     if (match.phase !== "lobby") return { status: "closed", format, title };
     if (match.seats.length >= pass.maxPlayers) return { status: "full", format, title };
     return { status: "open", format, title };
@@ -2348,10 +2592,19 @@ export function rulebookStore(
     const includeBoard = options.includeBoard !== false;
     const session = liveRooms.get(roomCode);
     if (!session) return undefined;
-    const credHash = digest(credential);
+    const seatId = authorizedRoomSeat(session, digest(credential));
+    if (!seatId) return undefined;
+    const fieldTest = session.pass.fieldTestId && fieldTests.get(session.pass.fieldTestId);
+    const playtest = fieldTest ? {
+      fieldPlaytest: true as const,
+      draftPlaytest: true as const,
+      fieldSafety: {
+        organizerContact: fieldTest.readiness.organizerContact,
+        weatherPlan: fieldTest.readiness.weatherPlan,
+        stopPlan: fieldTest.readiness.stopPlan,
+      },
+    } : session.pass.draftPlaytest ? { draftPlaytest: true as const } : {};
     if (session.format === "claim-the-city") {
-      const seatId = findClaimEngineSeat(session.match, credHash);
-      if (!seatId) return undefined;
       touchLiveRoom(roomCode, session);
       syncClaimReadState(session, now);
       if (session.match.outcome) wipeClaimPresence(session, now);
@@ -2364,7 +2617,7 @@ export function rulebookStore(
       return {
         format: "claim-the-city" as const,
         ...(session.qa ? { qa: true as const } : {}),
-        ...(session.pass.draftPlaytest ? { draftPlaytest: true as const } : {}),
+        ...playtest,
         stateRev: session.stateRev,
         room,
         activity: session.activity.viewClaim(room),
@@ -2400,8 +2653,6 @@ export function rulebookStore(
         pass: session.pass,
       };
     }
-    const seatId = findSeekEngineSeat(session.match, credHash);
-    if (!seatId) return undefined;
     touchLiveRoom(roomCode, session);
     syncSeekReadState(session, now);
     const room = viewSeekEngineMatch(session.match, seatId, now);
@@ -2409,7 +2660,7 @@ export function rulebookStore(
     return {
       format: "hide-and-seek" as const,
       ...(session.qa ? { qa: true as const } : {}),
-      ...(session.pass.draftPlaytest ? { draftPlaytest: true as const } : {}),
+      ...playtest,
       stateRev: session.stateRev,
       room,
       deck,
@@ -2451,9 +2702,12 @@ export function rulebookStore(
       return { ok: false, status: 404, error: "room-not-found" };
     }
     const credHash = digest(credential);
-    const seatId = findClaimEngineSeat(session.match, credHash);
+    const seatId = authorizedRoomSeat(session, credHash);
     if (!seatId) {
       return { ok: false, status: 404, error: "room-not-found" };
+    }
+    if (session.pass.fieldTestId && typeof fix === "object" && fix !== null && "qaLocationId" in fix) {
+      return { ok: false, status: 400, error: "invalid-qa-location" };
     }
     syncClaimReadState(session, now);
     if (session.match.outcome || session.match.phase !== "active") {
@@ -2535,7 +2789,7 @@ export function rulebookStore(
       const code = session.pass.roomCode;
       const ts = roomTime(code, currentNow);
       if (session.format === "claim-the-city") {
-        const seatId = findClaimEngineSeat(session.match, credHash);
+        const seatId = authorizedRoomSeat(session, credHash);
         if (!seatId) continue;
         syncClaimReadState(session, ts);
         const seat = session.match.seats.find((s) => s.seatId === seatId);
@@ -2598,7 +2852,7 @@ export function rulebookStore(
     if (!session) return { ok: false, error: "room-not-found" };
     const credHash = digest(credential);
     const seatId = session.format === "claim-the-city"
-      ? findClaimEngineSeat(session.match, credHash)
+      ? authorizedRoomSeat(session, credHash)
       : findSeekEngineSeat(session.match, credHash);
     if (!seatId) return { ok: false, error: "not-a-member" };
     const roomNow = roomTime(roomCode, now);
@@ -2609,7 +2863,7 @@ export function rulebookStore(
       subs = new Set();
       roomSubscribers.set(roomCode, subs);
     }
-    const entry = { onEvent, onClose };
+    const entry = { credentialHash: credHash, onEvent, onClose };
     subs.add(entry);
     let removed = false;
     const unsubscribe = () => {
@@ -2686,6 +2940,13 @@ export function rulebookStore(
     createFreeRoomFromRulebook,
     createOwnedRoomFromRulebook,
     startPlaytest,
+    listFieldTests,
+    createFieldTest,
+    openFieldRoom,
+    manageFieldInvite,
+    stopFieldTest,
+    previewFieldInvite,
+    joinFieldTest,
     isDraftPlaytestRoom,
     migrateOwner,
     createOrder,

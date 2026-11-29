@@ -46,6 +46,22 @@ async function showRoute(focusHeading = false) {
   if (practice.open) practice.close();
   const url = new URL(location.href);
   const params = url.searchParams;
+  if (params.has("field-test")) {
+    setup.hidden = false;
+    play.hidden = true;
+    setup.innerHTML = '<p role="status">Membuka undangan uji lapangan…</p>';
+    try {
+      const { mountFieldTestInvite } = await import("./field-test-invite");
+      if (currentNavigation === navigation) {
+        await mountFieldTestInvite(setup, { token: url.hash.slice(1), openRoom, signal: routeEvents.signal });
+      }
+    } catch {
+      if (currentNavigation === navigation) {
+        setup.innerHTML = '<p role="alert">Undangan belum bisa dibuka.</p><a href="/catalog">Kembali ke katalog</a>';
+      }
+    }
+    return;
+  }
   const community = /^\/komunitas\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/.exec(url.pathname);
   if (community) {
     setup.hidden = false;

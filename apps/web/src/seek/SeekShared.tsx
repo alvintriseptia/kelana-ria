@@ -4,6 +4,7 @@ import { CardInfo } from "../card-info";
 import { seekCardRules } from "../card-rules";
 import { useEffect, useRef } from "preact/hooks";
 import { formatRelativeAge, freshnessBucket } from "../room-activity";
+import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { InlineAlert } from "../ui/InlineAlert";
 import {
@@ -213,7 +214,8 @@ export function SeekRoomMenu({
         <span aria-hidden="true">⋯</span>
       </summary>
       <div class="sg-room-menu-actions">
-        {isDraft && (
+        {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
+        {isDraft && !payload.fieldPlaytest && (
           <DraftStudioLink format="hide-and-seek" pass={payload.pass} menu />
         )}
         <button

@@ -181,7 +181,9 @@ export function SeekRoomShellView({
             <span class="rb-badge">
               Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}
             </span>
-            {isDraft ? (
+            {payload.fieldPlaytest ? (
+              <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
+            ) : isDraft ? (
               <span class="rb-badge sg-qa-badge" data-testid="draft-playtest-badge">
                 Uji Draf
               </span>
@@ -223,14 +225,14 @@ export function SeekRoomShellView({
         </div>
         <h2>{room.packMeta.title}</h2>
         {room.phase === "lobby" && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
-        {isDraft && (
+        {isDraft && !payload.fieldPlaytest && (
           <div class="cg-draft-bar-head" data-testid="draft-playtest-bar">
             <DraftStudioLink format="hide-and-seek" pass={pass} />
           </div>
         )}
         {statusMsg && <p role="status">{statusMsg}</p>}
         <SeekSlotAlert error={inlineError} slot="lobby" />
-        {allowHideSeekQa && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
+        {allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
           <div class="rb-actions">
             <button
               type="button"
@@ -290,15 +292,19 @@ export function SeekRoomShellView({
             onToggleMap={onToggleStartMap}
             onMountMiniMap={onMountStartMiniMap}
           />
-          <LobbyInviteCard
-            roomCode={room.code}
-            inviteUrl={inviteUrl}
-            copiedCode={copiedCode}
-            copiedLink={copiedLink}
-            onCopyCode={onCopyCode}
-            onShareInvite={onShareInvite}
-            onShowQr={onShowQr}
-          />
+          {payload.fieldPlaytest ? (
+            <p>Gunakan tautan undangan dari koordinator untuk bergabung.</p>
+          ) : (
+            <LobbyInviteCard
+              roomCode={room.code}
+              inviteUrl={inviteUrl}
+              copiedCode={copiedCode}
+              copiedLink={copiedLink}
+              onCopyCode={onCopyCode}
+              onShareInvite={onShareInvite}
+              onShowQr={onShowQr}
+            />
+          )}
           <div class="lobby-team-head">
             <h3>
               Kursi Pemain ({room.seats.length}/{pass.maxPlayers})

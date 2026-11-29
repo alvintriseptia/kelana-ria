@@ -1,0 +1,21 @@
+.field-room-safety {
+  min-inline-size: 0;
+  max-width: min(16rem, 65vw);
+  color: var(--ink);
+}
+.field-room-safety summary {
+  min-height: 44px;
+  align-content: center;
+  padding-inline: .5rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.field-room-safety dl {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .3rem;
+  margin: 0;
+  padding: .5rem;
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+.field-room-safety dd { overflow-wrap: anywhere; white-space: pre-wrap; }

@@ -74,7 +74,9 @@ export function SeekHud({
           </p>
         </div>
         <div class="sg-hud-actions">
-          {isDraft ? (
+          {payload.fieldPlaytest ? (
+            <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
+          ) : isDraft ? (
             <button
               type="button"
               class="sg-quiet sg-qa-badge"
@@ -125,7 +127,7 @@ export function SeekHud({
         </div>
       </header>
 
-      {isDraft && (
+      {isDraft && !payload.fieldPlaytest && (
         <div class="sg-location sg-draft-hud-bar" data-testid="draft-playtest-bar">
           <DraftStudioLink format="hide-and-seek" pass={payload.pass} />
         </div>

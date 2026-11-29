@@ -157,6 +157,7 @@ export function ClaimLobbyView({
             <div class="rb-badges">
               <span class="rb-badge">Kode: {room.code}</span>
               <span class="rb-badge">{phaseLabels[room.phase]}</span>
+              {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
               {pass.mode && (
                 <span class="rb-badge">{pass.mode === "solo" ? "Solo" : "Grup"}</span>
               )}
@@ -221,7 +222,8 @@ export function ClaimLobbyView({
           onToggleMap={onToggleStartMap}
           onMountMiniMap={onMountStartMiniMap}
         />
-        {isGroupLobby && (
+        {payload.fieldPlaytest && isGroupLobby && <p>Gunakan tautan undangan dari koordinator untuk bergabung.</p>}
+        {isGroupLobby && !payload.fieldPlaytest && (
           <LobbyInviteCard
             roomCode={room.code}
             inviteUrl={inviteUrl}

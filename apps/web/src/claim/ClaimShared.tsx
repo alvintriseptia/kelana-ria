@@ -1,6 +1,7 @@
 import type { Signal } from "@preact/signals";
 import { useRef } from "preact/hooks";
 import { formatRelativeAge, freshnessBucket } from "../room-activity";
+import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { InlineAlert } from "../ui/InlineAlert";
 import {
@@ -218,7 +219,8 @@ export function ClaimMoreMenu({
         ⋯
       </summary>
       <div class="sg-room-menu-actions">
-        {isDraftPlaytest(payload) && (
+        {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
+        {isDraftPlaytest(payload) && !payload.fieldPlaytest && (
           <DraftStudioLink format={payload.format} pass={payload.pass} menu />
         )}
         <button
