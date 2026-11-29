@@ -55,6 +55,7 @@ export type SeekRoomPayload = {
   qa?: true;
   draftPlaytest?: true;
   fieldPlaytest?: true;
+  metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;
   deck: SeekDeckPublicView | SeekDeckHiderView;
   pass: {

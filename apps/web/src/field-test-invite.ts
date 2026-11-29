@@ -40,7 +40,9 @@ function renderInvitation(invite: CommunityFieldInvitationPreview) {
     </dl>
   </section>
   <form class="rulebook-invite-form">
-    <p id="field-invite-terms">Keikutsertaan sukarela dan gratis. Permainan berlangsung di lokasi dan memakai GPS perangkat. Hasil uji tetap privat.</p>
+    <p id="field-invite-terms">Keikutsertaan sukarela dan gratis. Permainan berlangsung di lokasi dan memakai GPS perangkat. Hasil uji tetap privat.${invite.metricsVersion === 1
+      ? " Aktivitas permainan dan jenis gangguan dicatat selama 30 hari. Penyelenggara melihat ringkasan kelompok. Catatan uji tidak menyimpan koordinat, jawaban, atau foto."
+      : ""}</p>
     <label class="field-invite-consent">
       <input type="checkbox" name="consent" required aria-describedby="field-invite-terms" aria-controls="field-invite-participant">
       <span>Saya memahami rencana lapangan dan setuju ikut uji ini dengan GPS perangkat.</span>

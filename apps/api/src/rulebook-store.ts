@@ -19,6 +19,7 @@ import type {
   CommunityFieldTest,
   CommunityRole,
   GeoCoordinate,
+  FieldTechnicalError,
   GeoSnapshot,
   HideSeekCardCategory,
   HideSeekRulebookPack,
@@ -54,6 +55,8 @@ import {
   type MidtransNotificationPayload,
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
+import { createFieldMetricsStore } from "./field-metrics-store.js";
+import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
 import { createCommunityFieldStore, readFieldTestReadiness } from "./community-field-store.js";
 import { createCommunityStore } from "./community-store.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
@@ -259,6 +262,7 @@ export type RulebookRoomPass = {
   paid: boolean;
   draftPlaytest?: boolean;
   fieldTestId?: string;
+  fieldMetricsVersion?: 1;
   createdAt: number;
 };
 
@@ -519,6 +523,23 @@ export function rulebookStore(
     }
   });
   const fieldTests = createCommunityFieldStore(db);
+  let fieldMetrics: ReturnType<typeof createFieldMetricsStore> | undefined;
+  try {
+    fieldMetrics = createFieldMetricsStore(db);
+    fieldMetrics.prune((options.now ?? Date.now)());
+  } catch {
+    fieldMetrics = undefined;
+    // The session store remains available if analytics storage is unavailable.
+  }
+  const metricEvents = fieldMetrics && createFieldMetricsRecorder(fieldMetrics, onCommit);
+  const fieldErrorTimes = new WeakMap<LiveSession, Map<string, number>>();
+  const metricsCleanup = fieldMetrics && setInterval(() => {
+    try {
+      fieldMetrics?.prune((options.now ?? Date.now)());
+    } catch {
+      // The summary still applies its exact retention cutoff.
+    }
+  }, 60_000).unref();
 
   function communityRole(credential: string, slug: string): CommunityRole | undefined {
     if (credential.startsWith("user:")) return communities.role(slug, credential.slice(5));
@@ -811,6 +832,7 @@ export function rulebookStore(
       onCommit(() => emitRoomEvent(roomCode, event));
     }
     if (session.pass.fieldTestId) {
+      metricEvents?.lifecycle(session, now);
       const players = session.format === "claim-the-city" ? session.match.seats.filter(seat => seat.leftAt == null).length :
         session.match.seats.length;
       fieldTests.updateRoom(session.pass.roomCode, session.match.phase, players);
@@ -1217,6 +1239,7 @@ export function rulebookStore(
     entitlementId: string | null = null,
     draftPlaytest = false,
     fieldTestId?: string,
+    fieldMetricsVersion?: 1,
   ): LiveSession {
     return transact(() => {
       const prefix = rec.format === "claim-the-city" ? "RC" : "RB";
@@ -1245,6 +1268,7 @@ export function rulebookStore(
         paid: !draftPlaytest && (orderId !== null || entitlementId !== null),
         ...(draftPlaytest ? { draftPlaytest: true } : {}),
         ...(fieldTestId ? { fieldTestId } : {}),
+        ...(fieldMetricsVersion ? { fieldMetricsVersion } : {}),
         createdAt: now,
       };
 
@@ -1473,15 +1497,17 @@ export function rulebookStore(
     if (!principal.startsWith("user:")) return [];
     const now = (options.now ?? Date.now)();
     return fieldTests.list(principal.slice(5)).map(test => {
-      if (test.stoppedAt === null) {
-        for (const code of fieldTests.roomCodes(test.id)) {
-          const session = liveRooms.get(code);
-          if (session?.format === "claim-the-city") syncClaimReadState(session, now);
-          else if (session) syncSeekReadState(session, now);
-        }
-      }
+      if (test.stoppedAt === null) syncFieldRooms(test.id, now);
       return summarizeFieldTest(test, principal, now);
     });
+  }
+
+  function syncFieldRooms(testId: string, now: number) {
+    for (const code of fieldTests.roomCodes(testId)) {
+      const session = liveRooms.get(code);
+      if (session?.format === "claim-the-city") syncClaimReadState(session, now);
+      else if (session) syncSeekReadState(session, now);
+    }
   }
 
   function createFieldTest(
@@ -1510,7 +1536,7 @@ export function rulebookStore(
       const modes = (["group", "solo"] as const).filter(mode => supportsMode(rec.pack, mode));
       const test = fieldTests.createTest(
         { communitySlug: rec.communitySlug, packId, creatorUserId: principal.slice(5), createdAt: now },
-        { version, format: rec.format, title: rec.pack.meta.title, label, modes, snapshotHash: rec.snapshot.hash, readiness },
+        { version, format: rec.format, title: rec.pack.meta.title, label, modes, snapshotHash: rec.snapshot.hash, readiness, metricsVersion: 1 },
         { pack: rec.pack, snapshot: rec.snapshot },
       );
       return { ok: true, test: summarizeFieldTest(test, principal, now) };
@@ -1525,6 +1551,54 @@ export function rulebookStore(
       return { ok: false, status: 403, error: "forbidden" } as const;
     }
     return { ok: true, test } as const;
+  }
+
+  function readFieldMetrics(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    const test = managed.test;
+    try {
+      if (fieldMetrics) return {
+        ok: true as const,
+        summary: fieldMetrics.summary({
+          testId, packId: test.packId, packVersion: test.version, iteration: test.iteration,
+          snapshotHash: test.snapshotHash, format: test.format,
+        }, test.metricsVersion === 1, now, test.stoppedAt !== null),
+      };
+    } catch {
+      // Report analytics unavailability without leaking storage details.
+    }
+    return { ok: false as const, status: 503 as const, error: "field-metrics-unavailable" };
+  }
+
+  function deleteFieldMetrics(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    try {
+      if (fieldMetrics) {
+        fieldMetrics.remove(testId, now);
+        return { ok: true as const };
+      }
+    } catch {
+      // A failed deletion must not be acknowledged as successful.
+    }
+    return { ok: false as const, status: 503 as const, error: "field-metrics-unavailable" };
+  }
+
+  function recordFieldClientError(
+    principal: string, roomCode: string, actionId: string, error: FieldTechnicalError, now: number,
+  ): boolean {
+    const session = liveRooms.get(roomCode);
+    const credentialHash = digest(principal);
+    const seatId = authorizedRoomSeat(session, credentialHash);
+    if (!session?.pass.fieldTestId || session.match.outcome || !seatId) return false;
+    if (!metricEvents || session.pass.fieldMetricsVersion !== 1) return true;
+    const previous = fieldErrorTimes.get(session) ?? new Map<string, number>();
+    if (now - (previous.get(seatId) ?? -Infinity) < 15_000) return true;
+    previous.set(seatId, now);
+    fieldErrorTimes.set(session, previous);
+    metricEvents.clientError(session, seatId, credentialHash, actionId, error, now);
+    return true;
   }
 
   function openFieldRoom(
@@ -1545,7 +1619,7 @@ export function rulebookStore(
       const mode = requestedMode ?? test.modes[0];
       if (!test.modes.includes(mode)) return { ok: false, status: 400, error: "mode-unavailable" };
       const session = instantiateRoom({ packId, version, format, ...rules }, digest(principal), hostName, now,
-        null, false, format === "claim-the-city" ? mode : undefined, null, true, testId);
+        null, false, format === "claim-the-city" ? mode : undefined, null, true, testId, test.metricsVersion);
       const invitation = fieldTests.issueInvite(session.pass.roomCode, now);
       return { ok: true, test: summarizeFieldTest(test, principal, now, session.pass.roomCode), invitation };
     });
@@ -1596,16 +1670,21 @@ export function rulebookStore(
     // Publish the terminal room only after the stop is committed.
     const closed = deserializeLiveSession(structuredClone(serializeLiveSession(session)),
       session.match.pack, session.match.snapshot, new Map(session.photos));
+    let stoppedByOrganizer: boolean;
     if (closed.format === "claim-the-city") {
-      cancelClaimEngineMatch(closed.match, now);
+      expireClaimEngineMatch(closed.match, now);
+      stoppedByOrganizer = !closed.match.outcome;
+      if (stoppedByOrganizer) cancelClaimEngineMatch(closed.match, now);
       closed.activity.observeClaim(closed.match, now);
     } else {
-      cancelSeekEngineMatch(closed.match, now);
+      expireSeekEngineMatch(closed.match, now);
+      stoppedByOrganizer = !closed.match.outcome;
+      if (stoppedByOrganizer) cancelSeekEngineMatch(closed.match, now);
       closed.activity.observeSeek(closed.match, closed.deck, now);
     }
     onCommit(() => liveRooms.set(roomCode, closed));
     persistLiveSession(closed, now, true);
-    fieldTests.updateRoom(roomCode, "stopped", 0);
+    if (stoppedByOrganizer) fieldTests.updateRoom(roomCode, "stopped", 0);
   }
 
   function lobbyFieldInvite(token: string, now: number) {
@@ -1622,7 +1701,8 @@ export function rulebookStore(
     if (!test) return;
     const { title, label, format, readiness: { organizerContact, weatherPlan, stopPlan } } = test;
     return { title, label, format, organizerContact, weatherPlan, stopPlan,
-      communityName: invitation.communityName, expiresAt: invitation.expiresAt };
+      communityName: invitation.communityName, expiresAt: invitation.expiresAt,
+      ...(test.metricsVersion ? { metricsVersion: test.metricsVersion } : {}) };
   }
 
   async function createOrder(
@@ -1939,6 +2019,15 @@ export function rulebookStore(
         }
       }
 
+      onCommit(() => {
+        try {
+          fieldMetrics?.reconcileParticipants(testId => ({
+            from: fieldParticipantId(testId, fromHash), to: fieldParticipantId(testId, toHash),
+          }));
+        } catch {
+          // Account migration stays available if metric reconciliation fails.
+        }
+      });
       const migrated = entitlements > 0 || drafts > 0 || migratedOrders > 0 || migratedRecaps > 0 || rooms > 0;
       return { migrated, entitlements, drafts, recaps: migratedRecaps, rooms };
     });
@@ -2076,6 +2165,8 @@ export function rulebookStore(
       return transact(() => {
         const exp = expireClaimEngineMatch(session.match, now);
         const reply = applyClaimEngineAction(session.match, seatId, claimAction, now);
+        if (!replay) metricEvents?.action(session, seatId, credHash, claimAction.actionId, claimAction.type, reply,
+          claimAction.type === "check-in-landmark" && Boolean(reply.room.ownActiveAttempt), now);
         const actChanged = session.activity.observeClaim(session.match, now);
         const pending = pendingClaimPhotos(session);
         let photoChanged = false;
@@ -2152,6 +2243,7 @@ export function rulebookStore(
         }
         return reply;
       }
+      metricEvents?.action(session, seatId, credHash, seekAction.actionId, seekAction.type, reply, false, now);
       let photoChanged = roomExp.photoChanged;
       for (const id of reply.purgedPhotoIds ?? []) {
         if (deleteRoomPhoto(session, id)) photoChanged = true;
@@ -2597,6 +2689,7 @@ export function rulebookStore(
     const fieldTest = session.pass.fieldTestId && fieldTests.get(session.pass.fieldTestId);
     const playtest = fieldTest ? {
       fieldPlaytest: true as const,
+      ...(fieldTest.metricsVersion ? { metricsVersion: fieldTest.metricsVersion } : {}),
       draftPlaytest: true as const,
       fieldSafety: {
         organizerContact: fieldTest.readiness.organizerContact,
@@ -2946,6 +3039,9 @@ export function rulebookStore(
     createOwnedRoomFromRulebook,
     startPlaytest,
     listFieldTests,
+    readFieldMetrics,
+    deleteFieldMetrics,
+    recordFieldClientError,
     createFieldTest,
     openFieldRoom,
     manageFieldInvite,
@@ -2974,6 +3070,7 @@ export function rulebookStore(
     advanceQaClock,
     seedGeoFromOfficialFixture,
     close: () => {
+      if (metricsCleanup) clearInterval(metricsCleanup);
       for (const subs of [...roomSubscribers.values()]) {
         for (const sub of [...subs]) {
           try {

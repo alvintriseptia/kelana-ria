@@ -96,6 +96,7 @@ try {
       await page.goto(invite);
       await page.getByRole("heading", { name: "Rute Uji", exact: true }).waitFor();
       assert.ok(await page.getByText(ready.stopPlan, { exact: true }).isVisible());
+      assert.match(await page.locator("#field-invite-terms").textContent(), /30 hari/);
       assert.equal(await page.getByRole("button", { name: "Gabung ruang", exact: true }).isVisible(), false);
       if (slug === "claim") {
         await layout(page, "field-consent", 320);

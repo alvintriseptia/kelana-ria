@@ -1,3 +1,4 @@
+import { reportFieldDeviceError } from "./field-metrics-client";
 import type {
   ClaimEngineRoomView,
   ClaimSeatPosition,
@@ -686,6 +687,7 @@ function ClaimPlayApp({
       action: context.action,
       target: context.target,
     });
+    reportFieldDeviceError(liveSig.peek(), input, resolved.code, lifetime.signal);
     batch(() => {
       if (resolved.staleTarget) {
         selectedIdSig.value = "";
