@@ -228,12 +228,12 @@ async function checkValidationSpacing(page, format) {
   try {
     for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(viewport);
-      const bounds = await page.locator("#st-body-slot > .rb-card").evaluateAll(cards =>
+      const bounds = await page.locator(".studio-release-readiness, .studio-release-actions > .rb-card").evaluateAll(cards =>
         cards.map(card => {
           const { top, bottom } = card.getBoundingClientRect();
           return { top, bottom };
         }));
-      assert.equal(bounds.length, 2, `Expected two Validasi cards for ${format}`);
+      assert.equal(bounds.length, 3, `Expected readiness, playtest, and review panels for ${format}`);
       assert.equal(await page.getByTestId("studio-home-earnings").count(), 0, `Creator earnings must not appear in Step 4 for ${format}`);
       assert.ok(bounds.slice(1).every((card, index) => card.top - bounds[index].bottom >= 16),
         `Validasi cards should have a 16px gap for ${format} at ${viewport.width}px`);
@@ -286,7 +286,7 @@ async function checkAutomaticValidation(page, state, result, { source = "main", 
     assert.equal(await feedback.getAttribute("data-state"), "pending");
     await waitForFeedbackInViewport();
     assert.equal(await live.textContent(), "Memeriksa draf…");
-    assert.equal(await page.locator("[data-validate-from]:disabled").count(), 2);
+    assert.equal(await page.locator("[data-validate-from]:disabled").count(), 1);
     await trigger.dispatchEvent("click");
     release();
     await feedback.filter({ hasText: result }).waitFor();
@@ -918,13 +918,13 @@ try {
   await wideStation.press("Enter");
   const pointName = page.locator('[data-point-fields] input[data-field="name"]');
   await pointName.fill("Senayan Wide QA");
-  assert.equal(await page.locator("[data-map-save-state]").innerText(), "Belum disimpan");
+  assert.equal(await page.getByTestId("studio-save-status").innerText(), "Belum disimpan");
   await page.click('button[data-map-drawer="transit"]');
   await page.locator("#st-transit-search").waitFor();
   await page.selectOption("#st-transit-filter", "mrt");
   assert.equal(await pointName.inputValue(), "Senayan Wide QA");
   await clickAndWaitStudioSave(page, 'button[data-map-action="apply-selected"]');
-  await page.locator("[data-map-save-state]").filter({ hasText: "Tersimpan" }).waitFor();
+  await page.getByTestId("studio-save-status").filter({ hasText: "Tersimpan" }).waitFor();
 
   await page.route("**/api/map/config", route => route.fulfill({ json: {
     mode: "geoapify-vector", styleUrl: "/qa-failed-studio-style", mapLibreLicenseUrl: "/licenses/maplibre-gl.txt",
@@ -958,7 +958,7 @@ try {
 
   // Switch back to Alpha draft
   await openDraft(page, "pack-seek-alpha");
-  await page.waitForFunction(() => document.body.textContent.includes("pack-seek-alpha v1"));
+  assert.match(await page.locator(".studio-draft-ident .studio-context").innerText(), /Hide & Seek · v1/);
   assert.equal(await page.inputValue("#ed-meta-summary"), "Catatan draf Alpha tersimpan");
 
   // Intercept /api/map/config & /api/map/style.json before first Step 2 entry so both Hide & Seek and Claim verify zero style re-fetches
@@ -1062,7 +1062,7 @@ try {
   const validationIssues = page.locator("#st-validation-issues button[data-jump-path]");
   const previousIssueCount = await validationIssues.count();
   assert.ok(previousIssueCount > 0);
-  await checkAutomaticValidation(page, "failed", /Draf belum bisa diperiksa/, { source: "footer" });
+  await checkAutomaticValidation(page, "failed", /Draf belum bisa diperiksa/);
   assert.equal(await validationIssues.count(), previousIssueCount);
   await checkAutomaticValidation(page, "findings", /Validator menemukan \d+ masalah/);
   assert.match(await page.getByRole("region", { name: "Hasil validasi" }).innerText(), /radius zona sembunyi antara 100 dan 5\.000 meter/i);

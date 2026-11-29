@@ -82,3 +82,39 @@ python3 factory/agent.py verify --profile studio --final
 ```
 
 The concept check writes frames to `apps/web/qa-results/studio-concept/`. It covers both complete fixture journeys, all six viewports, orientation changes, long names, keyboard focus and touch targets, validation jumps, map persistence, retry, and read-only submission. The production audit and concept walkthrough are task-based self-review. First-time creator comprehension and field checks require real creator observation.
+
+## Production authoring workspace
+
+The four production steps live at `/?play=rulebook-studio`. The draft header
+shows the current edition, version, editability, and the last save state. Wide
+screens get a full step rail. Tablet layouts keep the compact rail and place the
+location editor beside the map when there is room. On phones, location details
+expand below the map and a pin or a list selection opens the same editor. An
+in-flow detail panel keeps the entire form reachable with a phone keyboard open.
+
+The production map keeps its canvas, source, and camera while creators change
+steps within a draft. The location editor distinguishes staged changes from
+persisted changes. Creators can apply or cancel edits for the selected object,
+and pending location edits remain staged when switching drafts within the same
+Studio session. The Studio header reserves one assistant mount point for #165.
+Current clue and challenge suggestions stay in their existing object editors.
+Claim challenges open the selected landmark on the live map. Deck and question
+lists sit beside their existing editor on wide screens. Step 4 provides one
+readiness result, links to the affected settings, optional validator advice,
+and separate playtest and review actions.
+
+Run the production lifecycle suite and workspace captures with the pinned
+workspace Node and Playwright Chromium.
+
+```sh
+npm run qa:rulebook-studio --workspace @kelana-ria/web
+STUDIO_BASELINE_DIST=/absolute/path/to/baseline/web/dist node apps/web/qa/studio-workspace.mjs
+```
+
+The workspace script captures all four steps in both formats at the six
+viewports above with reduced motion enabled. It writes before and after frames
+and JS/CSS transfer measurements under `apps/web/qa-results/studio-workspace/`.
+Build the baseline from `e02fe46` to compare the previous production layout
+with the current build. The fixtures are cloned from the real official packs
+through the production editor and use local offline map data. The screenshots
+and automated browser interactions are simulated QA evidence.

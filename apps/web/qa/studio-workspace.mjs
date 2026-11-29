@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import { createSoloServer } from "../../api/dist/index.js";
+import { assertCleanUiCopy } from "./copy-guard.mjs";
+import { signInQaContext, startDraft } from "./studio-navigation.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const baseline = process.env.STUDIO_BASELINE_DIST;
+const results = path.join(root, "qa-results", "studio-workspace", baseline ? "before" : "after");
+await mkdir(results, { recursive: true });
+const server = createSoloServer({
+  databasePath: ":memory:",
+  staticDir: baseline || path.join(root, "dist"),
+  allowSandboxAuthOtp: true,
+  osmPoi: { mode: "fixture" },
+});
+await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+const origin = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({
+  channel: "chromium",
+  executablePath: process.env.CHROMIUM_PATH || undefined,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+});
+const viewports = [
+  { width: 1440, height: 900 }, { width: 1280, height: 800 }, { width: 1024, height: 768 },
+  { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 320, height: 640 },
+];
+const measurements = { browser: browser.version(), source: baseline ? "before" : "after", formats: {} };
+
+async function transfer(page) {
+  return page.evaluate(() => performance.getEntriesByType("resource")
+    .filter(({ name, transferSize }) => /\/assets\/.*\.(?:js|css)$/.test(name) && transferSize)
+    .reduce((bytes, entry) => bytes + entry.transferSize, 0));
+}
+
+async function inspectViewport(page, label) {
+  await assertCleanUiCopy(page, label);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow on ${label}`);
+  const undersized = await page.locator("#st-stepper-slot button:visible, .studio-map-tools button:visible, .studio-stage-actions button:visible, [data-validate-from]:visible").evaluateAll(
+    controls => controls.filter(control => {
+      const { width, height } = control.getBoundingClientRect();
+      return width < 44 || height < 44;
+    }).map(control => control.innerText),
+  );
+  assert.deepEqual(undersized, [], `Workspace actions on ${label} need 44px targets`);
+}
+
+try {
+  for (const [format, tag] of [["claim-the-city", "claim"], ["hide-and-seek", "seek"]]) {
+    const context = await browser.newContext({ viewport: viewports[0], reducedMotion: "reduce" });
+    const page = await context.newPage();
+    try {
+      await signInQaContext(context, origin, `workspace-${tag}@kelana.test`, "Kreator QA");
+      await page.goto(`${origin}/?play=rulebook-studio`, { waitUntil: "networkidle" });
+      await startDraft(page, format);
+      await page.locator("#st-template").waitFor();
+      await page.selectOption("#st-template", `official-jakarta-wide-${tag}`);
+      await page.fill("#st-title", tag === "claim" ? "Jelajah Landmark Jakarta" : "Jejak Transit Jakarta");
+      await page.getByRole("button", { name: "Buat draf", exact: true }).click();
+      await page.locator("#ed-meta-title").waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      const entryBytes = await transfer(page);
+      const formatMeasurements = { entryBytes, navigationMs: {} };
+      measurements.formats[tag] = formatMeasurements;
+      const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
+      let canvas;
+
+      for (let number = 1; number <= 4; number++) {
+        const started = performance.now();
+        await step(number).press("Enter");
+        await step(number).and(page.locator('[aria-current="step"]')).waitFor();
+        formatMeasurements.navigationMs[number] = Math.round(performance.now() - started);
+        assert.equal(await step(number).getAttribute("aria-current"), "step");
+        if (number === 2) {
+          canvas = await page.locator("#st-map-host .maplibregl-canvas").elementHandle({ timeout: 10_000 });
+          await page.locator("#st-map-host .maplibregl-marker").first().waitFor();
+          formatMeasurements.mapBytes = await transfer(page);
+        }
+        if (number === 3) {
+          await page.locator(tag === "claim" ? '[data-c3-tab="deck"]' : '[data-s3-tab="book"]').click();
+          const accordion = page.locator(tag === "claim" ? '[data-studio-accordion="claim-deck"]' : '[data-studio-accordion="seek-book"]');
+          await accordion.locator("summary").click();
+        }
+        if (number === 4) {
+          await page.locator('[data-validate-from="main"]').click();
+          await page.locator("[data-validation-feedback][data-state=passed], [data-validation-feedback][data-state=findings]").waitFor();
+        }
+        for (const viewport of viewports) {
+          await page.setViewportSize(viewport);
+          if (!baseline) {
+            assert.ok(await page.locator("#st-current-step-heading").isVisible());
+            await inspectViewport(page, `${tag} step ${number} at ${viewport.width}`);
+            if (number === 2) {
+              assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")));
+              if (viewport.width >= 731) {
+                const map = await page.locator(".studio-map-board").boundingBox();
+                const inspector = await page.locator(".studio-map-side").boundingBox();
+                assert.ok(inspector.x >= map.x + map.width && Math.abs(inspector.y - map.y) < 2);
+              }
+            }
+          }
+          await page.evaluate(() => scrollTo(0, 0));
+          await page.screenshot({ path: path.join(results, `${tag}-step${number}-${viewport.width}.png`), animations: "disabled" });
+        }
+      }
+
+      if (baseline) continue;
+      await step(2).press("Enter");
+      assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")),
+        "The same MapLibre canvas must survive other steps and returning after validation");
+      formatMeasurements.retainedCanvasAfterValidation = true;
+      const inspector = page.getByTestId("step2-inspector");
+      const pointName = inspector.locator("input[data-field=name]");
+      const originalName = await pointName.inputValue();
+      await pointName.fill("Catatan lokasi yang belum diterapkan");
+      const save = page.getByTestId("studio-save-status");
+      await save.filter({ hasText: "Belum disimpan" }).waitFor();
+      const toggle = page.locator('[data-map-action="toggle-inspector"]');
+      await toggle.press("Enter");
+      assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+      assert.ok(!await pointName.isVisible());
+      await page.setViewportSize(viewports[0]);
+      assert.equal(await pointName.inputValue(), "Catatan lokasi yang belum diterapkan");
+      await step(4).press("Enter");
+      assert.ok(await page.locator('[data-action="submit-draft"]').isDisabled(), "Staged locations must be applied before review");
+      await step(2).press("Enter");
+      assert.equal(await pointName.inputValue(), "Catatan lokasi yang belum diterapkan");
+      assert.ok(await canvas.evaluate(el => el.isConnected));
+      await page.getByRole("button", { name: "Batalkan perubahan detail" }).press("Enter");
+      await save.filter({ hasText: "Tersimpan" }).waitFor();
+      assert.equal(await pointName.inputValue(), originalName);
+      await step(1).press("Enter");
+      await page.fill("#ed-meta-summary", "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      await page.route("**/api/rulebooks", route => route.fulfill({ status: 503, json: { error: "simulated" } }), { times: 1 });
+      await page.locator('button[data-action="save-draft"]').press("Enter");
+      await save.filter({ hasText: "Penyimpanan gagal" }).waitFor();
+      assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      await page.locator('button[data-action="save-draft"]').press("Enter");
+      await save.filter({ hasNotText: "Penyimpanan gagal" }).waitFor();
+      await page.reload();
+      assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang tetap ada jika penyimpanan gagal.");
+    } finally {
+      await context.close();
+    }
+  }
+  await writeFile(path.join(results, "measurements.json"), JSON.stringify(measurements, null, 2) + "\n");
+  console.log("Studio workspace evidence", JSON.stringify(measurements), results);
+} finally {
+  await browser.close();
+  await new Promise(resolve => server.close(resolve));
+}

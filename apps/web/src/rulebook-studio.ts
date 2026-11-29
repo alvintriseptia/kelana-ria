@@ -104,6 +104,7 @@ import {
 } from "./studio-types";
 import "./rulebook-seek-play.css";
 import "./studio-entry.css";
+import "./studio-workspace.css";
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
@@ -111,8 +112,7 @@ import { mountPreact } from "./ui/mount";
 type StudioView = "home" | "format" | "template" | "import" | "editor" | "review";
 type StudioTemplate = { packId: string; title: string; format: RulebookFormat; isOfficial: boolean };
 type CloneFields = { templatePackId: string; packId: string; title: string; byline: string; priceIdr: string };
-type DraftValidation = { ok: boolean; errors: RulebookValidationIssue[] };
-type ValidationSource = "main" | "footer";
+type DraftValidation = { ok: boolean; errors: RulebookValidationIssue[]; warnings?: RulebookValidationIssue[] };
 type ValidationFeedback = {
   state: "pending" | "passed" | "findings" | "failed";
   message: string;
@@ -213,6 +213,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let formDirty = false;
   let savingForm = false;
   let validationErrors: RulebookValidationIssue[] = [];
+  let validationWarnings: RulebookValidationIssue[] = [];
+  let saveFailed = false;
   let validationFeedback: ValidationFeedback | null = null;
   let dryRunSummary = "";
   let statusMsg = "";
@@ -226,7 +228,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let mapCfgPromise: Promise<MapConfig> | null = null;
   let transitCatalogPromise: Promise<JakartaTransitCatalog | null> | null = null;
   let savingMap = false;
-  const mapEdits = new Map<string, Map<string, string>>();
+  let mapEdits = new Map<string, Map<string, string>>();
+  const mapEditsByDraft = new Map<string, typeof mapEdits>();
   const openAccordions = new Set<string>();
   const studioPanelUnmounts: (() => void)[] = [];
   let ideaState = studioIdeaState();
@@ -253,6 +256,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     zoneId: null,
     vertex: null,
     editingChallenges: false,
+    inspectorCollapsed: false,
     saved: true,
     undoStack: [],
     locatingGps: false,
@@ -332,11 +336,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (signal.aborted) return;
     refreshSeq++;
     if (next !== "review") closeReviewDialog();
+    if (selectedKey) {
+      if (mapEdits.size) mapEditsByDraft.set(selectedKey, mapEdits);
+      else mapEditsByDraft.delete(selectedKey);
+    }
+    destroyPoiDrawer();
+    destroyStep2Map();
+    root.querySelector("#st-map-slot")?.replaceChildren();
     view = next;
     if (next === "home" || next === "review") loading = true;
     format = draft?.format ?? format;
     if (draft) versions = [draft, ...versions.filter(record => record.packId !== draft.packId || record.version !== draft.version)];
     selectedKey = draft ? `${draft.packId}@${draft.version}` : "";
+    mapEdits = mapEditsByDraft.get(selectedKey) ?? new Map();
     step = 1;
     formDirty = false;
     savingForm = false;
@@ -352,6 +364,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     step2.mapFailed = false;
     mapCfgPromise = null;
     step2.drawer = null;
+    step2.inspectorCollapsed = false;
     step2.pointQuery = "";
     step2.transitQuery = "";
     step2.transitFilter = "all";
@@ -359,12 +372,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     step2.zoneId = null;
     step2.vertex = null;
     step2.editingChallenges = false;
-    step2.saved = true;
+    step2.saved = mapEdits.size === 0;
     step2.undoStack = [];
     step2.locatingGps = false;
     step2.gpsFeedback = "";
     step2.gpsError = "";
-    mapEdits.clear();
     Object.assign(dryRun, initialDryRun);
     dryRunSummary = "";
     cloneFields = undefined;
@@ -372,6 +384,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     closeDeleteDraftDialog();
     jsonBuffer = "";
     validationErrors = errors;
+    validationWarnings = [];
+    saveFailed = false;
     errorMsg = "";
     statusMsg = message;
     const query = new URLSearchParams({ play: "rulebook-studio" });
@@ -411,8 +425,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     return Number.isFinite(priceIdr) && priceIdr > 0 ? `Rp ${Math.round(priceIdr).toLocaleString("id-ID")}` : "Gratis";
   }
 
-  function editorSaveStatusInfo(): { state: "saving" | "dirty" | "saved"; text: string } {
+  function editorSaveStatusInfo(): { state: "saving" | "dirty" | "saved" | "failed"; text: string } {
     if (savingForm || savingMap) return { state: "saving", text: "Menyimpan…" };
+    if (saveFailed) return { state: "failed", text: "Penyimpanan gagal" };
     if (formDirty || !step2.saved) return { state: "dirty", text: "Belum disimpan" };
     return { state: "saved", text: "Tersimpan ✓" };
   }
@@ -422,7 +437,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const pill = root.querySelector<HTMLElement>('[data-testid="studio-save-status"]');
     const info = editorSaveStatusInfo();
     if (pill) {
-      pill.textContent = info.text;
+      if (pill.textContent !== info.text) pill.textContent = info.text;
       pill.dataset.saveState = info.state;
     }
     for (const saveBtn of root.querySelectorAll<HTMLButtonElement>('button[data-action="save-draft"]')) {
@@ -452,8 +467,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function syncValidationFeedback() {
     const feedback = validationFeedback;
     const errors = validationErrors;
-    const state = feedback?.state ?? (errors.length ? "findings" : "");
-    const message = feedback?.message ?? (errors.length ? `Ada ${errors.length} masalah yang perlu diperbaiki.` : "");
+    const warnings = step === 4 ? validationWarnings : [];
+    const state = feedback?.state ?? (errors.length ? "findings" : warnings.length ? "passed" : "");
+    const message = feedback?.message ?? (errors.length ? `Ada ${errors.length} masalah yang perlu diperbaiki.` : warnings.length ? "Tidak ada temuan yang menghalangi pengajuan." : "");
     const announcement = root.querySelector("#st-validation-announcement");
     if (announcement && announcement.textContent !== (feedback?.message ?? "")) {
       announcement.textContent = feedback?.message ?? "";
@@ -478,6 +494,16 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
             ${fieldVerification ? "data-field-verification" : ""}>${escapeText(`Lompat & Perbaiki (${target.label})`)} →</button>
           <details class="st-validation-detail"><summary>Detail teknis</summary><small>${escapeText(error.message)}</small></details></li>`;
       }).join("")}</ul>${step === 2 ? "</details>" : ""}` : "";
+    if (warnings.length) {
+      issueSlot.insertAdjacentHTML("beforeend", `<details class="st-validation-detail studio-validation-warnings">
+        <summary>Saran (${warnings.length})</summary>
+        <ul class="studio-validation-issues">${warnings.map(warning => {
+          const target = resolveValidationJump(warning.path, format);
+          return `<li><span>${escapeText(validationMessage(warning, target.label))}</span>
+            <button type="button" class="studio-tool" data-jump-path="${escapeText(warning.path)}">Lihat ${escapeText(target.label)} →</button>
+            <details class="st-validation-detail"><summary>Detail teknis</summary><small>${escapeText(warning.message)}</small></details></li>`;
+        }).join("")}</ul></details>`);
+    }
   }
 
   function setValidationFeedback(feedback: ValidationFeedback | null) {
@@ -519,6 +545,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     onValidation?: (result: DraftValidation | undefined) => void,
   ): Promise<boolean> {
     const mapSave = step === 2;
+    saveFailed = false;
     if (mapSave && savingMap) return false;
     if (mapSave) {
       savingMap = true;
@@ -546,7 +573,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         step2.saved = mapEdits.size === 0;
         if (!mapSave) formDirty = false;
         errorMsg = "";
-        if (res.validation || !onValidation) validationErrors = res.validation?.errors ?? [];
+        if (res.validation || !onValidation) {
+          validationErrors = res.validation?.errors ?? [];
+          validationWarnings = res.validation?.warnings ?? [];
+        }
         if (onValidation) {
           onValidation(res.validation);
         } else {
@@ -560,8 +590,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         await refresh();
         return true;
       }
-      if (!onValidation) errorMsg = res.error ?? "Gagal menyimpan draf.";
+      saveFailed = true;
+      if (!onValidation) errorMsg = "Perubahan belum tersimpan. Periksa draf, lalu coba simpan lagi.";
     } catch {
+      saveFailed = true;
       if (!onValidation) errorMsg = "Perubahan belum tersimpan. Periksa koneksi, lalu coba lagi.";
     } finally {
       if (mapSave) savingMap = false;
@@ -569,11 +601,20 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       updateMapSaveLabel();
       updateEditorSavePill();
     }
+    const fields = mapSave ? [] : [...root.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+      "#st-editor-fields :is(input, select, textarea)[id]:enabled",
+    )].map(field => [field.id, field instanceof HTMLInputElement && field.type === "checkbox" ? field.checked : field.value] as const);
     render();
+    for (const [id, value] of fields) {
+      const field = root.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`#${CSS.escape(id)}`);
+      if (field instanceof HTMLInputElement && typeof value === "boolean") field.checked = value;
+      if (field && typeof value === "string") field.value = value;
+    }
+    if (step === 1) updateStep1CatalogPreview();
     return false;
   }
 
-  async function runAutomaticValidation(source: ValidationSource, trigger: HTMLButtonElement) {
+  async function runAutomaticValidation(trigger: HTMLButtonElement) {
     const active = currentDraft();
     if (!active || !isEditable(active) || validationFeedback?.state === "pending") return;
     const restoreFocus = document.activeElement === trigger;
@@ -593,7 +634,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       setValidationFeedback({ state: "findings", message: `Validator menemukan ${report.errors.length} masalah pada draf.` });
     }
     if (restoreFocus && document.activeElement === document.body) {
-      root.querySelector<HTMLButtonElement>(`[data-validate-from="${source}"]`)?.focus({ preventScroll: true });
+      root.querySelector<HTMLButtonElement>("[data-validate-from]")?.focus({ preventScroll: true });
     }
   }
 
@@ -617,13 +658,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
 
   function updateMapSaveLabel() {
     if (signal.aborted) return;
-    const label = root.querySelector<HTMLElement>("[data-map-save-state]");
-    if (label) label.textContent = savingMap ? "Menyimpan…" : step2.saved ? "Tersimpan" : "Belum disimpan";
     for (const fields of root.querySelectorAll<HTMLFieldSetElement>(
       "fieldset[data-point-fields], fieldset[data-challenge-fields]",
     )) {
       fields.disabled = savingMap;
     }
+    const pendingDetail = root.querySelector<HTMLElement>("[data-map-edits-note]");
+    if (pendingDetail) pendingDetail.hidden = !mapEdits.has(mapEditKey());
     const draft = currentDraft();
     if (draft) poiDrawer?.update(draft, savingMap);
     updateEditorSavePill();
@@ -736,6 +777,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (ok && !signal.aborted && view === "editor" && step === 2 &&
         latest?.packId === active.packId && latest.version === active.version) {
       step2.selected = target;
+      step2.inspectorCollapsed = false;
       step2.subTab = target.kind === "landmark" ? "primary" : isClaimStudioPack(pack) ? "pois" : "secondary";
       step2.editingChallenges = false;
       openAccordions.delete("coord-inspector");
@@ -945,6 +987,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (savingMap) return;
     const changed = step2.selected?.kind !== target.kind || step2.selected?.id !== target.id;
     step2.selected = target;
+    step2.inspectorCollapsed = false;
     step2.editingChallenges = false;
     if (changed) openAccordions.delete("coord-inspector");
     if (target.kind === "landmark") claimStep3.challengeTarget = target.id;
@@ -1022,10 +1065,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     function mapFailed() {
       if (reqId !== studioMapReq) return;
       step2.mapFailed = true;
+      step2.inspectorCollapsed = false;
       if (step2.drawer !== "osm-pois") step2.drawer = "points";
       destroyStep2Map();
       studioMapKey = draftKey;
-      render();
+      if (step === 2) render();
     }
     try {
       if (!mapCfgPromise) mapCfgPromise = apiJson<MapConfig>("/api/map/config");
@@ -1158,22 +1202,30 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (!rec) return false;
     if (stepNum === 1) return true;
     if (stepNum === 2) {
-      return rec.snapshot.boundaryPolygon.length >= 3 && rec.snapshot.stations.length + rec.snapshot.pois.length > 0;
+      return rec.snapshot.boundaryPolygon.length >= 3 && (isClaimStudioPack(rec.pack)
+        ? rec.pack.geography.landmarks.length > 0 : rec.snapshot.stations.length > 0);
     }
     if (stepNum === 3) {
       return isClaimStudioPack(rec.pack)
         ? Object.keys(rec.pack.challenges.landmarkChallenges).length > 0
         : rec.pack.deck.cards.length > 0;
     }
-    return validationErrors.length === 0 && rec.status !== "draft";
+    return validationFeedback?.state === "passed" || rec.status === "submitted" || rec.status === "published" || rec.status === "paused";
   }
 
-  function renderStepper(): string {
-    const active = currentDraft();
-    return `<nav class="rb-stepper" aria-label="Tahap penyusunan paket">
-      ${STEP_META.map((item) => {
-        const done = isStepDone(item.step, active);
-        return `<button type="button" class="rb-step-btn ${step === item.step ? "rb-step-active" : ""}" data-step="${item.step}" aria-current="${step === item.step ? "step" : "false"}">${stepIconSvg(item.step)}<span>${escapeText(item.short)}</span>${done ? `<span class="st-step-done" aria-label="Selesai">✓</span>` : ""}</button>`;
+  function renderStepper(active: StudioVersionRecord): string {
+    const findings = new Set(validationErrors.map(issue => resolveValidationJump(issue.path, format).step));
+    return `<nav class="rb-stepper studio-workspace-steps" aria-label="Tahap penyusunan paket">
+      ${STEP_META.map(({ step: number, short, label }) => {
+        const current = step === number;
+        const state = findings.has(number) ? "Perlu perhatian" : isStepDone(number, active) ? "Terisi" : "";
+        return `<button type="button" class="rb-step-btn ${current ? "rb-step-active" : ""}" data-step="${number}"
+          ${current ? 'aria-current="step"' : ""} title="${escapeText(label)}">
+          ${stepIconSvg(number)}
+          <span class="studio-step-text"><span class="studio-step-short">${escapeText(short)}</span><span class="studio-step-full">${escapeText(label)}</span>
+          ${state ? `<small>${state}</small>` : ""}</span>
+          ${state ? `<span class="studio-step-indicator" aria-hidden="true" data-finding="${findings.has(number)}">${findings.has(number) ? "!" : "✓"}</span>` : ""}
+        </button>`;
       }).join("")}
     </nav>`;
   }
@@ -1225,10 +1277,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     return `
       ${active.status === "changes-requested" && active.reviewNote
         ? `<div class="rb-banner-warn" role="alert" data-testid="revision-note-banner"><strong>Catatan Peninjau</strong><p>${escapeText(active.reviewNote)}</p></div>` : ""}
-      <div class="rb-card">
-        <h3>Info paket</h3>
+      <section class="rb-card studio-identity">
+        <div class="studio-identity-form">
+        <h4>Identitas paket</h4>
         ${editable ? "" : `<p>Versi ini terkunci. Buat versi berikutnya untuk melanjutkan penyuntingan.</p>
           <button type="button" class="primary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>`}
+        <div class="rb-grid-2">
+          <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
+          <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
+          <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
+          <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled}><small>Setelah terbit, paket bisa dijual sekali beli di katalog.</small></label>
+        </div>
+        <label class="rb-field"><span>Ringkasan Paket</span><input id="ed-meta-summary" value="${escapeText(active.pack.meta.summary)}" ${disabled}></label>
+        </div>
         <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
           <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
           <article class="studio-preview-card">
@@ -1246,18 +1307,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
             </div>
           </article>
         </section>
-        <div class="rb-grid-2">
-          <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
-          <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
-          <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
-          <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled}><small>Setelah terbit, paket bisa dijual sekali beli di katalog.</small></label>
+        <div class="studio-stage-actions">
+          ${editable ? `<button type="button" class="secondary" data-action="save-draft" ${savingForm || busy ? "disabled" : ""}>Simpan</button>` : ""}
+          <button type="button" class="primary" data-step="2">Peta &amp; Lokasi →</button>
         </div>
-        <label class="rb-field"><span>Ringkasan Paket</span><input id="ed-meta-summary" value="${escapeText(active.pack.meta.summary)}" ${disabled}></label>
-        <div class="rb-sticky-footer">
-          ${editable ? `<button type="button" class="secondary" data-action="save-draft" ${savingForm || busy ? "disabled" : ""}>Simpan</button>` : "<span></span>"}
-          <button type="button" class="primary" data-step="2">Peta →</button>
-        </div>
-      </div>`;
+      </section>`;
   }
 
   function renderHomeEarningsCard(): string {
@@ -1351,13 +1405,17 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     </div>`;
     return `<div class="studio-home-stack">
       <div class="rb-card studio-home">
-        <button type="button" class="primary" data-studio-view="format">Buat Game</button>
-        <h3>Draf Saya</h3>
+        <div class="studio-library-heading">
+          <h3>Draf Saya</h3>
+          <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+        </div>
         ${loading ? '<p role="status">Memuat draf…</p>' : versions.length ? `<ul class="studio-drafts">
           ${versions.map(record => `<li class="studio-draft-item">
             <button type="button" class="secondary studio-draft" data-draft="${escapeText(record.packId)}@${record.version}">
-              <strong>${escapeText(record.pack.meta.title)}</strong>
-              <small>${escapeText(formatLabels[record.format])} · v${record.version} · ${escapeText(statusLabel(record.status))}</small>
+              <span class="studio-draft-art">${formatHeroCardSvg(record.format)}</span>
+              <span class="studio-draft-copy"><strong>${escapeText(record.pack.meta.title)}</strong>
+              <small>${escapeText(formatLabels[record.format])} · v${record.version}</small>
+              <span class="studio-version-badge" data-version-state="${escapeText(record.status)}">${escapeText(statusLabel(record.status))}</span></span>
             </button>
             ${isEditable(record)
               ? `<button type="button" class="secondary studio-draft-delete" data-action="confirm-delete-draft" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Hapus draf ${escapeText(record.pack.meta.title)}">Hapus</button>`
@@ -1609,13 +1667,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     return true;
   }
 
-  function renderStep2(active?: StudioVersionRecord): string {
-    if (!active) {
-      return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
-    }
-    return renderStep2View(active, step2, isEditable(active), claimStep3);
-  }
-
   function renderStep3(active?: StudioVersionRecord): string {
     if (!active) {
       return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
@@ -1641,25 +1692,33 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     const editable = isEditable(active);
     const validating = savingForm || busy || validationFeedback?.state === "pending";
-    return `<div class="rb-card" data-studio-slot="dry-run-panel">
-      <h3>4. Validasi, Uji Coba &amp; Ajukan · ${escapeText(active.pack.meta.title)} (v${active.version})</h3>
-      <div class="rb-badges">
-        <span class="rb-badge">Status: ${escapeText(statusLabel(active.status))}</span>
-        <span class="rb-badge">ID Peta: ${escapeText(active.snapshot.hash.slice(0, 10))}…</span>
-      </div>
-      <div data-studio-field-checklist></div>
-      <div class="rb-actions">
-        <button type="button" class="primary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
-        <button type="button" class="secondary" data-action="dry-run">Uji Coba Cepat</button>
-        ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="main" ${validating ? "disabled" : ""}>Jalankan Validator Otomatis</button>` : ""}
-        ${editable ? `<button type="button" class="primary" data-action="submit-draft">Ajukan untuk Tinjauan</button>` : ""}
-      </div>
-      ${renderValidationResult()}
-      ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
-      <div class="rb-sticky-footer">
-        <button type="button" class="secondary" data-step="3">← Aturan</button>
-        ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="footer" ${validating ? "disabled" : ""}>Validasi</button>` : "<span></span>"}
-      </div>
+    return `<div class="studio-release-workspace" data-studio-slot="dry-run-panel">
+      <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
+        <div class="studio-release-heading"><div>
+          <h4 id="st-readiness-title">Kesiapan draf</h4>
+          <p>Periksa lokasi, aturan, dan kartu sebelum mengirim versi ini.</p>
+        </div>
+        ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
+        </div>
+        ${renderValidationResult()}
+        <div data-studio-field-checklist></div>
+      </section>
+      <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
+        <section class="rb-card">
+          <h4>Uji permainan</h4>
+          <p>Coba alur pemain dengan draf ini.</p>
+          <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
+          <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
+          ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
+        </section>
+        <section class="rb-card">
+          <h4>Tinjauan</h4>
+          <p>${!step2.saved ? "Simpan detail lokasi yang masih diedit sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
+          ${!step2.saved ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
+          ${editable ? `<button type="button" class="primary" data-action="submit-draft" ${!step2.saved ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : ""}
+        </section>
+      </aside>
+      <div class="studio-stage-actions"><button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button></div>
     </div>
 
     ${renderInteractiveDryRunPanel(active, dryRun)}`;
@@ -1681,7 +1740,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (!record) return;
     const checklist = root.querySelector<HTMLElement>("[data-studio-field-checklist]");
     if (checklist) studioPanelUnmounts.push(mountPreact(checklist, () => renderStudioChecklist(record)));
-    const host = root.querySelector<HTMLElement>("[data-studio-ai]");
+    const host = root.querySelector<HTMLElement>(`#${step === 2 ? "st-map-slot" : "st-editor-fields"} [data-studio-ai]`);
     if (host) mountIdeas(host, record);
   }
 
@@ -1701,8 +1760,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const availablePoiCategories = [...available].filter(([, count]) => count >= 2).map(([category]) => category).slice(0, 24);
     const landmarks = isClaimStudioPack(record.pack) ? record.pack.geography.landmarks : [];
     const useSource = claim && ["backup", "hand"].includes(target);
-    const stillHere = () => !signal.aborted && currentDraft()?.packId === record.packId &&
-      currentDraft()?.version === record.version && ideaKey === scopedKey && Boolean(root.querySelector("[data-studio-ai]"));
+    const mountedStep = step;
+    const ideasSlot = mountedStep === 2 ? "#st-map-slot" : "#st-editor-fields";
+    const stillHere = () => !signal.aborted && step === mountedStep && currentDraft()?.packId === record.packId &&
+      currentDraft()?.version === record.version && ideaKey === scopedKey && Boolean(root.querySelector(`${ideasSlot} [data-studio-ai]`));
     const names = (previous: StudioAiSuggestResponse["suggestions"][number][]) => previous.map(idea => "payload" in idea ? idea.title : idea.item.label);
     studioPanelUnmounts.push(mountPreact(host, () => renderStudioAiPanel({
       state: ideaState,
@@ -1819,13 +1880,27 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       root.innerHTML = `<section class="rb-shell studio-shell" aria-label="Studio Kreator">
         <p id="st-validation-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <div id="st-header-slot"></div>
-        <div id="st-stepper-slot"></div>
-        <div id="st-body-slot"></div>
+        <div class="studio-workspace">
+          <div id="st-stepper-slot"></div>
+          <div id="st-body-slot">
+            <div id="st-step-heading"></div>
+            <div id="st-map-slot" hidden></div>
+            <div id="st-editor-fields"></div>
+          </div>
+        </div>
       </section>`;
     }
+    const editor = view === "editor" && !!active && !authRequired;
+    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-editor", editor);
+    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-library", view !== "review" && !editor);
     const headerSlot = root.querySelector<HTMLElement>("#st-header-slot")!;
     const stepperSlot = root.querySelector<HTMLElement>("#st-stepper-slot")!;
-    const bodySlot = root.querySelector<HTMLElement>("#st-body-slot")!;
+    const stepHeading = root.querySelector<HTMLElement>("#st-step-heading")!;
+    const mapSlot = root.querySelector<HTMLElement>("#st-map-slot")!;
+    const bodySlot = root.querySelector<HTMLElement>("#st-editor-fields")!;
+    mapSlot.hidden = !editor || step !== 2;
+    stepHeading.hidden = !editor;
+    bodySlot.hidden = editor && step === 2;
     const heading = {
       home: "Studio Kreator", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
       editor: active?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
@@ -1833,12 +1908,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const saveInfo = editorSaveStatusInfo();
     const showMoreMenu = !authRequired && view !== "review";
 
-    headerSlot.innerHTML = `<div class="rb-card studio-heading">
+    headerSlot.innerHTML = `<header class="studio-heading${view === "review" ? " rb-card" : ""}">
       <div class="rb-actions studio-header-bar">
         ${view === "home" ? '<button type="button" class="secondary" data-nav="back">‹ Katalog</button>'
           : `<button type="button" class="secondary" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`}
         ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
         ${renderAccountChip(authState)}
+        ${editor ? '<div data-studio-assistant-slot hidden></div>' : ""}
         ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
           <summary aria-label="Alat Lanjutan">⋯</summary>
           <div class="studio-more-popover" role="menu">
@@ -1847,18 +1923,27 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           </div>
         </details>` : ""}
       </div>
-      <h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
-      ${active ? `<div class="studio-context-row"><p class="studio-context">${escapeText(formatLabels[active.format])} · ${escapeText(active.packId)} v${active.version} · ${escapeText(statusLabel(active.status))}</p>${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : ""}</div>`
-        : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}
-      ${statusMsg && !(view === "editor" && step === 3) ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}
-      ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
-      ${view !== "editor" || step !== 4 ? renderValidationResult() : ""}
-    </div>`;
+      <div class="studio-titlebar">
+        <div class="studio-draft-ident">
+          ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>` : ""}
+          <div><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
+          ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}</p>`
+            : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}</div>
+        </div>
+        ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
+        ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
+      </div>
+      ${!editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : ""}
+    </header>`;
 
-    if (authRequired && view !== "review") {
+    if (!editor) {
       stepperSlot.innerHTML = "";
       destroyPoiDrawer();
       destroyStep2Map();
+      mapSlot.replaceChildren();
+    }
+
+    if (authRequired && view !== "review") {
       bodySlot.innerHTML = `<div class="rb-card" data-testid="studio-auth-gate">
         <h3>Masuk untuk membuka Studio Kreator</h3>
         <p>Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator di semua perangkat.</p>
@@ -1870,23 +1955,30 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       return;
     }
 
-    stepperSlot.innerHTML = active ? renderStepper() : "";
-    if (view !== "editor" || !active) {
-      destroyPoiDrawer();
-      destroyStep2Map();
+    if (!editor || !active) {
       bodySlot.innerHTML = view === "review" ? renderReview() : view !== "editor" ? renderEntry()
         : loading ? '<p role="status">Memuat draf…</p>' : '<p role="status">Versi draf ini tidak tersedia. Buka Draf Saya untuk memilih versi lain.</p>';
       return;
     }
 
-    if (step === 2 && active) {
+    stepperSlot.innerHTML = renderStepper(active);
+    stepHeading.innerHTML = `<div class="studio-stage-heading">
+      <h3 id="st-current-step-heading" tabindex="-1">${escapeText(STEP_META[step - 1].label)}</h3>
+      ${!isEditable(active) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
+      ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
+      ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
+      ${step !== 4 ? renderValidationResult() : ""}
+    </div>`;
+
+    if (step === 2) {
+      bodySlot.replaceChildren();
       ensureTransitCatalog();
       const editable = isEditable(active);
       const draftKey = `${active.packId}@${active.version}`;
-      const topSlot = bodySlot.querySelector<HTMLElement>("#st-step2-top");
-      const mapHost = bodySlot.querySelector<HTMLElement>("#st-map-host");
-      const fallbackEl = bodySlot.querySelector<HTMLElement>("#st-map-fallback");
-      const bottomSlot = bodySlot.querySelector<HTMLElement>("#st-step2-bottom");
+      const topSlot = mapSlot.querySelector<HTMLElement>("#st-step2-top");
+      const mapHost = mapSlot.querySelector<HTMLElement>("#st-map-host");
+      const fallbackEl = mapSlot.querySelector<HTMLElement>("#st-map-fallback");
+      const bottomSlot = mapSlot.querySelector<HTMLElement>("#st-step2-bottom");
 
       if (topSlot && mapHost && fallbackEl && bottomSlot && studioMapKey === draftKey) {
         topSlot.innerHTML = renderStep2Top(step2, editable);
@@ -1917,27 +2009,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       destroyPoiDrawer();
       destroyStep2Map();
       studioMapKey = draftKey;
-      bodySlot.innerHTML = renderStep2View(active, step2, editable, claimStep3);
-      restoreOpenAccordions(bodySlot);
+      mapSlot.innerHTML = renderStep2View(active, step2, editable, claimStep3);
+      restoreOpenAccordions(mapSlot);
       restoreMapFields();
       syncPoiDrawer(active);
       if (!step2.mapFailed) {
-        const freshHost = bodySlot.querySelector<HTMLElement>("#st-map-host");
+        const freshHost = mapSlot.querySelector<HTMLElement>("#st-map-host");
         if (freshHost) void mountStep2Map(freshHost, active, draftKey);
       }
       return;
     }
 
     destroyPoiDrawer();
-    destroyStep2Map();
-    bodySlot.innerHTML =
-      step === 1
-        ? renderStep1(active)
-        : step === 2
-          ? renderStep2(active)
-          : step === 3
-            ? renderStep3(active)
-            : renderStep4(active);
+    bodySlot.innerHTML = step === 1 ? renderStep1(active) : step === 3 ? renderStep3(active) : renderStep4(active);
     restoreOpenAccordions(bodySlot);
   }
 
@@ -2019,7 +2103,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         if (famDrawEl) existingFam.drawCount = Math.max(1, Number(famDrawEl.value || 2));
         if (famKeepEl) existingFam.keepCount = Math.max(1, Math.min(existingFam.drawCount, Number(famKeepEl.value || 1)));
       }
-      const stationName = root.querySelector<HTMLInputElement>("#ed-station-name")?.value.trim();
+      const stationName = step === 2 ? root.querySelector<HTMLInputElement>("#ed-station-name")?.value.trim() : undefined;
       if (stationName && updatedSnapshot.stations[0]) {
         updatedSnapshot.stations[0].name = stationName;
       }
@@ -2307,6 +2391,21 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       }
       return;
     }
+    if (btn.dataset.action === "open-landmark-challenges") {
+      void (async () => {
+        if (!(await flushDirtyFormIfNeeded())) return;
+        step2.subTab = "primary";
+        step2.mapMode = "select";
+        step2.inspectorCollapsed = false;
+        step2.editingChallenges = true;
+        step = 2;
+        errorMsg = "";
+        setValidationFeedback(null);
+        render();
+        focusField("#ed-chal-target", "#st-current-step-heading");
+      })();
+      return;
+    }
     if (btn.dataset.jumpPath) {
       const jumpPath = btn.dataset.jumpPath;
       const jumpZone = btn.dataset.jumpZone;
@@ -2320,6 +2419,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         setValidationFeedback(null);
         step = target.step;
         if (target.step2Tab) {
+          step2.inspectorCollapsed = false;
           step2.editingChallenges = target.focusSelector === "#ed-chal-target" || target.focusSelector === "#ed-chal-notes";
           const active = currentDraft();
           step2.subTab = target.step2Tab;
@@ -2447,6 +2547,22 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       void handleToggleTransitStation(btn.dataset.toggleTransitId);
       return;
     }
+    if (btn.dataset.mapAction === "discard-local") {
+      if (!mapEdits.delete(mapEditKey())) return;
+      step2.saved = mapEdits.size === 0;
+      saveFailed = false;
+      errorMsg = "";
+      statusMsg = "Perubahan detail dibatalkan.";
+      render();
+      focusField("[data-studio-point-heading]", "#st-current-step-heading");
+      return;
+    }
+    if (btn.dataset.mapAction === "toggle-inspector") {
+      step2.inspectorCollapsed = !step2.inspectorCollapsed;
+      render();
+      focusField('[data-map-action="toggle-inspector"]');
+      return;
+    }
     if (btn.dataset.mapMode) {
       step2.mapMode = btn.dataset.mapMode as StudioMapMode;
       if (step2.mapMode === "add") step2.editingChallenges = false;
@@ -2458,6 +2574,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     if (btn.dataset.mapTab) {
       step2.editingChallenges = false;
+      step2.inspectorCollapsed = false;
       step2.subTab = btn.dataset.mapTab as Step2State["subTab"];
       step2.mapMode = "select";
       step2.pointQuery = "";
@@ -2475,6 +2592,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       return;
     }
     if (btn.dataset.mapDrawer) {
+      step2.inspectorCollapsed = false;
       const drawer = btn.dataset.mapDrawer as NonNullable<Step2State["drawer"]>;
       step2.drawer = step2.drawer === drawer ? null : drawer;
       if (step2.drawer === "osm-pois") step2.mapMode = "select";
@@ -3337,8 +3455,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
 
     const action = btn.dataset.action;
     const validationSource = btn.dataset.validateFrom;
-    if (action === "save-draft" && (validationSource === "main" || validationSource === "footer")) {
-      void runAutomaticValidation(validationSource, btn);
+    if (action === "save-draft" && validationSource) {
+      void runAutomaticValidation(btn);
       return;
     }
     if (!action) return;
