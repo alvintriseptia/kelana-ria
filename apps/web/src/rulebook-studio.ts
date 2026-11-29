@@ -115,6 +115,7 @@ import {
 } from "./studio-zone-editor";
 import "./studio-workspace.css";
 import "./studio-field-analytics.css";
+import "./studio-field-comparison.css";
 import "./studio-ai-chat.css";
 import { createStudioChatState, renderStudioChatPanel } from "./studio-ai-chat";
 import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRows } from "./studio-chat-proposals";

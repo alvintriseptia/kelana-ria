@@ -86,6 +86,8 @@ export function createFieldMetricsStore(db: DatabaseSync) {
     FROM field_metric_events WHERE test_id = ? AND at > ? AND version = 1 AND type <> 'participant-start'
     ORDER BY at, rowid
   `);
+  const checkInRooms = db.prepare(`SELECT DISTINCT room_code AS roomCode FROM field_metric_events
+    WHERE test_id = ? AND at > ? AND version = 1 AND type = 'check-in'`);
   const landmarkCounts = db.prepare(`
     SELECT landmark_id AS landmarkId,
       COUNT(DISTINCT CASE WHEN type = 'check-in' THEN participant_id END) AS checkInParticipants,
@@ -263,5 +265,8 @@ export function createFieldMetricsStore(db: DatabaseSync) {
     }
   }
 
-  return { record, summary, remove, prune, reconcileParticipants };
+  return {
+    record, summary, remove, prune, reconcileParticipants,
+    checkInRoomCodes: (testId: string, now: number) => checkInRooms.all(testId, now - retentionMs).map(row => row.roomCode as string),
+  };
 }
