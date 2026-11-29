@@ -11,8 +11,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const baseline = process.env.STUDIO_BASELINE_DIST;
 const results = path.join(root, "qa-results", "studio-workspace", baseline ? "before" : "after");
 await mkdir(results, { recursive: true });
+let serverNow = Date.now();
 const server = createSoloServer({
   databasePath: ":memory:",
+  now: () => serverNow,
   staticDir: baseline || path.join(root, "dist"),
   allowSandboxAuthOtp: true,
   osmPoi: { mode: "fixture" },
@@ -53,7 +55,8 @@ try {
     const context = await browser.newContext({ viewport: viewports[0], reducedMotion: "reduce" });
     const page = await context.newPage();
     try {
-      await signInQaContext(context, origin, `workspace-${tag}@kelana.test`, "Kreator QA");
+      const email = `workspace-${tag}@kelana.test`;
+      await signInQaContext(context, origin, email, "Kreator QA");
       await page.goto(`${origin}/?play=rulebook-studio`, { waitUntil: "networkidle" });
       await startDraft(page, format);
       await page.locator("#st-template").waitFor();
@@ -142,6 +145,22 @@ try {
       await save.filter({ hasNotText: "Penyimpanan gagal" }).waitFor();
       await page.reload();
       assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      if (tag === "claim") {
+        await step(2).press("Enter");
+        await pointName.fill("Catatan pribadi sebelum keluar");
+        await page.getByTestId("auth-chip-account").click();
+        await page.getByTestId("auth-logout").click();
+        const gate = page.getByTestId("studio-auth-gate");
+        await gate.getByRole("button", { name: "Masuk dengan Email" }).click();
+        await page.fill("#auth-email-input", email);
+        serverNow += 61_000;
+        await page.getByTestId("auth-send-otp").click();
+        const otp = (await page.getByTestId("auth-sandbox-code").innerText()).trim();
+        await page.fill("#auth-otp-input", otp);
+        await page.getByTestId("auth-verify-otp").click();
+        await gate.waitFor({ state: "hidden" });
+        assert.equal(await pointName.inputValue(), originalName, "Unapplied details must clear at sign-out");
+      }
     } finally {
       await context.close();
     }

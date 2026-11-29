@@ -1114,8 +1114,15 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     });
   }
 
+  function clearStagedMapEdits() {
+    mapEdits.clear();
+    mapEditsByDraft.clear();
+    step2.saved = true;
+  }
+
   function handleStudioAuthRequired() {
     closeDeleteDraftDialog();
+    clearStagedMapEdits();
     refreshSeq++;
     authRequired = true;
     authState = {
@@ -3502,6 +3509,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         });
         if (res.ok) {
           versions = versions.filter((v) => !(v.packId === target.packId && v.version === target.version));
+          mapEditsByDraft.delete(`${target.packId}@${target.version}`);
           statusMsg = `Draf ${target.title} (v${target.version}) berhasil dihapus.`;
           await refresh();
           closeDeleteDraftDialog();
@@ -3743,8 +3751,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }, { signal });
 
   onAuthChange((next) => {
-    if (next.user?.userId !== authState?.user?.userId) closeDeleteDraftDialog();
-    if (next.user?.userId !== authState?.user?.userId || next.user?.role !== "admin") {
+    const accountChanged = next.user?.userId !== authState?.user?.userId;
+    if (accountChanged) {
+      closeDeleteDraftDialog();
+      clearStagedMapEdits();
+    }
+    if (accountChanged || next.user?.role !== "admin") {
       isAdmin = false;
       clearReview();
     }
