@@ -109,3 +109,4 @@ export { MAX_CLAIM_ZONE_POLYGONS, MAX_CLAIM_ZONE_VERTICES } from "./rulebook.js"
 export type * from "./field-metrics.js";
 export type * from "./field-feedback.js";
 export type * from "./field-experience-analytics.js";
+export type * from "./field-comparison.js";

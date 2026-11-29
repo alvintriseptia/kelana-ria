@@ -5,15 +5,19 @@ import type {
   CommunityFieldInvite,
   CommunityFieldRoom,
   CommunityFieldTest,
+  FieldIterationNote,
+  FieldIterationPlan,
   FieldTestReadiness,
   GeoSnapshot,
   HideSeekRulebookPack,
 } from "@kelana-ria/contracts";
+import { plainFieldNote } from "./field-note-text.js";
 
 const invitationLifetime = 24 * 60 * 60_000;
 
 type FieldTestDetails = Omit<CommunityFieldTest, "id" | "communitySlug" | "packId" | "iteration" | "createdAt" | "stoppedAt" | "rooms"> & {
   readiness: FieldTestReadiness;
+  surveyDefinition?: number;
 };
 
 type FrozenRules = { pack: ClaimRulebookPack | HideSeekRulebookPack; snapshot: GeoSnapshot };
@@ -52,6 +56,25 @@ export function readFieldTestReadiness(value: unknown): FieldTestReadiness | und
   };
 }
 
+export function readFieldIterationPlan(value: unknown): FieldIterationPlan | undefined {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const inputs = value as Record<string, unknown>;
+  const plan: FieldIterationPlan = {};
+  const textLimits = { hypothesis: 300, changeSummary: 500, conditions: 300 } as const;
+  for (const [field, input] of Object.entries(inputs)) {
+    if (field === "participantCount") {
+      if (typeof input !== "number" || !Number.isSafeInteger(input) || input < 1) return;
+      plan.participantCount = input;
+    } else if (field === "hypothesis" || field === "changeSummary" || field === "conditions") {
+      if (typeof input !== "string") return;
+      const text = plainFieldNote(input, textLimits[field]);
+      if (text) plan[field] = text;
+    } else return;
+  }
+  return plan;
+}
+
 export function createCommunityFieldStore(db: DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS community_field_tests (
@@ -76,6 +99,14 @@ export function createCommunityFieldStore(db: DatabaseSync) {
       invite_expires_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS community_field_rooms_by_test ON community_field_rooms (test_id);
+    CREATE TABLE IF NOT EXISTS community_field_iteration_notes (
+      test_id TEXT NOT NULL REFERENCES community_field_tests(id),
+      id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      text TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      PRIMARY KEY (test_id, id)
+    );
   `);
 
   const testColumns = `tests.id, tests.community_slug AS communitySlug, tests.pack_id AS packId,
@@ -114,6 +145,9 @@ export function createCommunityFieldStore(db: DatabaseSync) {
   const updateRoom = db.prepare("UPDATE community_field_rooms SET phase = ?, players = ? WHERE room_code = ? AND phase <> 'stopped'");
   const updateInvite = db.prepare("UPDATE community_field_rooms SET invite_hash = ?, invite_expires_at = ? WHERE room_code = ?");
   const revokeTestInvites = db.prepare("UPDATE community_field_rooms SET invite_hash = NULL, invite_expires_at = NULL WHERE test_id = ?");
+  const insertNote = db.prepare("INSERT INTO community_field_iteration_notes VALUES (?, ?, ?, ?, ?) ON CONFLICT (test_id, id) DO NOTHING");
+  const getNote = db.prepare("SELECT id, kind, text, at FROM community_field_iteration_notes WHERE test_id = ? AND id = ?");
+  const listNotes = db.prepare("SELECT id, kind, text, at FROM community_field_iteration_notes WHERE test_id = ? ORDER BY at, rowid");
   const findInvite = db.prepare(`
     SELECT rooms.test_id AS testId, rooms.room_code AS roomCode, rooms.invite_expires_at AS expiresAt,
            json_extract(communities.profile, '$.name') AS communityName
@@ -146,7 +180,7 @@ export function createCommunityFieldStore(db: DatabaseSync) {
   }
 
   function summarize(test: NonNullable<ReturnType<typeof get>>, now: number) {
-    const { creatorUserId: _creatorUserId, readiness: _readiness, ...details } = test;
+    const { creatorUserId: _creatorUserId, readiness: _readiness, surveyDefinition: _surveyDefinition, ...details } = test;
     const rooms = listRooms.all(now, test.id) as Omit<CommunityFieldRoom, "canOpen">[];
     return { ...details, rooms };
   }
@@ -164,8 +198,15 @@ export function createCommunityFieldStore(db: DatabaseSync) {
       { testId: string; roomCode: string; expiresAt: number; communityName: string } | undefined;
   }
 
+  function appendNote(testId: string, id: string, kind: FieldIterationNote["kind"], text: string, now: number) {
+    insertNote.run(testId, id, kind, text, now);
+    const saved = getNote.get(testId, id) as FieldIterationNote;
+    return saved.kind === kind && saved.text === text ? saved : undefined;
+  }
+
   return {
-    createTest, get, frozenRules, summarize, issueInvite, invitation,
+    createTest, get, frozenRules, summarize, issueInvite, invitation, appendNote,
+    notes: (testId: string) => listNotes.all(testId) as unknown as FieldIterationNote[],
     hasOpenTest: (slug: string, packId: string, version: number) => Boolean(openForDraft.get(slug, packId, version)),
     list: (userId: string) => (listTests.all(userId) as TestRow[]).map(decodeTest),
     roomCodes: (testId: string) => listRoomCodes.all(testId).map(row => row.roomCode as string),

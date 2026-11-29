@@ -1,3 +1,4 @@
+import { plainFieldNote } from "./field-note-text.js";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   FieldAnalyticsSample, FieldFeedbackMine, FieldFeedbackReason, FieldFeedbackReportInput, FieldFeedbackSummary,
@@ -19,13 +20,6 @@ function hasFields(input: unknown, allowed: readonly string[]): input is Record<
     Object.keys(input).every(field => allowed.includes(field));
 }
 
-function plainNote(note: string): string {
-  const text = note.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "")
-    .replace(/<!--[\s\S]*?-->|<\/?[A-Za-z][^<>]*>/g, "")
-    .replace(/[<>]/g, "").trim();
-  return Array.from(text).slice(0, 500).join("").trimEnd();
-}
-
 export function normalizeFieldReport(input: unknown): FieldFeedbackReportInput | undefined {
   if (!hasFields(input, ["reason", "context", "note"])) return undefined;
   const { reason, context, note } = input;
@@ -41,7 +35,7 @@ export function normalizeFieldReport(input: unknown): FieldFeedbackReportInput |
         !id.trim() || /[<>\p{Cc}\p{Bidi_Control}]/u.test(id)) return undefined;
     report.context = { kind, id };
   }
-  const cleaned = note && plainNote(note);
+  const cleaned = note && plainFieldNote(note);
   if (cleaned) report.note = cleaned;
   return report;
 }
@@ -62,7 +56,7 @@ export function normalizeFieldSurvey(input: unknown): FieldFeedbackSurveyInput |
     if (typeof answer !== "boolean") return undefined;
     survey[field] = answer;
   }
-  const cleaned = note && plainNote(note);
+  const cleaned = note && plainFieldNote(note);
   if (cleaned) survey.note = cleaned;
   return Object.keys(survey).length ? survey : undefined;
 }
@@ -177,6 +171,7 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
   const surveyAccess = db.prepare(`SELECT MIN(survey_at) AS surveyAt FROM field_feedback_participants
     WHERE test_id = ? AND room_code = ? AND participant_id = ? AND survey_at IS NOT NULL`);
   const eligible = db.prepare("SELECT DISTINCT participant_id AS participantId FROM field_feedback_participants WHERE test_id = ?");
+  const startedRooms = db.prepare("SELECT DISTINCT room_code AS roomCode FROM field_feedback_participants WHERE test_id = ?");
   const migrateParticipant = db.prepare("UPDATE field_feedback_participants SET participant_id = ? WHERE test_id = ? AND participant_id = ?");
   const priorAlias = db.prepare("SELECT participant_id AS participantId FROM field_feedback_aliases WHERE test_id = ? AND former_id = ?");
   const rememberAlias = db.prepare("INSERT OR IGNORE INTO field_feedback_aliases VALUES (?, ?, ?, ?)");
@@ -416,6 +411,7 @@ export function createFieldFeedbackStore(db: DatabaseSync) {
     surveyAt: ({ testId, roomCode, participantId }: Scope) =>
       surveyAccess.get(testId, roomCode, participantId)?.surveyAt as number | null,
     eligibleParticipants,
+    startedRoomCodes: (testId: string) => startedRooms.all(testId).map(row => row.roomCode as string),
     canonicalParticipant,
     transferred: ({ testId, participantId }: Scope) => Boolean(priorAlias.get(testId, participantId)),
   };

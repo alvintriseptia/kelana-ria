@@ -137,6 +137,15 @@ export function rulebookHandler(
 
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (request.method === "GET" && path === fieldTestPath + "/compare") {
+      const timestamp = now();
+      const organizer = requireSignedIn(request, response, timestamp);
+      if (!organizer) return;
+      const testIds = url.searchParams.getAll("testId");
+      if (!testIds.every(isId)) return json(response, 400, { error: "invalid-field-comparison" }, privateResponse);
+      const result = store.readFieldComparison(organizer.cred, testIds, timestamp);
+      return json(response, result.ok ? 200 : result.status, result, privateResponse);
+    }
     if (request.method === "GET" && path === fieldTestPath + "/analytics") {
       const timestamp = now();
       const organizer = requireSignedIn(request, response, timestamp);
@@ -605,6 +614,7 @@ export function rulebookHandler(
         const result = store.createFieldTest(organizer.cred, {
           ...draft,
           label: body.label,
+          plan: body.plan,
           readiness: {
             publicAccess: readiness.publicAccess === true,
             openingHours: readiness.openingHours === true,
@@ -617,6 +627,15 @@ export function rulebookHandler(
         return json(response, result.ok ? 200 : result.status, result, privateResponse);
       }
       if (!isId(body.testId)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      if (body.type === "add-iteration-note") {
+        if (!isId(body.noteId) || (body.kind !== "observation" && body.kind !== "next-action") || typeof body.text !== "string") {
+          return json(response, 400, { error: "invalid-field-note" }, privateResponse);
+        }
+        const saved = store.appendFieldIterationNote(organizer.cred, body.testId, {
+          id: body.noteId, kind: body.kind, text: body.text,
+        }, ts);
+        return json(response, saved.ok ? 200 : saved.status, saved, privateResponse);
+      }
       let result;
       if (body.type === "open-room") {
         const mode = body.mode === "solo" || body.mode === "group" ? body.mode : undefined;

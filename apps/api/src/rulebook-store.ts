@@ -23,6 +23,7 @@ import type {
   FieldFeedbackReportInput,
   FieldFeedbackSurveyInput,
   FieldExperienceAnalytics,
+  FieldIterationNote,
   FieldTechnicalError,
   GeoSnapshot,
   HideSeekCardCategory,
@@ -62,8 +63,10 @@ import {
 import { createFieldMetricsStore } from "./field-metrics-store.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
 import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
-import { createCommunityFieldStore, readFieldTestReadiness } from "./community-field-store.js";
+import { createCommunityFieldStore, readFieldIterationPlan, readFieldTestReadiness } from "./community-field-store.js";
 import { createCommunityStore } from "./community-store.js";
+import { compareFieldIterations, type FieldComparisonInput } from "./field-comparison.js";
+import { plainFieldNote } from "./field-note-text.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
 import { loadOfficialClaimPacks, loadOfficialSeekPacks } from "./official-packs.js";
 import { createRoomActivity } from "./rulebook-activity.js";
@@ -95,7 +98,7 @@ import {
 } from "./seek-engine/deck-engine.js";
 import { verifyGpsFreshAndAccurate } from "./seek-engine/geo-evaluator.js";
 import { createFixtureGeoSeedProvider, seedAndFreezeGeoSnapshot, type GeoSeedRequest } from "./seek-engine/geo-seeder.js";
-import { computeGeoSnapshotHash, haversineMeters, validateHideSeekRulebook } from "./seek-engine/rulebook-validator.js";
+import { canonicalJson, computeGeoSnapshotHash, haversineMeters, validateHideSeekRulebook } from "./seek-engine/rulebook-validator.js";
 import {
   activeHiderSeatId,
   applySeekEngineAction,
@@ -1556,7 +1559,7 @@ export function rulebookStore(
 
   function createFieldTest(
     principal: string,
-    input: { packId: string; version: number; label: unknown; readiness: unknown },
+    input: { packId: string; version: number; label: unknown; readiness: unknown; plan?: unknown },
     now: number,
   ): FieldTestResult {
     const { packId, version } = input;
@@ -1576,11 +1579,16 @@ export function rulebookStore(
       if (!label || label.length > 80) return { ok: false, status: 400, error: "invalid-field-label" };
       const readiness = readFieldTestReadiness(input.readiness);
       if (!readiness) return { ok: false, status: 400, error: "invalid-field-readiness" };
+      const plan = readFieldIterationPlan(input.plan);
+      if (!plan) return { ok: false, status: 400, error: "invalid-field-plan" };
       if (!validateAnyPack(rec.pack, rec.snapshot).ok) return { ok: false, status: 400, error: "validation-failed" };
       const modes = (["group", "solo"] as const).filter(mode => supportsMode(rec.pack, mode));
       const test = fieldTests.createTest(
         { communitySlug: rec.communitySlug, packId, creatorUserId: principal.slice(5), createdAt: now },
-        { version, format: rec.format, title: rec.pack.meta.title, label, modes, snapshotHash: rec.snapshot.hash, readiness, metricsVersion: 1 },
+        {
+          version, format: rec.format, title: rec.pack.meta.title, label, modes, snapshotHash: rec.snapshot.hash,
+          readiness, metricsVersion: 1, surveyDefinition: 1, ...(Object.keys(plan).length ? { plan } : {}),
+        },
         { pack: rec.pack, snapshot: rec.snapshot },
       );
       return { ok: true, test: summarizeFieldTest(test, principal, now) };
@@ -1618,13 +1626,10 @@ export function rulebookStore(
     return { ok: true as const, summary: iterationSummary };
   }
 
-  function readFieldExperienceAnalytics(principal: string, testId: string, now: number) {
-    const managed = managedFieldTest(principal, testId);
-    if (!managed.ok) return managed;
-    const test = managed.test;
+  function fieldExperienceAnalytics(test: NonNullable<ReturnType<typeof fieldTests.get>>, now: number): FieldExperienceAnalytics {
     const metrics = summarizeFieldMetrics(test, now);
     const minimumCohort = metrics?.minimumCohort ?? 3;
-    const { packId, version, iteration, snapshotHash, format } = test;
+    const { id: testId, packId, version, iteration, snapshotHash, format } = test;
     const analytics: FieldExperienceAnalytics = {
       testId, packId, packVersion: version, iteration, snapshotHash, format, minimumCohort,
       gameplay: { state: "unavailable" },
@@ -1667,7 +1672,97 @@ export function rulebookStore(
     } catch {
       // Gameplay metrics remain readable if the feedback store is unavailable.
     }
-    return { ok: true as const, analytics };
+    return analytics;
+  }
+
+  function readFieldExperienceAnalytics(principal: string, testId: string, now: number) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    return { ok: true as const, analytics: fieldExperienceAnalytics(managed.test, now) };
+  }
+
+  function fieldComparisonSignatures(pack: AnyRulebookPack, snapshot: GeoSnapshot) {
+    const { meta, geography, ...rules } = pack;
+    const location = ({ latitude, longitude }: GeoCoordinate) => ({ latitude, longitude });
+    const geoRules = {
+      checkInRadiusMeters: geography.checkInRadiusMeters,
+      maxGpsAccuracyMeters: geography.maxGpsAccuracyMeters,
+      maxGpsFixAgeMs: geography.maxGpsFixAgeMs,
+      allowedTransitModes: [...geography.allowedTransitModes].sort(),
+      ...(!isClaimPack(pack) && { hidingZoneRadiusMeters: pack.geography.hidingZoneRadiusMeters }),
+    };
+    const targets = isClaimPack(pack)
+      ? pack.geography.landmarks.map(item => ({ id: item.id, zoneId: item.zoneId, name: item.name, ...location(item) }))
+      : {
+          // Clue matching considers the nearest station, including stations where hiding is unavailable.
+          stations: snapshot.stations.map(item => ({
+            id: item.id, nameLength: item.name.trim().length, eligible: item.eligibleHidingAnchor,
+            attributes: item.attributes, lines: [...item.transitLines].sort(), ...location(item),
+          })),
+          pois: snapshot.pois.map(item => ({ id: item.id, category: item.category, name: item.name, ...location(item) })),
+        };
+    return {
+      ruleSignature: digest(canonicalJson({ schemaVersion: meta.schemaVersion, geoRules, rules })),
+      targetSignature: digest(canonicalJson({ start: location(snapshot.startPoint), boundary: snapshot.boundaryPolygon.map(location), targets })),
+    };
+  }
+
+  function readFieldComparison(principal: string, testIds: string[], now: number) {
+    if (testIds.length < 2 || testIds.length > 4 || new Set(testIds).size !== testIds.length) {
+      return { ok: false as const, status: 400, error: "invalid-field-comparison" };
+    }
+    const tests: NonNullable<ReturnType<typeof fieldTests.get>>[] = [];
+    for (const id of testIds) {
+      const managed = managedFieldTest(principal, id);
+      if (!managed.ok) return managed;
+      tests.push(managed.test);
+    }
+    const baseline = tests[0];
+    if (tests.some(test => test.communitySlug !== baseline.communitySlug || test.packId !== baseline.packId || test.format !== baseline.format)) {
+      return { ok: false as const, status: 400, error: "field-comparison-scope" };
+    }
+
+    const inputs: FieldComparisonInput[] = [];
+    for (const test of tests) {
+      const frozen = fieldTests.frozenRules(test.id);
+      if (!frozen) return { ok: false as const, status: 404, error: "field-test-not-found" };
+      const report = fieldExperienceAnalytics(test, now);
+      const startedRooms = new Set(fieldFeedback?.startedRoomCodes(test.id));
+      const rooms = fieldTests.summarize(test, now).rooms;
+      for (const room of rooms) {
+        // These durable phases require a start. A generic stopped/canceled room can be a lobby.
+        if (["active", "head_start", "seeking", "regroup", "finished", "abandoned", "void", "incomplete"].includes(room.phase)) {
+          startedRooms.add(room.roomCode);
+        }
+      }
+      const modesForRooms = (codes: Set<string>): RulebookPlayMode[] =>
+        [...new Set<RulebookPlayMode>(rooms.filter(room => codes.has(room.roomCode)).map(room => room.capacity === 1 ? "solo" : "group"))].sort();
+      const checkInRooms = report.gameplay.state === "available" ? fieldMetrics?.checkInRoomCodes(test.id, now) : undefined;
+      inputs.push({
+        iteration: {
+          testId: test.id, label: test.label, packVersion: test.version, iteration: test.iteration, snapshotHash: test.snapshotHash,
+          stoppedAt: test.stoppedAt, modes: modesForRooms(startedRooms), plan: test.plan, notes: fieldTests.notes(test.id),
+          ...(checkInRooms && { checkInModes: modesForRooms(new Set(checkInRooms)) }),
+          participantCount: report.surveys.state === "available" ? report.surveys.eligibleParticipants : null,
+        },
+        report,
+        surveyDefinition: test.surveyDefinition ?? 1,
+        ...fieldComparisonSignatures(frozen.pack, frozen.snapshot),
+      });
+    }
+    return { ok: true as const, comparison: compareFieldIterations(inputs) };
+  }
+
+  function appendFieldIterationNote(
+    principal: string, testId: string, input: { id: string; kind: FieldIterationNote["kind"]; text: string }, now: number,
+  ) {
+    const managed = managedFieldTest(principal, testId);
+    if (!managed.ok) return managed;
+    if (managed.test.stoppedAt === null) return { ok: false as const, status: 409, error: "field-test-still-open" };
+    const text = plainFieldNote(input.text);
+    if (!text) return { ok: false as const, status: 400, error: "invalid-field-note" };
+    const note = fieldTests.appendNote(testId, input.id, input.kind, text, now);
+    return note ? { ok: true as const, note } : { ok: false as const, status: 409, error: "field-note-conflict" };
   }
 
   function deleteFieldMetrics(principal: string, testId: string, now: number) {
@@ -3240,6 +3335,8 @@ export function rulebookStore(
     listFieldTests,
     readFieldMetrics,
     readFieldExperienceAnalytics,
+    readFieldComparison,
+    appendFieldIterationNote,
     deleteFieldMetrics,
     recordFieldClientError,
     readParticipantFieldFeedback,

@@ -14,7 +14,7 @@
     "qa:rulebook-seek": "node qa/rulebook-seek.mjs",
     "qa:rulebook-claim": "node qa/rulebook-claim.mjs",
     "qa:player-errors": "node qa/player-errors.mjs",
-    "qa:rulebook-studio": "node qa/rulebook-studio.mjs && node qa/studio-workspace.mjs && node qa/studio-chat.mjs && node qa/studio-zones.mjs && node qa/community.mjs && node qa/community-field.mjs",
+    "qa:rulebook-studio": "node qa/rulebook-studio.mjs && node qa/studio-workspace.mjs && node qa/studio-chat.mjs && node qa/studio-zones.mjs && node qa/community.mjs && node qa/community-field.mjs && node qa/studio-field-comparison.mjs",
     "qa:release": "node qa/release.mjs"
   },
   "dependencies": {

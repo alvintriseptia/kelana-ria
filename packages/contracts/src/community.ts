@@ -1,3 +1,4 @@
+import type { FieldIterationPlan } from "./field-comparison.js";
 export type CommunityRole = "owner" | "editor";
 
 export type CommunityProfile = {
@@ -65,6 +66,7 @@ export type CommunityFieldTest = {
   snapshotHash: string;
   rooms: CommunityFieldRoom[];
   metricsVersion?: 1;
+  plan?: FieldIterationPlan;
 };
 
 export type CommunityFieldInvite = {

@@ -55,6 +55,14 @@ The report releases after the organizer stops the iteration. Gameplay, survey re
 
 Run `npm run qa:rulebook-studio --workspace @kelana-ria/web` to exercise the report with field fixtures in both formats. The browser screenshots and export are verified with sandbox accounts. [Studio analytics issue #241](https://github.com/alvintriseptia/kelana-ria/issues/241)
 
+## Comparing field iterations
+
+In **Validasi & Ajukan → Uji Lapangan**, open **Bandingkan iterasi uji** after creating two iterations of the experience. Choose an earlier reference and up to three comparison rounds, including rounds from older draft versions. Each column identifies the saved version and iteration. Its context shows the frozen map reference, played modes when available, and the separately labeled measured and organizer-reported participant counts.
+
+While creating a test, **Rencana dan kondisi uji (opsional)** saves the hypothesis, change summary, reported participant count, and known conditions. These details stay with that iteration. Once it closes, **Riwayat catatan** accepts dated observations and next actions. Those entries append to the history of the selected test.
+
+The table uses percentage points for rate differences, minutes for duration, and rating points for enjoyment. The counts and denominators stay visible alongside the values. Pending, missing, withheld, unknown-mode, and incompatible results have separate states. Gameplay differences require comparable played modes. Check-in differences use the modes that contributed check-ins, including lobby attempts. Changed rules or eligible targets suppress both differences. Different survey definitions suppress differences between survey measures. The context also flags version, snapshot, condition, and comparable cohort-size differences. These are descriptive pilot results. [Iteration comparison issue #242](https://github.com/alvintriseptia/kelana-ria/issues/242)
+
 ## Creator revenue
 
 Settled marketplace purchases for individual editions create a single earnings entry attached to the purchased pack and version. The current fee is 15% of the gross amount, rounded to whole rupiah, and the creator's Studio receives the remainder according to the owner of that exact version. Existing ownership, entitlements, purchases, and individual earnings stay in place.

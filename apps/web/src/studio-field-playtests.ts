@@ -1,4 +1,6 @@
-import type { CommunityFieldInvite, CommunityFieldRoom, CommunityFieldTest, FieldTestReadiness, RulebookFormat } from "@kelana-ria/contracts";
+import type {
+  CommunityFieldInvite, CommunityFieldRoom, CommunityFieldTest, FieldIterationPlan, FieldTestReadiness, RulebookFormat,
+} from "@kelana-ria/contracts";
 import { escapeText } from "./escape-text";
 import { fetchApiJson } from "./player-errors";
 import "./studio-field-playtests.css";
@@ -15,7 +17,7 @@ type StudioFieldOptions = {
 type FieldRoomMode = CommunityFieldTest["modes"][number];
 
 type FieldAction =
-  | { type: "create"; packId: string; version: number; label: string; readiness: FieldTestReadiness }
+  | { type: "create"; packId: string; version: number; label: string; readiness: FieldTestReadiness; plan: FieldIterationPlan }
   | { type: "open-room"; testId: string; mode: FieldRoomMode }
   | { type: "renew-invite" | "revoke-invite"; testId: string; roomCode: string }
   | { type: "stop"; testId: string };
@@ -26,6 +28,7 @@ const errors: Record<string, string> = {
   "auth-required": "Masuk kembali untuk mengelola uji lapangan.",
   forbidden: "Akses komunitas diperlukan untuk mengelola uji ini.",
   "invalid-field-readiness": "Lengkapi semua cek kesiapan dan rencana lapangan.",
+  "invalid-field-plan": "Periksa jumlah peserta dan catatan putaran.",
   "invalid-field-label": "Isi nama uji dengan 1–80 karakter.",
   "validation-failed": "Draf belum lolos validasi. Buka Kesiapan draf untuk memeriksa dan memperbaiki temuan.",
   "invalid-status": "Buat uji lapangan dari versi yang berstatus draf.",
@@ -122,7 +125,9 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
   const { signal } = controller;
   const invitations = new Map<string, CommunityFieldInvite>();
   const feedbackRequests = new WeakMap<HTMLDetailsElement, AbortController>();
+  let experienceTests: CommunityFieldTest[] = [];
   let tests: CommunityFieldTest[] = [];
+  let updateComparison: ((tests: CommunityFieldTest[]) => void) | undefined;
   let busy = false;
 
   root.innerHTML = `<section class="rb-card studio-field-tests" aria-labelledby="studio-field-heading" data-testid="studio-field-playtests">
@@ -144,6 +149,13 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
         <label class="rb-field"><span>Kontak penyelenggara</span><input name="organizerContact" required maxlength="160" placeholder="Nama dan nomor yang bisa dihubungi"></label>
         <label class="rb-field"><span>Rencana cuaca atau penutupan</span><textarea name="weatherPlan" rows="2" required maxlength="400"></textarea></label>
         <label class="rb-field"><span>Cara berhenti atau keluar</span><textarea name="stopPlan" rows="2" required maxlength="400"></textarea></label>
+        <details class="studio-field-feedback">
+          <summary>Rencana dan kondisi uji (opsional)</summary>
+          <label class="rb-field"><span>Hipotesis</span><textarea name="hypothesis" rows="2" maxlength="300"></textarea></label>
+          <label class="rb-field"><span>Perubahan yang diuji</span><textarea name="changeSummary" rows="2" maxlength="500"></textarea></label>
+          <label class="rb-field"><span>Kondisi lapangan</span><textarea name="conditions" rows="2" maxlength="300"></textarea></label>
+          <label class="rb-field"><span>Jumlah peserta menurut penyelenggara</span><input name="participantCount" type="number" min="1" step="1"></label>
+        </details>
         <button class="primary" type="submit">Buat uji lapangan</button>
       </form>
     </details>
@@ -155,6 +167,10 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
       <p class="studio-field-status" role="status" data-field-status></p>
       <div data-field-results></div>
     </section>
+    <details class="studio-comparison-section" data-field-comparison hidden>
+      <summary>Bandingkan iterasi uji</summary>
+      <div data-field-comparison-content></div>
+    </details>
   </section>`;
 
   const form = root.querySelector<HTMLFormElement>(".studio-field-form")!;
@@ -162,6 +178,8 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
   const results = root.querySelector<HTMLElement>("[data-field-results]")!;
   const status = root.querySelector<HTMLElement>("[data-field-status]")!;
   const refresh = root.querySelector<HTMLButtonElement>('[data-field-action="refresh"]')!;
+  const comparison = root.querySelector<HTMLDetailsElement>("[data-field-comparison]")!;
+  const comparisonContent = comparison.querySelector<HTMLElement>("[data-field-comparison-content]")!;
 
   function showStatus(message: string, error = false) {
     status.dataset.error = String(error);
@@ -191,7 +209,10 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
   }
 
   function syncTests(updated: CommunityFieldTest[]) {
-    tests = updated.filter(test => test.packId === options.packId && test.version === options.version);
+    experienceTests = updated.filter(test => test.packId === options.packId && test.format === options.format);
+    tests = experienceTests.filter(test => test.version === options.version);
+    comparison.hidden = experienceTests.length < 2;
+    updateComparison?.(experienceTests);
     const rooms = tests.flatMap(test => test.stoppedAt === null ? test.rooms : []);
     for (const [code, invite] of invitations) {
       if (!rooms.some(room => room.roomCode === code && room.inviteExpiresAt === invite.expiresAt)) invitations.delete(code);
@@ -234,7 +255,7 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
       const sharedRoom = invitation && test.rooms.find(room => room.roomCode === invitation.roomCode && room.capacity > 1);
       if (invitation && sharedRoom) invitations.set(invitation.roomCode, invitation);
       if (action.type === "revoke-invite") invitations.delete(action.roomCode);
-      syncTests(action.type === "create" ? [test, ...tests] : tests.map(item => item.id === test.id ? test : item));
+      syncTests(action.type === "create" ? [test, ...experienceTests] : experienceTests.map(item => item.id === test.id ? test : item));
       showStatus(action.type === "open-room" && action.mode === "solo"
         ? "Ruang solo dibuat. Buka ruang untuk mulai."
         : successes[action.type]);
@@ -271,10 +292,29 @@ export function mountStudioFieldPlaytests(root: HTMLElement, options: StudioFiel
       showStatus("Isi nama uji, kontak, dan kedua rencana lapangan.", true);
       return;
     }
-    void change({ type: "create", packId: options.packId, version: options.version, label, readiness }, event.submitter ?? form);
+    const participantCount = String(fields.get("participantCount") ?? "");
+    const plan: FieldIterationPlan = {
+      hypothesis: String(fields.get("hypothesis") ?? ""),
+      changeSummary: String(fields.get("changeSummary") ?? ""),
+      conditions: String(fields.get("conditions") ?? ""),
+      ...(participantCount ? { participantCount: Number(participantCount) } : {}),
+    };
+    void change({ type: "create", packId: options.packId, version: options.version, label, readiness, plan }, event.submitter ?? form);
   }, { signal });
 
   refresh.addEventListener("click", () => { void load().then(() => { if (!signal.aborted) refresh.focus(); }); }, { signal });
+
+  comparison.addEventListener("toggle", () => {
+    if (!comparison.open || updateComparison || signal.aborted) return;
+    comparisonContent.innerHTML = '<p role="status">Memuat pilihan putaran…</p>';
+    void import("./studio-field-comparison").then(({ mountStudioFieldComparison }) => {
+      if (signal.aborted || !comparison.open || updateComparison) return;
+      updateComparison = mountStudioFieldComparison(comparisonContent, signal);
+      updateComparison(experienceTests);
+    }).catch(() => {
+      if (!signal.aborted) comparisonContent.innerHTML = '<p role="alert">Perbandingan belum bisa dibuka. Tutup panel dan buka kembali.</p>';
+    });
+  }, { signal });
 
   results.addEventListener("toggle", event => {
     const details = event.target;

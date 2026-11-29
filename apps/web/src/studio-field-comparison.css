@@ -1,0 +1,184 @@
+.studio-comparison-section {
+  min-inline-size: 0;
+  padding: 0 .7rem .65rem;
+  border: 1px solid var(--studio-rule, #ccd6c4);
+  border-radius: .75rem;
+  background: var(--studio-leaf, #eef3e8);
+}
+
+.studio-comparison-section > summary {
+  padding-block: .55rem;
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.studio-comparison [data-compare-picker] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: .7rem;
+  padding-block: .35rem .85rem;
+}
+
+.studio-comparison fieldset {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.studio-comparison legend { font-weight: 650; }
+
+.studio-comparison [data-compare-options] {
+  max-block-size: 12rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.studio-comparison [data-compare-options] label {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-block-size: 44px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.studio-comparison [data-compare-options] input {
+  flex: none;
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  accent-color: #286343;
+}
+
+.studio-comparison [data-compare-status]:empty,
+.studio-comparison [data-note-status]:empty {
+  position: absolute;
+}
+
+.studio-comparison-notes ol:empty {
+  display: none;
+}
+
+.studio-comparison [data-compare-report]:focus { outline: none; }
+
+.studio-comparison-report {
+  display: grid;
+  gap: .8rem;
+  min-inline-size: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.studio-comparison-scroll-hint { display: none; }
+
+.studio-comparison-table {
+  max-inline-size: 100%;
+  overflow: auto;
+  border: 1px solid var(--studio-rule, #ccd6c4);
+  border-radius: .65rem;
+  background: var(--rb-surface, #fffef7);
+}
+
+.studio-comparison-table table {
+  width: 100%;
+  border-spacing: 0;
+  text-align: start;
+}
+
+.studio-comparison-table :is(th, td) {
+  min-inline-size: 7rem;
+  max-inline-size: 15rem;
+  padding: .68rem;
+  border-bottom: 1px solid var(--studio-rule, #ccd6c4);
+  vertical-align: top;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.studio-comparison-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
+.studio-comparison-table thead th { background: var(--studio-leaf, #eef3e8); }
+
+.studio-comparison-table small {
+  display: block;
+  margin-block-start: .18rem;
+}
+
+.studio-comparison-empty,
+.studio-comparison-delta,
+.studio-comparison-notes time {
+  color: #496552;
+  font-size: .82rem;
+}
+
+.studio-comparison-history {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
+  gap: .7rem;
+}
+
+.studio-comparison-iteration {
+  min-inline-size: 0;
+  padding: .7rem;
+  border: 1px solid var(--studio-rule, #ccd6c4);
+  border-radius: .65rem;
+  background: var(--rb-surface, #fffef7);
+  overflow-wrap: anywhere;
+}
+
+.studio-comparison-iteration h6 {
+  margin: 0 0 .3rem;
+  font-size: 1rem;
+}
+
+.studio-comparison .studio-comparison-context {
+  grid-template-columns: minmax(0, 1fr);
+  gap: .2rem;
+  margin-block: .55rem;
+  border: 0;
+  padding: 0;
+}
+
+.studio-comparison-context > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: .15rem .5rem;
+  padding-block: .2rem;
+}
+
+.studio-comparison-context dd { min-inline-size: 0; }
+
+.studio-comparison-flags {
+  margin-block: .5rem;
+  padding-inline-start: 1.05rem;
+  color: #653e2f;
+  font-size: .83rem;
+}
+
+.studio-comparison-notes {
+  border-block-start: 1px solid var(--studio-rule, #ccd6c4);
+  margin-block-start: .5rem;
+}
+
+.studio-comparison-notes summary { cursor: pointer; padding-block: .45rem; }
+.studio-comparison-notes ol { padding-inline-start: 1.15rem; }
+.studio-comparison-notes li { margin-block: .4rem; }
+.studio-comparison-notes time { display: block; }
+.studio-comparison-notes form { display: grid; gap: .5rem; }
+
+.studio-comparison :is(select, textarea, input, button, summary, .studio-comparison-table):focus-visible {
+  outline: 2px solid #2c655f;
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .studio-comparison [data-compare-picker] { grid-template-columns: minmax(0, 1fr); }
+  .studio-comparison-table :is(th, td) { padding: .5rem; }
+  .studio-comparison-scroll-hint { display: block; color: #496552; font-size: .82rem; }
+  .studio-comparison-table th:first-child {
+    position: sticky;
+    inset-inline-start: 0;
+    min-inline-size: 8.1rem;
+    background: var(--rb-surface, #fffef7);
+  }
+  .studio-comparison-table thead th:first-child { background: var(--studio-leaf, #eef3e8); }
+}
