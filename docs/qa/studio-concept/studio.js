@@ -558,10 +558,12 @@ function updateInput(event) {
 }
 
 function advancedMap() {
-  const stations = state.draft.format === "seek";
-  openSheet("Alat Peta", '<p>Pilih sumber titik atau batasi pengeditan dengan daftar objek.</p>' +
-    (stations ? button("map-source", "Telusuri transit", { iconName: "locate", attrs: 'data-value="transit"' }) : "") +
-    button("map-source", "Kurasi tempat OSM", { iconName: "layers", attrs: 'data-value="osm"' }) +
+  const { format, readOnly } = state.draft;
+  const sourceAttrs = value => `data-value="${value}"${readOnly ? " disabled" : ""}`;
+  openSheet("Alat Peta", (readOnly ? '<p>Versi ini hanya baca. Buat versi baru untuk menambahkan titik.</p>'
+    : '<p>Pilih sumber titik atau batasi pengeditan dengan daftar objek.</p>') +
+    (format === "seek" ? button("map-source", "Telusuri transit", { iconName: "locate", attrs: sourceAttrs("transit") }) : "") +
+    button("map-source", "Kurasi tempat OSM", { iconName: "layers", attrs: sourceAttrs("osm") }) +
     button("map-failure", state.mapUnavailable ? "Pulihkan Peta" : "Simulasikan Peta Gagal", { iconName: "alert" }));
 }
 
@@ -692,6 +694,7 @@ function setAction(action, value) {
         ${(draft.format === "claim" ? ["landmark"] : ["station", "poi"]).map(kind => button("place-pin",
           { landmark: "Landmark", station: "Stasiun", poi: "POI" }[kind], { iconName: "pin", attrs: `data-value="${kind}"` })).join("")}`);
     case "place-pin":
+      if (draft.readOnly) return;
       sheet.close();
       closeInspector();
       state.addKind = value;
@@ -714,7 +717,7 @@ function setAction(action, value) {
       state.mapUnavailable = !state.mapUnavailable;
       cancelGeometry();
       return render();
-    case "map-source": return openSheet(value === "transit" ? "Telusuri Transit" : "Kurasi Tempat OSM",
+    case "map-source": return !draft.readOnly && openSheet(value === "transit" ? "Telusuri Transit" : "Kurasi Tempat OSM",
       `<p>Contoh hasil pencarian. Pilih untuk menempatkan titik di peta.</p>${button("place-pin", value === "transit" ? "Pilih Stasiun Contoh" : "Pilih Tempat Contoh",
         { iconName: "pin", attrs: `data-value="${value === "transit" ? "station" : draft.format === "claim" ? "landmark" : "poi"}"` })}`);
     case "assistant": return assistant();
@@ -808,6 +811,7 @@ function setAction(action, value) {
 }
 
 function addPoint(kind, position, name) {
+  if (state.draft.readOnly) return;
   const id = newId("titik");
   const label = { landmark: "Landmark", station: "Stasiun", poi: "POI" }[kind];
   state.draft.points.push({ id, type: kind, kind: label, name: name ?? label + " baru", notes: "", reviewed: false,
