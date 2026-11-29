@@ -74,3 +74,10 @@ Use the [player basemap and token evidence](../../../docs/qa/gameplay-concept/ma
 | Rejected or expired action | Brief outline or restrained shake, 180–320 ms. | Show a recovery message and retain the valid parts of the selection. |
 
 Run motion from local input or a new committed sequence as specified above. Duplicate events, rollback, offline recovery and initial hydration hydrate semantic state. Use a single transient result at a time and clear decorative effects when reduced motion changes. Keep the board and menus available while effects run.
+
+Keep the header, objective, board, and dock in reading order. When a sheet claims
+space, resize the existing MapLibre canvas and preserve the current camera. Keep
+the current move, eligibility, and confirmation together in the sheet. Opt in to
+short local press feedback only on enabled primary actions. Keyboard activation
+uses the same brief acknowledgment at the button center. Keep press effects clear
+of input and let authoritative events drive result motion.
