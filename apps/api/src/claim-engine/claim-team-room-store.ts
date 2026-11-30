@@ -1,24 +1,36 @@
+import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   ClaimTeamChallengeResponse,
   ClaimTeamHistoryEvent,
   ClaimTeamHistoryFact,
+  ClaimTeamRoomInfo,
+  ClaimTeamRoomMode,
   ClaimTeamRulebookPack,
+  ClaimTabletopSpeed,
   GeoSnapshot,
   LocationFix,
 } from "@kelana-ria/contracts";
 import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lobby.js";
 import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
+import { freezeTabletopManifest, isTabletopSpeed, type FrozenTabletopManifest } from "./claim-tabletop-manifest.js";
 
 type Edition = { pack: ClaimTeamRulebookPack; snapshot: GeoSnapshot };
-type RoomKey = { packId: string; version: number };
+type RoomKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode };
 type DraftAccess = Edition & { organizer: boolean };
+type Tabletop = {
+  speed: ClaimTabletopSpeed;
+  seed: string;
+  manifest: FrozenTabletopManifest;
+  startedAt?: number;
+};
 type Snapshot = Edition & {
   schema: 1;
   lobby: ClaimTeamLobbyState;
   match: ClaimTeamMatchState | null;
   history: ClaimTeamHistoryEvent[];
+  tabletop?: Tabletop;
 };
 type RoomRow = { room_key: string; payload: string; revision: number; observed_at: number };
 type Subscriber = { actor: string; write: (revision: number) => void; close: () => void };
@@ -30,10 +42,33 @@ const accept = <T extends object>(fields: T) => ({ ok: true as const, ...fields 
 function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
   return { ok: false as const, status, error };
 }
-const roomKey = ({ packId, version }: RoomKey) => JSON.stringify([packId, version]);
+const roomKey = ({ packId, version, roomMode }: RoomKey) => JSON.stringify(
+  roomMode === "competitive-tabletop" ? [packId, version, roomMode] : [packId, version],
+);
 const activityTypes = new Set(["match", "team", "challenge", "ownership"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
+
+function rosterRules(pack: ClaimTeamRulebookPack, tabletop: boolean) {
+  return tabletop ? { ...pack.session, minTeams: 2, minTeamSize: 1 } : pack.session;
+}
+
+function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
+  return state.tabletop
+    ? { mode: "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: false, coreOnly: true }
+    : { mode: "real-gps", speed: 1 };
+}
+
+const actionFields: Record<string, readonly string[]> = {
+  start: ["landmarkId", "actionId", "fix"],
+  submit: ["attemptId", "actionId", "fix", "responses"],
+  abandon: ["attemptId"],
+  "attempt-presence": ["attemptId", "fix"],
+  wait: ["rightId", "actionId", "fix"],
+  "leave-queue": ["rightId", "actionId"],
+  "queue-presence": ["rightId", "fix"],
+  "permanent-lock": ["landmarkId", "actionId", "fix"],
+};
 
 export function createClaimTeamRoomStore({
   db, transact, onCommit, now, hasAccount, accessDraft,
@@ -101,12 +136,16 @@ export function createClaimTeamRoomStore({
   function open(row: RoomRow, state = JSON.parse(row.payload) as Snapshot) {
     if (state.schema !== 1) throw new Error("Unsupported saved Claim team room");
     // The roster was validated at staging. A removed account cannot authenticate again.
-    const restoredLobby = createClaimTeamLobby(state.pack.session, state.lobby, () => true, state.lobby);
+    const restoredLobby = createClaimTeamLobby(rosterRules(state.pack, Boolean(state.tabletop)), state.lobby, () => true, state.lobby);
     if (!restoredLobby) throw new Error("Invalid saved Claim team lobby");
     const lobby: Lobby = restoredLobby;
     let observedAt = row.observed_at;
     const clock = () => {
-      observedAt = Math.max(observedAt, now());
+      const wallTime = now();
+      const tabletop = state.tabletop;
+      const anchor = tabletop?.startedAt;
+      const gameTime = tabletop && anchor !== undefined ? anchor + (wallTime - anchor) * tabletop.speed : wallTime;
+      observedAt = Math.max(observedAt, gameTime);
       return observedAt;
     };
     const record = (fact: ClaimTeamHistoryFact) => state.history.push({ sequence: state.history.length + 1, ...fact });
@@ -124,7 +163,7 @@ export function createClaimTeamRoomStore({
     }
     let match = state.match ? startMatch(state.match) : undefined;
     const recovering = needsRecovery.has(row.room_key);
-    if (recovering) match?.recover(row.observed_at);
+    if (recovering && !state.tabletop) match?.recover(row.observed_at);
     else match?.advance();
 
     function persist() {
@@ -147,6 +186,7 @@ export function createClaimTeamRoomStore({
       lobby, state, persist,
       get match() { return match; },
       start() {
+        if (state.tabletop) state.tabletop.startedAt = clock();
         match = startMatch();
         return match;
       },
@@ -182,7 +222,11 @@ export function createClaimTeamRoomStore({
   function actionInMatch(match: Match, actor: string, input: unknown) {
     if (!isRecord(input)) return reject("invalid-request");
     const { type, actionId, attemptId, landmarkId, rightId } = input;
-    if (isRecord(input.fix) && "qaLocationId" in input.fix) return reject("invalid-request");
+    const fields = typeof type === "string" && Object.hasOwn(actionFields, type) ? actionFields[type] : undefined;
+    if (!fields || Object.keys(input).some(field => field !== "type" && !fields.includes(field))) return reject("invalid-request");
+    if (isRecord(input.fix) && ["qaLocationId", "source", "virtual", "mode"].some(field => field in (input.fix as object))) {
+      return reject("invalid-request");
+    }
     const fix = input.fix as LocationFix;
     switch (type) {
       case "start":
@@ -217,6 +261,10 @@ export function createClaimTeamRoomStore({
     const actor = credential.startsWith("user:") ? credential.slice(5) : "";
     if (!actor || !hasAccount(actor)) return unavailable;
     const id = roomKey(key);
+    const virtual = key.roomMode === "competitive-tabletop";
+    const creating = input.type === "create-claim-team-lobby";
+    if (["seed", "now", "clock", "startedAt", "outcome"].some(field => field in input) ||
+        ((!virtual || !creating) && ("speed" in input || "manifest" in input))) return reject("invalid-request");
     try {
       const first = transact(() => {
         const draft = accessDraft(key, credential);
@@ -227,11 +275,17 @@ export function createClaimTeamRoomStore({
           if (!organizer) return unavailable;
           if (row) return reject("claim-team-lobby-exists", 409);
           if (!validateClaimTeamRulebook(draft.pack, draft.snapshot).ok) return reject("validation-failed");
-          const lobby = createClaimTeamLobby(draft.pack.session, input.roster, hasAccount);
+          const lobby = createClaimTeamLobby(rosterRules(draft.pack, virtual), input.roster, hasAccount);
           if (!lobby) return reject("invalid-team-roster");
           const state: Snapshot = { schema: 1, pack: draft.pack, snapshot: draft.snapshot, lobby: lobby.snapshot(), match: null, history: [] };
+          if (virtual) {
+            if (!isTabletopSpeed(input.speed)) return reject("invalid-tabletop-speed");
+            const manifest = freezeTabletopManifest(input.manifest, draft.pack, draft.snapshot, lobby.teamIds);
+            if (!manifest) return reject("invalid-tabletop-manifest");
+            state.tabletop = { speed: input.speed, seed: randomBytes(16).toString("hex"), manifest };
+          }
           insert.run(id, JSON.stringify(state), now());
-          return accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+          return accept({ lobby: lobbyView(lobby, key, actor, organizer), room: roomInfo(state) });
         }
         if (!row) return unavailable;
         const stored = JSON.parse(row.payload) as Snapshot;
@@ -287,6 +341,10 @@ export function createClaimTeamRoomStore({
               reply = reject("claim-team-match-not-started");
               break;
             }
+            if (virtual) {
+              reply = reject("tabletop-gameplay-unavailable");
+              break;
+            }
             const result = actionInMatch(match, actor, input.action);
             if (result instanceof Promise) {
               room.persist();
@@ -302,7 +360,7 @@ export function createClaimTeamRoomStore({
             return reject("invalid-request");
         }
         const revision = room.persist();
-        return { ...reply, revision };
+        return { ...reply, room: roomInfo(room.state), revision };
       });
       if (!("pendingPhoto" in first) || !first.pendingPhoto) return first;
       const prepared = await first.pendingPhoto;
@@ -313,7 +371,7 @@ export function createClaimTeamRoomStore({
         const room = open(row);
         if (!room.match) return unavailable;
         const result = room.match.commitSubmission(actor, prepared);
-        return { ...mutationReply(result), revision: room.persist() };
+        return { ...mutationReply(result), room: roomInfo(room.state), revision: room.persist() };
       });
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ERR_SQLITE_ERROR") {
@@ -359,7 +417,7 @@ export function createClaimTeamRoomStore({
             const row = load(id);
             if (!row) return;
             const room = open(row);
-            room.match?.disconnect(actor);
+            if (!room.state.tabletop) room.match?.disconnect(actor);
             room.persist();
           });
         } catch {

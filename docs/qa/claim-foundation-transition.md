@@ -50,6 +50,12 @@ The room transaction commits core state, action receipts, and technical photo st
 
 The [SQLite and authorization tests](../../apps/api/test/claim-team-recovery.test.mjs) and [browser stream journey](../../apps/web/qa/claim-team-reconnect.mjs) use synthetic matches and reopen the server against the same SQLite database. Rendered player polish, tactical effects and virtual inputs follow in their respective slices.
 
+### E05a Competitive Tabletop setup
+
+Studio can stage a private Competitive Tabletop roster from a validated Claim draft using the same signed-in organizer and captain rules. The room freezes the edition, submitted walking paths, server-calculated distances, simulation overrides and server seed. Draft edits still apply to future rooms. The fixed clock runs at 1×, 2× or 4× from the persisted start. Room and history responses identify Competitive Tabletop. A one-person representative is allowed in these private fixtures.
+
+The [server and browser scenarios](../../apps/api/test/claim-team-recovery.test.mjs) cover synthetic setup, restart and isolation from real GPS, admission and photos. Movement and sampled outcomes are unavailable in this slice and follow in E05b.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

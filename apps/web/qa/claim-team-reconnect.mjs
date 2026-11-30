@@ -106,6 +106,18 @@ export async function verifyClaimTeamReconnect(browser) {
     const { events } = await send("east-member", "read-claim-team-history", { activity: "challenge" });
     assert.equal(events.filter(event => event.kind === "succeeded").length, 1);
     assert.doesNotMatch(JSON.stringify(events), /taman|Private browser QA task/);
+
+    const roomMode = "competitive-tabletop";
+    const staged = await send("host", "create-claim-team-lobby", {
+      roomMode, speed: 2,
+      roster: ["east", "west"].map(team => ({ teamId: team, captainId: accounts[team].id, memberIds: [accounts[team].id] })),
+      manifest: { starts: ["east", "west"].map(teamId => ({ teamId, landmarkId: point.id })), routes: [] },
+    });
+    assert.deepEqual(staged.room, { mode: roomMode, speed: 2, coreOnly: true, virtualGameplayAvailable: false });
+    for (const team of ["east", "west"]) await send(team, "set-claim-team-ready", { roomMode, ready: true });
+    await send("host", "start-claim-team-match", { roomMode });
+    await send("outsider", "read-claim-team-match", { roomMode }, 404);
+    assert.equal((await send("west", "read-claim-team-match", { roomMode })).room.mode, roomMode);
   } finally {
     await Promise.all(contexts.map(member => member.close()));
     await stopServer();

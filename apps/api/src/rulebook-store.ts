@@ -13,6 +13,7 @@ import type {
   ClaimPresenceEvent,
   ClaimRulebookPack,
   ClaimTeamRulebookPack,
+  ClaimTeamRoomMode,
   ClaimRulebookValidationResult,
   ClaimSeatPosition,
   CommunityBrand,
@@ -1202,12 +1203,14 @@ export function rulebookStore(
       if (rec.communitySlug && fieldTests.hasOpenTest(rec.communitySlug, packId, version)) {
         return { ok: false, status: 400, error: "field-tests-open" };
       }
-      if (claimTeamRooms.hasStarted({ packId, version })) {
+      if (claimTeamRooms.hasStarted({ packId, version }) ||
+          claimTeamRooms.hasStarted({ packId, version, roomMode: "competitive-tabletop" })) {
         return { ok: false, status: 400, error: "claim-team-match-started" } as const;
       }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
       claimTeamRooms.closeLobby({ packId, version });
+      claimTeamRooms.closeLobby({ packId, version, roomMode: "competitive-tabletop" });
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
     });
@@ -3334,7 +3337,8 @@ export function rulebookStore(
     saveDraft,
     claimTeamLobbyAction: (
       credential: string, packId: string, version: number, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
-    ) => claimTeamRooms.action(credential, { packId, version }, input, stillAuthenticated),
+      roomMode?: ClaimTeamRoomMode,
+    ) => claimTeamRooms.action(credential, { packId, version, roomMode }, input, stillAuthenticated),
     subscribeClaimTeam: claimTeamRooms.subscribe,
     submitDraft,
     deleteDraft,

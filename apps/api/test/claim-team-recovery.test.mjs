@@ -18,7 +18,7 @@ const challenge = {
 };
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer()).toString("base64");
 
-async function fixture(t, { photo = false } = {}) {
+async function fixture(t, { photo = false, stageReal = true } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
   const databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
@@ -67,7 +67,7 @@ async function fixture(t, { photo = false } = {}) {
     api, { type, packId, version, ...extra }, { connection: "close" },
   );
   assert.equal((await send("host", "save-draft", { ...bundle, rehashSnapshot: true })).status, 200);
-  assert.equal((await send("host", "create-claim-team-lobby", { roster })).status, 200);
+  if (stageReal) assert.equal((await send("host", "create-claim-team-lobby", { roster })).status, 200);
   const ready = actor => send(actor, "set-claim-team-ready", { ready: true });
   const lobby = actor => send(actor, "read-claim-team-lobby");
   const begin = () => send("host", "start-claim-team-match");
@@ -96,7 +96,7 @@ async function fixture(t, { photo = false } = {}) {
     try { return fn(db); } finally { db.close(); }
   };
   return {
-    accounts, send, ready, lobby, begin, view, history, action, start, submit, discover, fix, database, origin, packId,
+    accounts, send, ready, lobby, begin, view, history, action, start, submit, discover, fix, database, origin, packId, bundle, roster,
     time: () => clock,
     at(at) { assert.ok(at >= clock); clock = at; },
     async restart(at = clock + 1) {
@@ -175,6 +175,67 @@ test("C02/C13 durable private lobby, active attempt, cooldown, captain authority
   await f.restart();
   assert.deepEqual((await f.view("a")).body.match.result, result);
   assert.deepEqual((await f.history("host")).body.events, events);
+});
+
+test("C14 Competitive Tabletop freezes configuration, survives restart and never enters live or public paths", async t => {
+  const f = await fixture(t, { stageReal: false });
+  const roster = f.roster.slice(0, 2).map(team => ({ ...team, memberIds: [team.captainId] }));
+  const mode = "competitive-tabletop";
+  const stage = (actor, fields) => f.send(actor, "create-claim-team-lobby", { roomMode: mode, roster, ...fields });
+  const send = (actor, type, fields) => f.send(actor, type, { roomMode: mode, ...fields });
+  const manifest = {
+    starts: [{ teamId: "A", landmarkId: "L1" }, { teamId: "B", landmarkId: "L2" }],
+    routes: [{ from: "L1", to: "L2", path: [f.fix("L1"), f.fix("L2")] }],
+    challenges: [{ landmarkId: "L1", durationMs: 2 * minute, successProbability: 0.75 }],
+  };
+  assert.equal((await stage("outsider", { speed: 4, manifest })).status, 404);
+  assert.equal((await stage("host", { speed: 3, manifest })).body.error, "invalid-tabletop-speed");
+  assert.equal((await stage("host", { speed: 4, manifest: { ...manifest, starts: [] } })).body.error, "invalid-tabletop-manifest");
+  assert.equal((await stage("host", { speed: 4, manifest, seed: "client-seed" })).status, 400);
+  assert.equal((await f.send("host", "create-claim-team-lobby", { roster })).body.error, "invalid-team-roster");
+  const created = await stage("host", { speed: 4, manifest });
+  assert.deepEqual(created.body.room, { mode, speed: 4, coreOnly: true, virtualGameplayAvailable: false });
+  assert.equal((await send("outsider", "read-claim-team-lobby")).status, 404);
+  assert.equal((await f.lobby("a")).status, 404);
+  assert.equal((await send("host", "start-claim-team-match")).body.error, "teams-not-ready");
+  assert.equal((await send("a", "set-claim-team-ready", { ready: true })).status, 200);
+  assert.equal((await send("b", "set-claim-team-ready", { ready: true })).status, 200);
+  const edited = structuredClone(f.bundle);
+  edited.pack.geography.landmarks[0].name = "Edited later";
+  assert.equal((await f.send("host", "save-draft", { ...edited, rehashSnapshot: true })).status, 200);
+  const anchor = f.time();
+  const begun = await send("host", "start-claim-team-match");
+  assert.equal(begun.body.match.deadline, anchor + f.bundle.pack.session.durationMs);
+  assert.notEqual(begun.body.match.landmarks[0].name, "Edited later");
+  assert.equal((await send("host", "start-claim-team-match", { speed: 1 })).status, 400);
+  for (const type of ["travel", "force-result", "teleport", "pause", "advance"]) {
+    assert.equal((await send("a", "claim-team-match-action", { action: { type } })).status, 400);
+  }
+  assert.equal((await f.send("host", "create-claim-team-lobby", { roster: f.roster })).status, 200);
+  for (const actor of ["a", "b", "c"]) await f.ready(actor);
+  await f.begin();
+  assert.equal((await f.action("a", "travel", { landmarkId: "L1" })).status, 400);
+  assert.equal((await f.action("a", "start", { actionId: "virtual-fix", landmarkId: "L1", fix: f.fix("L1", { source: "virtual" }) })).status, 400);
+  assert.equal((await f.action("a", "start", { actionId: "forced", landmarkId: "L1", fix: f.fix(), outcome: "success" })).status, 400);
+  await f.restart(anchor + 2 * second);
+  assert.equal((await send("a", "read-claim-team-match")).body.match.now, anchor + 8 * second);
+  assert.equal((await f.view("a")).body.match.now, anchor + 2 * second);
+  assert.deepEqual((await send("a", "read-claim-team-match")).body.room, created.body.room);
+  assert.equal((await f.send("host", "create-free-room", { mode: "group" })).body.error, "pack-unavailable");
+  assert.equal((await f.send("host", "create-owned-room", { mode: "group" })).body.error, "pack-unavailable");
+  f.at(anchor + f.bundle.pack.session.durationMs / 4);
+  const finished = await send("a", "read-claim-team-history");
+  assert.equal(finished.body.room.mode, mode);
+  assert.equal(finished.body.events.at(-1).at, begun.body.match.deadline);
+  f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms WHERE json_type(payload, '$.tabletop') IS NOT NULL").get();
+    const frozen = JSON.parse(payload).tabletop;
+    assert.match(frozen.seed, /^[a-f0-9]{32}$/);
+    assert.ok(frozen.manifest.routes[0].distanceMeters > 200);
+    assert.doesNotMatch(JSON.stringify(frozen), /rawGpsTestProbe/);
+    assert.equal(db.prepare("SELECT count(*) AS total FROM rulebook_passes").get().total, 0);
+    assert.equal(db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total, 0);
+  });
 });
 
 test("C12/C13 recovery uses the durable clock for missing presence and preserves a pending decision and existing grace", async t => {

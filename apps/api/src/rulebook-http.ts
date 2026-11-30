@@ -74,7 +74,7 @@ export function rulebookHandler(
   const chat = createStudioAiChat(studioAi, store.studioKnowledge, { ...osmPoiOptions, now }, now);
   const activeSseStreams = new Set<() => void>();
 
-  function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: { packId: string; version: number }) {
+  function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: Parameters<Store["subscribeClaimTeam"]>[0]) {
     const session = requireSignedIn(request, response, now());
     if (!session) return;
     let sentRevision = 0;
@@ -365,11 +365,13 @@ export function rulebookHandler(
       return;
     }
 
-    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/events$/.exec(path);
+    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
     if (request.method === "GET" && claimTeamEvents) {
-      const draft = studioDraftInput(claimTeamEvents[1], Number(claimTeamEvents[2]));
+      const draft = studioDraftInput(claimTeamEvents[2], Number(claimTeamEvents[3]));
       if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
-      return streamClaimTeam(request, response, draft);
+      return streamClaimTeam(request, response, {
+        ...draft, roomMode: claimTeamEvents[1] ? "competitive-tabletop" : "real-gps",
+      });
     }
 
     const photoRoute = /^\/api\/rulebooks\/rooms\/([\w-]+)\/photos\/([\w-]+)$/.exec(path);
@@ -922,8 +924,12 @@ export function rulebookHandler(
         if (!signedIn) return;
         const draft = studioDraftInput(body.packId, body.version);
         if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const mode = body.roomMode;
+        if (mode !== undefined && mode !== "real-gps" && mode !== "competitive-tabletop") {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
         const result = await store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body,
-          () => resolveUser?.(request, undefined, now())?.userId === signedIn.user.userId);
+          () => resolveUser?.(request, undefined, now())?.userId === signedIn.user.userId, mode);
         return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
       }
       if (type === "save-draft") {
