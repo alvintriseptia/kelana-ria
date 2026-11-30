@@ -1,6 +1,6 @@
 import type { ClaimTeamLobbyView, ClaimTeamRoster, ClaimTeamRules } from "@kelana-ria/contracts";
 
-type LobbyTeam = ClaimTeamRoster & { ready: boolean };
+type LobbyTeam = ClaimTeamRoster & { ready: boolean; captainRevision: number };
 
 export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, hasAccount: (id: string) => boolean) {
   if (!Array.isArray(roster) || roster.length < rules.minTeams || roster.length > rules.maxTeams) return;
@@ -12,7 +12,7 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
         !item.memberIds.includes(item.captainId) || item.memberIds.length < rules.minTeamSize ||
         item.memberIds.length > rules.maxTeamSize) return;
 
-    const team: LobbyTeam = { teamId: item.teamId, memberIds: [...item.memberIds], captainId: item.captainId, ready: false };
+    const team: LobbyTeam = { teamId: item.teamId, memberIds: [...item.memberIds], captainId: item.captainId, ready: false, captainRevision: 0 };
     teams.set(team.teamId, team);
     for (const member of team.memberIds) {
       if (typeof member !== "string" || !hasAccount(member) || members.has(member)) return;
@@ -47,7 +47,17 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
       return "invalid-captain";
     }
     team.captainId = memberId;
+    team.captainRevision++;
   }
 
-  return { view, setReady, transfer };
+  function memberAuthority(actor: string) {
+    const team = members.get(actor);
+    return team && {
+      teamId: team.teamId,
+      isCaptain: team.captainId === actor,
+      captainRevision: team.captainRevision,
+    };
+  }
+
+  return { view, setReady, transfer, memberAuthority, teamIds: [...teams.keys()] };
 }

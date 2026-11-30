@@ -43,12 +43,36 @@ test("E01a draft validation and authenticated lobby stay outside Claim gameplay 
     assert.equal(invalid.status, 400, JSON.stringify(invalid.body));
     assert.ok(invalid.body.validation.errors.some(error => error.code === code));
   }
-  const saved = await save(claimTeamDraft(packId));
+  const authored = claimTeamDraft(packId);
+  const landmark = authored.pack.geography.landmarks[0];
+  landmark.interactionRadiusMeters = 30;
+  landmark.challenge = {
+    effortMinutes: 4,
+    timeLimitMs: 4 * 60_000,
+    narrativeHook: "Lihat sekitar taman.",
+    learningExplanation: "Penjelasan rahasia.",
+    steps: [{ primitive: "observation_input", prompt: "Instruksi rahasia.", inputMode: "text", acceptedAnswers: ["rahasia uji"] }],
+  };
+  for (const [invalidate, code] of [
+    [point => { point.interactionRadiusMeters = 0; }, "invalid-interaction-radius"],
+    [point => { point.challenge.steps[0].acceptedAnswers = []; }, "invalid-team-challenge"],
+    [point => { point.challenge.imageUrl = "//example.invalid/image"; }, "invalid-team-challenge"],
+    [point => { point.challenge.steps = [{ primitive: "photo_proof", prompt: "Bukti", verificationMode: "rival_or_timeout" }]; },
+      "invalid-team-challenge"],
+  ]) {
+    const invalidDraft = structuredClone(authored);
+    invalidate(invalidDraft.pack.geography.landmarks[0]);
+    const invalid = await save(invalidDraft);
+    assert.equal(invalid.status, 400);
+    assert.ok(invalid.body.validation.errors.some(error => error.code === code));
+  }
+  const saved = await save(authored);
   assert.equal(saved.status, 200, JSON.stringify(saved.body));
   assert.equal(saved.body.validation.ok, true);
   assert.equal(saved.body.validation.summary.landmarkCount, 1);
   assert.equal("zones" in saved.body.record.pack.geography, false);
   assert.equal("zoneId" in saved.body.record.pack.geography.landmarks[0], false);
+  assert.deepEqual(saved.body.record.pack.geography.landmarks[0].challenge, landmark.challenge);
 
   const roster = [
     { teamId: "east", memberIds: [captain.id, teammate.id], captainId: captain.id },
@@ -76,6 +100,7 @@ test("E01a draft validation and authenticated lobby stay outside Claim gameplay 
   assert.equal(read.headers.get("cache-control"), "private, no-store");
   assert.equal(read.body.lobby.isCaptain, false);
   assert.deepEqual(read.body.lobby.roster, [roster[0]]);
+  assert.doesNotMatch(JSON.stringify(read.body), /rahasia/);
   assert.equal((await send(teammate, "set-claim-team-ready", { ready: true, actor: captain.id })).body.error, "captain-only");
   assert.equal((await send(organizer, "set-claim-team-ready", { ready: true })).body.error, "captain-only");
   assert.equal((await send(captain, "set-claim-team-ready", { ready: true })).body.lobby.teams[0].ready, true);
