@@ -88,6 +88,12 @@ export function createClaimTeamQueue({
     }
   }
 
+  function cancelForLock(landmarkId: string, at: number) {
+    for (const right of rights.values()) {
+      if (right.landmarkId === landmarkId) finish(right, "landmark-locked", at);
+    }
+  }
+
   function enterGrace(right: Right, at: number) {
     if ("verifiedUntil" in right.presence) right.presence = { graceExpiresAt: at + graceMs };
   }
@@ -223,7 +229,7 @@ export function createClaimTeamQueue({
   }
 
   return {
-    currentOwnership, offerOrAcquire, advance, decide, presence, losePresence, captainChanging, view,
+    currentOwnership, offerOrAcquire, advance, decide, presence, losePresence, captainChanging, cancelForLock, view,
     hasRight: (teamId: string) => rights.has(teamId),
     lastOutcome: (teamId: string) => {
       const outcome = outcomes.get(teamId);

@@ -7,9 +7,9 @@ import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 const second = 1_000;
 const minute = 60 * second;
 const epoch = 1_800_000_000_000;
-const roster = ["a", "b", "c"].map(id => ({ teamId: id.toUpperCase(), captainId: id, memberIds: [id, id + "2"] }));
+const roster = ["a", "b", "c", "d"].map(id => ({ teamId: id.toUpperCase(), captainId: id, memberIds: [id, id + "2"] }));
 
-function fixture(durationMs = 120 * minute) {
+function fixture(durationMs = 120 * minute, teamCount = 3) {
   const { pack, snapshot } = claimTeamDraft();
   pack.session.durationMs = durationMs;
   const first = pack.geography.landmarks[0];
@@ -25,7 +25,7 @@ function fixture(durationMs = 120 * minute) {
   snapshot.hash = computeGeoSnapshotHash(snapshot);
   pack.geography.geoSnapshotHash = snapshot.hash;
   let clock = 0;
-  const lobby = createClaimTeamLobby(pack.session, roster, () => true);
+  const lobby = createClaimTeamLobby(pack.session, roster.slice(0, teamCount), () => true);
   const match = createClaimTeamMatch({
     pack, snapshot, lobby, now: () => epoch + clock,
     storePhotos: () => assert.fail("This fixture does not submit photos"),
@@ -60,6 +60,8 @@ function fixture(durationMs = 120 * minute) {
   const abandon = (actor, rightId, actionId = "exit-" + ++serial) =>
     match.decideClaimRight(actor, { type: "abandon", rightId, actionId });
   const ping = (actor, rightId, sample = fix()) => match.claimRightPresence(actor, rightId, sample);
+  const lock = (actor, landmarkId = "L1", sample = fix(landmarkId), actionId = "lock-" + ++serial) =>
+    match.permanentLock(actor, { landmarkId, actionId, fix: sample });
   function keepPresent(through, ...participants) {
     assert.ok(through >= clock);
     while (clock < through) {
@@ -67,7 +69,7 @@ function fixture(durationMs = 120 * minute) {
       for (const [actor, id] of participants) assert.equal(ping(actor, id).ok, true);
     }
   }
-  return { match, lobby, at, fix, view, right, owner, start, discover, wait, abandon, ping, keepPresent };
+  return { match, lobby, at, fix, view, right, owner, start, discover, wait, abandon, ping, lock, keepPresent };
 }
 
 async function queued(f) {
@@ -316,4 +318,119 @@ test("C09 a queued team forfeits on a delayed departure newer than its on-site p
   assert.equal(f.view("b").lastClaimRightOutcome.reason, "departed");
   assert.equal(f.view("b").discoveries.length, 1);
   assert.deepEqual(f.owner(), { status: "claimed", ownerTeamId: "A" });
+});
+
+test("C09/C10/UX03 locks with an unverified head, cancels rival attempts and rights, and retains earned outcomes", async () => {
+  const f = fixture(120 * minute, 4);
+  await f.discover("a");
+  const lockAt = 5 * minute;
+  f.at(lockAt - 30 * second);
+  await f.discover("c");
+  const c = f.right("c").id;
+  assert.equal(f.wait("c", c, "wait-c").ok, true);
+  f.at(lockAt - 10 * second);
+  const { attemptId } = f.match.start("b", { landmarkId: "L1", actionId: "start-b", fix: f.fix() });
+  await f.discover("d");
+  const d = f.right("d").id;
+  const earned = Object.fromEntries(["a", "c", "d"].map(actor => [actor, f.view(actor).discoveries]));
+  f.at(lockAt);
+  assert.deepEqual(f.owner(), { status: "claimed", ownerTeamId: "A" });
+  assert.equal(f.right("c").presence.status, "unverified");
+  assert.equal(f.right("c").estimatedWaitMs, null);
+  assert.equal(f.right("d").status, "decision");
+  assert.equal(f.view("a").landmarks[0].canRequestPermanentLock, true);
+  assert.equal(f.view("a2").landmarks[0].canRequestPermanentLock, false);
+
+  assert.deepEqual(f.lock("a", "L1", f.fix(), "lock-a"), { ok: true });
+  assert.deepEqual(f.owner("b"), { status: "locked", ownerTeamId: "A" });
+  assert.deepEqual(f.view("a2").permanentLockToken, { status: "spent", landmarkId: "L1", at: epoch + lockAt });
+  assert.deepEqual(f.view("b2").permanentLockToken, { status: "available" });
+  assert.equal(f.view("a").landmarks[0].canRequestPermanentLock, false);
+  assert.equal(f.view("a").lastAttemptCancellation, null);
+  assert.equal(f.view("b2").attempt, null);
+  assert.deepEqual(f.view("b2").lastAttemptCancellation, {
+    attemptId, landmarkId: "L1", reason: "landmark-locked", at: epoch + lockAt,
+  });
+  assert.equal(f.view("b2").landmarks[0].cooldown, undefined);
+  assert.deepEqual(f.view("b2").discoveries, []);
+  assert.deepEqual(await f.match.submit("b", {
+    attemptId, actionId: "late-submission", fix: f.fix(), responses: [{ inputValue: "bridge" }],
+  }), { ok: false, error: "landmark-locked" });
+  assert.equal(f.match.start("b", { landmarkId: "L1", actionId: "start-b", fix: f.fix() }).error, "landmark-locked");
+  for (const [actor, rightId] of [["c", c], ["d", d]]) {
+    assert.equal(f.right(actor), null);
+    assert.deepEqual(f.view(actor + "2").lastClaimRightOutcome, {
+      rightId, landmarkId: "L1", reason: "landmark-locked", at: epoch + lockAt,
+    });
+    assert.equal(f.ping(actor, rightId).error, "claim-right-closed");
+    assert.equal(f.wait(actor, rightId).error, "claim-right-closed");
+  }
+  assert.deepEqual(f.wait("c", c, "wait-c"), { ok: true });
+  assert.equal(f.right("c"), null);
+  assert.equal(f.view("a").lastClaimRightOutcome, null);
+  for (const [actor, discoveries] of Object.entries(earned)) assert.deepEqual(f.view(actor).discoveries, discoveries);
+  for (const actor of ["a", "b", "c", "d"]) assert.equal(f.start(actor).error, "landmark-locked");
+  for (const actor of ["b", "c", "d"]) assert.equal(f.start(actor, "L2").ok, true);
+  f.at(lockAt + 10 * minute);
+  assert.deepEqual(f.owner(), { status: "locked", ownerTeamId: "A" });
+});
+
+test("C03/C10 captain authority and on-site ownership gate the team's single token", async () => {
+  const f = fixture();
+  await f.discover("a");
+  await f.discover("a", "L2");
+  const unrelatedAttempt = f.start("b", "L2").attemptId;
+  f.at(30 * second);
+  assert.equal(f.lock("outsider").error, "captain-only");
+  assert.equal(f.lock("a2").error, "captain-only");
+  assert.equal(f.lock("b").error, "not-landmark-owner");
+  assert.equal(f.lock("a", "L1", f.fix(), "").error, "invalid-request");
+  assert.equal(f.lock("a", "L1", f.fix("L1", { timestamp: epoch + 14_999 })).error, "stale-fix");
+  assert.equal(f.lock("a", "L1", f.fix("L1", { accuracy: 50.1 })).error, "inaccurate-fix");
+  assert.equal(f.lock("a", "L1", f.fix("L2")).error, "outside-radius");
+  assert.equal(f.owner().status, "protected");
+  assert.deepEqual(f.view("a2").permanentLockToken, { status: "available" });
+  assert.equal(f.lobby.transfer("a", false, "A", "a2"), undefined);
+  assert.equal(f.lock("a").error, "captain-only");
+  const sample = f.fix("L1", { timestamp: epoch + 15 * second });
+  assert.deepEqual(f.lock("a2", "L1", sample, "first-lock"), { ok: true });
+  assert.equal(f.lock("a2", "L1", sample, "first-lock").error, "lock-token-spent");
+  assert.equal(f.lock("a2", "L2", f.fix("L2"), "other-lock").error, "lock-token-spent");
+  assert.equal(f.view("a2").landmarks.filter(point => point.ownership.ownerTeamId === "A").length, 2);
+  assert.equal(f.view("a2").landmarks[1].ownership.status, "protected");
+  assert.equal(f.view("b").attempt.id, unrelatedAttempt);
+  assert.equal(f.view("b").lastAttemptCancellation, null);
+});
+
+test("C09/C12 scheduled FIFO wins a tie with the former owner's lock request", async () => {
+  const f = fixture();
+  const [b, c] = await queued(f);
+  f.keepPresent(5 * minute - 1, ["b", b], ["c", c]);
+  f.at(5 * minute);
+  assert.equal(f.lock("a").error, "not-landmark-owner");
+  assert.deepEqual(f.view("a").permanentLockToken, { status: "available" });
+  assert.equal(f.owner().ownerTeamId, "B");
+  assert.deepEqual(f.lock("b"), { ok: true });
+  assert.equal(f.view("b").lastClaimRightOutcome.reason, "acquired");
+  assert.equal(f.view("c").lastClaimRightOutcome.reason, "landmark-locked");
+  assert.deepEqual(f.owner(), { status: "locked", ownerTeamId: "B" });
+});
+
+test("C12 a lock just before cutoff commits, while the exact cutoff wins over lock and FIFO", async () => {
+  for (const beforeCutoff of [true, false]) {
+    const cutoff = 5 * minute;
+    const f = fixture(cutoff);
+    const [b, c] = await queued(f);
+    f.keepPresent(cutoff - 1, ["b", b], ["c", c]);
+    if (beforeCutoff) assert.deepEqual(f.lock("a"), { ok: true });
+    f.at(cutoff);
+    assert.equal(f.lock("a").error, "game-ended");
+    assert.equal(f.view("a").landmarks[0].canRequestPermanentLock, false);
+    assert.deepEqual(f.owner(), { status: beforeCutoff ? "locked" : "claimed", ownerTeamId: "A" });
+    assert.equal(f.view("a").permanentLockToken.status, beforeCutoff ? "spent" : "available");
+    for (const actor of ["b", "c"]) {
+      assert.equal(f.view(actor).lastClaimRightOutcome.reason, beforeCutoff ? "landmark-locked" : "game-ended");
+      assert.equal(f.view(actor).discoveries.length, 1);
+    }
+  }
 });

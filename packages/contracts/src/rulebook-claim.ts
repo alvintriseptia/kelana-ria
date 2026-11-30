@@ -599,6 +599,19 @@ export type ClaimTeamClaimRightDecision =
   | { type: "wait"; rightId: string; actionId: string; fix: LocationFix }
   | { type: "abandon"; rightId: string; actionId: string };
 
+export type ClaimTeamPermanentLockAction = { landmarkId: string; actionId: string; fix: LocationFix };
+
+export type ClaimTeamPermanentLockToken =
+  | { status: "available" }
+  | { status: "spent"; landmarkId: string; at: number };
+
+export type ClaimTeamAttemptCancellation = {
+  attemptId: string;
+  landmarkId: string;
+  at: number;
+  reason: "landmark-locked";
+};
+
 export type ClaimTeamClaimRightView = {
   id: string;
   landmarkId: string;
@@ -613,7 +626,7 @@ export type ClaimTeamClaimRightOutcome = {
   rightId: string;
   landmarkId: string;
   at: number;
-  reason: "acquired" | "abandoned" | "decision-expired" | "departed" | "presence-expired" | "game-ended";
+  reason: "acquired" | "abandoned" | "decision-expired" | "departed" | "presence-expired" | "game-ended" | "landmark-locked";
 };
 
 export type ClaimTeamChallengeView = {
@@ -622,6 +635,8 @@ export type ClaimTeamChallengeView = {
   now: number;
   deadline: number;
   ended: boolean;
+  permanentLockToken: ClaimTeamPermanentLockToken;
+  lastAttemptCancellation: ClaimTeamAttemptCancellation | null;
   claimRight: ClaimTeamClaimRightView | null;
   lastClaimRightOutcome: ClaimTeamClaimRightOutcome | null;
   attempt: {
@@ -638,6 +653,7 @@ export type ClaimTeamChallengeView = {
     id: string;
     name: string;
     ownership: ClaimTeamLandmarkOwnership;
+    canRequestPermanentLock: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "active-attempt" | "pending-claim-right";
     effortMinutes: number;
     narrativeHook?: string;
