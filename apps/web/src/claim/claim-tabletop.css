@@ -112,6 +112,7 @@
 }
 
 .tabletop-standings, .tabletop-history { padding-inline-start: 1.4rem; }
+.tabletop-ranking { list-style: none; padding-inline-start: 0; }
 .tabletop-standings li { display: list-item; margin-block: 0.35rem; }
 .tabletop-standings li span { display: block; }
 .tabletop-history li { margin-block: 0.35rem; }

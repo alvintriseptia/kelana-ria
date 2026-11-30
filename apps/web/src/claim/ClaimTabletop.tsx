@@ -69,7 +69,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             room.value = null;
             history.value = null;
             error.value = tabletopError(reply.data.error);
-            if (reply.status === 401) void fetchAuthMe(lifetime);
+            if (reply.status === 401) void fetchAuthMe(lifetime).catch(() => {});
           } else connection.value = tabletopError(reply.data.error);
           return;
         }
@@ -284,17 +284,17 @@ function Board({ room, board, act, busy, events }: {
   const playing = canPlay && !busy;
 
   return <>
-    <p class="tabletop-hud">
+    {!match.ended && <p class="tabletop-hud">
       {team ? `${teamName(team.teamId)} · ${team.isCaptain ? "Kapten" : "Hanya lihat"}` : "Pengamat kreator"}
       {own && ` · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai`}
-      {!match.ended && <> · <span aria-label="Sisa waktu permainan">{duration(match.deadline - now)} tersisa</span></>}
-    </p>
+      {" · "}<span aria-label="Sisa waktu permainan">{duration(match.deadline - now)} tersisa</span>
+    </p>}
     {match.ended && <h2>Hasil akhir · Uji virtual</h2>}
     {!match.ended && <nav class="tabletop-actions" aria-label="Tampilan pertandingan">
       <button type="button" class="secondary" aria-pressed={tab === "map"} onClick={() => setTab("map")}>Peta</button>
       <button type="button" class="secondary" aria-pressed={tab === "score"} onClick={() => setTab("score")}>Skor</button>
     </nav>}
-    {team && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
+    {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
       onOpen={id => { select(id); setTab("map"); }}
       onCancel={travel && playing ? () => action("cancel-travel") : undefined}
       onRight={playing ? (type, rightId) => action(type, { rightId }) : undefined} />}
@@ -310,7 +310,7 @@ function Board({ room, board, act, busy, events }: {
         {teamPoint?.narrativeHook && <p>{teamPoint.narrativeHook}</p>}
         {teamPoint && <p>Upaya tantangan · {teamPoint.effortMinutes} menit</p>}
         {teamPoint?.imageUrl && <img class="tabletop-place-image" src={teamPoint.imageUrl} alt="" loading="lazy" />}
-        {teamPoint?.cooldown && <p role="status">Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
+        {teamPoint?.cooldown && <p>Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
         {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
         {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
         {team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
@@ -337,12 +337,12 @@ function Board({ room, board, act, busy, events }: {
     {(tab === "score" || match.ended) && <section>
       {!match.ended && <h2>Klasemen</h2>}
       {match.result && <p><strong>{match.result.winnerTeamIds.length > 1 ? "Menang bersama" : "Pemenang"}</strong> · {match.result.winnerTeamIds.map(teamName).join(", ")}</p>}
-      <ol class="tabletop-standings">
+      <ul class="tabletop-standings tabletop-ranking" role="list">
         {match.standings.map(item => <li key={item.teamId}>
           <strong>{item.rank}. {teamName(item.teamId)} · {item.ownedLandmarks} dikuasai</strong>
           <span>{item.uniqueDiscoveries} penemuan</span>
         </li>)}
-      </ol>
+      </ul>
       <p>Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi.</p>
       {!match.ended && <CaptainTransfer lobby={room.lobby} act={act} busy={busy} />}
       {match.ended && (events
@@ -368,20 +368,20 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
   const claimPoint = claimRight && team.landmarks.find(landmark => landmark.id === claimRight.landmarkId);
   return <aside class="tabletop-activity" aria-label="Aktivitas tim">
     <p role="status">
-      {team.ended ? "Pertandingan selesai." : travel ? `Berjalan ke ${name(travel.landmarkId)}.`
+      {travel ? `Berjalan ke ${name(travel.landmarkId)}.`
         : attempt ? `Tantangan virtual di ${name(attempt.landmarkId)} sedang berlangsung.`
         : claimRight ? `Hak klaim di ${name(claimRight.landmarkId)}.`
         : currentLandmarkId ? `Tim berada di ${name(currentLandmarkId)}.` : "Tim berada di antara landmark."}
     </p>
-    {travel && !team.ended && <>
+    {travel && <>
       <p>{duration(travel.arrivesAt - now)} hingga perkiraan tiba · {Math.ceil(travel.remainingMeters)} m tersisa</p>
       <div class="tabletop-actions">
         <button type="button" class="secondary" onClick={() => onOpen(travel.landmarkId)}>Lihat tujuan</button>
         {onCancel && <button type="button" class="secondary" onClick={onCancel}>Batalkan perjalanan</button>}
       </div>
     </>}
-    {attempt && !team.ended && <p>Hasil dikonfirmasi oleh server dalam {duration(attempt.deadline - now)}.</p>}
-    {claimRight && !team.ended && <>
+    {attempt && <p>Hasil dikonfirmasi oleh server dalam {duration(attempt.deadline - now)}.</p>}
+    {claimRight && <>
       {claimPoint?.ownership.status === "protected" && <p>{ownershipLabel(claimPoint)} · {duration(claimPoint.ownership.protectedUntil - now)} perlindungan tersisa</p>}
       <p>{claimRight.status === "decision"
         ? `Perkiraan posisi ${claimRight.prospectivePosition} · ${duration(claimRight.decisionExpiresAt - now)} untuk memilih.`
@@ -402,7 +402,7 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
       {discovery && <p>Penemuan terakhir · {name(discovery.landmarkId)} · {discovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
         Hak hadiah tercatat untuk upaya {discovery.rewardEntitlement.effortMinutes} menit.</p>}
       {discovery?.learningExplanation && <p>{discovery.learningExplanation}</p>}
-      {cooldown && !team.ended && <p>{name(cooldown.id)} · {cooldown.cooldown?.reason === "wrong-answer" ? "Tantangan virtual gagal." : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
+      {cooldown && <p>{name(cooldown.id)} · {cooldown.cooldown?.reason === "wrong-answer" ? "Tantangan virtual gagal." : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
