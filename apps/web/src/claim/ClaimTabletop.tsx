@@ -1,0 +1,510 @@
+import { signal } from "@preact/signals";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type {
+  AuthMeReply, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLobbyView, ClaimTeamRoomInfo,
+} from "@kelana-ria/contracts";
+import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
+import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
+import { fetchMapConfig } from "../map-config";
+import { createRoomEventBridge } from "../room-events";
+import { MapHost } from "../ui/MapHost";
+import { mountPreact } from "../ui/mount";
+import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
+import "./claim-tabletop.css";
+
+type Room = { lobby: ClaimTeamLobbyView; speed: ClaimTeamRoomInfo["speed"]; board: TabletopMatch | null; received: number };
+type Act = (type: string, fields?: Record<string, unknown>) => Promise<void>;
+
+const duration = (ms: number) => {
+  const seconds = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+};
+
+export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
+  const params = new URLSearchParams(location.search);
+  const packId = params.get("pack") ?? "";
+  const version = Number(params.get("version"));
+  if (!/^[\w-]{1,100}$/.test(packId) || !Number.isSafeInteger(version) || version <= 0) {
+    return mountPreact(root, () => <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
+  }
+  const key = { packId, version };
+  const controller = new AbortController();
+  const { signal: lifetime } = controller;
+  const auth = signal<AuthMeReply | null>(null);
+  const room = signal<Room | null>(null);
+  const history = signal<ClaimTeamHistoryEvent[] | null>(null);
+  const busy = signal(false);
+  const error = signal("");
+  const accountCopied = signal(false);
+  const connection = signal("");
+  let revision = 0;
+  let syncFlight: Promise<void> | undefined;
+  let accountEpoch = 0;
+  let admitted = false;
+
+  const bridge = createRoomEventBridge({
+    signal: lifetime,
+    revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/tabletop/${packId}/${version}/events` },
+    getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: packId, stateRev: revision } : null,
+    isBusy: () => busy.value,
+    onSync: () => sync(),
+    onConnectionChange: state => {
+      connection.value = state === "connected" ? "" : state === "offline" ? "Offline. Menunggu sambungan kembali." : "Menyambung kembali ke ruang…";
+    },
+    heartbeatMs: 4000,
+  });
+
+  function sync() {
+    if (syncFlight) return syncFlight;
+    if (!auth.value?.authenticated || lifetime.aborted) return Promise.resolve();
+    const epoch = accountEpoch;
+    const current = () => !lifetime.aborted && epoch === accountEpoch;
+    syncFlight = (async () => {
+      try {
+        const reply = await sendTabletop(key, "read-claim-team-lobby", {}, lifetime);
+        if (!current()) return;
+        if (!reply.ok || !reply.data.lobby || !reply.data.room) {
+          if (reply.status === 404 || reply.status === 401) {
+            admitted = false;
+            room.value = null;
+            history.value = null;
+            error.value = tabletopError(reply.data.error);
+            if (reply.status === 401) void fetchAuthMe(lifetime).catch(() => {});
+          } else connection.value = tabletopError(reply.data.error);
+          return;
+        }
+        const { lobby, room: info, started } = reply.data;
+        let board: TabletopMatch | null = null;
+        revision = Math.max(revision, reply.data.revision ?? 0);
+        if (started) {
+          const state = await sendTabletop(key, "read-claim-team-match", {}, lifetime);
+          if (!current()) return;
+          const data = state.data;
+          if (!state.ok || !data.scope) {
+            if (state.status === 404 || state.status === 401) {
+              admitted = false;
+              room.value = null;
+              history.value = null;
+              error.value = tabletopError(data.error);
+            } else connection.value = tabletopError(data.error);
+            return;
+          }
+          board = data.scope === "team" ? { scope: data.scope, match: data.match, ...data.tabletop }
+            : { scope: data.scope, match: data.match, ...data.tabletop };
+          revision = Math.max(revision, data.revision ?? 0);
+        }
+        if (!admitted) error.value = "";
+        admitted = true;
+        connection.value = "";
+        room.value = { lobby, speed: info.speed, board, received: performance.now() };
+      } catch {
+        if (current()) connection.value = "Ruang belum dapat diperbarui. Periksa koneksi lalu coba lagi.";
+      } finally {
+        if (current()) bridge.markSynced();
+      }
+    })().finally(() => { syncFlight = undefined; });
+    return syncFlight;
+  }
+
+  onAuthChange(next => {
+    const previous = auth.value;
+    auth.value = next;
+    if (!previous || previous.user?.userId !== next.user?.userId) {
+      const epoch = ++accountEpoch;
+      admitted = false;
+      revision = 0;
+      room.value = null;
+      history.value = null;
+      error.value = "";
+      accountCopied.value = false;
+      bridge.sync();
+      const pending = syncFlight ?? Promise.resolve();
+      void pending.then(() => { if (epoch === accountEpoch) return sync(); });
+    }
+  }, lifetime);
+  void fetchAuthMe(lifetime).then(next => { if (!lifetime.aborted && !auth.value) auth.value = next; }).catch(() => {
+    if (!lifetime.aborted) {
+      auth.value = { authenticated: false, user: null, allowSandboxOtp: false };
+      connection.value = "Status masuk belum dapat diperiksa. Coba lagi saat tersambung.";
+    }
+  });
+
+  const act: Act = async (type, fields = {}) => {
+    if (busy.value) return;
+    const epoch = accountEpoch;
+    busy.value = true;
+    error.value = "";
+    try {
+      await syncFlight;
+      if (lifetime.aborted || epoch !== accountEpoch) return;
+      const result = await sendTabletop(key, type, fields, lifetime);
+      if (lifetime.aborted || epoch !== accountEpoch) return;
+      if (!result.ok) error.value = tabletopError(result.data.error);
+      if (type === "read-claim-team-history" && result.ok) history.value = result.data.events ?? [];
+    } catch {
+      if (!lifetime.aborted && epoch === accountEpoch) error.value = tabletopError();
+    } finally {
+      if (!lifetime.aborted) {
+        if (epoch === accountEpoch) await sync();
+        busy.value = false;
+        bridge.sync();
+      }
+    }
+  };
+
+  function TabletopRoom() {
+    return <div class="claim-tabletop" data-testid="claim-tabletop">
+      <header class="tabletop-header">
+        <div><h1>Competitive Tabletop</h1><p>Claim the City · Uji privat virtual{room.value ? ` · ${room.value.speed}×` : ""}</p></div>
+        <details class="tabletop-menu">
+          <summary>Lainnya</summary>
+          <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
+          <button type="button" class="secondary" onClick={onExit}>Keluar</button>
+        </details>
+      </header>
+      {connection.value && <p role="status">{connection.value}</p>}
+      {error.value && <p class="tabletop-error" role="alert">{error.value}</p>}
+      {!auth.value && <p role="status">Memeriksa akun…</p>}
+      {auth.value && !auth.value.authenticated && <button type="button" class="primary"
+        onClick={() => openAuthModal({ reason: "Masuk dengan akun yang diundang ke Competitive Tabletop." })}>Masuk dengan Email</button>}
+      {auth.value?.user && !room.value && <section>
+        <p>Bagikan ID akun ini secara privat kepada kreator agar dapat dimasukkan ke tim.</p>
+        <div class="tabletop-actions">
+          <label>ID akunmu<input value={auth.value.user.userId} readOnly /></label>
+          <button type="button" class="secondary" onClick={event => {
+            const field = event.currentTarget.parentElement?.querySelector("input");
+            if (field) copyTabletopText(field.value, field, () => { accountCopied.value = true; });
+          }}>{accountCopied.value ? "ID disalin" : "Salin ID akun"}</button>
+          <button type="button" class="primary" onClick={() => void sync()}>Buka lobi</button>
+        </div>
+      </section>}
+      {room.value && (room.value.board
+        ? <Board key={accountEpoch} room={room.value} board={room.value.board} act={act} busy={busy.value} events={history.value} />
+        : <Lobby room={room.value} act={act} busy={busy.value} />)}
+    </div>;
+  }
+  const unmount = mountPreact(root, () => <TabletopRoom />);
+  return () => {
+    controller.abort();
+    closeAuthModal();
+    unmount();
+  };
+}
+
+function Lobby({ room, act, busy }: { room: Room; act: Act; busy: boolean }) {
+  const { lobby } = room;
+  const team = lobby.teams.find(team => team.teamId === lobby.teamId);
+  return <section>
+    <h2>Lobi dua tim</h2>
+    <p>Kuasai landmark terbanyak sebelum waktu habis. Penemuan menjadi penentu jika jumlah landmark dikuasai seri.</p>
+    <p>Kapten memilih rute dan memulai tantangan. Perjalanan dan hasil dihitung oleh ruang virtual, tanpa GPS atau foto. Kartu taktis belum tersedia.</p>
+    <ul class="tabletop-standings">
+      {lobby.teams.map(item => <li key={item.teamId}>
+        <strong>{teamName(item.teamId)}</strong> · {item.memberCount} pemain · {item.ready ? "Siap" : "Belum siap"}
+      </li>)}
+    </ul>
+    {team && <p>{teamName(team.teamId)} · {lobby.isCaptain ? "Kapten" : "Anggota · hanya lihat"}</p>}
+    <div class="tabletop-actions">
+      {lobby.isCaptain && <button type="button" class="primary" disabled={busy}
+        onClick={() => void act("set-claim-team-ready", { ready: !team?.ready })}>{team?.ready ? "Batalkan kesiapan" : "Tim siap"}</button>}
+      {lobby.isOrganizer && <button type="button" class="primary" disabled={busy || lobby.teams.some(team => !team.ready)}
+        onClick={() => void act("start-claim-team-match")}>Mulai pertandingan</button>}
+      {lobby.isOrganizer && <button type="button" class="secondary" disabled={busy} onClick={() => {
+        if (window.confirm("Tutup lobi ini dan lepaskan draf untuk disunting?")) void act("close-claim-team-lobby");
+      }}>Tutup lobi</button>}
+    </div>
+    {lobby.isOrganizer && lobby.teams.some(team => !team.ready) && <p role="status">Kedua kapten harus menyatakan siap sebelum mulai.</p>}
+    <CaptainTransfer lobby={lobby} act={act} busy={busy} />
+  </section>;
+}
+
+function CaptainTransfer({ lobby, act, busy }: { lobby: ClaimTeamLobbyView; act: Act; busy: boolean }) {
+  const teams = lobby.roster.filter(team => team.memberIds.length > 1 &&
+    (lobby.isOrganizer || (lobby.isCaptain && lobby.teamId === team.teamId)));
+  if (!teams.length) return null;
+  return <details class="tabletop-menu">
+    <summary>Ganti kapten</summary>
+    {teams.map(team => <form key={team.teamId} class="tabletop-actions" onSubmit={event => {
+      event.preventDefault();
+      const memberId = new FormData(event.currentTarget).get("member");
+      if (memberId) void act("transfer-claim-captain", { teamId: team.teamId, memberId });
+    }}>
+      <label>Kapten baru · {teamName(team.teamId)}
+        <select name="member" required>
+          <option value="">Pilih ID anggota</option>
+          {team.memberIds.filter(id => id !== team.captainId).map(id => <option key={id} value={id}>{id}</option>)}
+        </select>
+      </label>
+      <button type="submit" class="secondary" disabled={busy}>Alihkan kapten</button>
+    </form>)}
+  </details>;
+}
+
+const eligibilityCopy = {
+  "game-ended": "Waktu habis",
+  "landmark-locked": "Terkunci permanen",
+  "already-discovered": "Sudah ditemukan",
+  "cooldown": "Menunggu kesempatan ulang",
+  "active-attempt": "Tantangan sedang berjalan",
+  "pending-claim-right": "Hak klaim sedang aktif",
+};
+
+function ownershipLabel(landmark: TabletopMatch["match"]["landmarks"][number]) {
+  const owner = landmark.ownership;
+  if (owner.status === "unclaimed") return "Belum dikuasai";
+  const state = owner.status === "locked" ? "Dikunci permanen" : owner.status === "protected" ? "Dilindungi" : "Dikuasai";
+  return `${state} · ${teamName(owner.ownerTeamId)}`;
+}
+
+function Board({ room, board, act, busy, events }: {
+  room: Room; board: TabletopMatch; act: Act; busy: boolean; events: ClaimTeamHistoryEvent[] | null;
+}) {
+  const { match, movement } = board;
+  const team = board.scope === "team" ? board.match : null;
+  const [tab, setTab] = useState<"map" | "score">("map");
+  const [selected, select] = useState<string>();
+  const [lockId, confirmLock] = useState<string>();
+  const [frame, setFrame] = useState(() => performance.now());
+  useEffect(() => {
+    if (match.ended) return;
+    const timer = window.setInterval(() => setFrame(performance.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [match.ended]);
+  const now = match.now + Math.min(Math.max(0, frame - room.received), 8000) * room.speed;
+  const point = match.landmarks.find(point => point.id === selected);
+  const teamPoint = team?.landmarks.find(point => point.id === selected);
+  const route = movement?.destinations.find(route => route.landmarkId === selected);
+  const travel = movement?.travel;
+  const own = team && match.standings.find(item => item.teamId === team.teamId);
+  const name = (id: string) => match.landmarks.find(landmark => landmark.id === id)?.name ?? id;
+  const action = (type: string, fields: Record<string, string> = {}) => void act("claim-team-match-action", {
+    action: { type, actionId: crypto.randomUUID(), ...fields },
+  });
+  const canPlay = team?.isCaptain && !match.ended;
+  const playing = canPlay && !busy;
+
+  return <>
+    {!match.ended && <p class="tabletop-hud">
+      {team ? `${teamName(team.teamId)} · ${team.isCaptain ? "Kapten" : "Hanya lihat"}` : "Pengamat kreator"}
+      {own && ` · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai`}
+      {" · "}<span aria-label="Sisa waktu permainan">{duration(match.deadline - now)} tersisa</span>
+    </p>}
+    {match.ended && <h2>Hasil akhir · Uji virtual</h2>}
+    {!match.ended && <nav class="tabletop-actions" aria-label="Tampilan pertandingan">
+      <button type="button" class="secondary" aria-pressed={tab === "map"} onClick={() => setTab("map")}>Peta</button>
+      <button type="button" class="secondary" aria-pressed={tab === "score"} onClick={() => setTab("score")}>Skor</button>
+    </nav>}
+    {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
+      onOpen={id => { select(id); setTab("map"); }}
+      onCancel={travel && playing ? () => action("cancel-travel") : undefined}
+      onRight={playing ? (type, rightId) => action(type, { rightId }) : undefined} />}
+    <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
+      <TabletopMapView board={board} selected={selected} select={select} />
+      <div class="tabletop-landmarks" aria-label="Daftar landmark">
+        {match.landmarks.map(landmark => <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
+          onClick={() => select(landmark.id)}><strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span></button>)}
+      </div>
+      {point && <section class="tabletop-place" aria-labelledby="tabletop-place-title">
+        <h2 id="tabletop-place-title">{point.name}</h2>
+        <p>{ownershipLabel(point)}{point.ownership.status === "protected" && ` · ${duration(point.ownership.protectedUntil - now)} perlindungan tersisa`}</p>
+        {teamPoint?.narrativeHook && <p>{teamPoint.narrativeHook}</p>}
+        {teamPoint && <p>Upaya tantangan · {teamPoint.effortMinutes} menit</p>}
+        {teamPoint?.imageUrl && <img class="tabletop-place-image" src={teamPoint.imageUrl} alt="" loading="lazy" />}
+        {teamPoint?.cooldown && <p>Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
+        {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
+        {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
+        {team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
+        {canPlay && <div class="tabletop-actions">
+          {route && travel?.landmarkId !== point.id && <button type="button" class="primary" disabled={!playing || Boolean(team.attempt || team.claimRight)}
+            onClick={() => action("travel", { landmarkId: point.id })}>{travel ? "Ubah tujuan" : "Jalan ke sini"}</button>}
+          {movement?.atLandmarkId === point.id && !travel && <button type="button" class="primary"
+            disabled={!playing || teamPoint?.eligibility !== "available"} onClick={() => action("start", { landmarkId: point.id })}>Mulai tantangan</button>}
+          {teamPoint?.canRequestPermanentLock && <button type="button" class="secondary" disabled={!playing}
+            onClick={() => confirmLock(point.id)}>Kunci permanen</button>}
+        </div>}
+        {lockId === point.id && teamPoint?.canRequestPermanentLock && <div class="tabletop-confirm">
+          <p>Kunci menghabiskan satu token tim dan membatalkan usaha klaim lawan di sini. Kunci tidak dapat dilepas.</p>
+          <div class="tabletop-actions">
+            <button type="button" class="primary" disabled={!playing} onClick={() => {
+              confirmLock(undefined);
+              action("permanent-lock", { landmarkId: point.id });
+            }}>Gunakan token kunci</button>
+            <button type="button" class="secondary" onClick={() => confirmLock(undefined)}>Batal</button>
+          </div>
+        </div>}
+      </section>}
+    </section>
+    {(tab === "score" || match.ended) && <section>
+      {!match.ended && <h2>Klasemen</h2>}
+      {match.result && <p><strong>{match.result.winnerTeamIds.length > 1 ? "Menang bersama" : "Pemenang"}</strong> · {match.result.winnerTeamIds.map(teamName).join(", ")}</p>}
+      <ul class="tabletop-standings tabletop-ranking" role="list">
+        {match.standings.map(item => <li key={item.teamId}>
+          <strong>{item.rank}. {teamName(item.teamId)} · {item.ownedLandmarks} dikuasai</strong>
+          <span>{item.uniqueDiscoveries} penemuan</span>
+        </li>)}
+      </ul>
+      <p>Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi.</p>
+      {!match.ended && <CaptainTransfer lobby={room.lobby} act={act} busy={busy} />}
+      {match.ended && (events
+        ? <History events={events} name={name} startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />
+        : <button type="button" class="secondary" disabled={busy} onClick={() => void act("read-claim-team-history")}>Buka riwayat virtual</button>)}
+    </section>}
+  </>;
+}
+
+function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel, onRight }: {
+  team: ClaimTeamChallengeView;
+  travel: NonNullable<TabletopMatch["movement"]>["travel"] | undefined;
+  name: (id: string) => string;
+  now: number;
+  currentLandmarkId?: string | null;
+  onOpen: (id: string) => void;
+  onCancel?: () => void;
+  onRight?: (type: string, id: string) => void;
+}) {
+  const { attempt, claimRight, discoveries, lastAttemptCancellation, lastClaimRightOutcome } = team;
+  const discovery = discoveries.at(-1);
+  const cooldown = team.landmarks.filter(place => place.cooldown).sort((a, b) => (b.cooldown?.until ?? 0) - (a.cooldown?.until ?? 0))[0];
+  const claimPoint = claimRight && team.landmarks.find(landmark => landmark.id === claimRight.landmarkId);
+  return <aside class="tabletop-activity" aria-label="Aktivitas tim">
+    <p role="status">
+      {travel ? `Berjalan ke ${name(travel.landmarkId)}.`
+        : attempt ? `Tantangan virtual di ${name(attempt.landmarkId)} sedang berlangsung.`
+        : claimRight ? `Hak klaim di ${name(claimRight.landmarkId)}.`
+        : currentLandmarkId ? `Tim berada di ${name(currentLandmarkId)}.` : "Tim berada di antara landmark."}
+    </p>
+    {travel && <>
+      <p>{duration(travel.arrivesAt - now)} hingga perkiraan tiba · {Math.ceil(travel.remainingMeters)} m tersisa</p>
+      <div class="tabletop-actions">
+        <button type="button" class="secondary" onClick={() => onOpen(travel.landmarkId)}>Lihat tujuan</button>
+        {onCancel && <button type="button" class="secondary" onClick={onCancel}>Batalkan perjalanan</button>}
+      </div>
+    </>}
+    {attempt && <p>Hasil dikonfirmasi oleh server dalam {duration(attempt.deadline - now)}.</p>}
+    {claimRight && <>
+      {claimPoint?.ownership.status === "protected" && <p>{ownershipLabel(claimPoint)} · {duration(claimPoint.ownership.protectedUntil - now)} perlindungan tersisa</p>}
+      <p>{claimRight.status === "decision"
+        ? `Perkiraan posisi ${claimRight.prospectivePosition} · ${duration(claimRight.decisionExpiresAt - now)} untuk memilih.`
+        : `Posisi antrean ${claimRight.position}. Tetap di landmark. Kepemilikan berpindah otomatis jika giliran dan syarat terpenuhi.`}</p>
+      <p>{claimRight.estimatedWaitMs === null ? "Waktu tunggu belum pasti." : `Perkiraan tunggu ${duration(claimRight.estimatedWaitMs)}.`}
+        {claimRight.presence.status === "unverified" && ` Kehadiran perlu diverifikasi dalam ${duration(claimRight.presence.graceExpiresAt - now)}.`}</p>
+      {onRight && <>
+        <p>Keluar melepas hak klaim. Penemuan dan hak hadiah tetap tercatat.</p>
+        <div class="tabletop-actions">
+          {claimRight.status === "decision" && <button type="button" class="primary" onClick={() => onRight("wait", claimRight.id)}>Ikut antrean</button>}
+          <button type="button" class="secondary" onClick={() => onRight("leave-queue", claimRight.id)}>
+            {claimRight.status === "decision" ? "Lanjut eksplorasi" : "Keluar dari antrean"}
+          </button>
+        </div>
+      </>}
+    </>}
+    <div role="status">
+      {discovery && <p>Penemuan terakhir · {name(discovery.landmarkId)} · {discovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
+        Hak hadiah tercatat untuk upaya {discovery.rewardEntitlement.effortMinutes} menit.</p>}
+      {discovery?.learningExplanation && <p>{discovery.learningExplanation}</p>}
+      {cooldown && <p>{name(cooldown.id)} · {cooldown.cooldown?.reason === "wrong-answer" ? "Tantangan virtual gagal." : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
+      {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
+      {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
+    </div>
+  </aside>;
+}
+
+function TabletopMapView({ board, selected, select }: { board: TabletopMatch; selected?: string; select: (id: string) => void }) {
+  const handle = useRef<BoardMapHandle | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
+  const { map, match, movement } = board;
+  const owner = board.scope === "team" ? board.match.teamId : null;
+  const options: BoardMapUpdateOptions = {
+    start: { ...map.start, name: "Titik awal draf", id: "start", x: 0, y: 0 },
+    startSelectable: false,
+    gameBoundary: map.boundary,
+    selectedId: selected,
+    checkpoints: map.landmarks.map(point => {
+      const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
+      return {
+        ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
+        label: ownershipLabel({ id: point.id, name: point.name, ownership: ownership ?? { status: "unclaimed" } }),
+        statusTag: ownership?.status === "protected" ? "shielded" : ownership?.status,
+        ownerStyle: ownership && ownership.status !== "unclaimed" ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
+      };
+    }),
+    labels: movement ? [{
+      ...movement.position, name: "Posisi virtual tim", label: "Posisi virtual tim",
+      id: "virtual-team-position", x: 0, y: 0, markerKind: "station", selectable: false,
+    }] : [],
+    onSelect: select,
+    onError: () => setUnavailable(true),
+  };
+  const currentOptions = useRef(options);
+  currentOptions.current = options;
+  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected]);
+  return <>
+    <MapHost className="tabletop-map" ariaLabel="Peta virtual landmark" testId="tabletop-map" hidden={unavailable}
+      onMount={container => {
+        const controller = new AbortController();
+        void Promise.all([import("../board-map"), fetchMapConfig(controller.signal)]).then(([{ mountBoardMap }, config]) => {
+          if (!controller.signal.aborted) handle.current = mountBoardMap({ ...currentOptions.current, container, config, theme: "player" });
+        }).catch(() => { if (!controller.signal.aborted) setUnavailable(true); });
+        return () => {
+          controller.abort();
+          handle.current?.destroy();
+          handle.current = null;
+        };
+      }} />
+    {unavailable && <p role="status">Peta belum dapat dibuka. Pilih landmark dari daftar di bawah.</p>}
+  </>;
+}
+
+const reasons: Record<string, string> = {
+  "landmark-locked": "Dibatalkan karena landmark dikunci",
+  "game-ended": "Ditutup saat waktu permainan habis",
+  "wrong-answer": "Hasil tantangan virtual gagal",
+  timeout: "Tantangan habis waktu",
+  acquired: "Klaim diperoleh",
+  abandoned: "Hak dilepas atau percobaan ditinggalkan",
+  departed: "Tim meninggalkan landmark",
+  "decision-expired": "Waktu memilih antrean habis",
+  "presence-expired": "Masa verifikasi kehadiran habis",
+};
+const facts: Record<string, string> = {
+  "match/started": "Pertandingan dimulai",
+  "match/ended": "Pertandingan selesai",
+  "team/captain-changed": "Kapten diganti",
+  "movement/started": "Jalan dimulai",
+  "movement/arrived": "Tim tiba",
+  "movement/canceled": "Perjalanan dibatalkan",
+  "challenge/started": "Tantangan dimulai",
+  "challenge/succeeded": "Tantangan berhasil",
+  "ownership/acquired": "Klaim diperoleh",
+  "ownership/locked": "Kunci permanen digunakan",
+  "ownership/right-offered": "Hak klaim ditawarkan",
+  "ownership/queued": "Tim masuk antrean",
+  "ownership/presence-unverified": "Kehadiran belum terverifikasi",
+  "ownership/presence-verified": "Kehadiran terverifikasi",
+};
+
+function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[]; name: (id: string) => string; startedAt: number }) {
+  const [team, setTeam] = useState("");
+  const [activity, setActivity] = useState("");
+  const teams = [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
+  const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team)) && (!activity || event.activity === activity));
+  return <section aria-labelledby="tabletop-history">
+    <h3 id="tabletop-history">Riwayat virtual</h3>
+    <div class="tabletop-actions">
+      <label>Tim<select value={team} onChange={event => setTeam(event.currentTarget.value)}>
+        <option value="">Semua tim</option>
+        {teams.map(id => <option key={id} value={id}>{teamName(id)}</option>)}
+      </select></label>
+      <label>Aktivitas<select name="activity" value={activity} onChange={event => setActivity(event.currentTarget.value)}>
+        <option value="">Semua aktivitas</option><option value="match">Pertandingan</option>
+        <option value="team">Tim</option><option value="movement">Perjalanan</option>
+        <option value="challenge">Tantangan</option><option value="ownership">Kepemilikan</option>
+      </select></label>
+    </div>
+    {filtered.length ? <ol class="tabletop-history">{filtered.map(event => <li key={event.sequence}>
+      <time>{duration(event.at - startedAt)}</time> · {"teamId" in event && `${teamName(event.teamId)} · `}
+      {"landmarkId" in event && `${name(event.landmarkId)} · `}
+      {"reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
+    </li>)}</ol> : <p>Belum ada catatan yang cocok.</p>}
+  </section>;
+}

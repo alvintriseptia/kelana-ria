@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { catalogUrl } from "./catalog.mjs";
+import { verifyClaimTabletop } from "./claim-tabletop.mjs";
 import { verifyClaimTeamReconnect } from "./claim-team-reconnect.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
@@ -127,6 +128,7 @@ try {
     await buyer.close();
   }
   await verifyClaimTeamReconnect(browser);
+  await verifyClaimTabletop(browser, join(root, "dist"), results);
   console.log("qa:rulebook-claim passed (public admission denial and authorized private team SSE reconnect)");
 } finally {
   await browser?.close();

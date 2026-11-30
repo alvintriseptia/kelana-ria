@@ -1,0 +1,70 @@
+import type {
+  ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
+  ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo,
+} from "@kelana-ria/contracts";
+import { fetchApiJson } from "../player-errors";
+
+export type TabletopKey = { packId: string; version: number };
+export type TabletopMatch = { map: ClaimTabletopMap } & (
+  | { scope: "team"; match: ClaimTeamChallengeView; movement: ClaimTabletopMovement }
+  | { scope: "organizer"; match: ClaimTeamMatchOverview; movement: null }
+);
+export type TabletopReply = {
+  ok?: boolean;
+  error?: string;
+  revision?: number;
+  started?: boolean;
+  lobby?: ClaimTeamLobbyView;
+  room?: Extract<ClaimTeamRoomInfo, { mode: "competitive-tabletop" }>;
+  events?: ClaimTeamHistoryEvent[];
+} & ({
+  scope: "team"; match: ClaimTeamChallengeView;
+  tabletop: { map: ClaimTabletopMap; movement: ClaimTabletopMovement };
+} | {
+  scope: "organizer"; match: ClaimTeamMatchOverview;
+  tabletop: { map: ClaimTabletopMap; movement: null };
+} | { scope?: undefined });
+
+export function tabletopLink({ packId, version }: TabletopKey) {
+  return '/?' + new URLSearchParams({ play: "claim-tabletop", pack: packId, version: String(version) });
+}
+
+export function sendTabletop(key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal) {
+  return fetchApiJson<TabletopReply>("/api/rulebooks", {
+    body: { ...fields, ...key, type, roomMode: "competitive-tabletop" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    cache: "no-store",
+  });
+}
+
+const errors: Record<string, string> = {
+  "auth-required": "Sesi masuk telah berakhir. Masuk lagi dengan akun yang diundang.",
+  "claim-team-lobby-unavailable": "Ruang belum tersedia untuk akun ini. Periksa undangan atau minta kreator menambahkan ID akunmu.",
+  "claim-team-lobby-exists": "Ruang untuk versi ini sudah dibuat. Buka lobi yang ada.",
+  "invalid-team-roster": "Periksa ID akun terdaftar, anggota yang rangkap, dan batas ukuran tim.",
+  "invalid-tabletop-manifest": "Periksa titik mulai, sambungan rute dan parameter tantangan. Rute harus melalui koordinat dalam batas peta dan berakhir tepat di landmark.",
+  "validation-failed": "Periksa bundel draf dan lengkapi aturan serta landmark yang belum valid.",
+  "claim-team-challenges-required": "Lengkapi tantangan di setiap landmark sebelum mulai.",
+  "teams-not-ready": "Tunggu kedua kapten menyatakan siap, lalu coba lagi.",
+  "captain-only": "Hanya kapten saat ini yang dapat melakukan aksi ini.",
+  "route-unavailable": "Tidak ada rute tersimpan ke landmark ini dari posisi tim saat ini.",
+  "already-at-landmark": "Tim sudah berada di landmark ini.",
+  "team-busy": "Selesaikan aktivitas tim yang sedang berlangsung terlebih dahulu.",
+  "game-ended": "Waktu permainan sudah habis. Lihat hasil akhir.",
+  "landmark-locked": "Landmark dikunci permanen. Pilih tujuan lain.",
+  "claim-team-match-started": "Permainan sudah dimulai. Perbarui tampilan.",
+};
+
+export function tabletopError(code?: string) {
+  return (code && Object.hasOwn(errors, code) ? errors[code] : undefined)
+    ?? "Aksi belum dapat dikonfirmasi. Perbarui ruang dan periksa status tim sebelum mencoba lagi.";
+}
+
+export const TABLETOP_TEAMS = ["east", "west"] as const;
+export const teamName = (id: string) => id === "east" ? "Tim Timur" : id === "west" ? "Tim Barat" : id;
+
+export function copyTabletopText(text: string, field: HTMLInputElement, done: () => void) {
+  field.focus();
+  field.select();
+  void navigator.clipboard?.writeText(text).then(done).catch(() => {});
+}

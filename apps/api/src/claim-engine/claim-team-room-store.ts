@@ -362,7 +362,7 @@ export function createClaimTeamRoomStore({
         let reply;
         switch (input.type) {
           case "read-claim-team-lobby":
-            reply = accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+            reply = accept({ lobby: lobbyView(lobby, key, actor, organizer), ...(virtual ? { started: Boolean(match) } : {}) });
             break;
           case "set-claim-team-ready": {
             const error = match ? "claim-team-match-started" : lobby.setReady(actor, input.ready);
