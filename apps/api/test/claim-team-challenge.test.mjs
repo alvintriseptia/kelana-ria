@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, test } from "node:test";
 import * as api from "../dist/index.js";
 import { createClaimTeamLobby } from "../dist/claim-engine/claim-team-lobby.js";
+import { sanitizeSeekPhoto } from "../dist/seek-photo.js";
 import sharp from "sharp";
 import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 
@@ -325,4 +326,23 @@ test("C05 trusted photo-processing failure preserves the attempt without treatin
   assert.equal(f.match.view("a2").attempt.id, attemptId);
   assert.equal(f.match.view("a2").attempt.deadline, epoch + 3 * minute);
   assert.equal(f.stored(), 0);
+});
+
+test("C03 a newer on-site presence report does not invalidate in-flight photo submission", async () => {
+  let resume;
+  const pending = new Promise(resolve => { resume = resolve; });
+  const f = fixture({
+    steps: [photoStep],
+    preparePhoto: async encoded => {
+      await pending;
+      return sanitizeSeekPhoto(encoded);
+    },
+  });
+  const { attemptId } = f.start();
+  const submitting = f.submit("a", attemptId, [{ photoBase64: png }]);
+  f.at(1_000);
+  assert.equal(f.match.presence("a", attemptId, f.fix()).ok, true);
+  resume();
+  assert.equal((await submitting).ok, true);
+  assert.equal(f.stored(), 1);
 });

@@ -224,13 +224,15 @@ export function createClaimTeamMatch({
   function location(attempt: Attempt, team: Team, fix: LocationFix, at: number, captainRevision: number) {
     const landmark = attempt.landmark;
     const check = verifyGpsAtPoint(landmark, fix, at, gps, landmark.interactionRadiusMeters);
-    if (!check.ok && check.error !== "outside-radius") return check;
-    if ((attempt.lastFix.captainRevision === captainRevision && fix.timestamp < attempt.lastFix.timestamp) ||
-        (!check.ok && fix.timestamp < attempt.startedAt)) {
-      return { ok: false as const, error: "stale-fix" as const };
+    const priorAt = attempt.lastFix.captainRevision === captainRevision ? attempt.lastFix.timestamp : -Infinity;
+    if (check.ok) {
+      if (fix.timestamp > priorAt) attempt.lastFix = { captainRevision, timestamp: fix.timestamp };
+    } else if (check.error === "outside-radius") {
+      if (fix.timestamp < Math.max(priorAt, attempt.startedAt)) {
+        return { ok: false as const, error: "stale-fix" as const };
+      }
+      fail(team, attempt, "departed", at);
     }
-    if (check.ok) attempt.lastFix = { captainRevision, timestamp: fix.timestamp };
-    else fail(team, attempt, "departed", at);
     return check;
   }
 
