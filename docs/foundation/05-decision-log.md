@@ -1,34 +1,45 @@
-# Decision log — Foundation v1.0
+# Decision log — Foundation v1.1
 
-Nine major directions are approved for [Foundation v1.0](README.md). Examples, working parameters and open semantics retain their status in the relevant specifications.
+[Foundation v1.0 delivery](https://github.com/alvintriseptia/kelana-ria/issues/269) established D01–D09. The product owner approved O01–O10 on 30 November 2026 in [E00b / #272](https://github.com/alvintriseptia/kelana-ria/issues/272). Read the linked specs for exact rules. The approvals establish product behavior and working defaults. Field and balance evidence still needs to be collected.
 
-| ID | Approved decision | Consequence |
+| ID | Approved direction | Consequence |
 |---|---|---|
-| D01 | Teams-first | No public Claim Solo/FFA; other formats unaffected |
-| D02 | Captain-only gameplay | One captain executes; team owns resources; teammates read authorized information |
-| D03 | Captain GPS + honor system | Team must remain together; no mandatory member tracking |
-| D04 | Strict Permanent Lock | New, retry and ongoing rival challenges closed; pending rights expire; already-earned rewards retained |
-| D05 | Unlimited retry with 20m cooldown per team × landmark | Explore elsewhere; once-success limit still applies |
-| D05a | Second Chance clears cooldown | Once per team × landmark, cannot bypass lock |
-| D06 | Hard cutoff | No overtime, grace, special scoring or sudden death |
-| D07 | Competitive probability-based tabletop + facilitator Sandbox | Shared engine, destination-based timed movement, trusted test inputs |
-| D08 | Real-time tactical card activation | No reaction window; atomic server validation, invalid actions free, no retroactive cancellation unless explicitly designed |
-| D09 | Clean-slate pre-release Claim transition | Delete unused prototype code/packs/test data; no archive or compatibility layer solely for prototypes; retain useful unrelated platform/Hide & Seek |
+| D01 | Teams-only Claim, without zones | No public Claim Solo/FFA |
+| D02 | Captain-only gameplay | One captain executes, team owns resources, teammates read authorized state |
+| D03 | Captain GPS and team co-location | Team stays together on foot without continuous member tracking |
+| D04 | Strict Permanent Lock | Reject new and retry attempts, cancel ongoing rival attempts and pending rights, preserve earned discoveries and rewards |
+| D05 | Retry with 20m cooldown per team and landmark | One discovery per team and landmark, independent retries elsewhere |
+| D05a | Second Chance clears active cooldown | Once per team and landmark, never bypasses lock |
+| D06 | Hard cutoff | Freeze score at deadline, shared victory on ties in ownership and discoveries |
+| D07 | Competitive probability-based tabletop and facilitator Sandbox | Shared engine with trusted test inputs |
+| D08 | Real-time tactical cards | Atomic validation and payment, no reaction window or unintended retroactive cancellation |
+| D09 | Clean pre-release transition | Replace obsolete Claim slices incrementally and preserve shared services and supported formats |
 
-Other agreed baselines: no zone score; 5m protection +2m Shield once/cycle; one Permanent Lock Token/team; one-time Claim Right, Wait/Abandon FIFO; successful discovery and reward independent of ownership; score owned → discovered → shared victory; 22 card concepts; max 5 hand, 20m attack window + 5m post-Curse immunity. Parameters still subject to real playtesting, not evidence of balance.
+## Approved owner decisions
 
-## Outstanding semantic gates (not approved by this document)
-| Gate | Question / suggested direction | Blocks |
+| ID | Decision | Specification |
 |---|---|---|
-| O01 | Captain Transfer: voluntary transfer, organizer recovery, identity checks, old-captain revocation and behavior when no captain online | E01a/E04b |
-| O02 | Presence freshness, on-site waiting, disconnect grace; prove only captain location, not full team; safe waiting | E02a/E03a/E03b |
-| O03 | Incorrect answer/timeout/abort classifications, multi-step failure and challenge cancellation; no cooldown for technical failures proposed | E02a/E09 |
-| O04 | One active challenge or queue per team recommended; decision timeout, departure and FIFO tie/expiry ordering | E03a |
-| O05 | Photo approval pending at deadline/lock, automatic scheduled-event ordering and restart catch-up; only confirmed success before cutoff proposed | E02a/E04a/E04b |
-| O06 | Reward tiers, starting hand, offer expiration, full hand and card shortage resolution | E06 |
-| O07 | Safe Passage eligibility, Sacrifice Master cost, Recycle provenance, Fog vs public facts, Open Hand, Empty Pocket and optional task details; compendium lists further specifics | E07–E10 |
-| O08 | Virtual distance/outcomes/seed, movement cancellation, facilitator roles and clock controls, test retention | E05a–c/E14 |
-| O09 | Inventory removable Claim fixtures/local data and references; preserve unrelated records, avoid blanket DB deletion | E00a/transition |
-| O10 | Final landmark list, route, starts, accessibility, answers, permissions, human engagement and community interest | Implementation authorization/official release |
+| O01 | Manual captain transfer by current captain, organizer recovery, immediate revocation of former captain, team resources persist | [Participants](02-claim-the-city-rulebook.md#1-mode-and-participants-d01d03) |
+| O02 | Captain-only GPS for location-sensitive actions, queue grace and forfeiture, field-test freshness/accuracy settings | [Participants](02-claim-the-city-rulebook.md#1-mode-and-participants-d01d03), [queue](02-claim-the-city-rulebook.md#4-ownership-and-claim-right) |
+| O03 | Final-answer, timeout, abandon and departure failure rules, verified technical failure, multi-step and retry behavior | [Challenges](02-claim-the-city-rulebook.md#3-challenge-lifecycle-d04d05) |
+| O04 | Exclusive challenge/queue, 30s decision, Wait acceptance FIFO, presence-aware auto-transfer and retained earned outcomes | [Queue](02-claim-the-city-rulebook.md#4-ownership-and-claim-right) |
+| O05 | Technical photo acceptance, strict cutoff and event ordering, idempotent restart and private factual history | [Challenges](02-claim-the-city-rulebook.md#3-challenge-lifecycle-d04d05), [deadline](02-claim-the-city-rulebook.md#6-deadline-and-scoring-d06), [history](02-claim-the-city-rulebook.md#7-engineering-invariants-and-history) |
+| O06 | Shared deck, team capacity, authored tiers, reward expiry and eligible reshuffle | [Deck and rewards](03-tactical-card-compendium.md#deck-and-rewards) |
+| O07 | Approved effects and costs for 22 card types, Curse windows, filtering, provenance and tactical visibility | [Card compendium](03-tactical-card-compendium.md) |
+| O08 | Frozen route distances, configured outcomes, clock scaling, Sandbox isolation and repeatability | [Playtest Lab](04-playtest-lab-spec.md) |
+| O09 | Remove obsolete Claim artifacts as replaced, with meaningful replacement checks and no compatibility solely for prototypes | [Transition](07-engineering-roadmap.md#clean-transition-d09), [inventory](../qa/claim-foundation-transition.md) |
+| O10 | Build the MVP, then use it to validate community interest. Internal playtests can begin as applicable engineering gates pass. Official release requires field evidence and owner sign-off. | [Delivery gates](07-engineering-roadmap.md#delivery-gates) |
 
-Captain Transfer and Discovery Exchange are proposed follow-ups, not final detailed requirements. No unresolved decision may be settled silently by an agent; unblock only affected slices after owner decision. No implementation authorization or GitHub mutation follows merely from documenting this baseline.
+## Remaining technical and field questions
+
+| Area | Open work | Affected slices |
+|---|---|---|
+| Captain recovery and presence | Verify recovery credentials, persisted authority, queue reconciliation after transfer/reconnect and usable GPS thresholds in the field | E01a/E03a/E04b/E13 |
+| Technical failure and evidence | Define infrastructure failures using trusted evidence and tests. Verify successful storage and retry race handling. Scope access and retention for private evidence. | E02a/E04b |
+| FIFO and event ties | Test simultaneous Wait/expiry and other same-time transitions not settled by the deadline and scheduled-before-action rules. Resolve remaining ties in the affected slice. | E03a/E04a/E04b |
+| Card implementation | Resolve overlapping offers, filtering before first success, exact Wiretap payload, target/no-op edges and privacy. Test timed instance lifecycle and interactions. Card counts are a working balance baseline. | E06–E10/E12 |
+| Lab implementation | Verify routing provider/license, RNG implementation and test-data retention. Route estimates, speeds and success probabilities require calibration. | E05a–c/E14 |
+| Prototype cleanup | Inspect actual data dependencies and safeguards before deleting disposable records in the slice replacing them. | E01a–E11 |
+| Field and community validation | Choose final landmarks and starts. Verify routes, access, safety, answers and permissions. Collect human engagement evidence and owner sign-off for release. Track community validation in [#243](https://github.com/alvintriseptia/kelana-ria/issues/243). | E12–E13 |
+
+Resolve the open details when they affect an issue and escalate unresolved product semantics to the owner. Existing synthetic and prototype results are historical evidence. Discovery Exchange remains an optional organizer activity.

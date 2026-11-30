@@ -1,6 +1,6 @@
 # First-time player observation protocol
 
-The Compact Solo and zone-score tasks below describe the superseded Claim prototype. Keep the uncoached observation method, comprehension, denied-location retry and map/list fallback tasks, and the Hide & Seek walkthrough. Plan revised Claim observation under [C24, C26 and C27](../foundation/06-acceptance.md#scenarios) and the [issue transition](claim-foundation-transition.md#open-issues).
+The Compact Solo and zone-score tasks below describe the superseded Claim prototype. Keep the uncoached observation method, comprehension, denied-location retry and map/list fallback tasks, and the Hide & Seek walkthrough. Plan revised Claim observation under [C24, C26 and C27](../foundation/06-acceptance.md#scenarios) and the [issue transition](claim-foundation-transition.md#backlog-status).
 
 This protocol was prepared to collect comprehension evidence for [issue #7](https://github.com/alvintriseptia/kelana-ria/issues/7) and the edition tutorial in [issue #84](https://github.com/alvintriseptia/kelana-ria/issues/84).
 

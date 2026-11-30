@@ -2,7 +2,7 @@
 
 Desk review for [issue #85](https://github.com/alvintriseptia/kelana-ria/issues/85), 23 November 2026. The sample cards are editor and field-test material. Their answers, location access, signage, and time estimates still require the checks in [the field protocol](../qa/field-calibration-protocol.md#3-claim-the-city-question-comparison-a17-a21).
 
-The pack and route references below describe the earlier Claim prototype. Treat the observation prompts as research candidates. Field review for Rediscover Blok M follows [Foundation C27 and O10](../foundation/06-acceptance.md#scenarios) and the community-interest gate.
+The pack and route references below describe the earlier Claim prototype. Treat the observation prompts as research candidates. Field review for Rediscover Blok M follows [Foundation C27 and O10](../foundation/06-acceptance.md#scenarios) and the [official release gates](../foundation/07-engineering-roadmap.md#delivery-gates).
 
 ## Content in the prototype packs
 
