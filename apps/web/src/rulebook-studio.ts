@@ -90,6 +90,8 @@ import {
   updateStationAttributes,
   approxMeters,
   formatStudioProximity,
+  renderBuiltInTransitPanel,
+  renderStudioSources,
   type JakartaTransitCatalog,
   type Step2State,
   type Step2Target,
@@ -248,7 +250,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let poiDrawer: ReturnType<typeof mountStudioPoiDrawer> | undefined;
   let stopPoiPreview: (() => void) | undefined;
   let mapCfgPromise: Promise<MapConfig> | null = null;
-  let transitCatalogPromise: Promise<JakartaTransitCatalog | null> | null = null;
   let savingMap = false;
   let mapEdits = new Map<string, Map<string, string>>();
   const mapEditsByDraft = new Map<string, typeof mapEdits>();
@@ -272,6 +273,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     mapFailed: false,
     lastClickedCoord: null,
     transitCatalog: null,
+    transitStatus: "idle",
+    transitPage: 0,
     enabledTransitModes: {
       mrt: true,
       lrt: true,
@@ -400,6 +403,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     step2.pointQuery = "";
     step2.transitQuery = "";
     step2.transitFilter = "all";
+    step2.transitPage = 0;
     step2.pointPage = 0;
     step2.zoneId = null;
     zoneStorageKey = "";
@@ -755,7 +759,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (!host) return;
     host.hidden = step2.drawer !== "osm-pois" || !isEditable(active);
     if (host.hidden) {
-      if (poiDrawer) destroyPoiDrawer();
+      studioMapHandle?.setPoiCandidates([], null);
       return;
     }
     if (!poiDrawer) {
@@ -772,10 +776,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       stopPoiPreview = effect(() => {
         const candidates = drawer.candidates.value;
         const selected = drawer.selected.value;
-        if (!assistant?.open.peek()) studioMapHandle?.setPoiCandidates(candidates, selected);
+        if (!host.hidden && !assistant?.open.peek()) studioMapHandle?.setPoiCandidates(candidates, selected);
       });
     }
     poiDrawer.update(active, savingMap);
+    if (!assistant?.open.peek()) studioMapHandle?.setPoiCandidates(poiDrawer.candidates.peek(), poiDrawer.selected.peek());
   }
 
   async function importStudioPoi(candidate: StudioPoiCandidate, attribution: GeoAttribution, zoneId?: string) {
@@ -836,18 +841,17 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   }
 
   function ensureTransitCatalog() {
-    if (step2.transitCatalog) return;
-    if (!transitCatalogPromise) {
-      transitCatalogPromise = apiJson<JakartaTransitCatalog>("/api/transit/jakarta")
-        .then((catalog) => (Array.isArray(catalog?.stations) ? catalog : null))
-        .catch(() => null);
-    }
-    void transitCatalogPromise.then((catalog) => {
-      if (catalog && !step2.transitCatalog) {
+    if (step2.transitStatus !== "idle") return;
+    step2.transitStatus = "loading";
+    void apiJson<JakartaTransitCatalog>("/api/transit/jakarta")
+      .then(catalog => Array.isArray(catalog?.stations) ? catalog : null)
+      .catch(() => null)
+      .then(catalog => {
+        if (signal.aborted) return;
         step2.transitCatalog = catalog;
+        step2.transitStatus = catalog ? "ready" : "error";
         if (step === 2) render();
-      }
-    });
+      });
   }
 
   const MAX_STEP2_UNDO = 10;
@@ -1397,9 +1401,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
           <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
           <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
-          <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? "readonly" : ""}><small>${active.communitySlug ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
+          <div class="studio-price-field">
+            <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? 'readonly aria-describedby="studio-community-price"' : ""}></label>
+            ${active.communitySlug ? '<small id="studio-community-price">Edisi komunitas tersedia gratis.</small>' : `<details class="studio-price-help"><summary>Panduan harga paket</summary><p>Setelah terbit, paket bisa dijual sekali beli di katalog.</p></details>`}
+          </div>
         </div>
-        <label class="rb-field"><span>Ringkasan Paket</span><input id="ed-meta-summary" value="${escapeText(active.pack.meta.summary)}" ${disabled}></label>
+        <label class="rb-field"><span>Ringkasan Paket</span><textarea id="ed-meta-summary" rows="3" ${disabled}>
+${escapeText(active.pack.meta.summary)}</textarea></label>
         </div>
         <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
           <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
@@ -2013,7 +2021,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (open && selected) {
       studioMapHandle.setPoiCandidates(chatProposalPins(chatProposalRows(proposals).filter(row => selected.has(row.key))), null);
     } else {
-      studioMapHandle.setPoiCandidates(poiDrawer?.candidates.value ?? [], poiDrawer?.selected.value ?? null);
+      studioMapHandle.setPoiCandidates(
+        step2.drawer === "osm-pois" ? poiDrawer?.candidates.value ?? [] : [],
+        step2.drawer === "osm-pois" ? poiDrawer?.selected.value ?? null : null,
+      );
     }
   }
 
@@ -2314,8 +2325,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       </section>`;
     }
     const editor = view === "editor" && !!active && !authRequired;
-    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-editor", editor);
-    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-library", view !== "review" && !editor);
+    const editorShell = editor || Boolean(teamDraft && !authRequired);
+    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-editor", editorShell);
+    root.querySelector(".studio-shell")!.classList.toggle("studio-shell-library", view !== "review" && !editorShell);
     const headerSlot = root.querySelector<HTMLElement>("#st-header-slot")!;
     const stepperSlot = root.querySelector<HTMLElement>("#st-stepper-slot")!;
     const stepHeading = root.querySelector<HTMLElement>("#st-step-heading")!;
@@ -2424,6 +2436,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       if (topSlot && mapHost && fallbackEl && bottomSlot && studioMapKey === draftKey) {
         topSlot.innerHTML = renderStep2Top(step2, editable);
         bottomSlot.innerHTML = renderStep2Bottom(active, step2, editable, claimStep3);
+        const sourceTabs = mapSlot.querySelector<HTMLElement>("#st-source-tabs")!;
+        sourceTabs.innerHTML = renderStudioSources(step2, editable);
+        const transit = mapSlot.querySelector<HTMLElement>("#st-transit-source")!;
+        transit.hidden = step2.drawer !== "transit";
+        if (!transit.hidden) transit.innerHTML = renderBuiltInTransitPanel(active, step2, editable);
         restoreOpenAccordions(bottomSlot);
         restoreMapFields();
         mapHost.hidden = step2.mapFailed;
@@ -2477,8 +2494,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (metaByline) updatedPack.meta.byline = metaByline;
     const metaCity = root.querySelector<HTMLInputElement>("#ed-meta-city")?.value.trim();
     if (metaCity) updatedPack.meta.cityLabel = metaCity;
-    const metaSummary = root.querySelector<HTMLInputElement>("#ed-meta-summary")?.value.trim();
-    if (metaSummary) updatedPack.meta.summary = metaSummary;
+    const metaSummary = root.querySelector<HTMLTextAreaElement>("#ed-meta-summary")?.value;
+    if (metaSummary !== undefined) updatedPack.meta.summary = metaSummary;
     const metaPriceEl = root.querySelector<HTMLInputElement>("#ed-meta-price");
     if (metaPriceEl) updatedPack.meta.priceIdr = Number(metaPriceEl.value || 0);
 
@@ -2570,7 +2587,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const byline = root.querySelector<HTMLInputElement>("#ed-meta-byline")?.value.trim();
     const city = root.querySelector<HTMLInputElement>("#ed-meta-city")?.value.trim();
     const price = Number(root.querySelector<HTMLInputElement>("#ed-meta-price")?.value ?? 0);
-    const summary = root.querySelector<HTMLInputElement>("#ed-meta-summary")?.value.trim();
+    const summary = root.querySelector<HTMLTextAreaElement>("#ed-meta-summary")?.value;
     const setField = (name: string, text: string) => {
       const el = preview.querySelector<HTMLElement>(`[data-preview-field="${name}"]`);
       if (el) el.textContent = text;
@@ -2636,9 +2653,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     if (target instanceof HTMLInputElement && (target.id === "st-transit-search" || target.id === "st-point-search")) {
       const pos = target.selectionStart ?? target.value.length;
-      if (target.id === "st-transit-search") step2.transitQuery = target.value;
-      else step2.pointQuery = target.value;
-      step2.pointPage = 0;
+      if (target.id === "st-transit-search") {
+        step2.transitQuery = target.value;
+        step2.transitPage = 0;
+      } else {
+        step2.pointQuery = target.value;
+        step2.pointPage = 0;
+      }
       render();
       const refreshed = root.querySelector<HTMLInputElement>(`#${target.id}`);
       if (refreshed) {
@@ -2700,7 +2721,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     }
     if (target instanceof HTMLSelectElement && target.id === "st-transit-filter") {
       step2.transitFilter = target.value as Step2State["transitFilter"];
-      step2.pointPage = 0;
+      step2.transitPage = 0;
       render();
       root.querySelector<HTMLSelectElement>("#st-transit-filter")?.focus({ preventScroll: true });
       return;
@@ -3074,16 +3095,17 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       const drawer = btn.dataset.mapDrawer as NonNullable<Step2State["drawer"]>;
       step2.drawer = step2.drawer === drawer ? null : drawer;
       if (step2.drawer === "osm-pois") step2.mapMode = "select";
-      step2.pointPage = 0;
       render();
       const focus = !step2.drawer ? `[data-map-drawer="${drawer}"]`
         : drawer === "osm-pois" ? "#st-osm-heading"
-          : drawer === "points" ? "#st-point-search" : "#st-transit-search";
+          : drawer === "points" ? "#st-point-search"
+            : step2.transitStatus === "ready" ? "#st-transit-search" : "#st-transit-source";
       root.querySelector<HTMLElement>(focus)?.focus();
       return;
     }
-    if (btn.dataset.pointPage !== undefined) {
-      step2.pointPage = Number(btn.dataset.pointPage);
+    if (btn.dataset.transitPage !== undefined || btn.dataset.pointPage !== undefined) {
+      if (btn.dataset.transitPage !== undefined) step2.transitPage = Number(btn.dataset.transitPage);
+      else step2.pointPage = Number(btn.dataset.pointPage);
       render();
       root.querySelector<HTMLButtonElement>(".studio-point-item, [data-toggle-transit-id]")?.focus();
       return;
@@ -3572,6 +3594,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         studioMapHandle?.recenter();
         return;
       }
+      if (mapAction === "retry-transit") {
+        step2.transitStatus = "idle";
+        ensureTransitCatalog();
+        render();
+        return;
+      }
       if (mapAction === "new-zone" || mapAction === "new-vertex") {
         if (mapAction === "new-zone") {
           step2.zoneId = null;
@@ -3648,62 +3676,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           }
           render();
           focusField('[data-map-action="gps-verify-point"]');
-          return;
-        }
-        if (mapAction === "gps-add" || mapAction === "gps-move-selected") {
-          if (step2.locatingGps) return;
-          const coord = await requestStudioGpsFix();
-          if (!coord) return;
-          const latest = currentDraft();
-          if (!latest || !isEditable(latest) || latest.packId !== active.packId || latest.version !== active.version) {
-            step2.locatingGps = false;
-            step2.gpsFeedback = "";
-            render();
-            return;
-          }
-          const latestPack = structuredClone(latest.pack);
-          const latestSnap = structuredClone(latest.snapshot);
-          if (mapAction === "gps-move-selected") {
-            const target = step2.selected ?? ensureStep2Selection(latest, step2);
-            if (!target) {
-              step2.locatingGps = false;
-              step2.gpsFeedback = "";
-              render();
-              return;
-            }
-            const undoEntry = snapshotStep2Undo(latest, "Pindah titik ke GPS");
-            if (!moveTargetCoordInDraft(latestPack, latestSnap, target, coord)) {
-              step2.undoStack.pop();
-              step2.locatingGps = false;
-              step2.gpsFeedback = "";
-              render();
-              return;
-            }
-            step2.lastClickedCoord = coord;
-            step2.locatingGps = false;
-            step2.gpsError = "";
-            step2.gpsFeedback = "Titik ditempatkan di posisimu";
-            studioMapHandle?.panTo(coord);
-            await persistStep2WithUndo(latestPack, latestSnap, undoEntry, "Titik ditempatkan di posisimu.", editKey);
-            return;
-          }
-          const undoEntry = snapshotStep2Undo(latest, "Tambah titik di GPS");
-          if (step2.subTab === "boundary") {
-            latestSnap.boundaryPolygon.push(coord);
-            syncBoundaryTransitStationsInDraft(latestPack, latestSnap, step2);
-          } else if (step2.subTab === "start") {
-            latestSnap.startPoint.latitude = coord.latitude;
-            latestSnap.startPoint.longitude = coord.longitude;
-            step2.selected = { kind: "start", id: latestSnap.startPoint.id };
-          } else {
-            addPointAtCoordInDraft(latestPack, latestSnap, coord, "di posisimu");
-          }
-          step2.lastClickedCoord = coord;
-          step2.locatingGps = false;
-          step2.gpsError = "";
-          step2.gpsFeedback = "Titik ditempatkan di posisimu";
-          studioMapHandle?.panTo(coord);
-          await persistStep2WithUndo(latestPack, latestSnap, undoEntry, "Titik ditempatkan di posisimu.");
           return;
         }
         if (mapAction === "apply-selected" && step2.selected) {

@@ -88,11 +88,18 @@ The concept check writes frames to `apps/web/qa-results/studio-concept/`. It cov
 ## Production authoring workspace
 
 The four production steps live at `/?play=rulebook-studio`. The draft header
-shows the current edition, version, editability, and the last save state. Wide
-screens get a full step rail. Tablet layouts keep the compact rail and place the
-location editor beside the map when there is room. On phones, location details
-expand below the map and a pin or a list selection opens the same editor. An
-in-flow detail panel keeps the entire form reachable with a phone keyboard open.
+shows the edition, version, editability and save state. The editor fits the
+viewport, with the steps above the active workspace. On desktop and tablet, the
+location sources and inspector scroll independently beside the map. On phones,
+the bounded workspace scrolls so the source controls, map and details are
+reachable while editing with the keyboard.
+
+The [editor refinement prototype](editor-refinement.html) records the approved
+direction for #296. Its other interactions describe later Studio slices. In the
+production editor, **Transit Jakarta** and **Kurasi POI** have separate panels
+with independent state. Pins and coordinate fields place authored locations.
+The field proximity check remains available. **Ringkasan Paket** is multiline,
+and optional individual-price guidance opens from **Panduan harga paket**.
 
 The production map keeps its canvas, source, and camera while creators change
 steps within a draft. The location editor distinguishes staged changes from
@@ -116,8 +123,7 @@ STUDIO_BASELINE_DIST=/absolute/path/to/baseline/web/dist node apps/web/qa/studio
 The workspace script captures all four steps in both formats at the six
 viewports above with reduced motion enabled. It writes before and after frames
 and JS/CSS transfer measurements under `apps/web/qa-results/studio-workspace/`.
-Build the baseline from `e02fe46` to compare the previous production layout
-with the current build. The fixtures are cloned from the real official packs
+Use baseline `fdc7ca0` for the #296 refinement or `e02fe46` for the original production workspace comparison. The fixtures are cloned from the real official packs
 through the production editor and use local offline map data. The screenshots
 and automated browser interactions are simulated QA evidence.
 
