@@ -590,29 +590,26 @@ export function rulebookStore(
   const claimLobbyKey = (packId: string, version: number) => JSON.stringify([packId, version]);
 
   function claimTeamLobbyAction(credential: string, packId: string, version: number, input: Record<string, unknown>) {
+    const unavailable = { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
     const record = getRecord(packId, version);
     if (!credential.startsWith("user:") || !record || !isClaimTeamRulebook(record.pack) ||
-        (record.status !== "draft" && record.status !== "changes-requested")) {
-      return { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
-    }
+        (record.status !== "draft" && record.status !== "changes-requested")) return unavailable;
     const organizer = canAuthor(record, credential, true);
     const actor = credential.slice(5);
     const key = claimLobbyKey(packId, version);
     let lobby = claimTeamLobbies.get(key);
     if (input.type === "create-claim-team-lobby") {
-      if (!organizer) return { ok: false, status: 403, error: "organizer-only" } as const;
+      if (!organizer) return unavailable;
       if (lobby) return { ok: false, status: 409, error: "claim-team-lobby-exists" } as const;
       if (!validateClaimTeamRulebook(record.pack, record.snapshot).ok) {
         return { ok: false, status: 400, error: "validation-failed" } as const;
       }
-      if (!options.hasAccount) return { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
+      if (!options.hasAccount) return unavailable;
       lobby = createClaimTeamLobby(record.pack.session, input.roster, options.hasAccount);
       if (!lobby) return { ok: false, status: 400, error: "invalid-team-roster" } as const;
       claimTeamLobbies.set(key, lobby);
     }
-    if (!lobby?.view(packId, version, actor, organizer)) {
-      return { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
-    }
+    if (!lobby?.view(packId, version, actor, organizer)) return unavailable;
     let error: string | undefined;
     switch (input.type) {
       case "read-claim-team-lobby":

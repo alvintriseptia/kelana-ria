@@ -55,7 +55,10 @@ test("E01a draft validation and authenticated lobby stay outside Claim gameplay 
     { teamId: "west", memberIds: [rival.id, rivalMate.id], captainId: rival.id },
   ];
   assert.equal((await guest.post(api, { type: "read-claim-team-lobby", packId, version })).status, 401);
-  assert.equal((await send(teammate, "create-claim-team-lobby", { roster })).status, 403);
+  const nonOwnerCreate = await send(teammate, "create-claim-team-lobby", { roster });
+  const unknownDraftCreate = await send(teammate, "create-claim-team-lobby", { roster, packId: "missing-team-pack" });
+  assert.equal(nonOwnerCreate.status, 404);
+  assert.deepEqual(nonOwnerCreate.body, unknownDraftCreate.body);
   for (const invalidRoster of [
     [{ ...roster[0], captainId: rival.id }, roster[1]],
     [roster[0], { ...roster[1], memberIds: [rival.id, teammate.id] }],
