@@ -1,3 +1,4 @@
+export { validateClaimTeamRulebook } from "./claim-team-validator.js";
 import { validateClaimZoneGeometry } from "./claim-zone-geometry.js";
 import { validateStudioAiDraft, validateStudioPoint } from "../studio-field-verification.js";
 import type {

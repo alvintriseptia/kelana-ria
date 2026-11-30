@@ -1,0 +1,111 @@
+import type { ClaimTeamRulebookPack, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
+import { computeGeoSnapshotHash, isValidCoordinate, pointInPolygon } from "../seek-engine/rulebook-validator.js";
+import { validateStudioPoint } from "../studio-field-verification.js";
+
+const difficulties = new Set(["starter", "standard", "expert"]);
+const transitModes = new Set(["walk", "mrt", "krl", "transjakarta", "lrt", "other"]);
+
+function text(value: unknown, min: number): value is string {
+  return typeof value === "string" && value.trim().length >= min;
+}
+
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot: GeoSnapshot) {
+  const errors: RulebookValidationIssue[] = [];
+  const add = (code: string, path: string, message: string) => errors.push({ code, path, message, severity: "error" });
+  const meta = pack?.meta;
+  for (const field of ["claiming", "tacticalDeck", "challenges"]) {
+    if (pack && Object.hasOwn(pack, field)) add("unsupported-claim-setting", field, "This draft contains team and geography rules.");
+  }
+  if (meta?.schemaVersion !== "claim-city-rulebook-v2" || meta.format !== "claim-the-city") {
+    add("unsupported-schema-version", "meta.schemaVersion", "Expected a teams-only Claim rulebook.");
+  } else {
+    if (typeof meta.packId !== "string" || !/^[A-Za-z0-9_-]{3,100}$/.test(meta.packId) || !Number.isSafeInteger(meta.version) || meta.version < 1 ||
+        !text(meta.title, 3) || !text(meta.byline, 2) || !text(meta.cityLabel, 2) || !difficulties.has(meta.difficulty)) {
+      add("invalid-meta", "meta", "Check the pack identity, title, byline, city and difficulty.");
+    }
+    if (!Number.isSafeInteger(meta.priceIdr) || meta.priceIdr < 0 || (meta.isOfficial && meta.priceIdr !== 0)) {
+      add("invalid-price", "meta.priceIdr", "Price must be nonnegative and official packs must be free.");
+    }
+  }
+
+  const session = pack?.session;
+  if (!session || typeof session !== "object") {
+    add("invalid-session", "session", "Team session rules are required.");
+  } else {
+    for (const field of ["minPlayers", "maxPlayers", "teamMode", "soloTargets", "opponentTracking"]) {
+      if (Object.hasOwn(session, field)) add("unsupported-claim-setting", `session.${field}`, "Use team session rules.");
+    }
+    if (!Number.isSafeInteger(session.minTeams) || !Number.isSafeInteger(session.maxTeams) ||
+        session.minTeams < 2 || session.maxTeams < session.minTeams) {
+      add("invalid-team-range", "session.minTeams", "Configure an ordered range with at least two teams.");
+    }
+    if (!Number.isSafeInteger(session.minTeamSize) || !Number.isSafeInteger(session.maxTeamSize) ||
+        session.minTeamSize < 2 || session.maxTeamSize < session.minTeamSize) {
+      add("invalid-team-size", "session.minTeamSize", "Configure an ordered range with at least two players per team.");
+    }
+    if (!positive(session.durationMs)) add("invalid-duration", "session.durationMs", "Duration must be positive.");
+  }
+
+  const boundary = snapshot?.boundaryPolygon;
+  const validBoundary = Array.isArray(boundary) && boundary.length >= 3 &&
+    boundary.every(point => point && isValidCoordinate(point));
+  if (!validBoundary) add("invalid-boundary", "snapshot.boundaryPolygon", "Provide a valid game area.");
+  if (!snapshot?.startPoint || !isValidCoordinate(snapshot.startPoint) || !text(snapshot.startPoint.accessNotes, 4) ||
+      (validBoundary && !pointInPolygon(snapshot.startPoint, boundary))) {
+    add("invalid-start-point", "snapshot.startPoint", "Provide an accessible start inside the game area.");
+  }
+  if (!snapshot || !Array.isArray(snapshot.stations) || !Array.isArray(snapshot.pois) ||
+      !Array.isArray(snapshot.attributions) || !snapshot.attributions.length) {
+    add("invalid-snapshot", "snapshot", "Provide stations, points of interest, and attribution.");
+  } else if (snapshot.hash !== computeGeoSnapshotHash(snapshot)) {
+    add("snapshot-hash-invalid", "snapshot.hash", "Snapshot hash does not match its contents.");
+  }
+  if (snapshot && Object.hasOwn(snapshot, "claimZonePolygons")) {
+    add("unsupported-claim-zone", "snapshot.claimZonePolygons", "Team Claim has no zones.");
+  }
+  for (const [index, poi] of (Array.isArray(snapshot?.pois) ? snapshot.pois : []).entries()) {
+    if (poi) validateStudioPoint(poi, `snapshot.pois[${index}]`, "poi", add);
+  }
+
+  const geography = pack?.geography;
+  const landmarks = geography?.landmarks;
+  if (!geography || typeof geography !== "object") {
+    add("invalid-geography", "geography", "Geography rules are required.");
+  } else {
+    if (Object.hasOwn(geography, "zones")) add("unsupported-claim-zone", "geography.zones", "Team Claim has no zones.");
+    if (geography.geoSnapshotId !== snapshot?.id || geography.geoSnapshotHash !== snapshot?.hash) {
+      add("snapshot-mismatch", "geography.geoSnapshotHash", "The draft must reference its own frozen snapshot.");
+    }
+    if (!positive(geography.checkInRadiusMeters) || geography.checkInRadiusMeters < 10 || geography.checkInRadiusMeters > 500 ||
+        !positive(geography.maxGpsAccuracyMeters) || !positive(geography.maxGpsFixAgeMs)) {
+      add("invalid-geography", "geography", "Check the radius and GPS settings.");
+    }
+    if (!Array.isArray(geography.allowedTransitModes) || !geography.allowedTransitModes.length ||
+        !geography.allowedTransitModes.every(mode => transitModes.has(mode))) {
+      add("invalid-geography", "geography.allowedTransitModes", "Provide valid travel modes.");
+    }
+  }
+  if (!Array.isArray(landmarks)) {
+    add("invalid-landmarks", "geography.landmarks", "Provide a landmark list.");
+  } else {
+    const ids = new Set<string>();
+    for (const [index, landmark] of landmarks.entries()) {
+      const path = `geography.landmarks[${index}]`;
+      if (!landmark || !text(landmark.id, 1) || ids.has(landmark.id) || !text(landmark.name, 1) ||
+          !text(landmark.accessNotes, 4) || !text(landmark.publicHours, 2) ||
+          !isValidCoordinate(landmark) || (validBoundary && !pointInPolygon(landmark, boundary))) {
+        add("invalid-landmark", path, "Landmarks must have a unique identity, access notes, hours and an in-area point.");
+        continue;
+      }
+      ids.add(landmark.id);
+      if (Object.hasOwn(landmark, "zoneId")) add("unsupported-claim-zone", `${path}.zoneId`, "Team Claim has no zones.");
+      validateStudioPoint(landmark, path, "landmark", add);
+    }
+  }
+
+  return { ok: errors.length === 0, errors, warnings: [], summary: { landmarkCount: Array.isArray(landmarks) ? landmarks.length : 0 } };
+}

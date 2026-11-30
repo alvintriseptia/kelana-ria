@@ -329,7 +329,7 @@ export function createSoloServer({
   const auth = authStore(databasePath, { adminEmails });
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
-  const rulebooks = rulebookStore(databasePath, { midtrans, now });
+  const rulebooks = rulebookStore(databasePath, { midtrans, now, hasAccount: auth.hasUser });
   const handleAuth = authHandler({
     auth,
     emailAdapter: resolvedEmailAdapter,

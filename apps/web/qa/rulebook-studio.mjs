@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
+import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import {
   adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, placeQaLandmarkInZone, signInQaContext, startDraft,
@@ -1656,6 +1657,28 @@ try {
   }
 
   await exerciseAiStudio(page, adminStorageState);
+  await page.goto(`${baseUrl}${studioUrl}`);
+  await startDraft(page, "claim-the-city");
+  await page.getByTestId("studio-more-menu").locator("summary").click();
+  await page.getByRole("menuitem", { name: "Impor JSON" }).click();
+  const bundle = claimTeamDraft();
+  const ffa = structuredClone(bundle);
+  ffa.pack.session.teamMode = "ffa";
+  await page.locator("#st-json-text").fill(JSON.stringify(ffa));
+  await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
+  await page.getByRole("alert").filter({ hasText: "Aturan tim atau landmark belum valid." }).waitFor();
+  await page.locator("#st-json-text").fill(JSON.stringify(bundle));
+  await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
+  const teamDraftPanel = page.getByTestId("studio-claim-team-draft");
+  await teamDraftPanel.waitFor();
+  await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
+  assert.match(await teamDraftPanel.innerText(), /Kapten mewakili tim/);
+  assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
+    await page.setViewportSize(viewport);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  }
+  await page.screenshot({ path: path.join(results, "studio-claim-team-draft-320.png") });
   await ctx.close();
   console.log("qa:rulebook-studio passed (Studio lifecycle, OpenStreetMap curation and tile fallback, private playtests, mobile Admin moderation and access, Midtrans)");
 } finally {

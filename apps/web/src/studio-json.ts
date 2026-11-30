@@ -1,12 +1,12 @@
 import type { GeoSnapshot } from "@kelana-ria/contracts";
-import type { StudioPack, StudioVersionRecord } from "./studio-types";
+import type { StudioLibraryRecord } from "./studio-types";
 
 export type StudioJsonBundle = {
-  pack: StudioPack;
+  pack: StudioLibraryRecord["pack"];
   snapshot: GeoSnapshot;
 };
 
-export function serializeStudioBundle(record: StudioVersionRecord): string {
+export function serializeStudioBundle(record: StudioLibraryRecord): string {
   const bundle: StudioJsonBundle = {
     pack: record.pack,
     snapshot: record.snapshot,
@@ -14,7 +14,7 @@ export function serializeStudioBundle(record: StudioVersionRecord): string {
   return JSON.stringify(bundle, null, 2);
 }
 
-export function triggerStudioBundleDownload(record: StudioVersionRecord): void {
+export function triggerStudioBundleDownload(record: StudioLibraryRecord): void {
   const content = serializeStudioBundle(record);
   const blob = new Blob([content], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -44,7 +44,7 @@ export function parseStudioBundleJson(
   if (!obj.pack || typeof obj.pack !== "object" || !obj.snapshot || typeof obj.snapshot !== "object") {
     return { ok: false, error: "Bundel JSON wajib memiliki properti 'pack' dan 'snapshot'." };
   }
-  const pack = structuredClone(obj.pack) as StudioPack;
+  const pack = structuredClone(obj.pack) as StudioLibraryRecord["pack"];
   const snapshot = structuredClone(obj.snapshot) as GeoSnapshot;
   if (!pack.meta || typeof pack.meta.packId !== "string" || !pack.meta.packId.trim()) {
     return { ok: false, error: "pack.meta.packId wajib diisi." };
