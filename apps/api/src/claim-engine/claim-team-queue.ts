@@ -25,11 +25,10 @@ type Right = {
   id: string;
   teamId: string;
   landmarkId: string;
-  openedAt: number;
   decisionExpiresAt: number;
   queued: boolean;
   lastFixAt: number;
-  verifyFrom: number;
+  verifyAfter: number;
   presence: { verifiedUntil: number } | { graceExpiresAt: number };
 };
 
@@ -72,9 +71,9 @@ export function createClaimTeamQueue({
       return "acquired";
     }
     rights.set(teamId, {
-      id, teamId, landmarkId, openedAt: at,
+      id, teamId, landmarkId,
       decisionExpiresAt: Math.min(at + decisionMs, deadline), queued: false,
-      lastFixAt: fixAt, verifyFrom: -Infinity, presence: { verifiedUntil: verifiedUntil(fixAt) },
+      lastFixAt: fixAt, verifyAfter: -Infinity, presence: { verifiedUntil: verifiedUntil(fixAt) },
     });
     return "conditional-right";
   }
@@ -136,7 +135,7 @@ export function createClaimTeamQueue({
   function receiveFix(right: Right, fix: LocationFix, at: number): string | undefined {
     const timestamp = fix?.timestamp;
     const orderedSample = Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= at;
-    if (orderedSample && timestamp < Math.max(right.lastFixAt, right.verifyFrom)) return "stale-fix";
+    if (orderedSample && (timestamp < right.lastFixAt || timestamp <= right.verifyAfter)) return "stale-fix";
     const check = verify(right.landmarkId, fix, at);
     if (check.ok) {
       if ("graceExpiresAt" in right.presence && timestamp === right.lastFixAt) return "stale-fix";
@@ -146,7 +145,6 @@ export function createClaimTeamQueue({
       return;
     }
     if (check.error === "outside-radius") {
-      if (timestamp < right.openedAt) return "stale-fix";
       finish(right, "departed", at);
       settle(right.landmarkId, at);
     } else {
@@ -193,15 +191,14 @@ export function createClaimTeamQueue({
     if (at >= deadline) return "game-ended";
     const right = rights.get(teamId);
     if (right?.id !== rightId) return "claim-right-closed";
-    right.verifyFrom = at;
+    // A sample in the same millisecond cannot establish presence after this loss.
+    right.verifyAfter = at;
     enterGrace(right, at);
   }
 
   function captainChanging(teamId: string, at: number) {
     const right = rights.get(teamId);
-    if (!right) return;
-    losePresence(teamId, right.id, at);
-    right.lastFixAt = -Infinity;
+    if (right) losePresence(teamId, right.id, at);
   }
 
   function view(teamId: string, at: number): ClaimTeamClaimRightView | null {

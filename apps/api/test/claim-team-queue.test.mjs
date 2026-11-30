@@ -184,7 +184,8 @@ test("C09 a disconnected head keeps its position and re-verification can immedia
   const f = fixture();
   const [b, c] = await queued(f);
   const lostAt = 4 * minute + 30 * second;
-  f.keepPresent(lostAt, ["b", b], ["c", c]);
+  f.keepPresent(lostAt - 1, ["b", b], ["c", c]);
+  f.at(lostAt);
   const cached = f.fix();
   assert.equal(f.match.claimRightConnectionLost("b", b).ok, true);
   assert.equal(f.ping("b", b, cached).error, "stale-fix");
@@ -246,6 +247,7 @@ test("C09 captain transfer preserves FIFO and the new captain must supply a fres
   const oldSample = f.fix();
   f.at(transfer);
   assert.equal(f.lobby.transfer("a", true, "B", "b2"), undefined);
+  assert.equal(f.ping("b2", b).error, "stale-fix");
   f.keepPresent(5 * minute, ["c", c]);
   assert.equal(f.right("b2").position, 1);
   assert.equal(f.right("b2").presence.graceExpiresAt, epoch + transfer + minute);
@@ -291,4 +293,27 @@ test("C12 deadline wins at equality and earlier transfers reconcile when the ser
     assert.equal(f.abandon("c", c).error, "game-ended");
     assert.equal(f.wait("b", b, "wait-b").ok, true);
   }
+});
+
+test("C09 a queued team forfeits on a delayed departure newer than its on-site proof", async () => {
+  const f = fixture();
+  await f.discover("a");
+  f.at(5 * minute - 8 * second);
+  const attempt = f.start("b");
+  const onSite = f.fix();
+  f.at(5 * minute - 5 * second);
+  const offSite = f.fix("L2");
+  f.at(5 * minute - 4 * second);
+  assert.equal((await f.match.submit("b", {
+    attemptId: attempt.attemptId, actionId: "arrived-b", fix: onSite, responses: [{ inputValue: "bridge" }],
+  })).ownership, "conditional-right");
+  const id = f.right("b").id;
+  assert.equal(f.wait("b", id, "wait-delayed", onSite).ok, true);
+  f.at(5 * minute - 3 * second);
+  assert.equal(f.ping("b", id, offSite).error, "outside-radius");
+  f.at(5 * minute);
+  f.match.advance();
+  assert.equal(f.view("b").lastClaimRightOutcome.reason, "departed");
+  assert.equal(f.view("b").discoveries.length, 1);
+  assert.deepEqual(f.owner(), { status: "claimed", ownerTeamId: "A" });
 });
