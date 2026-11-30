@@ -642,6 +642,24 @@ export type ClaimTeamMatchResult = {
   winnerTeamIds: string[];
 };
 
+export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result"> & {
+  landmarks: Pick<ClaimTeamChallengeView["landmarks"][number], "id" | "name" | "ownership">[];
+};
+
+export type ClaimTeamHistoryFact = { at: number } & (
+  | { activity: "match"; kind: "started" | "ended" }
+  | { activity: "team"; kind: "captain-changed"; teamId: string }
+  | { activity: "challenge"; kind: "started"; teamId: string; landmarkId: string }
+  | { activity: "challenge"; kind: "succeeded"; teamId: string; landmarkId: string; photoCount: number }
+  | { activity: "challenge"; kind: "closed"; teamId: string; landmarkId: string;
+      reason: ClaimTeamChallengeFailure | ClaimTeamAttemptCancellation["reason"] }
+  | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
+      teamId: string; landmarkId: string }
+  | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
+);
+
+export type ClaimTeamHistoryEvent = ClaimTeamHistoryFact & { sequence: number };
+
 export type ClaimTeamChallengeView = {
   teamId: string;
   isCaptain: boolean;

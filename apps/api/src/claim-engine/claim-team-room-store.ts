@@ -1,0 +1,382 @@
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  ClaimTeamChallengeResponse,
+  ClaimTeamHistoryEvent,
+  ClaimTeamHistoryFact,
+  ClaimTeamRulebookPack,
+  GeoSnapshot,
+  LocationFix,
+} from "@kelana-ria/contracts";
+import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lobby.js";
+import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
+import { validateClaimTeamRulebook } from "./claim-team-validator.js";
+
+type Edition = { pack: ClaimTeamRulebookPack; snapshot: GeoSnapshot };
+type RoomKey = { packId: string; version: number };
+type DraftAccess = Edition & { organizer: boolean };
+type Snapshot = Edition & {
+  schema: 1;
+  lobby: ClaimTeamLobbyState;
+  match: ClaimTeamMatchState | null;
+  history: ClaimTeamHistoryEvent[];
+};
+type RoomRow = { room_key: string; payload: string; revision: number; observed_at: number };
+type Subscriber = { actor: string; write: (revision: number) => void; close: () => void };
+type Lobby = NonNullable<ReturnType<typeof createClaimTeamLobby>>;
+type Match = ReturnType<typeof createClaimTeamMatch>;
+
+const unavailable = { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
+const accept = <T extends object>(fields: T) => ({ ok: true as const, ...fields });
+function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
+  return { ok: false as const, status, error };
+}
+const roomKey = ({ packId, version }: RoomKey) => JSON.stringify([packId, version]);
+const activityTypes = new Set(["match", "team", "challenge", "ownership"]);
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value && typeof value === "object" && !Array.isArray(value));
+
+export function createClaimTeamRoomStore({
+  db, transact, onCommit, now, hasAccount, accessDraft,
+}: {
+  db: DatabaseSync;
+  transact: <T>(fn: () => T) => T;
+  onCommit: (fn: () => void) => void;
+  now: () => number;
+  hasAccount: (id: string) => boolean;
+  accessDraft: (key: RoomKey, credential: string) => DraftAccess | undefined;
+}) {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS claim_team_rooms (
+      room_key TEXT PRIMARY KEY,
+      payload TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      observed_at INTEGER NOT NULL,
+      active INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS claim_team_rooms_active ON claim_team_rooms (active);
+    CREATE TABLE IF NOT EXISTS claim_team_photos (
+      room_key TEXT NOT NULL REFERENCES claim_team_rooms(room_key) ON DELETE CASCADE,
+      attempt_id TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      PRIMARY KEY (room_key, attempt_id)
+    );
+  `);
+  const get = db.prepare("SELECT room_key, payload, revision, observed_at FROM claim_team_rooms WHERE room_key = ?");
+  const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
+  const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
+  const save = db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = ?, observed_at = ?, active = ? WHERE room_key = ?");
+  const heartbeat = db.prepare("UPDATE claim_team_rooms SET observed_at = ? WHERE room_key = ?");
+  const remove = db.prepare("DELETE FROM claim_team_rooms WHERE room_key = ?");
+  const insertPhoto = db.prepare("INSERT INTO claim_team_photos VALUES (?, ?, ?)");
+  const discardPhoto = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ? AND attempt_id = ?");
+  const purgePhotos = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ?");
+  const subscribers = new Map<string, Set<Subscriber>>();
+  const needsRecovery = new Set((active.all() as { room_key: string }[]).map(row => row.room_key));
+
+  function load(key: string) {
+    return get.get(key) as RoomRow | undefined;
+  }
+
+  function broadcast(key: string, revision: number) {
+    onCommit(() => {
+      for (const subscriber of subscribers.get(key) ?? []) {
+        try {
+          subscriber.write(revision);
+        } catch {
+          subscriber.close();
+        }
+      }
+    });
+  }
+
+  function closeRoom(key: string) {
+    remove.run(key);
+    onCommit(() => {
+      const streams = subscribers.get(key);
+      subscribers.delete(key);
+      for (const subscriber of streams ?? []) subscriber.close();
+    });
+  }
+
+  function open(row: RoomRow, state = JSON.parse(row.payload) as Snapshot) {
+    if (state.schema !== 1) throw new Error("Unsupported saved Claim team room");
+    // The roster was validated at staging. A removed account cannot authenticate again.
+    const restoredLobby = createClaimTeamLobby(state.pack.session, state.lobby, () => true, state.lobby);
+    if (!restoredLobby) throw new Error("Invalid saved Claim team lobby");
+    const lobby: Lobby = restoredLobby;
+    let observedAt = row.observed_at;
+    const clock = () => {
+      observedAt = Math.max(observedAt, now());
+      return observedAt;
+    };
+    const record = (fact: ClaimTeamHistoryFact) => state.history.push({ sequence: state.history.length + 1, ...fact });
+    function startMatch(restored?: ClaimTeamMatchState) {
+      return createClaimTeamMatch({
+        pack: state.pack, snapshot: state.snapshot, lobby, now: clock, restored, record,
+        storePhotos(attemptId, photos, canCommit) {
+          // One insert represents the full sanitized batch. The surrounding room transaction owns both writes.
+          insertPhoto.run(row.room_key, attemptId, Buffer.concat(photos));
+          const discard = () => { discardPhoto.run(row.room_key, attemptId); };
+          if (canCommit()) return { discard };
+          discard();
+        },
+      });
+    }
+    let match = state.match ? startMatch(state.match) : undefined;
+    const recovering = needsRecovery.has(row.room_key);
+    if (recovering) match?.recover(row.observed_at);
+    else match?.advance();
+
+    function persist() {
+      state.lobby = lobby.snapshot();
+      state.match = match?.snapshotState() ?? null;
+      const payload = JSON.stringify(state);
+      let revision = row.revision;
+      if (payload !== row.payload) {
+        const active = state.match !== null && state.match.finalResult === null;
+        if (state.match?.finalResult) purgePhotos.run(row.room_key);
+        save.run(payload, ++revision, observedAt, Number(active), row.room_key);
+        broadcast(row.room_key, revision);
+      } else if (state.match && !state.match.finalResult && row.observed_at !== observedAt) {
+        heartbeat.run(observedAt, row.room_key);
+      }
+      if (recovering) onCommit(() => needsRecovery.delete(row.room_key));
+      return revision;
+    }
+    return {
+      lobby, state, persist,
+      get match() { return match; },
+      start() {
+        match = startMatch();
+        return match;
+      },
+    };
+  }
+
+  function tick() {
+    for (const { room_key } of active.all() as { room_key: string }[]) {
+      try {
+        transact(() => {
+          const row = load(room_key);
+          if (row) open(row).persist();
+        });
+      } catch {
+        // The next clock check retries. The last committed snapshot remains authoritative.
+      }
+    }
+  }
+
+  tick();
+  const timer = setInterval(tick, 1_000);
+  timer.unref();
+
+  function lobbyView(lobby: Lobby, key: RoomKey, actor: string, organizer: boolean) {
+    return lobby.view(key.packId, key.version, actor, organizer);
+  }
+
+  function matchView(match: Match, actor: string) {
+    const team = match.view(actor);
+    return team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
+  }
+
+  function actionInMatch(match: Match, actor: string, input: unknown) {
+    if (!isRecord(input)) return reject("invalid-request");
+    const { type, actionId, attemptId, landmarkId, rightId } = input;
+    if (isRecord(input.fix) && "qaLocationId" in input.fix) return reject("invalid-request");
+    const fix = input.fix as LocationFix;
+    switch (type) {
+      case "start":
+        if (typeof landmarkId !== "string" || typeof actionId !== "string") break;
+        return match.start(actor, { landmarkId, actionId, fix });
+      case "submit":
+        if (typeof attemptId !== "string" || typeof actionId !== "string" || !Array.isArray(input.responses)) break;
+        return match.prepareSubmission(actor, { attemptId, actionId, fix, responses: input.responses as ClaimTeamChallengeResponse[] });
+      case "abandon":
+      case "attempt-presence":
+        if (typeof attemptId !== "string") break;
+        return type === "abandon" ? match.abandon(actor, attemptId) : match.presence(actor, attemptId, fix);
+      case "wait":
+      case "leave-queue":
+        if (typeof rightId !== "string" || typeof actionId !== "string") break;
+        return match.decideClaimRight(actor, type === "wait" ? { type, rightId, actionId, fix }
+          : { type: "abandon", rightId, actionId });
+      case "queue-presence":
+        if (typeof rightId !== "string") break;
+        return match.claimRightPresence(actor, rightId, fix);
+      case "permanent-lock":
+        if (typeof landmarkId !== "string" || typeof actionId !== "string") break;
+        return match.permanentLock(actor, { landmarkId, actionId, fix });
+    }
+    return reject("invalid-request");
+  }
+
+  const mutationReply = <T extends { ok: true }>(reply: T | { ok: false; error: string }) =>
+    reply.ok ? reply : reject(reply.error, reply.error === "captain-only" ? 403 : 400);
+
+  async function action(credential: string, key: RoomKey, input: Record<string, unknown>, stillAuthenticated?: () => boolean) {
+    const actor = credential.startsWith("user:") ? credential.slice(5) : "";
+    if (!actor || !hasAccount(actor)) return unavailable;
+    const id = roomKey(key);
+    try {
+      const first = transact(() => {
+        const draft = accessDraft(key, credential);
+        if (!draft) return unavailable;
+        const { organizer } = draft;
+        const row = load(id);
+        if (input.type === "create-claim-team-lobby") {
+          if (!organizer) return unavailable;
+          if (row) return reject("claim-team-lobby-exists", 409);
+          if (!validateClaimTeamRulebook(draft.pack, draft.snapshot).ok) return reject("validation-failed");
+          const lobby = createClaimTeamLobby(draft.pack.session, input.roster, hasAccount);
+          if (!lobby) return reject("invalid-team-roster");
+          const state: Snapshot = { schema: 1, pack: draft.pack, snapshot: draft.snapshot, lobby: lobby.snapshot(), match: null, history: [] };
+          insert.run(id, JSON.stringify(state), now());
+          return accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+        }
+        if (!row) return unavailable;
+        const stored = JSON.parse(row.payload) as Snapshot;
+        if (!organizer && !stored.lobby.some(team => team.memberIds.includes(actor))) return unavailable;
+        const room = open(row, stored);
+        const { lobby, match } = room;
+        let reply;
+        switch (input.type) {
+          case "read-claim-team-lobby":
+            reply = accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+            break;
+          case "set-claim-team-ready": {
+            const error = match ? "claim-team-match-started" : lobby.setReady(actor, input.ready);
+            reply = error ? reject(error, error === "captain-only" ? 403 : 400)
+              : accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+            break;
+          }
+          case "transfer-claim-captain": {
+            const error = lobby.transfer(actor, organizer, input.teamId, input.memberId);
+            reply = error ? reject(error, error === "transfer-forbidden" ? 403 : 400)
+              : accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+            break;
+          }
+          case "close-claim-team-lobby":
+            if (!organizer) return reject("organizer-only", 403);
+            if (match) return reject("claim-team-match-started", 409);
+            closeRoom(id);
+            return accept({});
+          case "start-claim-team-match":
+            if (!organizer) reply = reject("organizer-only", 403);
+            else if (match) reply = accept(matchView(match, actor));
+            else if (!lobby.allReady()) reply = reject("teams-not-ready");
+            else if (!room.state.pack.geography.landmarks.length || room.state.pack.geography.landmarks.some(point => !point.challenge)) {
+              reply = reject("claim-team-challenges-required");
+            } else reply = accept(matchView(room.start(), actor));
+            break;
+          case "read-claim-team-match":
+            reply = match ? accept(matchView(match, actor)) : reject("claim-team-match-not-started");
+            break;
+          case "read-claim-team-history": {
+            const { activity, teamId } = input;
+            if ((activity !== undefined && (typeof activity !== "string" || !activityTypes.has(activity))) ||
+                (teamId !== undefined && (typeof teamId !== "string" || !lobby.teamIds.includes(teamId)))) {
+              reply = reject("invalid-request");
+            } else if (!match?.overview().ended) reply = reject("claim-team-history-unavailable", 409);
+            else reply = accept({ events: room.state.history.filter(event =>
+              (activity === undefined || event.activity === activity) &&
+              (teamId === undefined || ("teamId" in event && event.teamId === teamId))) });
+            break;
+          }
+          case "claim-team-match-action": {
+            if (!match) {
+              reply = reject("claim-team-match-not-started");
+              break;
+            }
+            const result = actionInMatch(match, actor, input.action);
+            if (result instanceof Promise) {
+              room.persist();
+              // Returning a wrapper keeps the SQLite transaction synchronous while photos are processed.
+              return { pendingPhoto: result };
+            }
+            const committed = "attemptId" in result && "captainRevision" in result
+              ? match.commitSubmission(actor, result) : result;
+            reply = "status" in committed ? committed : mutationReply(committed);
+            break;
+          }
+          default:
+            return reject("invalid-request");
+        }
+        const revision = room.persist();
+        return { ...reply, revision };
+      });
+      if (!("pendingPhoto" in first) || !first.pendingPhoto) return first;
+      const prepared = await first.pendingPhoto;
+      if (stillAuthenticated && !stillAuthenticated()) return reject("auth-required", 401);
+      return transact(() => {
+        const row = load(id);
+        if (!row || !accessDraft(key, credential) || !hasAccount(actor)) return unavailable;
+        const room = open(row);
+        if (!room.match) return unavailable;
+        const result = room.match.commitSubmission(actor, prepared);
+        return { ...mutationReply(result), revision: room.persist() };
+      });
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ERR_SQLITE_ERROR") {
+        return reject("claim-team-storage-unavailable", 503);
+      }
+      throw error;
+    }
+  }
+
+  function subscribe(key: RoomKey, credential: string, write: Subscriber["write"], close: Subscriber["close"]) {
+    const actor = credential.startsWith("user:") ? credential.slice(5) : "";
+    if (!actor || !hasAccount(actor)) return;
+    const id = roomKey(key);
+    const authorization = transact(() => {
+      const draft = accessDraft(key, credential);
+      const row = load(id);
+      if (!draft || !row) return;
+      const state = JSON.parse(row.payload) as Snapshot;
+      const member = state.lobby.some(team => team.memberIds.includes(actor));
+      if (!draft.organizer && !member) return;
+      return { member, revision: open(row, state).persist() };
+    });
+    if (!authorization) return;
+    const streams = subscribers.get(id) ?? new Set<Subscriber>();
+    const subscriber = {
+      actor, close,
+      write(revision: number) {
+        const draft = accessDraft(key, credential);
+        if (!hasAccount(actor) || !draft || (!draft.organizer && !authorization.member)) return close();
+        write(revision);
+      },
+    };
+    streams.add(subscriber);
+    subscribers.set(id, streams);
+    return {
+      revision: authorization.revision,
+      unsubscribe() {
+        streams.delete(subscriber);
+        if (streams.size === 0) subscribers.delete(id);
+        if ([...streams].some(stream => stream.actor === actor)) return;
+        try {
+          transact(() => {
+            const row = load(id);
+            if (!row) return;
+            const room = open(row);
+            room.match?.disconnect(actor);
+            room.persist();
+          });
+        } catch {
+          // Freshness expiry still runs on the next durable clock check if this write failed.
+        }
+      },
+    };
+  }
+
+  return {
+    action, subscribe,
+    has: (key: RoomKey) => Boolean(load(roomKey(key))),
+    hasStarted(key: RoomKey) {
+      const row = load(roomKey(key));
+      return row ? (JSON.parse(row.payload) as Snapshot).match !== null : false;
+    },
+    closeLobby: (key: RoomKey) => closeRoom(roomKey(key)),
+    close: () => clearInterval(timer),
+  };
+}

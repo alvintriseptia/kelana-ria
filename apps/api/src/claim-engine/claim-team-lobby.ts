@@ -1,8 +1,11 @@
 import type { ClaimTeamLobbyView, ClaimTeamRoster, ClaimTeamRules } from "@kelana-ria/contracts";
 
 type LobbyTeam = ClaimTeamRoster & { ready: boolean; captainRevision: number };
+export type ClaimTeamLobbyState = LobbyTeam[];
 
-export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, hasAccount: (id: string) => boolean) {
+export function createClaimTeamLobby(
+  rules: ClaimTeamRules, roster: unknown, hasAccount: (id: string) => boolean, restored?: ClaimTeamLobbyState,
+) {
   if (!Array.isArray(roster) || roster.length < rules.minTeams || roster.length > rules.maxTeams) return;
   const teams = new Map<string, LobbyTeam>();
   const members = new Map<string, LobbyTeam>();
@@ -13,7 +16,11 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
         !item.memberIds.includes(item.captainId) || item.memberIds.length < rules.minTeamSize ||
         item.memberIds.length > rules.maxTeamSize) return;
 
-    const team: LobbyTeam = { teamId: item.teamId, memberIds: [...item.memberIds], captainId: item.captainId, ready: false, captainRevision: 0 };
+    const state = restored?.find(team => team.teamId === item.teamId);
+    const team: LobbyTeam = {
+      teamId: item.teamId, memberIds: [...item.memberIds], captainId: item.captainId,
+      ready: state?.ready ?? false, captainRevision: state?.captainRevision ?? 0,
+    };
     teams.set(team.teamId, team);
     for (const member of team.memberIds) {
       if (typeof member !== "string" || !hasAccount(member) || members.has(member)) return;
@@ -68,5 +75,10 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
     captainTransfers.add(callback);
   }
 
-  return { view, setReady, transfer, memberAuthority, beforeCaptainTransfer, teamIds: [...teams.keys()] };
+  return {
+    view, setReady, transfer, memberAuthority, beforeCaptainTransfer,
+    teamIds: [...teams.keys()],
+    allReady: () => [...teams.values()].every(team => team.ready),
+    snapshot: (): ClaimTeamLobbyState => structuredClone([...teams.values()]),
+  };
 }
