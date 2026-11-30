@@ -54,7 +54,7 @@ export function createClaimTeamQueue({
     const owner = ownership.get(landmarkId);
     if (!owner) return { status: "unclaimed" };
     if (owner.locked) return { status: "locked", ownerTeamId: owner.ownerTeamId };
-    if (owner.protectedUntil > Math.min(at, deadline)) {
+    if (at < deadline && owner.protectedUntil > at) {
       return { status: "protected", ownerTeamId: owner.ownerTeamId, protectedUntil: owner.protectedUntil };
     }
     return { status: "claimed", ownerTeamId: owner.ownerTeamId };
@@ -121,21 +121,19 @@ export function createClaimTeamQueue({
     return next;
   }
 
-  function advance(at: number) {
-    if (rights.size === 0) return;
-    for (let due = nextEventAt(); due <= at && due < deadline; due = nextEventAt()) {
-      // Apply every loss of eligibility at this timestamp before checking a queue head.
-      for (const right of rights.values()) {
-        const presence = right.presence;
-        if (!right.queued && right.decisionExpiresAt <= due) finish(right, "decision-expired", due);
-        else if ("graceExpiresAt" in presence && presence.graceExpiresAt <= due) finish(right, "presence-expired", due);
-        else if ("verifiedUntil" in presence && presence.verifiedUntil <= due) enterGrace(right, due);
-      }
-      for (const landmarkId of queues.keys()) settle(landmarkId, due);
+  function applyScheduled(at: number) {
+    // Apply every loss of eligibility at this timestamp before checking a queue head.
+    for (const right of rights.values()) {
+      const presence = right.presence;
+      if (!right.queued && right.decisionExpiresAt <= at) finish(right, "decision-expired", at);
+      else if ("graceExpiresAt" in presence && presence.graceExpiresAt <= at) finish(right, "presence-expired", at);
+      else if ("verifiedUntil" in presence && presence.verifiedUntil <= at) enterGrace(right, at);
     }
-    if (at >= deadline) {
-      for (const right of rights.values()) finish(right, "game-ended", deadline);
-    }
+    for (const landmarkId of queues.keys()) settle(landmarkId, at);
+  }
+
+  function endGame() {
+    for (const right of rights.values()) finish(right, "game-ended", deadline);
   }
 
   function receiveFix(right: Right, fix: LocationFix, at: number): string | undefined {
@@ -229,7 +227,8 @@ export function createClaimTeamQueue({
   }
 
   return {
-    currentOwnership, offerOrAcquire, advance, decide, presence, losePresence, captainChanging, cancelForLock, view,
+    currentOwnership, offerOrAcquire, nextEventAt, applyScheduled, endGame,
+    decide, presence, losePresence, captainChanging, cancelForLock, view,
     hasRight: (teamId: string) => rights.has(teamId),
     lastOutcome: (teamId: string) => {
       const outcome = outcomes.get(teamId);

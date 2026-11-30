@@ -434,3 +434,118 @@ test("C12 a lock just before cutoff commits, while the exact cutoff wins over lo
     }
   }
 });
+
+test("C11 live rank uses ownership first and unique discoveries second, with a lock worth one landmark", async () => {
+  const f = fixture(120 * minute, 4);
+  await f.discover("a");
+  await f.discover("b", "L2");
+  await f.discover("b");
+  const expected = [
+    { teamId: "B", rank: 1, ownedLandmarks: 1, uniqueDiscoveries: 2 },
+    { teamId: "A", rank: 2, ownedLandmarks: 1, uniqueDiscoveries: 1 },
+    { teamId: "C", rank: 3, ownedLandmarks: 0, uniqueDiscoveries: 0 },
+    { teamId: "D", rank: 3, ownedLandmarks: 0, uniqueDiscoveries: 0 },
+  ];
+  assert.deepEqual(f.view("a2").standings, expected);
+  assert.equal(f.view("d").result, null);
+  assert.equal(f.view("outsider"), undefined);
+  assert.equal(f.lock("b", "L2").ok, true);
+  assert.deepEqual(f.view("b2").standings, expected);
+  assert.equal(f.abandon("b", f.right("b").id).ok, true);
+  f.at(5 * minute - 1);
+  await f.discover("c");
+  assert.equal(f.wait("c", f.right("c").id).ok, true);
+  f.at(5 * minute);
+  assert.equal(f.owner().ownerTeamId, "C");
+  assert.deepEqual(f.view("d").standings, [
+    expected[0],
+    { teamId: "C", rank: 2, ownedLandmarks: 1, uniqueDiscoveries: 1 },
+    { teamId: "A", rank: 3, ownedLandmarks: 0, uniqueDiscoveries: 1 },
+    { teamId: "D", rank: 4, ownedLandmarks: 0, uniqueDiscoveries: 0 },
+  ]);
+  assert.equal(f.view("a2").discoveries.length, 1);
+});
+
+test("C11 identical standings share victory, including an entirely unclaimed board", async () => {
+  for (const discover of [true, false]) {
+    const cutoff = 5 * minute;
+    const f = fixture(cutoff, 4);
+    if (discover) {
+      await f.discover("a");
+      await f.discover("b", "L2");
+      assert.equal(f.lock("a").ok, true);
+    }
+    f.at(cutoff);
+    const first = f.view("a");
+    assert.equal(first.ended, true);
+    assert.deepEqual(first.result.winnerTeamIds, discover ? ["A", "B"] : ["A", "B", "C", "D"]);
+    assert.deepEqual(first.standings.map(team => team.rank), discover ? [1, 1, 3, 3] : [1, 1, 1, 1]);
+    assert.deepEqual(f.view("c2").result, first.result);
+    assert.equal(first.result.endedAt, epoch + cutoff);
+    assert.equal(first.landmarks[1].ownership.status, discover ? "claimed" : "unclaimed");
+    first.result.winnerTeamIds.pop();
+    first.standings[0].ownedLandmarks = 99;
+    assert.deepEqual(f.view("b2").result.winnerTeamIds, discover ? ["A", "B"] : ["A", "B", "C", "D"]);
+    assert.equal(f.view("b2").standings[0].ownedLandmarks, discover ? 1 : 0);
+  }
+});
+
+test("C11 more discoveries cannot outrank a team with more landmarks", async () => {
+  const f = fixture();
+  await f.discover("a");
+  for (const actor of ["b", "c"]) {
+    await f.discover(actor);
+    assert.equal(f.abandon(actor, f.right(actor).id).ok, true);
+  }
+  await f.discover("b", "L2");
+  const contested = f.view("a").standings;
+  assert.equal(contested[0].teamId, "B");
+  f.at(5 * minute - 1);
+  await f.discover("c", "L2");
+  assert.equal(f.wait("c", f.right("c").id, "wait-l2", f.fix("L2")).ok, true);
+  f.at(5 * minute);
+  assert.equal(f.owner().ownerTeamId, "A");
+  const final = f.view("b").standings;
+  assert.deepEqual(final.map(({ teamId, ownedLandmarks, uniqueDiscoveries }) => [teamId, ownedLandmarks, uniqueDiscoveries]),
+    [["C", 1, 2], ["A", 1, 1], ["B", 0, 2]]);
+});
+
+test("C12 delayed cutoff reconciles earlier FIFO and presence events, then freezes active and pending outcomes", async () => {
+  const cutoff = 5 * minute + 20 * second;
+  const f = fixture(cutoff, 4);
+  await f.discover("a");
+  f.at(5 * minute - 8 * second);
+  await f.discover("b");
+  const queuedId = f.right("b").id;
+  assert.equal(f.wait("b", queuedId, "confirmed-wait").ok, true);
+  f.at(5 * minute - 2 * second);
+  await f.discover("c");
+  const pendingId = f.right("c").id;
+  const { attemptId } = f.start("d", "L2");
+  f.at(cutoff + minute);
+  f.match.advance();
+  const ended = f.view("b2");
+  assert.deepEqual(ended.result.winnerTeamIds, ["B"]);
+  assert.equal(ended.result.endedAt, epoch + cutoff);
+  assert.deepEqual(ended.landmarks[0].ownership, { status: "claimed", ownerTeamId: "B" });
+  assert.deepEqual(ended.lastClaimRightOutcome, {
+    rightId: queuedId, landmarkId: "L1", reason: "acquired", at: epoch + 5 * minute,
+  });
+  assert.deepEqual(f.view("c2").lastClaimRightOutcome, {
+    rightId: pendingId, landmarkId: "L1", reason: "game-ended", at: epoch + cutoff,
+  });
+  assert.deepEqual(f.view("d2").lastAttemptCancellation, {
+    attemptId, landmarkId: "L2", reason: "game-ended", at: epoch + cutoff,
+  });
+  assert.equal(f.view("d").attempt, null);
+  assert.equal(f.view("d").landmarks[1].cooldown, undefined);
+  assert.equal(f.view("c").discoveries.length, 1);
+  assert.deepEqual(f.wait("b", queuedId, "confirmed-wait"), { ok: true });
+  assert.equal(f.wait("c", pendingId).error, "game-ended");
+  assert.equal(f.ping("b", queuedId).error, "game-ended");
+  assert.equal(f.lock("b").error, "game-ended");
+  assert.equal(f.start("d", "L2").error, "game-ended");
+  assert.equal(f.lobby.transfer("b", false, "B", "b2"), "game-ended");
+  assert.equal(f.view("b").isCaptain, true);
+  assert.deepEqual(f.view("a2").result, ended.result);
+});

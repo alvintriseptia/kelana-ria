@@ -409,6 +409,41 @@ test("C10/C12 attempt timeout wins a same-time lock and a later retry stays unav
   assert.equal(f.start("b").error, "landmark-locked");
 });
 
+test("C12 frozen result survives confirmed photo replay and a clock rollback", async () => {
+  const f = fixture({ steps: [photoStep] });
+  const cutoff = f.pack.session.durationMs;
+  f.at(cutoff - 1);
+  const accepted = f.start("a").attemptId;
+  const responses = [{ photoBase64: png }];
+  const receipt = await f.submit("a", accepted, responses, { actionId: "confirmed-final" });
+  assert.deepEqual(receipt, { ok: true, ownership: "acquired" });
+  const unfinished = f.start("b").attemptId;
+  f.at(cutoff);
+  assert.equal((await f.submit("b", unfinished, responses)).error, "game-ended");
+  assert.equal(f.match.view("b2").lastAttemptCancellation.reason, "game-ended");
+  const result = f.match.view("a2").result;
+  assert.equal(result.endedAt, epoch + cutoff);
+  assert.deepEqual(result.winnerTeamIds, ["A"]);
+  f.at(cutoff - 1);
+  assert.deepEqual(await f.submit("a", accepted, responses, { actionId: "confirmed-final" }), receipt);
+  assert.equal(f.start("b", "L2").error, "game-ended");
+  assert.deepEqual(f.match.view("b2").result, result);
+  assert.equal(f.stored(), 1);
+});
+
+test("C12 a natural attempt timeout at the deadline is a game-ended cancellation", () => {
+  const f = fixture();
+  const cutoff = f.pack.session.durationMs;
+  f.at(cutoff - 3 * minute);
+  const { attemptId } = f.start();
+  f.at(cutoff);
+  assert.equal(f.match.abandon("a", attemptId).error, "game-ended");
+  assert.deepEqual(f.match.view("a2").lastAttemptCancellation, {
+    attemptId, landmarkId: "L1", at: epoch + cutoff, reason: "game-ended",
+  });
+  assert.equal(f.match.view("a2").landmarks[0].cooldown, undefined);
+});
+
 test("C03 a newer on-site presence report does not invalidate in-flight photo submission", async () => {
   let resume;
   const pending = new Promise(resolve => { resume = resolve; });

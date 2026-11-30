@@ -10,10 +10,12 @@ import type {
   ClaimTeamClaimRightDecision,
   ClaimTeamDiscovery,
   ClaimTeamLandmarkDefinition,
+  ClaimTeamMatchResult,
   ClaimTeamOwnershipResolution,
   ClaimTeamPermanentLockAction,
   ClaimTeamPermanentLockToken,
   ClaimTeamRulebookPack,
+  ClaimTeamStanding,
   GeoSnapshot,
   LocationFix,
 } from "@kelana-ria/contracts";
@@ -44,7 +46,7 @@ type Team = {
   discoveries: Map<string, ClaimTeamDiscovery>;
   completions: Map<string, Completed>;
   permanentLockToken: ClaimTeamPermanentLockToken;
-  lockCancellations: ClaimTeamAttemptCancellation[];
+  attemptCancellations: ClaimTeamAttemptCancellation[];
 };
 
 type Reply = { ok: false; error: string };
@@ -137,7 +139,7 @@ export function createClaimTeamMatch({
   for (const teamId of lobby.teamIds) {
     teams.set(teamId, {
       id: teamId, cooldowns: new Map(), starts: new Map(), discoveries: new Map(), completions: new Map(),
-      permanentLockToken: { status: "available" }, lockCancellations: [],
+      permanentLockToken: { status: "available" }, attemptCancellations: [],
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -149,6 +151,7 @@ export function createClaimTeamMatch({
     ownership.set(item.landmarkId, { ...item });
   }
   const deadline = now() + pack.session.durationMs;
+  let finalResult: ClaimTeamMatchResult | null = null;
   const queue = createClaimTeamQueue({
     ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs,
     verify: (id, fix, at) => {
@@ -159,9 +162,10 @@ export function createClaimTeamMatch({
   });
 
   lobby.beforeCaptainTransfer(teamId => {
-    const at = now();
-    applyDueEvents(at);
+    const at = reconcile();
+    if (at >= deadline) return "game-ended";
     queue.captainChanging(teamId, at);
+    return undefined;
   });
 
   function fail(team: Team, attempt: Attempt, reason: ClaimTeamChallengeFailure, at: number) {
@@ -169,15 +173,60 @@ export function createClaimTeamMatch({
     team.cooldowns.set(attempt.landmark.id, { reason, until: at + cooldownMs, attemptId: attempt.id });
   }
 
-  function applyDueEvents(at: number) {
-    queue.advance(at);
-    for (const team of teams.values()) {
-      const attempt = team.attempt;
-      if (attempt && attempt.deadline < deadline && attempt.deadline <= at) {
-        fail(team, attempt, "timeout", attempt.deadline);
-      }
-      if (at >= deadline) team.attempt = undefined;
+  function cancelAttempt(team: Team, attempt: Attempt, reason: ClaimTeamAttemptCancellation["reason"], at: number) {
+    team.attempt = undefined;
+    team.attemptCancellations.push({ attemptId: attempt.id, landmarkId: attempt.landmark.id, at, reason });
+  }
+
+  function standings(): ClaimTeamStanding[] {
+    const owned = new Map<string, number>();
+    for (const { ownerTeamId } of ownership.values()) {
+      owned.set(ownerTeamId, (owned.get(ownerTeamId) ?? 0) + 1);
     }
+    const counts = [...teams.values()].map(team => ({
+      teamId: team.id, ownedLandmarks: owned.get(team.id) ?? 0, uniqueDiscoveries: team.discoveries.size,
+    })).sort((a, b) => b.ownedLandmarks - a.ownedLandmarks || b.uniqueDiscoveries - a.uniqueDiscoveries);
+    let rank = 1;
+    return counts.map((team, index) => {
+      const previous = counts[index - 1];
+      if (previous && (previous.ownedLandmarks !== team.ownedLandmarks || previous.uniqueDiscoveries !== team.uniqueDiscoveries)) {
+        rank = index + 1;
+      }
+      return { ...team, rank };
+    });
+  }
+
+  function nextScheduledAt() {
+    let due = queue.nextEventAt();
+    for (const { attempt } of teams.values()) {
+      if (attempt) due = Math.min(due, attempt.deadline);
+    }
+    return due;
+  }
+
+  function reconcile() {
+    const at = Math.max(now(), finalResult?.endedAt ?? -Infinity);
+    if (finalResult) return at;
+    for (let due = nextScheduledAt(); due <= at && due < deadline; due = nextScheduledAt()) {
+      queue.applyScheduled(due);
+      for (const team of teams.values()) {
+        const attempt = team.attempt;
+        // Attempting and holding a Claim Right are mutually exclusive, so these transitions commute.
+        if (attempt?.deadline === due) fail(team, attempt, "timeout", due);
+      }
+    }
+    if (at >= deadline) {
+      queue.endGame();
+      for (const team of teams.values()) {
+        if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", deadline);
+      }
+      const finalStandings = standings();
+      finalResult = {
+        endedAt: deadline, standings: finalStandings,
+        winnerTeamIds: finalStandings.filter(team => team.rank === 1).map(team => team.teamId),
+      };
+    }
+    return at;
   }
 
   function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
@@ -194,16 +243,18 @@ export function createClaimTeamMatch({
     const authority = lobby.memberAuthority(actor);
     const team = authority && teams.get(authority.teamId);
     if (!authority || !team) return;
-    const at = now();
-    applyDueEvents(at);
+    const at = reconcile();
     const attempt = team.attempt;
-    const cancellation = team.lockCancellations.at(-1);
+    const cancellation = team.attemptCancellations.at(-1);
+    const result = finalResult ? structuredClone(finalResult) : null;
     return {
       teamId: authority.teamId,
       isCaptain: authority.isCaptain,
       now: at,
       deadline,
-      ended: at >= deadline,
+      ended: result !== null,
+      standings: result?.standings ?? standings(),
+      result,
       permanentLockToken: { ...team.permanentLockToken },
       lastAttemptCancellation: cancellation ? { ...cancellation } : null,
       claimRight: queue.view(team.id, at),
@@ -223,7 +274,7 @@ export function createClaimTeamMatch({
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
           ...(fix && isValidCoordinate(fix) ? { distanceMeters: Math.round(haversineMeters(point, fix)) } : {}),
-          ...(owner.status !== "locked" && cooldown && cooldown.until > at
+          ...(at < deadline && owner.status !== "locked" && cooldown && cooldown.until > at
             ? { cooldown: { reason: cooldown.reason, until: cooldown.until } } : {}),
         };
       }),
@@ -235,8 +286,7 @@ export function createClaimTeamMatch({
     const authority = lobby.memberAuthority(actor);
     const team = authority && teams.get(authority.teamId);
     if (!team || !authority?.isCaptain) return;
-    const at = now();
-    applyDueEvents(at);
+    const at = reconcile();
     return { team, at, authority };
   }
 
@@ -285,7 +335,8 @@ export function createClaimTeamMatch({
     if (at >= deadline) return reject("game-ended");
     const attempt = team.attempt;
     if (attempt?.id !== attemptId) {
-      if (team.lockCancellations.some(entry => entry.attemptId === attemptId)) return reject("landmark-locked");
+      const cancellation = team.attemptCancellations.find(entry => entry.attemptId === attemptId);
+      if (cancellation) return reject(cancellation.reason);
       const timedOut = [...team.cooldowns.values()].some(entry => entry.attemptId === attemptId && entry.reason === "timeout");
       return reject(timedOut ? "timeout" : "attempt-closed");
     }
@@ -356,8 +407,7 @@ export function createClaimTeamMatch({
     for (const participant of teams.values()) {
       const attempt = participant.attempt;
       if (attempt?.landmark.id !== landmark.id) continue;
-      participant.attempt = undefined;
-      participant.lockCancellations.push({ attemptId: attempt.id, landmarkId: landmark.id, at, reason: "landmark-locked" });
+      cancelAttempt(participant, attempt, "landmark-locked", at);
     }
     return { ok: true as const };
   }
@@ -467,6 +517,6 @@ export function createClaimTeamMatch({
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
     permanentLock,
-    advance: () => applyDueEvents(now()),
+    advance: () => { reconcile(); },
   };
 }
