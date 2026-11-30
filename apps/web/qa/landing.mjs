@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
+import { openEdition } from "./catalog.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -315,12 +316,11 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       const guestPage = await guestCtx.newPage();
       try {
         await hostPage.goto(`${configuredBase}/catalog`, { waitUntil: "networkidle" });
-        await hostPage.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"][data-version="2"]').click();
-        await hostPage.getByRole("button", { name: "Grup", exact: true }).click();
+        await openEdition(hostPage, "hide-and-seek");
         await hostPage.getByRole("button", { name: "Main Grup", exact: true }).click();
         await hostPage.getByTestId("lobby-invite-card").waitFor();
         const roomCode = (await hostPage.getByTestId("lobby-room-code").innerText()).trim();
-        assert.match(roomCode, /^RC-/);
+        assert.match(roomCode, /^RB-/);
 
         // Returning Host opening / sees top Lanjutkan Permainan shortcut immediately above Hero
         await hostPage.goto(configuredBase, { waitUntil: "networkidle" });
@@ -335,6 +335,22 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
         await hostPage.getByTestId("lobby-invite-card").waitFor();
         assert.equal(new URL(hostPage.url()).searchParams.get("room"), roomCode);
 
+        // A fresh tab in the same browser can dismiss the catalog shortcut without leaving the room.
+        const freshTab = await hostCtx.newPage();
+        await freshTab.goto(`${configuredBase}/catalog`);
+        const catalogResume = freshTab.getByTestId("resume-room-banner");
+        await catalogResume.waitFor();
+        assert.match(await catalogResume.innerText(), /Hide & Seek/);
+        assert.equal(await catalogResume.getAttribute("data-room-code"), roomCode);
+        const resume = catalogResume.getByRole("button", { name: "Lanjutkan Permainan", exact: true });
+        const dismiss = catalogResume.getByRole("button", { name: `Tutup sesi ${roomCode}` });
+        await assertMinTouchTarget(resume, "Catalog resume shortcut");
+        await assertMinTouchTarget(dismiss, "Catalog resume dismissal");
+        await assertNoOverflow(freshTab, "Catalog with resume shortcut");
+        await dismiss.click();
+        await catalogResume.waitFor({ state: "hidden" });
+        await freshTab.close();
+
         // Guest joins directly from / using Gabung dengan Kode on 320x640
         await guestPage.goto(configuredBase, { waitUntil: "networkidle" });
         await guestPage.getByTestId("landing-join-code").click();
@@ -343,7 +359,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
         await guestPage.fill("#cat-join-code", roomCode.toLowerCase());
         await guestPage.fill("#cat-join-name", "Sari");
         await guestPage.getByTestId("join-modal-submit").click();
-        await guestPage.getByTestId("claim-team-switcher").waitFor();
+        await guestPage.getByText("Kursi Pemain (2/4)", { exact: true }).waitFor();
         assert.equal(new URL(guestPage.url()).searchParams.get("room"), roomCode);
 
         // Guest leaves room -> lands cleanly on /catalog (NOT /)

@@ -105,101 +105,48 @@ test("official Compact and Jakarta-wide Rulebook packs validate cleanly and reti
   }
 });
 
-test("all six section 2 release configurations run through /api/rulebooks to active/terminal state and persist on refresh (A01, A20)", async (context) => {
+test("official Claim prototype fixtures still reach active and terminal states at the engine boundary", () => {
+  const modes = ["solo", "group"];
+  for (const { pack, snapshot } of api.loadOfficialClaimPacks()) {
+    for (const mode of modes) {
+      const match = api.createClaimEngineMatch({
+        code: `CLAIM-ENGINE-${mode}`, mode, pack, snapshot,
+        hostSeatId: "host", hostName: "Claim Host", hostCredentialHash: "host-hash",
+      });
+      const seats = ["host"];
+      if (mode === "group") {
+        assert.ok(api.joinClaimEngineMatch(match, {
+          seatId: "guest", name: "Claim Guest", credentialHash: "guest-hash",
+        }).ok);
+        seats.push("guest");
+      }
+      let seq = 0;
+      const act = (seat, action) => api.applyClaimEngineAction(
+        match, seat, { actionId: `claim-${++seq}`, ...action }, initialTime,
+      );
+      for (const seat of seats) {
+        assert.equal(act(seat, { type: "check-in-start", fix: fixAt(snapshot.startPoint, initialTime) }).error, undefined);
+        assert.equal(act(seat, { type: "ready", ready: true }).error, undefined);
+      }
+      const started = act("host", { type: "start" });
+      assert.equal(started.error, undefined);
+      assert.equal(started.room.phase, "active");
+      assert.equal(started.room.isSolo, mode === "solo");
+      assert.equal(api.viewClaimEngineMatch(match, seats.at(-1), initialTime).seats.length, seats.length);
+
+      assert.ok(api.expireClaimEngineMatch(match, started.room.deadline).changed);
+      const finished = api.viewClaimEngineMatch(match, "host", started.room.deadline);
+      assert.equal(finished.phase, "finished");
+      assert.ok(finished.outcome);
+      assert.deepEqual(api.viewClaimEngineMatch(match, seats.at(-1), started.room.deadline).outcome, finished.outcome);
+    }
+  }
+});
+
+test("official Hide & Seek on both boards reaches play and preserves the terminal outcome on refresh (A01, A20)", async (context) => {
   let now = initialTime;
   const { url } = await listen(context, { now: () => now });
 
-  // 1 & 4: Solo Claim on Compact AND Jakarta-wide
-  for (const packId of ["official-jakarta-compact-claim", "official-jakarta-wide-claim"]) {
-    const player = makeClient(url);
-    const created = await player.request("POST", "/api/rulebooks", {
-      type: "create-free-room",
-      packId,
-      version: 1,
-      mode: "solo",
-      hostName: "SoloHost",
-    });
-    assert.equal(created.status, 200, `Expected 200 creating ${packId} solo room`);
-    const code = created.data.roomCode;
-    const lobby = await player.request("GET", `/api/rulebooks/rooms/${code}`);
-    assert.equal(lobby.status, 200);
-    const sp = lobby.data.publicBoard.startPoint;
-
-    await player.request("POST", "/api/rulebooks", {
-      type: "room-action",
-      roomCode: code,
-      action: { type: "check-in-start", actionId: player.actionId(), fix: fixAt(sp, now) },
-    });
-    await player.request("POST", "/api/rulebooks", {
-      type: "room-action",
-      roomCode: code,
-      action: { type: "ready", actionId: player.actionId(), ready: true },
-    });
-    const started = await player.request("POST", "/api/rulebooks", {
-      type: "room-action",
-      roomCode: code,
-      action: { type: "start", actionId: player.actionId() },
-    });
-    assert.equal(started.status, 200);
-    assert.equal(started.data.room.phase, "active");
-
-    // Advance past round deadline -> transitions cleanly to terminal finished state & persists on GET
-    now += 4 * 60 * 60_000;
-    const finished = await player.request("GET", `/api/rulebooks/rooms/${code}`);
-    assert.equal(finished.status, 200);
-    assert.equal(finished.data.room.phase, "finished");
-    assert.ok(finished.data.room.outcome, `Terminal outcome must persist for ${packId} solo`);
-  }
-
-  // 2 & 5: Group Claim (2 players) on Compact AND Jakarta-wide
-  for (const packId of ["official-jakarta-compact-claim", "official-jakarta-wide-claim"]) {
-    const host = makeClient(url);
-    const guest = makeClient(url);
-    const created = await host.request("POST", "/api/rulebooks", {
-      type: "create-free-room",
-      packId,
-      version: 1,
-      mode: "group",
-      hostName: "GroupHost",
-    });
-    assert.equal(created.status, 200);
-    const code = created.data.roomCode;
-    const joined = await guest.request("POST", "/api/rulebooks", {
-      type: "join-room",
-      roomCode: code,
-      name: "GroupGuest",
-    });
-    assert.equal(joined.status, 200);
-
-    const lobby = await host.request("GET", `/api/rulebooks/rooms/${code}`);
-    const sp = lobby.data.publicBoard.startPoint;
-    for (const client of [host, guest]) {
-      await client.request("POST", "/api/rulebooks", {
-        type: "room-action",
-        roomCode: code,
-        action: { type: "check-in-start", actionId: client.actionId(), fix: fixAt(sp, now) },
-      });
-      await client.request("POST", "/api/rulebooks", {
-        type: "room-action",
-        roomCode: code,
-        action: { type: "ready", actionId: client.actionId(), ready: true },
-      });
-    }
-    const started = await host.request("POST", "/api/rulebooks", {
-      type: "room-action",
-      roomCode: code,
-      action: { type: "start", actionId: host.actionId() },
-    });
-    assert.equal(started.status, 200);
-    assert.equal(started.data.room.phase, "active");
-
-    const refreshedGuest = await guest.request("GET", `/api/rulebooks/rooms/${code}`);
-    assert.equal(refreshedGuest.status, 200);
-    assert.equal(refreshedGuest.data.room.phase, "active");
-    assert.equal(refreshedGuest.data.room.seats.length, 2);
-  }
-
-  // 3 & 6: Hide & Seek (2 players) on Compact AND Jakarta-wide
   for (const loaded of api.loadOfficialSeekPacks()) {
     const packId = loaded.pack.meta.packId;
     const version = loaded.pack.meta.version;
@@ -223,16 +170,16 @@ test("all six section 2 release configurations run through /api/rulebooks to act
     const lobby = await hider.request("GET", `/api/rulebooks/rooms/${code}`);
     const sp = lobby.data.room.turnStartPoint;
     for (const client of [hider, seeker]) {
-      await client.request("POST", "/api/rulebooks", {
+      assert.equal((await client.request("POST", "/api/rulebooks", {
         type: "room-action",
         roomCode: code,
         action: { type: "check-in-start", actionId: client.actionId(), fix: fixAt(sp, now) },
-      });
-      await client.request("POST", "/api/rulebooks", {
+      })).status, 200);
+      assert.equal((await client.request("POST", "/api/rulebooks", {
         type: "room-action",
         roomCode: code,
         action: { type: "ready", actionId: client.actionId(), ready: true },
-      });
+      })).status, 200);
     }
     const started = await hider.request("POST", "/api/rulebooks", {
       type: "room-action",
@@ -255,6 +202,29 @@ test("all six section 2 release configurations run through /api/rulebooks to act
     const seekerView = await seeker.request("GET", `/api/rulebooks/rooms/${code}`);
     assert.equal(seekerView.status, 200);
     assert.equal(seekerView.data.room.ownAnchorStationId, undefined);
+    assert.equal(seekerView.data.room.seats.length, 2);
+
+    now = started.data.room.phaseEndsAt;
+    const seeking = await seeker.request("GET", `/api/rulebooks/rooms/${code}`);
+    assert.equal(seeking.status, 200);
+    assert.equal(seeking.data.room.phase, "seeking");
+    assert.equal(seeking.data.room.ownAnchorStationId, undefined);
+
+    now = seeking.data.room.phaseEndsAt;
+    const regroup = await hider.request("GET", `/api/rulebooks/rooms/${code}`);
+    assert.equal(regroup.data.room.phase, "regroup");
+    now = regroup.data.room.phaseEndsAt;
+    const terminal = await hider.request("GET", `/api/rulebooks/rooms/${code}`);
+    assert.equal(terminal.status, 200);
+    assert.equal(terminal.data.room.phase, "incomplete");
+    assert.equal(terminal.data.room.outcome.reason, "regroup_timeout");
+
+    const terminalRefresh = await seeker.request("GET", `/api/rulebooks/rooms/${code}`);
+    assert.equal(terminalRefresh.status, 200);
+    assert.deepEqual(terminalRefresh.data.room.outcome, terminal.data.room.outcome);
+    const recap = await seeker.request("GET", `/api/rulebooks/recaps/${code}`);
+    assert.equal(recap.status, 200);
+    assert.equal(recap.data.recap.players.length, 2);
   }
 });
 
@@ -263,12 +233,12 @@ test("Midtrans webhook signature, amount/currency mismatch, TTL expiry, and idem
   const midtrans = api.createRecordedMidtransAdapter();
   const { url } = await listen(context, { now: () => now, midtrans, adminEmails: [TEST_ADMIN.email] });
 
-  // Creator submits a priced Claim pack (Rp 25.000) and an admin publishes it
+  // Creator submits a priced Hide & Seek pack (Rp 25.000) and an admin publishes it
   const creator = makeClient(url);
   await creator.signIn("creator-checkout@kelana.test", "Kreator Checkout");
   const cloned = await creator.request("POST", "/api/rulebooks", {
     type: "clone-official",
-    templatePackId: "official-jakarta-compact-claim",
+    templatePackId: "official-jakarta-compact-seek",
     packId: "pack-checkout-security",
     title: "Paket Uji Pembayaran",
     byline: "Kreator Checkout",

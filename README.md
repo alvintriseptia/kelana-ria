@@ -43,7 +43,7 @@ The checks exercise the chooser, keyboard flow, Chromium installability and offl
 
 ## Run the current rulebook build
 
-The runtime still includes the Compact and Jakarta-wide Claim prototypes. The [transition inventory](docs/qa/claim-foundation-transition.md) maps those modes and their QA to Foundation follow-up work.
+Hide & Seek is available to play on both Jakarta boards. Claim drafts and previews remain available while the server blocks prototype checkout and room admission. See the [transition inventory](docs/qa/claim-foundation-transition.md).
 After building, start the API in one terminal and the web server in another.
 
 ```sh
@@ -51,12 +51,12 @@ npm start --workspace @kelana-ria/api
 npm run dev
 ```
 
-Visit `/` for the landing page or `/catalog` for the Game Catalog. Open any official **Claim the City** or **Hide & Seek** edition (authored as validated `RulebookPack` + `GeoSnapshot` JSON under `apps/api/packs/official/`), choose **Main Solo** or **Main Grup**, and share the room code or QR invite with friends on separate devices. The local server stores packs, accounts, sessions, scores, and recaps in `apps/api/.data/kelana.sqlite` (configurable via `KELANA_DATABASE_PATH` or `SOLO_DATABASE_PATH`).
+Visit `/` for the landing page or `/catalog` for the Game Catalog. Open an official **Hide & Seek** edition, choose **Main Grup**, and share the room code or QR invite with friends on separate devices. Official editions are authored as validated `RulebookPack` and `GeoSnapshot` JSON under `apps/api/packs/official/`. The local server stores packs, accounts, sessions, scores, and recaps in `apps/api/.data/kelana.sqlite` (configurable via `KELANA_DATABASE_PATH` or `SOLO_DATABASE_PATH`).
 
 Run `npm test --workspace @kelana-ria/api` for server rules, Rulebook validators, Claim & Hide & Seek engine transitions, Auth OTP, persistence, SSE, entitlements, Midtrans webhook security, and HTTP provider adapters. Run the Playwright mobile QA suites against a production build:
 
 - `npm run qa --workspace @kelana-ria/web`: mobile browser, cold-load budget, PWA installability, `Coba Panduan`, and landing page checks.
-- `npm run qa:rulebook-claim --workspace @kelana-ria/web`: Solo & multiplayer Claim the City, live presence, teams/QR/leave, self-location proximity, rear-camera photo compression, and unified checkout.
+- `npm run qa:rulebook-claim --workspace @kelana-ria/web`: Claim checkout denial and recorded-sandbox verification that the provider is never called.
 - `npm run qa:rulebook-seek --workspace @kelana-ria/web`: multiplayer Hide & Seek, clue privacy, Thermometer, photo proofs, map fallback, role swap, and lobby turn order.
 - `npm run qa:rulebook-studio --workspace @kelana-ria/web`: full Studio Kreator visual lifecycle, map editor, dry-run simulator, draft deletion, private draft playtest rooms, editorial review, publish, and Midtrans settlement.
 - `npm run qa:player-errors --workspace @kelana-ria/web`: actionable inline errors, toasts, offline replay dedup, and reconnect recovery.
@@ -76,15 +76,13 @@ QA rooms are temporary and require explicit server opt-in. Run the two-seat brow
 
 ## Studio Kreator & Midtrans sandbox checkout
 
-Open **Studio Kreator** (`/?play=rulebook-studio`) and sign in with Email OTP to clone an official template, edit map landmarks/stations/zones, configure timers, challenges, clues, and cards, run a private live playtest (`Main Uji Coba (Draf)`), submit for editorial review, publish to `/catalog`, and test one-time pack checkout.
+Open **Studio Kreator** (`/?play=rulebook-studio`) and sign in with Email OTP to clone an official template, edit map points and rules, submit for editorial review, and publish to `/catalog`. Use a Hide & Seek pack to run a private live playtest (`Main Uji Coba (Draf)`) or test one-time checkout.
 
 Set `MIDTRANS_SERVER_KEY` in the API runtime environment to enable live Midtrans Snap sandbox requests (`POST /snap/v1/transactions`, `GET /v2/{order_id}/status`, and SHA-512 verification on `POST /api/rulebooks/midtrans-notification`); optionally override `MIDTRANS_SANDBOX_SNAP_URL` and `MIDTRANS_SANDBOX_API_URL`. When `MIDTRANS_SERVER_KEY` is unset, the API runs in clearly labeled `recorded-sandbox` mode so checkout, idempotent settlement, and pack ownership entitlements can still be verified offline and in CI without committing secrets.
 
-## Run the six-configuration regression suite
+## Run the release regression suite
 
-This suite covers the current Compact and Wide packs across prototype Solo Claim, prototype Group Claim and Hide & Seek. See the [historical release matrix](docs/qa/release-readiness.md) for the origin and limits of those results.
-
-Run `npm run qa:release --workspace @kelana-ria/web` after building to execute all six configuration smoke journeys from `/catalog` to terminal state with reload persistence and inspiration credit (`A18`) checks, writing `apps/web/qa-results/release-report.json`. See [release readiness](docs/qa/release-readiness.md) for the full pass/fail/untested release checklist.
+Run `npm run qa:release --workspace @kelana-ria/web` after building. The suite plays both Hide & Seek boards from `/catalog` to terminal state with reload persistence and inspiration credit (`A18`) checks. It also verifies that both prototype Claim boards reject Solo and Group starts. Results go to `apps/web/qa-results/release-report.json`. The [historical release matrix](docs/qa/release-readiness.md) records earlier prototype runs.
 
 ## Run a single-origin production server (phone & field testing)
 

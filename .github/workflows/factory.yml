@@ -38,13 +38,13 @@ jobs:
         run: npm run qa:rulebook-seek --workspace @kelana-ria/web
       - name: Exercise the Hide & Seek QA room controls
         run: npm run qa:seek-mode --workspace @kelana-ria/web
-      - name: Play rulebook-driven Claim the City and unified Studio
+      - name: Verify unavailable Claim checkout in the catalog
         run: npm run qa:rulebook-claim --workspace @kelana-ria/web
       - name: Verify actionable player errors, game toasts, and reconnect recovery
         run: npm run qa:player-errors --workspace @kelana-ria/web
       - name: Verify full visual Studio Kreator lifecycle and dry-run simulator
         run: npm run qa:rulebook-studio --workspace @kelana-ria/web
-      - name: Verify Jakarta-wide and all six release configurations
+      - name: Verify both Hide & Seek boards and unavailable Claim starts
         run: npm run qa:release --workspace @kelana-ria/web
       - name: Upload mobile QA evidence
         if: always()

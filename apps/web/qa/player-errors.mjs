@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { OTP_RESEND_COOLDOWN_MS } from "../../api/dist/auth-store.js";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { catalogUrl, openEdition } from "./catalog.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
@@ -35,7 +36,6 @@ const browser = await chromium.launch({
 const RAW_CODE_PATTERNS = [
   /\bgps-denied\b/i,
   /\boutside-radius\b/i,
-  /\binvalid-shield-target\b/i,
   /\bstation-already-trapped\b/i,
   /\bpayment-pending\b/i,
   /\bserver-error\b/i,
@@ -118,455 +118,346 @@ async function setGeoResult(page, spec) {
   }, spec);
 }
 
-try {
-  // 1. Catalog uncertain room creation retry + Pending payment inline state (390 x 844)
-  const ctxCat = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  await signInQaContext(ctxCat, baseUrl, "errors-buyer@kelana.test", "Pembeli QA");
-  const pageCat = await ctxCat.newPage();
+const phone = { viewport: { width: 390, height: 844 }, serviceWorkers: "block" };
+const rulebooks = `${baseUrl}/api/rulebooks`;
+const catalog = `${rulebooks}/catalog`;
+const packId = "qa-paid-errors-seek";
 
-  // Author & publish a paid Claim edition so we can test pending payment cleanly
-  const cloneRes = await ctxCat.request.post(`${baseUrl}/api/rulebooks`, {
-    data: {
+async function post(context, data) {
+  const response = await context.request.post(rulebooks, { data });
+  const body = await response.json();
+  assert.equal(response.status(), 200, JSON.stringify(body));
+  assert.equal(body.error, undefined, JSON.stringify(body));
+  return body;
+}
+
+function roomPost(page, control) {
+  return Promise.all([
+    page.waitForResponse((reply) => reply.url() === rulebooks && reply.request().method() === "POST"),
+    control.click(),
+  ]).then(([reply]) => reply);
+}
+
+try {
+  const admin = await browser.newContext();
+  try {
+    const { user } = await signInQaContext(admin, baseUrl, "errors-admin@kelana.test", "Admin QA");
+    assert.equal(user.role, "admin");
+    const { record } = await post(admin, {
       type: "clone-official",
-      templatePackId: "official-jakarta-compact-claim",
-      packId: "qa-paid-errors-claim",
-      title: "QA Paid Errors · Claim the City",
+      templatePackId: "official-jakarta-compact-seek",
+      packId,
+      title: "QA Paid Errors · Hide & Seek",
       byline: "Tim QA",
       priceIdr: 25_000,
-    },
-  });
-  assert.equal(cloneRes.status(), 200);
-  const submitRes = await ctxCat.request.post(`${baseUrl}/api/rulebooks`, {
-    data: { type: "submit-draft", packId: "qa-paid-errors-claim", version: 1 },
-  });
-  assert.equal(submitRes.status(), 200);
-  const ctxAdmin = await browser.newContext();
-  try {
-    const { user } = await signInQaContext(ctxAdmin, baseUrl, "errors-admin@kelana.test", "Admin QA");
-    assert.equal(user.role, "admin");
-    const pubRes = await ctxAdmin.request.post(`${baseUrl}/api/rulebooks`, {
-      data: { type: "publish-version", packId: "qa-paid-errors-claim", version: 1 },
     });
-    assert.equal(pubRes.status(), 200);
+    const { pack, snapshot } = record;
+    const bonus = pack.deck.cards.find((card) => card.effect.primitive === "time_bonus");
+    const expand = pack.deck.cards.find((card) => card.effect.primitive === "expand_hand");
+    // Radar draws two cards. With one bonus copy, every draw can exercise a playable card.
+    pack.deck.cards = [{ ...bonus, copies: 1 }, { ...expand, copies: 24 }];
+    await post(admin, { type: "save-draft", pack, snapshot });
+    await post(admin, { type: "submit-draft", packId, version: 1 });
+    await post(admin, { type: "publish-version", packId, version: 1 });
   } finally {
-    await ctxAdmin.close();
+    await admin.close();
   }
 
-  // 1a. Uncertain free room creation: first POST reaches server and creates room, then network drops before client receives reply
-  await pageCat.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
-  await openEdition(pageCat, "claim-the-city");
-  await pageCat.getByRole("button", { name: "Main Solo", exact: true }).waitFor();
-  await installAlertObserver(pageCat);
+  // A lost free-room response records the original request before retry returns the same lobby.
+  const freeContext = await browser.newContext(phone);
+  try {
+    const page = await freeContext.newPage();
+    await page.goto(catalogUrl(baseUrl));
+    await openEdition(page, "hide-and-seek");
+    const play = page.getByRole("button", { name: "Main Grup", exact: true });
+    await installAlertObserver(page);
 
-  let serverCreatedRoomCode = "";
-  let firstRequestId = "";
-  let secondRequestId = "";
-  let catalogAttempts = 0;
-  await pageCat.route("**/api/rulebooks/catalog", async (route) => {
-    if (route.request().method() !== "POST") return route.continue();
-    catalogAttempts++;
-    const payload = route.request().postDataJSON();
-    if (catalogAttempts === 1) {
-      firstRequestId = payload.requestId;
-      const realResp = await route.fetch();
-      const body = await realResp.json();
-      serverCreatedRoomCode = body.roomCode;
-      assert.ok(serverCreatedRoomCode, "Server must have created room before mid-flight disconnect");
-      return route.abort("failed");
-    }
-    secondRequestId = payload.requestId;
-    return route.continue();
-  });
+    let createdRoomCode;
+    const requestIds = [];
+    await page.route(catalog, async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      requestIds.push(route.request().postDataJSON().requestId);
+      if (requestIds.length === 1) {
+        const realReply = await route.fetch();
+        const body = await realReply.json();
+        assert.equal(realReply.status(), 200, JSON.stringify(body));
+        createdRoomCode = body.roomCode;
+        assert.match(createdRoomCode, /^RB-/);
+        return route.abort("failed");
+      }
+      return route.continue();
+    });
 
-  await pageCat.getByRole("button", { name: "Main Solo", exact: true }).click();
-  const netToast = pageCat.getByTestId("player-toast");
-  await netToast.waitFor();
-  const netToastText = await netToast.innerText();
-  assert.match(netToastText, /Koneksi terganggu/);
-  assertNoRawErrorLeaks(netToastText, "Catalog connection failure toast");
-  assert.equal(await pageCat.getByRole("alert").count(), 1, "Connection failure must be announced once");
-  assert.equal((await readAlertLog(pageCat)).length, 1, "Single AT announcement for catalog network drop");
-  assert.equal(new URL(pageCat.url()).searchParams.get("edition"), "official-jakarta-compact-claim", "Selected edition preserved");
-  assert.ok(await pageCat.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await play.click();
+    const toast = page.getByTestId("player-toast");
+    await toast.waitFor();
+    const message = await toast.innerText();
+    assert.match(message, /Koneksi terganggu/);
+    assertNoRawErrorLeaks(message, "Catalog connection failure toast");
+    assert.equal(await page.getByRole("alert").count(), 1);
+    assert.equal((await readAlertLog(page)).length, 1);
+    assert.equal(new URL(page.url()).searchParams.get("edition"), "official-jakarta-compact-seek");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
-  // Retry Main Solo -> reuses exact requestId and enters the SAME room (zero duplicate room!)
-  await pageCat.getByRole("button", { name: "Main Solo", exact: true }).click();
-  await pageCat.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
-  const openedRoomCode = new URL(pageCat.url()).searchParams.get("room");
-  assert.equal(secondRequestId, firstRequestId, "Retry must reuse the pending requestId");
-  assert.equal(openedRoomCode, serverCreatedRoomCode, "Retry must open the same room instead of creating a duplicate");
-  await pageCat.unroute("**/api/rulebooks/catalog");
+    await play.click();
+    await page.getByTestId("lobby-invite-card").waitFor();
+    assert.equal(requestIds.length, 2);
+    assert.equal(requestIds[1], requestIds[0], "Retry reuses the pending request");
+    assert.equal(new URL(page.url()).searchParams.get("room"), createdRoomCode);
+  } finally {
+    await freeContext.close();
+  }
 
-  // 1b. Pending payment stays inline inside checkout box until resolved
-  await pageCat.goto(`${baseUrl}/?edition=qa-paid-errors-claim&version=1`, { waitUntil: "networkidle" });
-  await pageCat.getByRole("button", { name: "Beli paket · Uji pembayaran" }).click();
-  await pageCat.getByRole("button", { name: "Cek status pembayaran" }).waitFor();
-  await installAlertObserver(pageCat);
-  await pageCat.getByRole("button", { name: "Cek status pembayaran" }).click();
-  const payAlert = pageCat.getByTestId("payment-inline-alert");
-  await payAlert.waitFor();
-  const payAlertText = await payAlert.innerText();
-  assert.match(payAlertText, /Pembayaran masih menunggu konfirmasi/);
-  assertNoRawErrorLeaks(payAlertText, "Pending payment inline alert");
-  assert.equal(await pageCat.getByTestId("player-toast").count(), 0, "Pending payment belongs inline, not in a toast");
-  assert.equal(await pageCat.getByRole("alert").count(), 1, "Pending payment announced once");
-  assert.equal((await readAlertLog(pageCat)).length, 1);
-  assert.ok(await pageCat.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await pageCat.screenshot({ path: path.join(results, "errors-pending-payment.png"), fullPage: true });
-  await ctxCat.close();
+  const host = await browser.newContext(phone);
+  const guest = await browser.newContext(phone);
+  const page = await host.newPage();
+  try {
+    await page.goto(`${baseUrl}/?edition=${packId}&version=1`);
+    const buy = page.getByRole("button", { name: "Beli paket · Uji pembayaran", exact: true });
+    await buy.click();
+    const auth = page.getByTestId("auth-modal");
+    await auth.waitFor();
+    assert.match(await auth.innerText(), /paket tersimpan permanen di akunmu/i);
+    await page.fill("#auth-email-input", "errors-buyer@kelana.test");
+    await page.getByTestId("auth-send-otp").click();
+    const otp = (await page.getByTestId("auth-sandbox-code").innerText()).trim();
+    assert.match(otp, /^\d{6}$/);
+    const otpInput = page.locator("#auth-otp-input");
+    assert.equal(await otpInput.getAttribute("inputmode"), "numeric");
+    assert.equal(await otpInput.getAttribute("autocomplete"), "one-time-code");
+    await otpInput.fill(otp === "000000" ? "999999" : "000000");
+    await page.getByTestId("auth-verify-otp").click();
+    const otpToast = page.getByTestId("player-toast").filter({ hasText: "Kode 6 digit tidak cocok" });
+    await otpToast.waitFor();
+    assert.doesNotMatch(await otpToast.innerText(), /otp-invalid|401/i);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
-  // 2. Claim the City on 390 x 844: GPS denied, out-of-range check-in, stale card target toast,
-  //    500 server error + reduced motion, uncertain card replay/reconnect + dedup
-  const ctxClaim = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  const page = await ctxClaim.newPage();
-  await page.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
-  await openEdition(page, "claim-the-city");
-  await page.getByRole("button", { name: "Main Solo", exact: true }).click();
-  await page.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
-  const claimRoomCode = new URL(page.url()).searchParams.get("room");
-  const roomStateResp = await ctxClaim.request.get(`${baseUrl}/api/rulebooks/rooms/${claimRoomCode}`);
-  const initialRoomData = await roomStateResp.json();
-  const { startPoint, landmarks } = initialRoomData.publicBoard;
-
-  // 2a. GPS denied -> inline right next to check-in button, single AT announcement, no raw code
-  await setGeoResult(page, { errorCode: 1, message: "User denied Geolocation" });
-  await installAlertObserver(page);
-  await page.getByRole("button", { name: "Check-in Titik Awal", exact: true }).click();
-  const gpsAlert = page.locator('[data-error-slot="lobby-checkin"][role="alert"]');
-  await gpsAlert.waitFor();
-  const gpsText = await gpsAlert.innerText();
-  assert.match(gpsText, /Izin lokasi ditolak/);
-  assert.match(gpsText, /pengaturan browser/);
-  assertNoRawErrorLeaks(gpsText, "GPS denied inline alert");
-  assert.equal(await page.getByTestId("player-toast").count(), 0, "GPS denied belongs inline next to check-in");
-  assert.equal(await page.getByRole("alert").count(), 1);
-  assert.equal((await readAlertLog(page)).length, 1, "GPS denied must announce once");
-  assert.equal(new URL(page.url()).searchParams.get("room"), claimRoomCode, "Room preserved after GPS denied");
-
-  // Recover with valid start check-in -> ready -> start match
-  await setGeoResult(page, { latitude: startPoint.latitude, longitude: startPoint.longitude, timestamp: now });
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.getByRole("button", { name: "Check-in Titik Awal", exact: true }).click(),
-  ]);
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.getByRole("button", { name: "Tandai Siap", exact: true }).click(),
-  ]);
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.getByRole("button", { name: "Mulai Permainan", exact: true }).click(),
-  ]);
-  await page.locator("#rb-claim-map-host[data-map-ready=true]").waitFor();
-  const mapCanvas = await page.locator("#rb-claim-map-host .maplibregl-canvas").elementHandle();
-
-  // 2b. Out-of-range check-in -> exact required Bahasa Indonesia copy inline next to check-in
-  const mBloc = landmarks.find((l) => l.id === "m-bloc");
-  assert.ok(mBloc);
-  await page.locator('button[data-map-point="m-bloc"]').press("Enter");
-  await setGeoResult(page, { latitude: -6.10, longitude: 106.90, timestamp: now });
-  await resetAlertLog(page);
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.locator('.cg-selected[data-landmark-id="m-bloc"] button[data-action="checkin-landmark"]').click(),
-  ]);
-  const rangeAlert = page.locator('.cg-selected [data-error-slot="landmark-checkin"][role="alert"]');
-  await rangeAlert.waitFor();
-  const rangeText = (await rangeAlert.innerText()).replace(/^[▲◆●]\s*/, "").trim();
-  assert.equal(
-    rangeText,
-    "Kamu masih terlalu jauh dari titik ini. Dekati titiknya, lalu coba lagi.",
-    "Out-of-range check-in must use exact required copy",
-  );
-  assertNoRawErrorLeaks(rangeText, "Out-of-range check-in");
-  assert.equal(await page.getByTestId("player-toast").count(), 0);
-  assert.equal(await page.getByRole("alert").count(), 1);
-  assert.equal((await readAlertLog(page)).length, 1, "Out-of-range check-in must announce once");
-  assert.equal(await mapCanvas.evaluate((el) => el.isConnected), true, "MapLibre canvas stays mounted");
-  await page.screenshot({ path: path.join(results, "errors-out-of-range.png") });
-
-  // Lock m-bloc with valid GPS ("2"), then keep a tactical reward.
-  await setGeoResult(page, { latitude: mBloc.latitude, longitude: mBloc.longitude, timestamp: now });
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.locator('.cg-selected[data-landmark-id="m-bloc"] button[data-action="checkin-landmark"]').click(),
-  ]);
-  await page.waitForSelector("#claim-input-answer");
-  await page.fill("#claim-input-answer", "2");
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    page.click('button[data-action="submit-input"]'),
-  ]);
-  await page.waitForFunction(() => document.body.textContent.includes("1/4 terkunci"));
-  await page.getByRole("button", { name: "Kartu", exact: true }).click();
-  const rewards = page.locator('[data-action="select-claim-reward"]');
-  assert.equal(await rewards.count(), 3);
-  await rewards.first().click();
-  await page.click('[data-action="choose-claim-reward"]');
-  await page.locator(".cg-tactic").waitFor();
-
-  // Check drawn tactical card; if it needs a claimed/active landmark (instant_lock / swap_challenge),
-  // check in at taman-ayodya so that landmark is eligible right away!
-  const postLockState = await (await ctxClaim.request.get(`${baseUrl}/api/rulebooks/rooms/${claimRoomCode}`)).json();
-  const drawnCard = postLockState.room.ownHand[0];
-  assert.ok(drawnCard, "Locking m-bloc must draw a tactical card");
-  const isPinTargeted = drawnCard.effect.primitive !== "swap_challenge";
-  if (drawnCard.effect.primitive === "instant_lock" || drawnCard.effect.primitive === "swap_challenge") {
-    const ayodya = landmarks.find((l) => l.id === "taman-ayodya");
-    assert.ok(ayodya);
-    await page.locator('button[data-map-point="taman-ayodya"]').press("Enter");
-    await setGeoResult(page, { latitude: ayodya.latitude, longitude: ayodya.longitude, timestamp: now });
-    await Promise.all([
-      page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-      page.locator('.cg-selected[data-landmark-id="taman-ayodya"] button[data-action="checkin-landmark"]').click(),
+    await otpInput.fill(otp);
+    await page.fill("#auth-name-input", "Pembeli QA");
+    const [checkout] = await Promise.all([
+      page.waitForResponse((reply) => reply.url() === catalog && reply.request().method() === "POST" &&
+        reply.request().postDataJSON().type === "buy"),
+      page.getByTestId("auth-verify-otp").click(),
     ]);
-    await page.locator('[data-testid="active-challenge-modal"]').waitFor();
-  }
+    assert.equal(checkout.status(), 200, await checkout.text());
+    const attempt = checkout.request().postDataJSON();
+    assert.equal(attempt.edition, packId);
+    await auth.waitFor({ state: "hidden" });
 
-  // 2c. Stale card target -> compact dismissible toast, safe-area placement, timer & dock usable,
-  //     focus stays out of toast, keyboard dismiss works, stale target cleared so player can choose again
-  await page.getByRole("button", { name: "Kartu", exact: true }).click();
-  await page.locator(`.cg-tactic[data-instance="${drawnCard.instanceId}"]`).click();
-  const playCardBtn = page.getByRole("button", { name: "Mainkan Kartu" });
-  let targetPinId = "";
-  if (isPinTargeted) {
-    const eligiblePins = page.locator("button.board-map-pin-eligible");
-    const eligibleCount = await eligiblePins.count();
-    assert.ok(eligibleCount > 0, `Card ${drawnCard.effect.primitive} must have an eligible map target`);
-    targetPinId = await eligiblePins.first().getAttribute("data-map-point");
-    await page.locator(`button[data-map-point="${targetPinId}"]`).press("Enter");
-  }
-  assert.equal(await playCardBtn.isEnabled(), true);
+    // Pending payment survives reload and gets a single inline announcement.
+    const paymentStatus = page.getByRole("button", { name: "Cek status pembayaran" });
+    await paymentStatus.waitFor();
+    await page.reload();
+    await paymentStatus.waitFor();
+    await installAlertObserver(page);
+    await paymentStatus.click();
+    const payAlert = page.getByTestId("payment-inline-alert");
+    await payAlert.waitFor();
+    const payMessage = await payAlert.innerText();
+    assert.match(payMessage, /Pembayaran masih menunggu konfirmasi/);
+    assertNoRawErrorLeaks(payMessage, "Pending payment inline alert");
+    assert.equal(await page.getByTestId("player-toast").count(), 0);
+    assert.equal(await page.getByRole("alert").count(), 1);
+    assert.equal((await readAlertLog(page)).length, 1);
+    assert.equal(new URL(page.url()).searchParams.has("room"), false);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({ path: path.join(results, "errors-pending-payment.png"), fullPage: true });
 
-  let mockedStaleOnce = false;
-  await page.route("**/api/rulebooks", async (route) => {
-    if (route.request().method() === "POST" && !mockedStaleOnce) {
-      const body = route.request().postDataJSON();
-      if (body.type === "room-action" && body.action?.type === "play-card") {
-        mockedStaleOnce = true;
-        return route.fulfill({ status: 400, json: { error: "invalid-shield-target" } });
-      }
-    }
-    return route.continue();
-  });
-
-  await resetAlertLog(page);
-  await playCardBtn.focus();
-  await playCardBtn.press("Enter");
-
-  const staleToast = page.getByTestId("player-toast");
-  await staleToast.waitFor();
-  const staleText = await staleToast.innerText();
-  assert.match(staleText, /sudah berubah/);
-  assert.match(staleText, /Pilih/);
-  assertNoRawErrorLeaks(staleText, "Stale card target toast");
-  assert.equal(await page.getByRole("alert").count(), 1);
-  assert.equal((await readAlertLog(page)).length, 1, "Stale card target must announce once");
-
-  // Safe-area geometry, stacking order, & touch targets on 390 x 844
-  await page.waitForFunction(() => {
-    const el = document.querySelector('[data-testid="player-toast"]');
-    return el instanceof HTMLElement && Number(getComputedStyle(el).opacity) >= 0.99;
-  });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "No horizontal overflow with toast");
-  const toastBox = await staleToast.boundingBox();
-  const hudBox = await page.locator(".cg-hud").boundingBox();
-  const timerBox = await page.locator(".cg-timer").boundingBox();
-  const dockBox = await page.locator(".cg-dock").boundingBox();
-  const dismissBtn = staleToast.getByRole("button", { name: "Tutup pemberitahuan" });
-  const dismissBox = await dismissBtn.boundingBox();
-  assert.ok(toastBox && hudBox && timerBox && dockBox && dismissBox);
-  assert.ok(toastBox.x >= 0 && toastBox.x + toastBox.width <= 390, "Toast must stay inside 390px viewport");
-  assert.equal(rectsOverlap(toastBox, hudBox), false, "Toast must not overlap top HUD");
-  assert.equal(rectsOverlap(toastBox, timerBox), false, "Toast must not overlap game timer");
-  assert.equal(rectsOverlap(toastBox, dockBox), false, "Toast must not overlap bottom action sheet/dock");
-  assert.ok(dismissBox.width >= 44 && dismissBox.height >= 44, "Toast dismiss button must meet 44x44 touch target");
-  const hitChecks = await page.evaluate(({ t, tm, dk }) => {
-    const toastEl = document.querySelector('[data-testid="player-toast"]');
-    const toastHit = document.elementFromPoint(t.x + t.width / 2, t.y + t.height / 2);
-    const timerHit = document.elementFromPoint(tm.x + tm.width / 2, tm.y + tm.height / 2);
-    const dockHit = document.elementFromPoint(dk.x + dk.width / 2, dk.y + dk.height / 2);
-    return {
-      toastOnTop: Boolean(toastEl && toastHit && toastEl.contains(toastHit)),
-      timerUsable: Boolean(timerHit && !toastEl?.contains(timerHit)),
-      dockUsable: Boolean(dockHit && !toastEl?.contains(dockHit)),
+    await page.getByRole("button", { name: "Simulasikan pembayaran berhasil" }).click();
+    await page.getByTestId("lobby-invite-card").waitFor();
+    const roomCode = new URL(page.url()).searchParams.get("room");
+    const roomUrl = `${rulebooks}/rooms/${roomCode}`;
+    const readRoom = async () => {
+      const reply = await host.request.get(roomUrl);
+      assert.equal(reply.status(), 200);
+      return reply.json();
     };
-  }, { t: toastBox, tm: timerBox, dk: dockBox });
-  assert.equal(hitChecks.toastOnTop, true, "Toast must be visibly painted on top in its safe area");
-  assert.equal(hitChecks.timerUsable, true, "HUD timer must remain unobstructed");
-  assert.equal(hitChecks.dockUsable, true, "Bottom action sheet must remain unobstructed");
+    const { pass, room, publicBoard } = await readRoom();
+    assert.equal(pass.packId, packId);
+    assert.equal(pass.version, 1);
+    assert.equal(pass.mode, "group");
+    const retry = await host.request.post(catalog, { data: { ...attempt, type: "check-payment" } });
+    assert.equal(retry.status(), 200);
+    assert.equal((await retry.json()).pass.roomCode, roomCode);
 
-  // Focus stays out of toast and player can pick another target cleanly
-  const focusInToast = await page.evaluate(() => {
-    const t = document.querySelector('[data-testid="player-toast"]');
-    return Boolean(t && document.activeElement && t.contains(document.activeElement));
-  });
-  assert.equal(focusInToast, false, "Showing a toast must not steal keyboard focus");
-  if (isPinTargeted) {
-    assert.equal(await playCardBtn.isDisabled(), true, "Stale target must be cleared so player picks again");
-  }
-  await page.screenshot({ path: path.join(results, "errors-stale-card-toast.png") });
-
-  // Keyboard dismiss via Enter on dismiss button
-  await dismissBtn.focus();
-  await dismissBtn.press("Enter");
-  assert.equal(await staleToast.count(), 0, "Keyboard Enter on dismiss button must close toast");
-  await page.unroute("**/api/rulebooks");
-
-  // 2d. Unexpected HTTP 500 server error + reduced motion check + focus retention on current button
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  if (isPinTargeted) {
-    await page.locator(`button[data-map-point="${targetPinId}"]`).press("Enter");
-  }
-  assert.equal(await playCardBtn.isEnabled(), true);
-
-  let mocked500Once = false;
-  await page.route("**/api/rulebooks", async (route) => {
-    if (route.request().method() === "POST" && !mocked500Once) {
-      const body = route.request().postDataJSON();
-      if (body.type === "room-action" && body.action?.type === "play-card") {
-        mocked500Once = true;
-        return route.fulfill({
-          status: 500,
-          contentType: "application/json",
-          body: JSON.stringify({ error: "SQLITE_BUSY: database locked" }),
-        });
-      }
+    now += OTP_RESEND_COOLDOWN_MS;
+    const secondDevice = await browser.newContext({ ...phone, viewport: { width: 320, height: 640 } });
+    try {
+      const sameAccount = await secondDevice.newPage();
+      await sameAccount.goto(`${baseUrl}/?edition=${packId}&version=1`);
+      await sameAccount.getByTestId("auth-chip-signin").waitFor();
+      assert.equal(await sameAccount.getByTestId("owned-badge").count(), 0);
+      await sameAccount.getByTestId("auth-chip-signin").click();
+      await sameAccount.fill("#auth-email-input", "errors-buyer@kelana.test");
+      await sameAccount.getByTestId("auth-send-otp").click();
+      const restoredOtp = (await sameAccount.getByTestId("auth-sandbox-code").innerText()).trim();
+      await sameAccount.fill("#auth-otp-input", restoredOtp);
+      await sameAccount.getByTestId("auth-verify-otp").click();
+      await sameAccount.getByTestId("auth-modal").waitFor({ state: "hidden" });
+      await sameAccount.getByTestId("owned-badge").waitFor();
+      await sameAccount.getByRole("button", { name: `Lanjutkan Ruang (${roomCode})` }).waitFor();
+      assert.ok(await sameAccount.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally {
+      await secondDevice.close();
     }
-    return route.continue();
-  });
 
-  await resetAlertLog(page);
-  await playCardBtn.focus();
-  await playCardBtn.press("Enter");
-  await staleToast.waitFor();
-  const serverErrText = await staleToast.innerText();
-  assert.match(serverErrText, /kendala sementara di server/);
-  assertNoRawErrorLeaks(serverErrText, "Unexpected HTTP 500 toast");
-  assert.equal((await readAlertLog(page)).length, 1, "HTTP 500 must announce once");
+    // Inline join validation preserves the guest name, then the same client joins the real lobby.
+    const seeker = await guest.newPage();
+    await seeker.goto(`${baseUrl}/?play=rulebook-seek`);
+    await seeker.fill("#rb-join-name", "Budi Penjelajah");
+    await seeker.click('button[data-action="join-room"]');
+    const joinAlert = seeker.locator('[data-error-slot="join"][role="alert"]');
+    await joinAlert.waitFor();
+    assert.match(await joinAlert.innerText(), /Masukkan kode ruang/);
+    assert.equal(await seeker.inputValue("#rb-join-name"), "Budi Penjelajah");
+    assert.equal(await seeker.getByTestId("player-toast").count(), 0);
+    await seeker.fill("#rb-join-code", roomCode);
+    assert.equal((await roomPost(seeker, seeker.locator('button[data-action="join-room"]'))).status(), 200);
+    await seeker.getByTestId("lobby-invite-card").waitFor();
 
-  const animationName = await staleToast.evaluate((el) => getComputedStyle(el).animationName);
-  assert.equal(animationName, "none", "Toast must respect prefers-reduced-motion: reduce");
+    const fixAt = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 10, timestamp: now });
+    const act = (context, action) => post(context, {
+      type: "room-action", roomCode, action: { actionId: `error-qa-${action.type}`, ...action },
+    });
+    const startFix = fixAt(room.turnStartPoint);
+    const checkedIn = page.locator('button[data-action="sim-start-checkin"]');
+    await setGeoResult(page, { errorCode: 1, message: "User denied Geolocation" });
+    await installAlertObserver(page);
+    await checkedIn.click();
+    const gpsAlert = page.locator('[data-error-slot="lobby-checkin"][role="alert"]');
+    await gpsAlert.waitFor();
+    const gpsMessage = await gpsAlert.innerText();
+    assert.match(gpsMessage, /Izin lokasi ditolak/);
+    assert.match(gpsMessage, /pengaturan browser/);
+    assertNoRawErrorLeaks(gpsMessage, "GPS denied inline alert");
+    assert.equal(await page.getByTestId("player-toast").count(), 0);
+    assert.equal(await page.getByRole("alert").count(), 1);
+    assert.equal((await readAlertLog(page)).length, 1);
+    assert.equal(new URL(page.url()).searchParams.get("room"), roomCode);
 
-  // Focus stayed on the active action button (Mainkan Kartu)!
-  const activeActionAfter500 = await page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.dataset.action : ""));
-  assert.equal(activeActionAfter500, "play-card", "Focus must stay on Mainkan Kartu when recoverable toast appears");
+    // A valid browser GPS retry unlocks readiness and both players can start.
+    await setGeoResult(page, startFix);
+    assert.equal((await roomPost(page, checkedIn)).status(), 200);
+    const verified = (await readRoom()).room;
+    assert.ok(verified.seats.find((seat) => seat.seatId === verified.seatId).startVerifiedUntil);
+    await act(guest, { type: "check-in-start", fix: startFix });
+    await act(guest, { type: "ready", ready: true });
+    await act(host, { type: "ready", ready: true });
+    await act(host, { type: "start" });
+    await page.locator("#sg-map[data-map-ready=true]").waitFor();
+    const mapCanvas = await page.locator("#sg-map .maplibregl-canvas").elementHandle();
+    const anchor = publicBoard.stations[0];
+    await page.locator(`button[data-map-point="${anchor.id}"]`).press("Enter");
+    const lock = page.locator('button[data-action="lock-anchor"]');
+    await setGeoResult(page, { latitude: -6.10, longitude: 106.90, timestamp: now });
+    await resetAlertLog(page);
+    await roomPost(page, lock);
+    const rangeAlert = page.locator('[data-error-slot="board-checkin"][role="alert"]');
+    await rangeAlert.waitFor();
+    const rangeMessage = (await rangeAlert.innerText()).replace(/^[▲◆●]\s*/, "").trim();
+    assert.equal(rangeMessage, "Kamu masih terlalu jauh dari titik ini. Dekati titiknya, lalu coba lagi.");
+    assertNoRawErrorLeaks(rangeMessage, "Out-of-range anchor check-in");
+    assert.equal(await page.getByTestId("player-toast").count(), 0);
+    assert.equal(await page.getByRole("alert").count(), 1);
+    assert.equal((await readAlertLog(page)).length, 1);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({ path: path.join(results, "errors-out-of-range.png") });
 
-  // Escape dismisses toast while keeping focus on Mainkan Kartu
-  await page.keyboard.press("Escape");
-  assert.equal(await staleToast.count(), 0, "Escape must dismiss toast");
-  await page.unroute("**/api/rulebooks");
+    await setGeoResult(page, fixAt(anchor));
+    assert.equal((await roomPost(page, lock)).status(), 200);
+    now = (await readRoom()).room.releaseAt;
+    await act(guest, { type: "seeker-check-in", fix: fixAt(room.turnStartPoint) });
+    await act(guest, { type: "ask", family: "radar", itemId: "rad-500m", fix: fixAt(room.turnStartPoint) });
+    const { questions } = (await readRoom()).room;
+    await act(host, { type: "answer-question", questionId: questions[0].id });
+    const { deck } = await readRoom();
+    const expandedCard = deck.activeDraw.cards.find((card) => card.effect.primitive === "expand_hand");
+    assert.ok(expandedCard);
+    await post(host, {
+      type: "deck-action", roomCode,
+      action: { kind: "choose-draw", actionId: "error-qa-keep-card", keepInstanceIds: [expandedCard.instanceId] },
+    });
+    const hand = page.getByRole("button", { name: "Kartu 1", exact: true });
+    await hand.waitFor();
+    if ((await hand.getAttribute("aria-pressed")) !== "true") await hand.click();
+    const playCard = page.locator(`button[data-action="play-card"][data-instance="${expandedCard.instanceId}"]`);
+    await playCard.waitFor();
 
-  // 2e. Uncertain card action drop AFTER server applies it -> reconnect restores authoritative state,
-  //     avoids repeated toasts, and avoids a duplicate card action!
-  let droppedAfterServer = false;
-  let cardPlayActionIds = [];
-  await page.route("**/api/rulebooks", async (route) => {
-    if (route.request().method() === "POST") {
-      const body = route.request().postDataJSON();
-      if (body.type === "room-action" && body.action?.type === "play-card") {
-        cardPlayActionIds.push(body.action.actionId);
-        if (!droppedAfterServer) {
-          droppedAfterServer = true;
-          const realResp = await route.fetch();
-          assert.equal(realResp.status(), 200, "Server processed the card play before network dropped");
-          return route.abort("failed");
-        }
+    // Inject transport failures while using the real card and room. The final request reaches the server.
+    const cardAttempts = [];
+    await page.route(rulebooks, async (route) => {
+      if (route.request().method() !== "POST" || route.request().postDataJSON().type !== "play-card") {
+        return route.continue();
       }
-    }
-    return route.continue();
-  });
-
-  await resetAlertLog(page);
-  await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-  await playCardBtn.click();
-  await staleToast.waitFor();
-  assert.match(await staleToast.innerText(), /Koneksi terganggu/);
-  assert.equal((await readAlertLog(page)).length, 1);
-
-  // Trigger reconnect ('online') -> reconciles authoritative state from server, consumes card cleanly,
-  // clears toast, and produces ZERO repeated toasts or duplicate play-card calls!
-  await Promise.all([
-    page.waitForResponse((r) => r.url().includes(`/api/rulebooks/rooms/${claimRoomCode}`) && !r.url().endsWith("/events") && r.status() === 200),
-    page.evaluate(() => window.dispatchEvent(new Event("online"))),
-  ]);
-  await page.waitForFunction(
-    (cardId) => !document.querySelector(`.cg-tactic[data-instance="${cardId}"]`) && !document.querySelector('[data-action="play-card"]'),
-    drawnCard.instanceId,
-  );
-  assert.equal(await staleToast.count(), 0, "Authoritative reconciliation must clear stale network toast");
-  assert.equal((await readAlertLog(page)).length, 1, "Reconnect must not repeat the error toast");
-  assert.equal(cardPlayActionIds.length, 1, "Reconciled card action must not send a duplicate card play");
-  assert.equal(await mapCanvas.evaluate((el) => el.isConnected), true, "MapLibre canvas stayed continuously mounted throughout all errors");
-  await ctxClaim.close();
-
-  // 3. Hide & Seek on 390 x 844: inline join field error preserving input, out-of-range lock-anchor exact copy,
-  //    stale card target toast leaving HUD timer & dock usable
-  const ctxSeek1 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  const pageHider = await ctxSeek1.newPage();
-  await pageHider.goto(`${baseUrl}/?play=rulebook-seek`, { waitUntil: "networkidle" });
-
-  // 3a. Empty join code shows inline field error & preserves typed player name
-  await pageHider.fill("#rb-join-name", "Budi Penjelajah");
-  await pageHider.fill("#rb-join-code", "");
-  await pageHider.click('button[data-action="join-room"]');
-  const joinAlert = pageHider.locator('[data-error-slot="join"][role="alert"]');
-  await joinAlert.waitFor();
-  assert.match(await joinAlert.innerText(), /Masukkan kode ruang/);
-  assert.equal(await pageHider.inputValue("#rb-join-name"), "Budi Penjelajah", "Player name input must be preserved");
-  assert.equal(await pageHider.getByTestId("player-toast").count(), 0);
-
-  // 3b. Create Hide & Seek room + join second player + out-of-range lock-anchor exact copy
-  await Promise.all([
-    pageHider.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    pageHider.locator('button[data-action="start-free"]').first().click(),
-  ]);
-  await pageHider.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
-  const seekCode = new URL(pageHider.url()).searchParams.get("room");
-
-  const ctxSeek2 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
-  await ctxSeek2.request.post(`${baseUrl}/api/rulebooks`, {
-    data: { type: "join-room", roomCode: seekCode, name: "Pencari 2" },
-  });
-  const seekRoomInfo = await (await ctxSeek1.request.get(`${baseUrl}/api/rulebooks/rooms/${seekCode}`)).json();
-  const seekStart = seekRoomInfo.room.turnStartPoint;
-  const startFix = { latitude: seekStart.latitude, longitude: seekStart.longitude, accuracy: 10, timestamp: now };
-  for (const ctx of [ctxSeek1, ctxSeek2]) {
-    await ctx.request.post(`${baseUrl}/api/rulebooks`, {
-      data: { type: "room-action", roomCode: seekCode, action: { type: "check-in-start", actionId: `s-${Math.random()}`, fix: startFix } },
+      cardAttempts.push(route.request().postDataJSON());
+      if (cardAttempts.length === 1) return route.fulfill({ status: 400, json: { error: "station-already-trapped" } });
+      if (cardAttempts.length === 2) return route.fulfill({ status: 500, json: { error: "SQLITE_BUSY: database locked" } });
+      const realReply = await route.fetch();
+      assert.equal(realReply.status(), 200, await realReply.text());
+      return route.abort("failed");
     });
-    await ctx.request.post(`${baseUrl}/api/rulebooks`, {
-      data: { type: "room-action", roomCode: seekCode, action: { type: "ready", actionId: `r-${Math.random()}`, ready: true } },
+
+    const toast = page.getByTestId("player-toast");
+    await resetAlertLog(page);
+    await playCard.press("Enter");
+    await toast.filter({ hasText: "Stasiun itu sudah dipasangi jebakan" }).waitFor();
+    assertNoRawErrorLeaks(await toast.innerText(), "Stale card target toast");
+    assert.equal(await page.getByRole("alert").count(), 1);
+    assert.equal((await readAlertLog(page)).length, 1);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('[data-testid="player-toast"]');
+      return el instanceof HTMLElement && Number(getComputedStyle(el).opacity) >= 0.99;
     });
+    const dismiss = toast.getByRole("button", { name: "Tutup pemberitahuan" });
+    const toastBox = await toast.boundingBox();
+    const timerBox = await page.locator(".sg-timer").boundingBox();
+    const dockBox = await page.locator(".sg-dock").boundingBox();
+    const dismissBox = await dismiss.boundingBox();
+    assert.ok(toastBox && timerBox && dockBox && dismissBox);
+    assert.ok(toastBox.x >= 0 && toastBox.x + toastBox.width <= phone.viewport.width);
+    assert.equal(rectsOverlap(toastBox, timerBox), false, "Toast leaves the timer unobstructed");
+    assert.equal(rectsOverlap(toastBox, dockBox), false, "Toast leaves the dock unobstructed");
+    assert.ok(dismissBox.width >= 44 && dismissBox.height >= 44);
+    assert.equal(await toast.evaluate((el) => el.contains(document.activeElement)), false);
+    await page.screenshot({ path: path.join(results, "errors-stale-card-toast.png") });
+    await dismiss.press("Enter");
+    await toast.waitFor({ state: "hidden" });
+
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await resetAlertLog(page);
+    await playCard.press("Enter");
+    await toast.filter({ hasText: "kendala sementara di server" }).waitFor();
+    assertNoRawErrorLeaks(await toast.innerText(), "Unexpected HTTP 500 toast");
+    assert.equal((await readAlertLog(page)).length, 1);
+    assert.equal(await toast.evaluate((el) => getComputedStyle(el).animationName), "none");
+    assert.equal(await playCard.evaluate((el) => el === document.activeElement), true);
+    await page.keyboard.press("Escape");
+    await toast.waitFor({ state: "hidden" });
+
+    await resetAlertLog(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await playCard.click();
+    await toast.filter({ hasText: "Koneksi terganggu" }).waitFor();
+    assert.equal((await readAlertLog(page)).length, 1);
+    await Promise.all([
+      page.waitForResponse((reply) => new URL(reply.url()).pathname === new URL(roomUrl).pathname &&
+        reply.request().method() === "GET" && reply.status() === 200),
+      page.evaluate(() => window.dispatchEvent(new Event("online"))),
+    ]);
+    await playCard.waitFor({ state: "hidden" });
+    await toast.waitFor({ state: "hidden" });
+    assert.equal((await readAlertLog(page)).length, 1, "Reconnect does not repeat the alert");
+    assert.equal(cardAttempts.length, 3, "Reconnect does not send a duplicate play");
+    const finalRoom = await readRoom();
+    assert.equal(finalRoom.deck.currentHandLimit, deck.currentHandLimit + 1);
+    assert.deepEqual(finalRoom.deck.hand, []);
+    assert.equal(await mapCanvas.evaluate((el) => el.isConnected), true, "MapLibre stays mounted throughout recovery");
+  } finally {
+    await host.close();
+    await guest.close();
   }
-  await ctxSeek1.request.post(`${baseUrl}/api/rulebooks`, {
-    data: { type: "room-action", roomCode: seekCode, action: { type: "start", actionId: "seek-start-match" } },
-  });
 
-  await pageHider.reload({ waitUntil: "networkidle" });
-  await pageHider.locator("#sg-map[data-map-ready=true]").waitFor();
-  const firstStation = seekRoomInfo.publicBoard.stations[0];
-  await pageHider.locator(`button[data-map-point="${firstStation.id}"]`).press("Enter");
-  await setGeoResult(pageHider, { latitude: -6.10, longitude: 106.90, timestamp: now });
-  await Promise.all([
-    pageHider.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
-    pageHider.locator('button[data-action="lock-anchor"]').click(),
-  ]);
-  const seekRangeAlert = pageHider.locator('[data-error-slot="board-checkin"][role="alert"]');
-  await seekRangeAlert.waitFor();
-  const seekRangeText = (await seekRangeAlert.innerText()).replace(/^[▲◆●]\s*/, "").trim();
-  assert.equal(
-    seekRangeText,
-    "Kamu masih terlalu jauh dari titik ini. Dekati titiknya, lalu coba lagi.",
-    "Hide & Seek out-of-range check-in must use exact required copy",
-  );
-  assertNoRawErrorLeaks(seekRangeText, "Hide & Seek out-of-range check-in");
-  assert.ok(await pageHider.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-
-  await ctxSeek2.close();
-  await ctxSeek1.close();
-
-  console.log("qa:player-errors passed (GPS denied + exact out-of-range + stale card toast + 500 reduced-motion + uncertain replay/reconnect dedup + pending payment)");
+  console.log("qa:player-errors passed (Hide & Seek checkout, room retry, GPS recovery, actionable errors, and reconnect)");
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

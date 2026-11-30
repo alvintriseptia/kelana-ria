@@ -62,18 +62,14 @@ try {
     await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
   }
 
-  async function launchFromRoot(page, { players, format, board }) {
+  async function selectEdition(page, format, board) {
     await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
     await openEdition(page, format, board);
-    if (format === "claim-the-city" && players === 2) {
-      await page.getByRole("button", { name: "Grup", exact: true }).click();
-    }
-    await page.getByRole("button", { name: players === 2 ? "Main Grup" : "Main Solo", exact: true }).click();
-    await page.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
   }
 
   const configurations = [];
+  const deniedAdmission = [];
 
   // A18: Verify inspiration credit and official series link in mobile guide dialog.
   const creditCheck = await openDevice();
@@ -94,104 +90,46 @@ try {
     await creditCheck.context.close();
   }
 
-  // 1 & 2: Solo Claim the City (Compact & Jakarta Wide) launched directly from /
+  // Both official Claim boards stay unavailable through the public catalog.
   for (const board of ["compact", "jakarta-wide"]) {
-    const dev = await openDevice();
+    const { context, page } = await openDevice();
     try {
-      await launchFromRoot(dev.page, { players: 1, format: "claim-the-city", board });
-      await clickAndWaitPost(dev.page, 'button[data-action="sim-start-checkin"]');
-      await clickAndWaitPost(dev.page, 'button[data-action="mark-ready"]');
-      await clickAndWaitPost(dev.page, 'button[data-action="start-match"]');
-      await dev.page.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
-
-      const expectedTitle =
-        board === "jakarta-wide" ? "Jakarta Transit Conquest" : "Jakarta Selatan Starter";
-      const bodyText = await dev.page.textContent("body");
-      assert.ok(bodyText.includes(expectedTitle), `Expected ${expectedTitle} to load from /`);
-      await dev.page.locator("#rb-claim-map-host[data-map-ready=true]").waitFor();
-      await dev.page.getByRole("button", { name: "Skor", exact: true }).click();
-      assert.match(await dev.page.locator(".cg-score-grid").innerText(),
-        board === "jakarta-wide" ? /0\/5.*0\/3/s : /0\/4.*0\/2/s);
-      assert.ok(await dev.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-
-      await dev.page.reload({ waitUntil: "networkidle" });
-      await dev.page.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
-
-      if (board === "jakarta-wide") {
-        now += 3 * 60 * 60 * 1000;
-        await dev.page.getByTestId("claim-outcome").waitFor();
-        assert.match(await dev.page.getByTestId("claim-outcome").innerText(), /Sesi Solo Berakhir.*Waktu ronde habis/s);
-        await dev.page.screenshot({ path: join(results, "release-wide-solo-finish.png"), fullPage: true });
+      await selectEdition(page, "claim-the-city", board);
+      const detail = page.getByRole("article", { name: "Detail edisi" });
+      for (const mode of ["solo", "group"]) {
+        if (mode === "group") await detail.getByRole("button", { name: "Grup", exact: true }).click();
+        const editionUrl = page.url();
+        const [response] = await Promise.all([
+          page.waitForResponse((reply) =>
+            new URL(reply.url()).pathname === "/api/rulebooks/catalog" && reply.request().method() === "POST"),
+          detail.getByRole("button", { name: mode === "solo" ? "Main Solo" : "Main Grup", exact: true }).click(),
+        ]);
+        const request = response.request().postDataJSON();
+        assert.equal(request.type, "play");
+        assert.equal(request.mode, mode);
+        assert.equal(request.edition, new URL(editionUrl).searchParams.get("edition"));
+        assert.equal(response.status(), 400);
+        assert.deepEqual(await response.json(), { ok: false, error: "pack-unavailable" });
+        await detail.getByRole("alert").filter({ hasText: "Edisi ini sudah tidak tersedia" }).waitFor();
+        assert.equal(page.url(), editionUrl, "Denied admission preserves the edition URL");
+        assert.equal(await page.getByTestId("lobby-invite-card").count(), 0);
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        deniedAdmission.push({ board, format: "claim-the-city", mode, error: "pack-unavailable" });
       }
-      configurations.push({
-        board,
-        format: "claim-the-city",
-        players: 1,
-        mode: "simulated",
-        status: "pass",
-        persistedOnReload: true,
-      });
+      await page.screenshot({ path: join(results, `release-${board}-claim-unavailable.png`) });
     } finally {
-      await dev.context.close();
+      await context.close();
     }
   }
 
-  // 3 & 4: Multiplayer Claim the City (Compact & Jakarta Wide) launched from / + invite link join
-  for (const board of ["compact", "jakarta-wide"]) {
-    const host = await openDevice();
-    const guest = await openDevice();
-    try {
-      await launchFromRoot(host.page, { players: 2, format: "claim-the-city", board });
-      const inviteHref = await host.page.getAttribute('[data-testid="invite-link"]', "href");
-      assert.ok(inviteHref && inviteHref.includes("room=RC-"), "Claim invite link must be present");
-
-      await guest.page.goto(inviteHref, { waitUntil: "networkidle" });
-      await guest.page.fill("#rb-join-name", "Pemain 2");
-      await clickAndWaitPost(guest.page, 'button[data-action="join-room"]');
-      await guest.page.waitForFunction(() => document.body.textContent.includes("Kursi Pemain (2/"));
-
-      for (const p of [host.page, guest.page]) {
-        await clickAndWaitPost(p, 'button[data-action="sim-start-checkin"]');
-        await clickAndWaitPost(p, 'button[data-action="mark-ready"]');
-      }
-      await clickAndWaitPost(host.page, 'button[data-action="start-match"]');
-      await host.page.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
-
-      await Promise.all([
-        host.page.reload({ waitUntil: "networkidle" }),
-        guest.page.reload({ waitUntil: "networkidle" }),
-      ]);
-      await host.page.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
-      await guest.page.waitForFunction(() => document.body.textContent.includes("Permainan Aktif"));
-
-      if (board === "jakarta-wide") {
-        now += 3 * 60 * 60 * 1000;
-        await host.page.getByTestId("claim-outcome").waitFor();
-        await guest.page.getByTestId("claim-outcome").waitFor();
-        assert.match(await host.page.getByTestId("claim-outcome").innerText(), /Seri!.*Waktu ronde habis/s);
-        await host.page.screenshot({ path: join(results, "release-wide-duo-finish.png"), fullPage: true });
-      }
-      configurations.push({
-        board,
-        format: "claim-the-city",
-        players: 2,
-        mode: "simulated",
-        status: "pass",
-        persistedOnReload: true,
-      });
-    } finally {
-      await host.context.close();
-      await guest.context.close();
-    }
-  }
-
-  // 5 & 6: Multiplayer Hide & Seek (Compact & Jakarta Wide) launched from / + invite link join + search-phase found code
+  // Supported Hide & Seek boards cover launch, invite, reload, role swap, and results.
   for (const board of ["compact", "jakarta-wide"]) {
     const headStartMinutes = board === "jakarta-wide" ? 46 : 26;
     const host = await openDevice();
     const guest = await openDevice();
     try {
-      await launchFromRoot(host.page, { players: 2, format: "hide-and-seek", board });
+      await selectEdition(host.page, "hide-and-seek", board);
+      await host.page.getByRole("button", { name: "Main Grup", exact: true }).click();
       await host.page.getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
       const inviteHref = await host.page.getAttribute('[data-testid="invite-link"]', "href");
       assert.ok(inviteHref && inviteHref.includes("room=RB-"), "Hide & Seek invite link must be present");
@@ -329,6 +267,7 @@ try {
         simulated: true,
         creditVerifiedA18: true,
         configurations,
+        deniedAdmission,
         pendingExternalGates: [
           { issue: 6, status: "untested-live", reason: "Requires live Cloudflare Workers AI and Geoapify credentials" },
           { issue: 7, status: "untested-field", reason: "Requires uncoached first-time player observation" },
@@ -340,7 +279,7 @@ try {
       2,
     ) + "\n",
   );
-  console.log("All six rulebook release configurations passed from / with reload persistence.");
+  console.log("Both Hide & Seek boards passed with reload persistence, and both legacy Claim boards denied solo and group admission.");
 } finally {
   await browser?.close();
   await server?.close();

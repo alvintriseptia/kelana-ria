@@ -786,6 +786,56 @@ async function refreshSeekRoom(page) {
   await assertCleanUiCopy(pageG2, "seek recap");
   assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await pageG2.screenshot({ path: path.join(results, "rulebook-seek-recap.png") });
+
+  // A participant can publish an anonymized recap, then withdraw it without losing the private record.
+  const recapViewer = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  try {
+    const visitor = await recapViewer.newPage();
+    const editionPath = "/?edition=pack-senopati-seek&version=1";
+    await visitor.goto(pageG2.url());
+    await visitor.locator(".recap-shell").getByText(/privat.*belum tersedia/i).waitFor();
+    await visitor.goto(new URL(editionPath, baseUrl).href);
+    const communityResults = visitor.getByRole("region", { name: "Hasil komunitas" });
+    const noPublishedRecaps = communityResults.getByText(/Belum ada hasil pertandingan yang dibagikan/);
+    await noPublishedRecaps.waitFor();
+
+    const badge = pageG2.getByTestId("recap-visibility-badge");
+    assert.match(await badge.innerText(), /Privat/);
+    const preview = pageG2.getByTestId("public-recap-preview");
+    assert.match(await preview.innerText(), /Pemain 2/);
+    assert.doesNotMatch(await preview.innerText(), /Pencari 1/);
+    const alias = "Penjelajah Transit";
+    await pageG2.locator("input[data-alias-seat]").nth(1).fill(alias);
+    assert.match(await preview.innerText(), new RegExp(alias));
+    await pageG2.getByRole("button", { name: "Bagikan ke komunitas", exact: true }).click();
+    await badge.filter({ hasText: /Publik/ }).waitFor();
+    const sharedPath = await pageG2.getByTestId("public-recap-link").getAttribute("href");
+    assert.match(sharedPath, /^\/\?shared=SR-[\dA-F]{12}$/);
+
+    await visitor.goto(new URL(sharedPath, baseUrl).href);
+    const sharedRecap = visitor.locator(".recap-shell");
+    await sharedRecap.getByText(`Peserta: Pemain 1, ${alias}, Pemain 3`, { exact: true }).waitFor();
+    const publicText = await sharedRecap.innerText();
+    assert.doesNotMatch(publicText, /Pencari 1/);
+    assert.equal(publicText.includes(roomCode), false);
+    assert.ok(await visitor.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await assertCleanUiCopy(visitor, "seek public recap");
+    const sharedEdition = visitor.getByTestId("shared-edition-link");
+    assert.equal(await sharedEdition.getAttribute("href"), editionPath);
+    await sharedEdition.click();
+    const shareId = new URL(sharedPath, baseUrl).searchParams.get("shared");
+    await communityResults.locator(`a[data-share-id="${shareId}"]`).waitFor();
+
+    await pageG2.getByRole("button", { name: "Tarik dari komunitas", exact: true }).click();
+    await badge.filter({ hasText: /Privat/ }).waitFor();
+    await pageG2.getByRole("heading", { name: "Giliran sembunyi" }).waitFor();
+    await visitor.goto(new URL(sharedPath, baseUrl).href);
+    await sharedRecap.getByText(/tidak tersedia atau sudah ditarik/i).waitFor();
+    await visitor.goto(new URL(editionPath, baseUrl).href);
+    await noPublishedRecaps.waitFor();
+  } finally {
+    await recapViewer.close();
+  }
   await pageG2.locator('header.mast a.brand[href="/"]').click();
   await pageG2.getByRole("heading", { name: "Ubah Jakarta jadi papan permainan nyata", level: 1 }).waitFor();
   assert.equal(await pageG2.getByTestId("resume-room-banner").count(), 0, "Completed Hide & Seek room must not show resume banner on landing");

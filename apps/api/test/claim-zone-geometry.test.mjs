@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   applyClaimEngineAction, computeGeoSnapshotHash, createClaimEngineMatch, createSoloServer,
-  loadOfficialClaimPacks, validateClaimRulebook,
+  loadOfficialClaimPacks, loadOfficialSeekPacks, validateClaimRulebook,
 } from "../dist/index.js";
 import { validateClaimZoneGeometry } from "../dist/claim-engine/claim-zone-geometry.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
@@ -110,28 +110,28 @@ test("v2 territory leaves check-in, challenge scoring and outcomes identical to 
   assert.deepEqual(play(2), play(1));
 });
 
-test("room payload offers only public geometry for v2 and Studio keeps missing-shape drafts editable", async t => {
+test("Hide & Seek room payloads expose public geometry and Studio keeps missing-shape Claim drafts editable", async t => {
   const server = createSoloServer({ databasePath: ":memory:", now: () => now, allowSandboxAuthOtp: true });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
   const creator = makeClient(`http://127.0.0.1:${server.address().port}`);
   await signInWithSandboxOtp(creator, "zone-creator@kelana.test");
-  const packId = "official-jakarta-compact-claim";
   const route = "/api/rulebooks";
-  for (const version of [1, 2]) {
-    const created = await creator.post(route, { type: "create-free-room", packId, version, mode: "solo", hostName: "Zone tester" });
+  for (const { pack, snapshot } of loadOfficialSeekPacks()) {
+    const { packId, version } = pack.meta;
+    const created = await creator.post(route, { type: "create-free-room", packId, version, hostName: "Geometry tester" });
     assert.equal(created.status, 200);
     const view = await creator.get(`${route}/rooms/${created.body.roomCode}`);
     assert.equal(view.status, 200);
-    assert.deepEqual(view.body.publicBoard.boundaryPolygon, compact(version).snapshot.boundaryPolygon);
-    assert.ok(view.body.publicBoard.boundaryPolygon.every(point => Object.keys(point).sort().join() === "latitude,longitude"));
-    if (version === 1) assert.equal(view.body.publicBoard.zonePolygons, undefined);
-    else {
-      assert.deepEqual(view.body.publicBoard.zonePolygons, compact(2).snapshot.claimZonePolygons);
-      assert.ok(view.body.publicBoard.zonePolygons.every(shape => Object.keys(shape).sort().join() === "ring,zoneId"));
-    }
-    assert.doesNotMatch(JSON.stringify(view.body.publicBoard), /verificationNotes|acceptedAnswers|credentialHash/);
+    const { publicBoard } = view.body;
+    assert.deepEqual(publicBoard.boundaryPolygon, snapshot.boundaryPolygon);
+    assert.ok(publicBoard.boundaryPolygon.every(point => Object.keys(point).sort().join() === "latitude,longitude"));
+    assert.deepEqual(publicBoard.stations.map(station => station.id),
+      snapshot.stations.filter(station => station.eligibleHidingAnchor).map(station => station.id));
+    assert.ok(publicBoard.stations.every(station => Object.keys(station).sort().join() === "id,latitude,longitude,name,transitLines"));
+    assert.doesNotMatch(JSON.stringify(publicBoard), /verificationNotes|acceptedAnswers|credentialHash|eligibleHidingAnchor/);
   }
+  const packId = "official-jakarta-compact-claim";
   const draftId = "zone-polygon-draft";
   const cloned = await creator.post(route, { type: "clone-official", templatePackId: packId, packId: draftId, title: "Zone Tester", byline: "Creator", priceIdr: 0 });
   assert.equal(cloned.status, 200);

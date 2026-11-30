@@ -1,10 +1,18 @@
 # Claim the City prototype transition
 
-[E00a / #269](https://github.com/alvintriseptia/kelana-ria/issues/269) established the v1.0 baseline. [E00b / #272](https://github.com/alvintriseptia/kelana-ria/issues/272) aligns C25 documentation with [Foundation v1.1](../foundation/README.md). The [20 November PRD at the pre-Foundation revision](https://github.com/alvintriseptia/kelana-ria/blob/b9341eaa23b01c110a79c6c51580ffa0f36d9ed4/docs/Exploration_Game_MVP_PRD.md) and dated QA reports preserve prototype context. The shipped code and fixtures still exercise that prototype. Use the [approved owner decisions](../foundation/05-decision-log.md#approved-owner-decisions) for incremental replacement. Build the MVP first and use it to validate community interest.
+[E00a / #269](https://github.com/alvintriseptia/kelana-ria/issues/269) established the v1.0 baseline. [E00b / #272](https://github.com/alvintriseptia/kelana-ria/issues/272) aligns C25 documentation with [Foundation v1.1](../foundation/README.md). The [20 November PRD at the pre-Foundation revision](https://github.com/alvintriseptia/kelana-ria/blob/b9341eaa23b01c110a79c6c51580ffa0f36d9ed4/docs/Exploration_Game_MVP_PRD.md) and dated QA reports preserve prototype context. Use the [approved owner decisions](../foundation/05-decision-log.md#approved-owner-decisions) for incremental replacement. Build the MVP first and use it to validate community interest.
+
+## Admission boundary
+
+[E01-Pre / #278](https://github.com/alvintriseptia/kelana-ria/issues/278) limits shared checkout and room creation to supported editions. The [rulebook store](../../apps/api/src/rulebook-store.ts) checks eligibility before issuing a checkout, starting a free or owned room, opening a Studio playtest, or creating or opening a private field test. The room factory accepts Hide & Seek packs. Claim drafts can still be authored and validated. Persisted Claim sessions stay out of room restoration, so their old links and invites cannot reopen gameplay.
+
+For a historical settled order, an authorized settlement retry returns its original receipt and pass. Existing payment and gameplay records stay in storage. New Claim fulfillment cannot create an entitlement, pass, room, or earnings record. The zero-outstanding cutover used [local store and deployment evidence](https://github.com/alvintriseptia/kelana-ria/issues/278#issuecomment-7269630575) and the [owner's confirmation that no Midtrans account was ever used for Kelana Ria checkout](https://github.com/alvintriseptia/kelana-ria/issues/278#issuecomment-7269802523). Recorded sandbox fixtures exercise the payment paths. Local expiry alone cannot establish payment status.
+
+[E01a / #273](https://github.com/alvintriseptia/kelana-ria/issues/273) owns C01 zone-free team draft and room contracts, C02 captain authorization and the remaining C25 transition at that boundary. Later slices own playable Claim gameplay. Supported platform flows use Hide & Seek fixtures, and historical Claim field reporting can be exercised through its persisted event inputs.
 
 ## Conflicting fixtures and replacement coverage
 
-| Current artifact or assertion | Foundation replacement to plan |
+| Pre-cutover artifact or assertion | Foundation replacement to plan |
 | --- | --- |
 | [Official Compact and Jakarta-wide Claim fixtures](../../apps/api/packs/official/) (`official-jakarta-{compact,wide}-claim` pack, geo and zone sidecar files), seeded catalog and demo paths. These exercise solo and player/seat modes, authored zone membership, lock/zone goals and prototype challenge settings. | E01a and E11 replace those modes, zone requirements and entry points with zone-free team contracts and captain authorization (C01–C03, C24–C25). E13 supplies field-reviewed Rediscover Blok M content (C27). |
 | [Claim contracts](../../packages/contracts/src/rulebook-claim.ts), [engine and deck](../../apps/api/src/claim-engine/) and [player views](../../apps/web/src/claim/). Existing claims, retry/failure settings, seat-based state, zone score and optional rival `opponentTracking` describe prototype behavior. | E02a–E04b cover separate discovery/reward/ownership, 20-minute cooldown, FIFO, strict lock, deadline and owned/discovered scoring (C03–C13). Resolve presence, audience and data visibility under the applicable gates. E06–E11 cover team resources, card behavior and projections (C16–C25). |
@@ -15,7 +23,7 @@
 
 ## Factory QA
 
-[Factory CI](../../.github/workflows/factory.yml) still runs `factory` and `workspace`, including the existing Claim, release and Studio journeys. Green results guard behavior during the transition. They do not establish Foundation gameplay, current field readiness or balance. Replace specific obsolete Claim assertions with meaningful C-series checks in the gated implementation PRs. Keep both required jobs and coverage for Hide & Seek, the platform and marketplace.
+[Factory CI](../../.github/workflows/factory.yml) runs `factory` and `workspace`, including Claim admission denial, supported release paths and Studio journeys. Separate Claim engine and authoring tests cover the remaining prototype internals. Continue replacing obsolete Claim assertions with meaningful C-series checks in the gated implementation PRs. Field readiness and balance require separate evidence.
 
 The [Factory context packet](../../factory/context_packet.py) points Claim work to Foundation and referenced C-series rows. Source and test hints can still identify prototype implementations for inspection. Use the [PRD](../Exploration_Game_MVP_PRD.md) and A-series pointers for Hide & Seek and shared requirements.
 
