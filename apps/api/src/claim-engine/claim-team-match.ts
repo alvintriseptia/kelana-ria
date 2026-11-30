@@ -6,9 +6,9 @@ import type {
   ClaimTeamChallengeFailure,
   ClaimTeamChallengeResponse,
   ClaimTeamChallengeView,
+  ClaimTeamClaimRightDecision,
   ClaimTeamDiscovery,
   ClaimTeamLandmarkDefinition,
-  ClaimTeamLandmarkOwnership,
   ClaimTeamOwnershipResolution,
   ClaimTeamRulebookPack,
   GeoSnapshot,
@@ -18,13 +18,12 @@ import { verifyGpsAtPoint } from "../seek-engine/geo-evaluator.js";
 import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-validator.js";
 import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
+import { createClaimTeamQueue, type ClaimTeamOwnership } from "./claim-team-queue.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
-const protectionMs = 5 * 60_000;
 
 type Landmark = ClaimTeamLandmarkDefinition & { challenge: ClaimTeamChallenge };
-type Ownership = { landmarkId: string; ownerTeamId: string; protectedUntil: number; locked?: boolean };
 type Attempt = {
   id: string;
   landmark: Landmark;
@@ -35,8 +34,8 @@ type Attempt = {
 type Cooldown = { reason: ClaimTeamChallengeFailure; until: number; attemptId: string };
 type Completed = { actionId: string; result: { ok: true; ownership: ClaimTeamOwnershipResolution } };
 type Team = {
+  id: string;
   attempt?: Attempt;
-  pendingRight?: string;
   cooldowns: Map<string, Cooldown>;
   starts: Map<string, { id: string; landmarkId: string }>;
   discoveries: Map<string, ClaimTeamDiscovery>;
@@ -104,9 +103,9 @@ export function createClaimTeamMatch({
 }: {
   pack: ClaimTeamRulebookPack;
   snapshot: GeoSnapshot;
-  lobby: Pick<NonNullable<ReturnType<typeof createClaimTeamLobby>>, "memberAuthority" | "teamIds">;
+  lobby: Pick<NonNullable<ReturnType<typeof createClaimTeamLobby>>, "memberAuthority" | "teamIds" | "beforeCaptainTransfer">;
   now: () => number;
-  initialOwnership?: Ownership[];
+  initialOwnership?: ClaimTeamOwnership[];
   preparePhoto?: (encoded: string) => Promise<Buffer>;
   // Write the batch provisionally and call canCommit before committing. Return a private, discardable receipt
   // only after successful storage. An absent receipt or a thrown error leaves no accepted batch.
@@ -131,16 +130,31 @@ export function createClaimTeamMatch({
 
   const teams = new Map<string, Team>();
   for (const teamId of lobby.teamIds) {
-    teams.set(teamId, { cooldowns: new Map(), starts: new Map(), discoveries: new Map(), completions: new Map() });
+    teams.set(teamId, { id: teamId, cooldowns: new Map(), starts: new Map(), discoveries: new Map(), completions: new Map() });
   }
-  const ownership = new Map<string, Ownership>();
+  const ownership = new Map<string, ClaimTeamOwnership>();
   for (const item of initialOwnership) {
-    if (!landmarks.has(item.landmarkId) || !teams.has(item.ownerTeamId) || ownership.has(item.landmarkId)) {
+    if (!landmarks.has(item.landmarkId) || !teams.has(item.ownerTeamId) || ownership.has(item.landmarkId) ||
+        !Number.isFinite(item.protectedUntil)) {
       throw new Error("Invalid Claim landmark ownership");
     }
     ownership.set(item.landmarkId, { ...item });
   }
   const deadline = now() + pack.session.durationMs;
+  const queue = createClaimTeamQueue({
+    ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs,
+    verify: (id, fix, at) => {
+      const point = landmarks.get(id);
+      if (!point) throw new Error("Claim Right refers to an unknown landmark");
+      return verifyGpsAtPoint(point, fix, at, gps, point.interactionRadiusMeters);
+    },
+  });
+
+  lobby.beforeCaptainTransfer(teamId => {
+    const at = now();
+    applyDueEvents(at);
+    queue.captainChanging(teamId, at);
+  });
 
   function fail(team: Team, attempt: Attempt, reason: ClaimTeamChallengeFailure, at: number) {
     team.attempt = undefined;
@@ -148,26 +162,14 @@ export function createClaimTeamMatch({
   }
 
   function applyDueEvents(at: number) {
+    queue.advance(at);
     for (const team of teams.values()) {
       const attempt = team.attempt;
       if (attempt && attempt.deadline < deadline && attempt.deadline <= at) {
         fail(team, attempt, "timeout", attempt.deadline);
       }
-      if (at >= deadline) {
-        team.attempt = undefined;
-        team.pendingRight = undefined;
-      }
+      if (at >= deadline) team.attempt = undefined;
     }
-  }
-
-  function currentOwnership(landmarkId: string, at: number): ClaimTeamLandmarkOwnership {
-    const owner = ownership.get(landmarkId);
-    if (!owner) return { status: "unclaimed" };
-    if (owner.locked) return { status: "locked", ownerTeamId: owner.ownerTeamId };
-    if (owner.protectedUntil > at) {
-      return { status: "protected", ownerTeamId: owner.ownerTeamId, protectedUntil: owner.protectedUntil };
-    }
-    return { status: "claimed", ownerTeamId: owner.ownerTeamId };
   }
 
   function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
@@ -176,7 +178,7 @@ export function createClaimTeamMatch({
     if (team.discoveries.has(id)) return "already-discovered";
     if ((team.cooldowns.get(id)?.until ?? 0) > at) return "cooldown";
     if (team.attempt) return "active-attempt";
-    if (team.pendingRight) return "pending-claim-right";
+    if (queue.hasRight(team.id)) return "pending-claim-right";
     return "available";
   }
 
@@ -193,6 +195,8 @@ export function createClaimTeamMatch({
       now: at,
       deadline,
       ended: at >= deadline,
+      claimRight: queue.view(team.id, at),
+      lastClaimRightOutcome: queue.lastOutcome(team.id),
       attempt: attempt ? {
         id: attempt.id, landmarkId: attempt.landmark.id, deadline: Math.min(attempt.deadline, deadline),
         steps: instructions(attempt.landmark.challenge),
@@ -200,7 +204,7 @@ export function createClaimTeamMatch({
       landmarks: [...landmarks.values()].map(({ id, name, challenge, ...point }) => {
         const cooldown = team.cooldowns.get(id);
         return {
-          id, name, ownership: currentOwnership(id, Math.min(at, deadline)), eligibility: eligibility(team, id, at),
+          id, name, ownership: queue.currentOwnership(id, at), eligibility: eligibility(team, id, at),
           effortMinutes: challenge.effortMinutes,
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
@@ -292,16 +296,31 @@ export function createClaimTeamMatch({
     return check.ok ? { ok: true as const } : reject(check.error);
   }
 
-  function complete(teamId: string, team: Team, attempt: Attempt, actionId: string, at: number) {
+  function decideClaimRight(actor: string, input: ClaimTeamClaimRightDecision) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    if (!isActionId(input.actionId) || (input.type !== "wait" && input.type !== "abandon")) return reject("invalid-request");
+    const error = queue.decide(captain.team.id, input, captain.at);
+    return error ? reject(error) : { ok: true as const };
+  }
+
+  function claimRightPresence(actor: string, rightId: string, fix: LocationFix) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const error = queue.presence(captain.team.id, rightId, fix, captain.at);
+    return error ? reject(error) : { ok: true as const };
+  }
+
+  function claimRightConnectionLost(actor: string, rightId: string) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const error = queue.losePresence(captain.team.id, rightId, captain.at);
+    return error ? reject(error) : { ok: true as const };
+  }
+
+  function complete(team: Team, attempt: Attempt, actionId: string, at: number) {
     const { id, challenge } = attempt.landmark;
-    const canAcquire = currentOwnership(id, at).status !== "protected" &&
-      ![...teams.values()].some(candidate => candidate.pendingRight === id);
-    const resolution = canAcquire ? "acquired" : "conditional-right";
-    if (canAcquire) {
-      ownership.set(id, { landmarkId: id, ownerTeamId: teamId, protectedUntil: at + protectionMs });
-    } else {
-      team.pendingRight = id;
-    }
+    const resolution = queue.offerOrAcquire(team.id, id, attempt.id, attempt.lastFix.timestamp, at);
     team.discoveries.set(id, {
       landmarkId: id,
       discoveredAt: at,
@@ -367,7 +386,7 @@ export function createClaimTeamMatch({
     const commit = submissionEligibility(actor, attemptId, actionId, fix, revision);
     if (!("attempt" in commit)) return commit;
     if (photoError) return reject(photoError);
-    const { team, at, authority, attempt } = commit;
+    const { team, at, attempt } = commit;
     if (!correct) {
       fail(team, attempt, "wrong-answer", at);
       return reject("wrong-answer");
@@ -398,8 +417,11 @@ export function createClaimTeamMatch({
         return reject("photo-storage-unavailable");
       }
     }
-    return complete(authority.teamId, team, attempt, actionId, confirmedAt);
+    return complete(team, attempt, actionId, confirmedAt);
   }
 
-  return { view, start, submit, abandon, presence };
+  return {
+    view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
+    advance: () => applyDueEvents(now()),
+  };
 }
