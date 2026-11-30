@@ -191,10 +191,13 @@ test("C14 Competitive Tabletop freezes configuration, survives restart and never
   assert.equal((await stage("outsider", { speed: 4, manifest })).status, 404);
   assert.equal((await stage("host", { speed: 3, manifest })).body.error, "invalid-tabletop-speed");
   assert.equal((await stage("host", { speed: 4, manifest: { ...manifest, starts: [] } })).body.error, "invalid-tabletop-manifest");
+  assert.equal((await stage("host", { speed: 4, manifest: { ...manifest, challenges: [
+    { landmarkId: "L1", durationMs: minute, successProbability: 1.5 },
+  ] } })).body.error, "invalid-tabletop-manifest");
   assert.equal((await stage("host", { speed: 4, manifest, seed: "client-seed" })).status, 400);
   assert.equal((await f.send("host", "create-claim-team-lobby", { roster })).body.error, "invalid-team-roster");
   const created = await stage("host", { speed: 4, manifest });
-  assert.deepEqual(created.body.room, { mode, speed: 4, coreOnly: true, virtualGameplayAvailable: false });
+  assert.deepEqual(created.body.room, { mode, speed: 4, coreOnly: true, virtualGameplayAvailable: true });
   assert.equal((await send("outsider", "read-claim-team-lobby")).status, 404);
   assert.equal((await f.lobby("a")).status, 404);
   assert.equal((await send("host", "start-claim-team-match")).body.error, "teams-not-ready");
@@ -318,4 +321,165 @@ test("C12/C13 technical photo write and discovery commit together, then bytes ar
   assert.equal(events.find(event => event.kind === "succeeded").photoCount, 1);
   assert.doesNotMatch(JSON.stringify(events), /photoBase64|data:|\/photos\//);
   assert.equal((await f.view("a2")).body.match.discoveries.length, 1);
+});
+
+async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [] } = {}) {
+  const f = await fixture(t, { stageReal: false });
+  const roomMode = "competitive-tabletop";
+  const roster = f.roster.filter(team => teams.includes(team.teamId));
+  const manifest = {
+    starts: roster.map(({ teamId }) => ({ teamId, landmarkId: startAt(teamId) })),
+    routes: [{ from: "L1", to: "L2", path: [f.fix("L1"), f.fix("L2")] }],
+    challenges,
+  };
+  const send = (actor, type, extra) => f.send(actor, type, { roomMode, ...extra });
+  const stage = await send("host", "create-claim-team-lobby", { speed, roster, manifest });
+  assert.equal(stage.status, 200, JSON.stringify(stage.body));
+  for (const actor of teams) await send(actor.toLowerCase(), "set-claim-team-ready", { ready: true });
+  const anchor = f.time();
+  const start = await send("host", "start-claim-team-match");
+  assert.equal(start.status, 200, JSON.stringify(start.body));
+  const act = (actor, type, extra) => send(actor, "claim-team-match-action", { action: { type, ...extra } });
+  const read = async (actor) => (await send(actor, "read-claim-team-match")).body;
+  return {
+    ...f, act, read, send, sendReal: f.send, anchor, deadline: start.body.match.deadline,
+    gameAt: gameTime => f.at(anchor + Math.ceil((gameTime - anchor) / speed)),
+    restartGameAt: gameTime => f.restart(anchor + Math.ceil((gameTime - anchor) / speed)),
+  };
+}
+
+test("C14 walking follows frozen route distance and reroutes from the middle across restart", async t => {
+  const f = await tabletopFixture(t, { startAt: team => team === "A" ? "L1" : "L2" });
+  const start = () => f.act("a", "start", { landmarkId: "L2", actionId: "start" });
+  assert.equal((await start()).body.error, "outside-radius");
+  assert.equal((await f.act("a2", "travel", { landmarkId: "L2", actionId: "member" })).status, 403);
+  assert.equal((await f.act("a", "travel", { landmarkId: "bad", actionId: "unknown" })).body.error, "route-unavailable");
+  assert.equal((await f.act("a", "travel", { landmarkId: "L2", actionId: "go", coordinates: f.fix("L2") })).status, 400);
+  assert.equal((await f.act("a", "travel", { landmarkId: "L2", actionId: "go" })).status, 200);
+  const trip = (await f.read("a2")).tabletop.movement.travel;
+  assert.equal(trip.arrivesAt - trip.startedAt, Math.ceil(trip.distanceMeters / 0.00125));
+  const midpoint = f.anchor + Math.floor((trip.arrivesAt - f.anchor) / 2);
+  f.gameAt(midpoint);
+  assert.equal((await start()).body.error, "outside-radius");
+  const before = (await f.read("a")).tabletop.movement;
+  assert.equal(before.atLandmarkId, null);
+  assert.ok(before.travel.remainingMeters < trip.distanceMeters && before.travel.remainingMeters > 0);
+  await f.restartGameAt(midpoint);
+  assert.deepEqual((await f.read("a")).tabletop.movement, before);
+  assert.equal((await f.act("a", "cancel-travel", { actionId: "stop" })).status, 200);
+  const stopped = (await f.read("a")).tabletop.movement;
+  assert.deepEqual(stopped.position, before.position);
+  assert.equal(stopped.travel, null);
+  assert.equal((await f.act("a", "cancel-travel", { actionId: "stop" })).status, 200);
+  assert.equal((await f.act("a", "travel", { landmarkId: "L1", actionId: "reroute" })).status, 200);
+  const back = (await f.read("a")).tabletop.movement.travel;
+  assert.ok(back.distanceMeters > 0 && back.distanceMeters < trip.distanceMeters);
+  f.gameAt(back.arrivesAt);
+  assert.equal((await f.read("a")).tabletop.movement.atLandmarkId, "L1");
+  assert.equal((await f.read("host")).tabletop.movement, null);
+  assert.equal((await f.read("b")).tabletop.movement.atLandmarkId, "L2");
+});
+
+test("C14/C15 simultaneous sampled outcomes use accepted start order, preserve rewards, and share FIFO across restart", async t => {
+  const durationMs = 4 * minute;
+  const f = await tabletopFixture(t, { challenges: [{ landmarkId: "L1", durationMs, successProbability: 1 }] });
+  const realRoster = f.roster.slice(0, 2);
+  assert.equal((await f.sendReal("host", "create-claim-team-lobby", { roster: realRoster })).status, 200);
+  await f.ready("a");
+  await f.ready("b");
+  await f.begin();
+  const realB = (await f.start("b")).body.attemptId;
+  const realA = (await f.start("a")).body.attemptId;
+  const start = actor => f.act(actor, "start", { landmarkId: "L1", actionId: "sample" });
+  const first = await start("b");
+  const secondStart = await start("a");
+  assert.equal(first.status, 200);
+  assert.equal(secondStart.status, 200);
+  assert.equal((await start("b")).body.attemptId, first.body.attemptId);
+  let view = await f.read("a");
+  assert.equal(view.match.attempt.deadline, f.anchor + durationMs);
+  assert.equal(view.match.attempt.steps.length, 0);
+  assert.doesNotMatch(JSON.stringify(view), /sampled|successProbability|Discovery-only|bridge/);
+  assert.equal((await f.act("a", "submit", { attemptId: view.match.attempt.id, outcome: true })).status, 400);
+  await f.restartGameAt(f.anchor + durationMs - 2);
+  assert.equal((await f.read("b")).match.attempt.id, first.body.attemptId);
+  assert.equal((await f.read("a")).match.discoveries.length, 0);
+  f.gameAt(f.anchor + durationMs);
+  view = await f.read("a");
+  assert.equal(view.match.landmarks[0].ownership.ownerTeamId, "B");
+  assert.equal(view.match.discoveries[0].ownership, "conditional-right");
+  assert.equal((await f.read("b")).match.discoveries[0].ownership, "acquired");
+  assert.equal((await f.submit("b", realB)).body.ownership, "acquired");
+  assert.equal((await f.submit("a", realA)).body.ownership, view.match.discoveries[0].ownership);
+  const equivalent = (await f.view("a")).body.match;
+  assert.deepEqual(equivalent.standings, view.match.standings);
+  assert.deepEqual(equivalent.discoveries[0].rewardEntitlement, view.match.discoveries[0].rewardEntitlement);
+  const { id, decisionExpiresAt } = view.match.claimRight;
+  assert.equal(decisionExpiresAt, f.anchor + durationMs + 30 * second);
+  assert.equal((await f.act("a", "wait", { rightId: id, actionId: "wait" })).status, 200);
+  assert.equal((await f.act("a", "travel", { landmarkId: "L2", actionId: "blocked-go" })).body.error, "team-busy");
+  await f.restartGameAt(f.anchor + durationMs + 4 * minute);
+  assert.deepEqual((await f.read("a")).match.claimRight.presence, { status: "verified" });
+  f.gameAt(f.anchor + durationMs + 5 * minute);
+  view = await f.read("a");
+  assert.equal(view.match.lastClaimRightOutcome.reason, "acquired");
+  assert.equal(view.match.landmarks[0].ownership.ownerTeamId, "A");
+  assert.equal(view.match.discoveries[0].rewardEntitlement.effortMinutes, 4);
+  assert.equal((await f.read("b")).match.discoveries.length, 1);
+});
+
+test("C14/C15 lock cancels an unfinished sample and rights while wrong answers and cutoff use core rules", async t => {
+  const f = await tabletopFixture(t, { teams: ["A", "B", "C"], challenges: [
+    { landmarkId: "L1", durationMs: minute, successProbability: 1 },
+    { landmarkId: "L2", durationMs: minute, successProbability: 0 },
+  ] });
+  const start = (actor, landmarkId, actionId) => f.act(actor, "start", { landmarkId, actionId });
+  await start("a", "L1", "own");
+  await start("b", "L1", "right");
+  f.gameAt(f.anchor + 2);
+  await start("c", "L1", "unfinished");
+  f.gameAt(f.anchor + minute);
+  const b = await f.read("b");
+  assert.ok(b.match.claimRight);
+  assert.equal((await f.act("a", "permanent-lock", { landmarkId: "L1", actionId: "lock" })).status, 200);
+  assert.equal((await f.read("b")).match.lastClaimRightOutcome.reason, "landmark-locked");
+  f.gameAt(f.anchor + 2 * minute);
+  const c = await f.read("c");
+  assert.equal(c.match.lastAttemptCancellation.reason, "landmark-locked");
+  assert.deepEqual(c.match.discoveries, []);
+  assert.equal((await start("c", "L1", "no-retry")).body.error, "landmark-locked");
+  await f.act("c", "travel", { landmarkId: "L2", actionId: "walk" });
+  const travel = (await f.read("c")).tabletop.movement.travel;
+  f.gameAt(travel.arrivesAt);
+  await start("c", "L2", "wrong");
+  const { deadline: attemptDeadline } = (await f.read("c")).match.attempt;
+  f.gameAt(attemptDeadline);
+  assert.deepEqual((await f.read("c")).match.landmarks[1].cooldown, { reason: "wrong-answer", until: attemptDeadline + 20 * minute });
+  f.gameAt(f.deadline - minute);
+  await start("c", "L2", "deadline-tie");
+  f.gameAt(f.deadline);
+  const finished = await f.read("c");
+  assert.equal(finished.match.lastAttemptCancellation.reason, "game-ended");
+  assert.equal(finished.match.result.endedAt, f.deadline);
+  const history = (await f.send("host", "read-claim-team-history")).body;
+  assert.equal(history.room.mode, "competitive-tabletop");
+  assert.equal(history.events.filter(event => event.kind === "succeeded").length, 2);
+  assert.ok(history.events.filter(event => event.kind === "succeeded").every(event => event.photoCount === 0));
+  f.database(db => assert.equal(db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total, 0));
+});
+
+test("C14 speeds have identical game-time durations and seeded draws reproduce from saved order", async t => {
+  const { sampleTabletopChallenge } = await import("../dist/claim-engine/claim-tabletop-sampling.js");
+  const seed = "0123456789abcdef0123456789abcdef";
+  const draws = Array.from({ length: 16 }, (_, i) => sampleTabletopChallenge(seed, i + 1, "L1", 9, { challenges: [] }));
+  assert.ok(draws.some(draw => draw.success) && draws.some(draw => !draw.success));
+  assert.deepEqual(draws.slice(8), Array.from({ length: 8 }, (_, i) => sampleTabletopChallenge(seed, i + 9, "L1", 9, { challenges: [] })));
+  for (const speed of [1, 2, 4]) {
+    const f = await tabletopFixture(t, { speed });
+    await f.act("a", "start", { landmarkId: "L1", actionId: "default-tier" });
+    assert.equal((await f.read("a")).match.attempt.deadline - f.anchor, 210_000);
+    f.gameAt(f.anchor + 120_000);
+    assert.equal(f.time() - f.anchor, 120_000 / speed);
+    assert.equal((await f.read("a")).match.now - f.anchor, 120_000);
+  }
 });

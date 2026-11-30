@@ -529,6 +529,25 @@ export type ClaimTeamRoomInfo =
   | { mode: "real-gps"; speed: 1 }
   | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true };
 
+export type ClaimTabletopMap = {
+  start: GeoCoordinate;
+  boundary: GeoCoordinate[];
+  landmarks: (GeoCoordinate & { id: string; name: string })[];
+};
+
+export type ClaimTabletopMovement = {
+  position: GeoCoordinate;
+  atLandmarkId: string | null;
+  travel: {
+    landmarkId: string;
+    startedAt: number;
+    arrivesAt: number;
+    distanceMeters: number;
+    remainingMeters: number;
+  } | null;
+  destinations: { landmarkId: string; distanceMeters: number; durationMs: number }[];
+};
+
 export type ClaimTeamRulebookPack = {
   meta: RulebookMeta<"claim-city-rulebook-v2", "claim-the-city">;
   session: ClaimTeamRules;
@@ -660,6 +679,7 @@ export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadl
 export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "match"; kind: "started" | "ended" }
   | { activity: "team"; kind: "captain-changed"; teamId: string }
+  | { activity: "movement"; kind: "started" | "arrived" | "canceled"; teamId: string; landmarkId: string }
   | { activity: "challenge"; kind: "started"; teamId: string; landmarkId: string }
   | { activity: "challenge"; kind: "succeeded"; teamId: string; landmarkId: string; photoCount: number }
   | { activity: "challenge"; kind: "closed"; teamId: string; landmarkId: string;

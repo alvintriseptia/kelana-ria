@@ -30,7 +30,7 @@ type Right = {
   queued: boolean;
   lastFixAt: number;
   verifyAfter?: number;
-  presence: { verifiedUntil: number } | { graceExpiresAt: number };
+  presence: { verifiedUntil: number | null } | { graceExpiresAt: number };
 };
 
 export type ClaimTeamQueueState = {
@@ -41,12 +41,13 @@ export type ClaimTeamQueueState = {
 };
 
 export function createClaimTeamQueue({
-  ownership, deadline, maxFixAgeMs, verify, restored, record,
+  ownership, deadline, maxFixAgeMs, verify, restored, record, virtual,
 }: {
   ownership: Map<string, ClaimTeamOwnership>;
   deadline: number;
   maxFixAgeMs: number;
-  verify: (landmarkId: string, fix: LocationFix, at: number) => GpsCheckOutcome;
+  verify: (teamId: string, landmarkId: string, fix: LocationFix | undefined, at: number) => GpsCheckOutcome;
+  virtual: boolean;
   restored?: ClaimTeamQueueState;
   record: (fact: ClaimTeamHistoryFact) => void;
 }) {
@@ -73,7 +74,7 @@ export function createClaimTeamQueue({
 
   function verifiedUntil(fixAt: number) {
     // Millisecond clocks accept a fix at the inclusive freshness limit.
-    return Math.floor(fixAt + maxFixAgeMs) + 1;
+    return virtual ? null : Math.floor(fixAt + maxFixAgeMs) + 1;
   }
 
   function currentOwnership(landmarkId: string, at: number): ClaimTeamLandmarkOwnership {
@@ -151,7 +152,7 @@ export function createClaimTeamQueue({
     for (const right of rights.values()) {
       if (!right.queued) next = Math.min(next, right.decisionExpiresAt);
       const presence = right.presence;
-      next = Math.min(next, "verifiedUntil" in presence ? presence.verifiedUntil : presence.graceExpiresAt);
+      next = Math.min(next, "verifiedUntil" in presence ? presence.verifiedUntil ?? Infinity : presence.graceExpiresAt);
     }
     for (const [landmarkId, [head]] of queues) {
       const owner = ownership.get(landmarkId);
@@ -166,7 +167,7 @@ export function createClaimTeamQueue({
       const presence = right.presence;
       if (!right.queued && right.decisionExpiresAt <= at) finish(right, "decision-expired", at);
       else if ("graceExpiresAt" in presence && presence.graceExpiresAt <= at) finish(right, "presence-expired", at);
-      else if ("verifiedUntil" in presence && presence.verifiedUntil <= at) enterGrace(right, at);
+      else if ("verifiedUntil" in presence && presence.verifiedUntil !== null && presence.verifiedUntil <= at) enterGrace(right, at);
     }
     for (const landmarkId of queues.keys()) settle(landmarkId, at);
   }
@@ -175,11 +176,11 @@ export function createClaimTeamQueue({
     for (const right of rights.values()) finish(right, "game-ended", deadline);
   }
 
-  function receiveFix(right: Right, fix: LocationFix, at: number): string | undefined {
-    const timestamp = fix?.timestamp;
+  function receiveFix(right: Right, fix: LocationFix | undefined, at: number): string | undefined {
+    const timestamp = virtual ? at : fix?.timestamp ?? NaN;
     const orderedSample = Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= at;
     if (orderedSample && (timestamp < right.lastFixAt || timestamp <= (right.verifyAfter ?? -Infinity))) return "stale-fix";
-    const check = verify(right.landmarkId, fix, at);
+    const check = verify(right.teamId, right.landmarkId, fix, at);
     if (check.ok) {
       if ("graceExpiresAt" in right.presence) {
         if (timestamp === right.lastFixAt) return "stale-fix";
@@ -200,7 +201,9 @@ export function createClaimTeamQueue({
     return check.error;
   }
 
-  function decide(teamId: string, input: ClaimTeamClaimRightDecision, at: number): string | undefined {
+  function decide(teamId: string, input: ClaimTeamClaimRightDecision | {
+    type: "wait"; actionId: string; rightId: string; fix?: undefined;
+  }, at: number): string | undefined {
     const receipts = decisions.get(teamId) ?? new Map<string, DecisionReceipt>();
     const prior = receipts.get(input.actionId);
     if (prior) {
