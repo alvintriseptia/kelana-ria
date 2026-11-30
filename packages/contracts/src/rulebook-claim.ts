@@ -518,6 +518,17 @@ export type ClaimTeamRules = {
   durationMs: number;
 };
 
+export type ClaimTabletopSpeed = 1 | 2 | 4;
+export type ClaimTeamRoomMode = "real-gps" | "competitive-tabletop";
+export type ClaimTabletopManifestInput = {
+  starts: { teamId: string; landmarkId: string }[];
+  routes: { from: string; to: string; path: GeoCoordinate[] }[];
+  challenges?: { landmarkId: string; durationMs: number; successProbability: number }[];
+};
+export type ClaimTeamRoomInfo =
+  | { mode: "real-gps"; speed: 1 }
+  | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true };
+
 export type ClaimTeamRulebookPack = {
   meta: RulebookMeta<"claim-city-rulebook-v2", "claim-the-city">;
   session: ClaimTeamRules;
