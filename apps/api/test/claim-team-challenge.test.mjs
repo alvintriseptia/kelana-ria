@@ -30,7 +30,7 @@ afterEach(() => {
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } })
   .png().toBuffer()).toString("base64");
 
-function fixture({ steps = [textStep, choiceStep], second = [textStep], preparePhoto, initialOwnership, beforePhotoCommit } = {}) {
+function fixture({ steps = [textStep, choiceStep], second = [textStep], preparePhoto, initialOwnership, beforePhotoCommit, afterPhotoCommit } = {}) {
   const { pack, snapshot } = claimTeamDraft();
   let now = epoch;
   const first = pack.geography.landmarks[0];
@@ -51,6 +51,7 @@ function fixture({ steps = [textStep, choiceStep], second = [textStep], prepareP
   databases.push(db);
   db.exec("CREATE TABLE evidence (attempt TEXT PRIMARY KEY, photo BLOB NOT NULL)");
   const save = db.prepare("INSERT INTO evidence VALUES (?, ?)");
+  const discard = db.prepare("DELETE FROM evidence WHERE attempt = ?");
   const count = db.prepare("SELECT count(*) AS total FROM evidence");
   const match = api.createClaimTeamMatch({
     pack, snapshot, lobby, now: () => now, initialOwnership, preparePhoto,
@@ -61,7 +62,8 @@ function fixture({ steps = [textStep, choiceStep], second = [textStep], prepareP
         beforePhotoCommit?.();
         const accepted = canCommit();
         db.exec(accepted ? "COMMIT" : "ROLLBACK");
-        return accepted;
+        if (accepted) afterPhotoCommit?.();
+        return accepted ? { discard: () => discard.run(attempt) } : undefined;
       } catch (error) {
         db.exec("ROLLBACK");
         throw error;
@@ -168,10 +170,10 @@ test("C05 applies team-specific cooldowns to wrong final answers, timeout, aband
   assert.notEqual(retry.attemptId, a);
   assert.equal(match.view("a").attempt.deadline, epoch + 24 * minute);
   const far = fix("L2");
-  assert.equal(match.presence("a2", far).error, "captain-only");
-  assert.equal(match.presence("a", { ...far, accuracy: 51 }).error, "inaccurate-fix");
+  assert.equal(match.presence("a2", retry.attemptId, far).error, "captain-only");
+  assert.equal(match.presence("a", retry.attemptId, { ...far, accuracy: 51 }).error, "inaccurate-fix");
   assert.equal(match.view("a").attempt.id, retry.attemptId);
-  assert.equal(match.presence("a", far).error, "outside-radius");
+  assert.equal(match.presence("a", retry.attemptId, far).error, "outside-radius");
   assert.deepEqual(match.view("a2").landmarks[0].cooldown, { reason: "departed", until: epoch + 41 * minute });
 });
 
@@ -285,4 +287,42 @@ test("C07 an existing conditional right prevents bypass at protection expiry", a
   at(5 * minute);
   assert.equal((await submit("a", start().attemptId, [answer, choice])).ownership, "conditional-right");
   assert.deepEqual(match.view("a").landmarks[0].ownership, { status: "claimed", ownerTeamId: "A" });
+});
+
+test("C12 counts only evidence storage confirmed before cutoff", async () => {
+  const f = fixture({
+    steps: [photoStep],
+    afterPhotoCommit: () => f.at(f.pack.session.durationMs),
+  });
+  f.at(f.pack.session.durationMs - 1);
+  const { attemptId } = f.start();
+  const result = await f.submit("a", attemptId, [{ photoBase64: png }]);
+  assert.equal(result.error, "game-ended");
+  assert.equal(f.stored(), 0);
+  assert.equal(f.match.view("a").discoveries.length, 0);
+});
+
+test("C03 ignores delayed departure samples from before the attempt or a newer fix", () => {
+  const { match, start, fix, at } = fixture();
+  at(minute);
+  const { attemptId } = start("a", "L1", fix("L1", { timestamp: epoch + minute - 10_000 }));
+  assert.equal(match.presence("a", attemptId, fix("L2", { timestamp: epoch + minute - 1_000 })).error, "stale-fix");
+  at(minute + 2_000);
+  assert.equal(match.presence("a", attemptId, fix()).ok, true);
+  assert.equal(match.presence("a", attemptId, fix("L2", { timestamp: epoch + minute + 1_000 })).error, "stale-fix");
+  assert.equal(match.presence("a", "older-attempt", fix("L2")).error, "attempt-closed");
+  assert.equal(match.view("a").attempt.id, attemptId);
+});
+
+test("C05 trusted photo-processing failure preserves the attempt without treating it as an invalid image", async () => {
+  const f = fixture({
+    steps: [photoStep],
+    preparePhoto: async () => { throw new Error("Decoder unavailable"); },
+  });
+  const { attemptId } = f.start();
+  const result = await f.submit("a", attemptId, [{ photoBase64: png }]);
+  assert.equal(result.error, "photo-processing-failed");
+  assert.equal(f.match.view("a2").attempt.id, attemptId);
+  assert.equal(f.match.view("a2").attempt.deadline, epoch + 3 * minute);
+  assert.equal(f.stored(), 0);
 });

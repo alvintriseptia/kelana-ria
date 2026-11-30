@@ -31,31 +31,33 @@ function photoFormat(input: Buffer): "jpeg" | "png" | "webp" | undefined {
   return undefined;
 }
 
+export class InvalidPhotoError extends Error {
+  constructor() {
+    super("Invalid clue photo");
+  }
+}
+
 export async function sanitizeSeekPhoto(encoded: string): Promise<Buffer> {
   if (!encoded.length || encoded.length > maxBase64Length || encoded.length % 4 !== 0) {
-    throw new Error("Invalid clue photo");
+    throw new InvalidPhotoError();
   }
   const padding = encoded.endsWith("==") ? 2 : Number(encoded.endsWith("="));
-  if (encoded.length / 4 * 3 - padding > maxPhotoBytes) throw new Error("Invalid clue photo");
+  if (encoded.length / 4 * 3 - padding > maxPhotoBytes) throw new InvalidPhotoError();
 
   const input = Buffer.from(encoded, "base64");
-  if (input.toString("base64") !== encoded) throw new Error("Invalid clue photo");
+  if (input.toString("base64") !== encoded) throw new InvalidPhotoError();
   const format = photoFormat(input);
-  if (!format) throw new Error("Invalid clue photo");
+  if (!format) throw new InvalidPhotoError();
 
-  try {
-    const image = sharp(input, { failOn: "warning", limitInputPixels: maxPhotoPixels });
-    const metadata = await image.metadata();
-    if (metadata.format === format && (metadata.pages ?? 1) === 1 && metadata.loop === undefined) {
-      // Sharp strips source metadata when writing a new image by default.
-      return await image.autoOrient()
-        .resize(maxPhotoDimension, maxPhotoDimension, { fit: "inside", withoutEnlargement: true })
-        .flatten({ background: "#ffffff" })
-        .jpeg({ quality: 82 })
-        .toBuffer();
-    }
-  } catch {
-    // Give callers the same error for decoder failures and rejected inputs.
+  const image = sharp(input, { failOn: "warning", limitInputPixels: maxPhotoPixels });
+  const metadata = await image.metadata();
+  if (metadata.format !== format || (metadata.pages ?? 1) !== 1 || metadata.loop !== undefined) {
+    throw new InvalidPhotoError();
   }
-  throw new Error("Invalid clue photo");
+  // Sharp strips source metadata when writing a new image by default.
+  return image.autoOrient()
+    .resize(maxPhotoDimension, maxPhotoDimension, { fit: "inside", withoutEnlargement: true })
+    .flatten({ background: "#ffffff" })
+    .jpeg({ quality: 82 })
+    .toBuffer();
 }

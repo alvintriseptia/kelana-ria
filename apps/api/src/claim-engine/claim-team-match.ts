@@ -14,9 +14,9 @@ import type {
   GeoSnapshot,
   LocationFix,
 } from "@kelana-ria/contracts";
-import { verifyGpsAtPoint, verifyGpsFreshAndAccurate } from "../seek-engine/geo-evaluator.js";
+import { verifyGpsAtPoint } from "../seek-engine/geo-evaluator.js";
 import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-validator.js";
-import { sanitizeSeekPhoto } from "../seek-photo.js";
+import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
@@ -25,7 +25,13 @@ const protectionMs = 5 * 60_000;
 
 type Landmark = ClaimTeamLandmarkDefinition & { challenge: ClaimTeamChallenge };
 type Ownership = { landmarkId: string; ownerTeamId: string; protectedUntil: number; locked?: boolean };
-type Attempt = { id: string; landmark: Landmark; deadline: number };
+type Attempt = {
+  id: string;
+  landmark: Landmark;
+  startedAt: number;
+  deadline: number;
+  lastFix: { captainRevision: number; timestamp: number };
+};
 type Cooldown = { reason: ClaimTeamChallengeFailure; until: number; attemptId: string };
 type Completed = { actionId: string; result: { ok: true; ownership: ClaimTeamOwnershipResolution } };
 type Team = {
@@ -102,8 +108,11 @@ export function createClaimTeamMatch({
   now: () => number;
   initialOwnership?: Ownership[];
   preparePhoto?: (encoded: string) => Promise<Buffer>;
-  // Write the whole batch provisionally, call canCommit before commit, and roll back on rejection or failure.
-  storePhotos: (attemptId: string, photos: readonly Buffer[], canCommit: () => boolean) => boolean;
+  // Write the batch provisionally and call canCommit before committing. Return a private, discardable receipt
+  // only after successful storage. An absent receipt or a thrown error leaves no accepted batch.
+  storePhotos: (
+    attemptId: string, photos: readonly Buffer[], canCommit: () => boolean,
+  ) => { discard: () => void } | undefined;
 }) {
   if (!validateClaimTeamRulebook(pack, snapshot).ok || !pack.geography.landmarks.length) {
     throw new Error("Invalid Claim team edition");
@@ -212,10 +221,16 @@ export function createClaimTeamMatch({
     return { team, at, authority };
   }
 
-  function location(attempt: Attempt, team: Team, fix: LocationFix, at: number) {
+  function location(attempt: Attempt, team: Team, fix: LocationFix, at: number, captainRevision: number) {
     const landmark = attempt.landmark;
     const check = verifyGpsAtPoint(landmark, fix, at, gps, landmark.interactionRadiusMeters);
-    if (!check.ok && check.error === "outside-radius") fail(team, attempt, "departed", at);
+    if (!check.ok && check.error !== "outside-radius") return check;
+    if ((attempt.lastFix.captainRevision === captainRevision && fix.timestamp < attempt.lastFix.timestamp) ||
+        (!check.ok && fix.timestamp < attempt.startedAt)) {
+      return { ok: false as const, error: "stale-fix" as const };
+    }
+    if (check.ok) attempt.lastFix = { captainRevision, timestamp: fix.timestamp };
+    else fail(team, attempt, "departed", at);
     return check;
   }
 
@@ -235,7 +250,10 @@ export function createClaimTeamMatch({
     if (eligible !== "available") return reject(eligible);
     const check = verifyGpsAtPoint(landmark, input.fix, at, gps, landmark.interactionRadiusMeters);
     if (!check.ok) return reject(check.error);
-    const attempt = { id: randomUUID(), landmark, deadline: at + landmark.challenge.timeLimitMs };
+    const attempt: Attempt = {
+      id: randomUUID(), landmark, startedAt: at, deadline: at + landmark.challenge.timeLimitMs,
+      lastFix: { captainRevision: captain.authority.captainRevision, timestamp: input.fix.timestamp },
+    };
     team.attempt = attempt;
     team.starts.set(input.actionId, { id: attempt.id, landmarkId: landmark.id });
     return { ok: true as const, attemptId: attempt.id };
@@ -262,12 +280,13 @@ export function createClaimTeamMatch({
     return { ok: true as const };
   }
 
-  function presence(actor: string, fix: LocationFix) {
+  function presence(actor: string, attemptId: string, fix: LocationFix) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
-    const { team, at } = captain;
-    if (at >= deadline) return reject("game-ended");
-    const check = team.attempt ? location(team.attempt, team, fix, at) : verifyGpsFreshAndAccurate(fix, at, gps);
+    const { team, at, authority } = captain;
+    const attempt = activeAttempt(team, attemptId, at);
+    if ("error" in attempt) return attempt;
+    const check = location(attempt, team, fix, at, authority.captainRevision);
     return check.ok ? { ok: true as const } : reject(check.error);
   }
 
@@ -306,7 +325,7 @@ export function createClaimTeamMatch({
     if (replay) return replay.actionId === actionId ? { ...replay.result } : reject("already-discovered");
     const attempt = activeAttempt(team, attemptId, at);
     if ("error" in attempt) return attempt;
-    const check = location(attempt, team, fix, at);
+    const check = location(attempt, team, fix, at, authority.captainRevision);
     return check.ok ? { ...current, attempt } : reject(check.error);
   }
 
@@ -324,19 +343,15 @@ export function createClaimTeamMatch({
     if (!responses) return reject("invalid-submission");
 
     const uploads = responses.flatMap(response => "photoBase64" in response ? [response.photoBase64] : []);
-    let photos: Buffer[] | undefined = [];
+    let photos: Buffer[] = [];
+    let photoError: string | undefined;
     if (uploads.length) {
       try {
         photos = await Promise.all(uploads.map(preparePhoto));
-      } catch {
-        photos = undefined;
+      } catch (error) {
+        photoError = error instanceof InvalidPhotoError ? "invalid-photo" : "photo-processing-failed";
       }
     }
-
-    const commit = submissionEligibility(actor, attemptId, actionId, fix, revision);
-    if (!("attempt" in commit)) return commit;
-    if (!photos) return reject("invalid-photo");
-    const { team, at, authority, attempt } = commit;
 
     const correct = challenge.steps.every((step, index) => {
       const response = responses[index];
@@ -347,26 +362,36 @@ export function createClaimTeamMatch({
       }
       return true;
     });
+    const commit = submissionEligibility(actor, attemptId, actionId, fix, revision);
+    if (!("attempt" in commit)) return commit;
+    if (photoError) return reject(photoError);
+    const { team, at, authority, attempt } = commit;
     if (!correct) {
       fail(team, attempt, "wrong-answer", at);
       return reject("wrong-answer");
     }
     let confirmedAt = at;
     if (photos.length) {
-      const receipt: { at?: number; error?: string } = {};
+      let approved = false;
+      let rejected: Reply | undefined;
       try {
         const stored = storePhotos(attempt.id, photos, () => {
           const latest = submissionEligibility(actor, attemptId, actionId, fix, revision);
-          if ("attempt" in latest) {
-            receipt.at = latest.at;
-            return true;
-          }
-          receipt.error = "error" in latest ? latest.error : "attempt-closed";
-          return false;
+          approved = "attempt" in latest;
+          if (!approved) rejected = "error" in latest ? latest : reject("attempt-closed");
+          return approved;
         });
-        if (receipt.error) return reject(receipt.error);
-        if (stored !== true || receipt.at === undefined) return reject("photo-storage-unavailable");
-        confirmedAt = receipt.at;
+        if (!stored) return rejected ?? reject("photo-storage-unavailable");
+        if (!approved) {
+          stored.discard();
+          return rejected ?? reject("photo-storage-unavailable");
+        }
+        const confirmed = submissionEligibility(actor, attemptId, actionId, fix, revision);
+        if (!("attempt" in confirmed)) {
+          stored.discard();
+          return confirmed;
+        }
+        confirmedAt = confirmed.at;
       } catch {
         return reject("photo-storage-unavailable");
       }
