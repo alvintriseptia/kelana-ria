@@ -440,7 +440,8 @@ try {
     await toast.filter({ hasText: "Koneksi terganggu" }).waitFor();
     assert.equal((await readAlertLog(page)).length, 1);
     await Promise.all([
-      page.waitForResponse((reply) => reply.url() === roomUrl && reply.status() === 200),
+      page.waitForResponse((reply) => new URL(reply.url()).pathname === new URL(roomUrl).pathname &&
+        reply.request().method() === "GET" && reply.status() === 200),
       page.evaluate(() => window.dispatchEvent(new Event("online"))),
     ]);
     await playCard.waitFor({ state: "hidden" });
