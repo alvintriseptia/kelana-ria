@@ -14,6 +14,7 @@ export interface RoomEventBridgeOptions {
   onSync: () => Promise<void>;
   onPresence?: (positions: ClaimSeatPosition[], now: number) => void;
   onConnectionChange?: (state: RoomConnectionState) => void;
+  revisionStream?: { url: (code: string) => string; field: "revision" | "stateRev" };
   heartbeatMs?: number;
   fallbackPollMs?: number;
   reconnectBackoffMs?: number;
@@ -39,6 +40,7 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
     onSync,
     onPresence,
     onConnectionChange,
+    revisionStream,
     heartbeatMs = DEFAULT_HEARTBEAT_MS,
     fallbackPollMs = DEFAULT_FALLBACK_POLL_MS,
     reconnectBackoffMs = DEFAULT_RECONNECT_BACKOFF_MS,
@@ -115,7 +117,7 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
     }
     closeSource();
     sourceRoomCode = active.code;
-    const url = `/api/rulebooks/rooms/${encodeURIComponent(active.code)}/events`;
+    const url = revisionStream?.url(active.code) ?? `/api/rulebooks/rooms/${encodeURIComponent(active.code)}/events`;
     const es = new EventSource(url);
     source = es;
 
@@ -133,8 +135,9 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
       setConnectionState("connected");
       let rev = 0;
       try {
-        const parsed = JSON.parse((event as MessageEvent<string>).data) as { stateRev?: unknown };
-        if (typeof parsed.stateRev === "number") rev = parsed.stateRev;
+        const parsed = JSON.parse((event as MessageEvent<string>).data) as { stateRev?: unknown; revision?: unknown };
+        const revision = parsed[revisionStream?.field ?? "stateRev"];
+        if (typeof revision === "number") rev = revision;
       } catch {
         return;
       }

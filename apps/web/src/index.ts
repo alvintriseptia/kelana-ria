@@ -98,8 +98,9 @@ async function showRoute(focusHeading = false) {
   const mode = params.get("play");
   const rulebookSeek = mode === "rulebook-seek";
   const rulebookClaim = mode === "rulebook-claim";
+  const claimTabletop = mode === "claim-tabletop";
   const rulebookStudio = mode === "rulebook-studio";
-  const playing = rulebookSeek || rulebookClaim || rulebookStudio;
+  const playing = rulebookSeek || rulebookClaim || claimTabletop || rulebookStudio;
   if (!playing && params.has("play")) {
     params.delete("play");
     params.delete("room");
@@ -178,7 +179,9 @@ async function showRoute(focusHeading = false) {
         ? (await import("./rulebook-seek-play")).mountRulebookSeekPlay
         : gameMode === "rulebook-claim"
           ? (await import("./rulebook-claim-play")).mountRulebookClaimPlay
-          : (await import("./rulebook-studio")).mountRulebookStudio;
+          : claimTabletop
+            ? (await import("./claim/ClaimTabletop")).mountClaimTabletop
+            : (await import("./rulebook-studio")).mountRulebookStudio;
       if (currentNavigation === navigation) unmountPlay = mount(play, returnToSetup);
     } catch {
       if (currentNavigation !== navigation) return;
@@ -195,7 +198,7 @@ async function showRoute(focusHeading = false) {
   }
 
   const roomCode = params.get("room");
-  if (roomCode === null || rulebookStudio) {
+  if (roomCode === null || rulebookStudio || claimTabletop) {
     await mountGame(mode);
     return;
   }

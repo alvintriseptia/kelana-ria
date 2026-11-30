@@ -124,6 +124,7 @@ import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRo
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
+import { mountClaimTabletopSetup } from "./claim/ClaimTabletopSetup";
 import { mountStudioCommunities } from "./studio-communities";
 
 type StudioView = "home" | "format" | "template" | "import" | "editor" | "review" | "community";
@@ -1862,6 +1863,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         communities = memberships;
       }));
     }
+    const teamSetup = root.querySelector<HTMLElement>("[data-studio-tabletop]");
+    const teamDraft = currentLibraryRecord();
+    if (teamSetup && teamDraft && isTeamDraft(teamDraft) && authState?.user) {
+      studioPanelUnmounts.push(mountClaimTabletopSetup(teamSetup, teamDraft.pack, authState.user.userId));
+    }
     const record = currentDraft();
     if (!record) return;
     const checklist = root.querySelector<HTMLElement>("[data-studio-field-checklist]");
@@ -2379,12 +2385,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
         <h3>Draf tim</h3>
         <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${landmarkCount} landmark</p>
-        <p>Kapten mewakili tim. Permainan belum tersedia.</p>
+        <p>Kapten mewakili tim.</p>
         <p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark.</p>
         <div class="rb-actions">
           <button type="button" class="secondary" data-action="export-json">Ekspor bundel</button>
           <button type="button" class="primary" data-studio-view="import">Impor bundel</button>
         </div>
+        ${isEditable(teamDraft) ? '<div data-studio-tabletop></div>' : ""}
       </section>`;
       return;
     }

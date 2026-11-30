@@ -1,0 +1,17 @@
+[
+  {
+    "landmarkId": "garden",
+    "durationMs": 60000,
+    "successProbability": 1
+  },
+  {
+    "landmarkId": "hall",
+    "durationMs": 60000,
+    "successProbability": 0
+  },
+  {
+    "landmarkId": "tower",
+    "durationMs": 60000,
+    "successProbability": 1
+  }
+]

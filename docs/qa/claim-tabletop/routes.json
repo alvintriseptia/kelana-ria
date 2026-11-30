@@ -1,0 +1,30 @@
+[
+  {
+    "from": "garden",
+    "to": "hall",
+    "path": [
+      {
+        "latitude": -6.25,
+        "longitude": 106.8
+      },
+      {
+        "latitude": -6.25,
+        "longitude": 106.798
+      }
+    ]
+  },
+  {
+    "from": "garden",
+    "to": "tower",
+    "path": [
+      {
+        "latitude": -6.25,
+        "longitude": 106.8
+      },
+      {
+        "latitude": -6.25,
+        "longitude": 106.802
+      }
+    ]
+  }
+]
