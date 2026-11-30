@@ -6,7 +6,7 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
   if (!Array.isArray(roster) || roster.length < rules.minTeams || roster.length > rules.maxTeams) return;
   const teams = new Map<string, LobbyTeam>();
   const members = new Map<string, LobbyTeam>();
-  const captainTransfers = new Set<(teamId: string) => void>();
+  const captainTransfers = new Set<(teamId: string) => string | undefined>();
   for (const item of roster) {
     if (!item || typeof item.teamId !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(item.teamId) ||
         typeof item.captainId !== "string" || Object.hasOwn(item, "captainIds") || teams.has(item.teamId) || !Array.isArray(item.memberIds) ||
@@ -47,7 +47,10 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
     if (typeof memberId !== "string" || members.get(memberId) !== team || memberId === team.captainId) {
       return "invalid-captain";
     }
-    for (const onTransfer of captainTransfers) onTransfer(team.teamId);
+    for (const onTransfer of captainTransfers) {
+      const error = onTransfer(team.teamId);
+      if (error) return error;
+    }
     team.captainId = memberId;
     team.captainRevision++;
   }
@@ -61,7 +64,7 @@ export function createClaimTeamLobby(rules: ClaimTeamRules, roster: unknown, has
     };
   }
 
-  function beforeCaptainTransfer(callback: (teamId: string) => void) {
+  function beforeCaptainTransfer(callback: (teamId: string) => string | undefined) {
     captainTransfers.add(callback);
   }
 

@@ -609,7 +609,7 @@ export type ClaimTeamAttemptCancellation = {
   attemptId: string;
   landmarkId: string;
   at: number;
-  reason: "landmark-locked";
+  reason: "landmark-locked" | "game-ended";
 };
 
 export type ClaimTeamClaimRightView = {
@@ -629,12 +629,27 @@ export type ClaimTeamClaimRightOutcome = {
   reason: "acquired" | "abandoned" | "decision-expired" | "departed" | "presence-expired" | "game-ended" | "landmark-locked";
 };
 
+export type ClaimTeamStanding = {
+  teamId: string;
+  rank: number;
+  ownedLandmarks: number;
+  uniqueDiscoveries: number;
+};
+
+export type ClaimTeamMatchResult = {
+  endedAt: number;
+  standings: ClaimTeamStanding[];
+  winnerTeamIds: string[];
+};
+
 export type ClaimTeamChallengeView = {
   teamId: string;
   isCaptain: boolean;
   now: number;
   deadline: number;
   ended: boolean;
+  standings: ClaimTeamStanding[];
+  result: ClaimTeamMatchResult | null;
   permanentLockToken: ClaimTeamPermanentLockToken;
   lastAttemptCancellation: ClaimTeamAttemptCancellation | null;
   claimRight: ClaimTeamClaimRightView | null;

@@ -36,6 +36,12 @@ The current captain can spend the team's token at an owned landmark with valid o
 
 The [queue scenarios](../../apps/api/test/claim-team-queue.test.mjs) cover locking while an unverified head is in grace, scheduled FIFO precedence and the cutoff. The [challenge scenarios](../../apps/api/test/claim-team-challenge.test.mjs) cover late photo processing, provisional writes and already-confirmed submissions. These are synthetic checks. Live player integration, scoring, history, restart recovery and field verification follow in later slices.
 
+### E04a Match cutoff and standings
+
+One match clock reconciles attempt deadlines and the existing FIFO transitions in chronological order. The deadline closes remaining attempts and Claim Rights at its own timestamp. Earlier committed transitions and confirmed submission receipts survive finalization. The private team projection carries live standings and a frozen result with all shared winners. Each rank is one plus the number of teams ahead on ownership and unique discoveries.
+
+Future reward offers and effects must join the same clock, expire at or before cutoff, and leave earned discoveries and confirmed results intact. E04b owns persistence and history. The [challenge and replay cases](../../apps/api/test/claim-team-challenge.test.mjs) and [standings and FIFO cases](../../apps/api/test/claim-team-queue.test.mjs) use synthetic games.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |
