@@ -331,6 +331,84 @@ test("C05 trusted photo-processing failure preserves the attempt without treatin
   assert.equal(f.stored(), 0);
 });
 
+test("C06/C10/C12 a lock cancels in-flight photos at preparation, storage, and confirmation", async () => {
+  for (const stage of ["prepare", "staged-write", "stored-before-confirmation"]) {
+    let resume;
+    const pending = new Promise(resolve => { resume = resolve; });
+    const lock = () => {
+      assert.deepEqual(f.match.permanentLock("a", { landmarkId: "L1", actionId: "lock-a", fix: f.fix() }), { ok: true });
+    };
+    const f = fixture({
+      steps: [photoStep],
+      initialOwnership: [{ landmarkId: "L1", ownerTeamId: "A", protectedUntil: epoch + 5 * minute }],
+      preparePhoto: () => stage === "prepare" ? pending : Promise.resolve(Buffer.from("prepared")),
+      beforePhotoCommit: stage === "staged-write" ? lock : undefined,
+      afterPhotoCommit: stage === "stored-before-confirmation" ? lock : undefined,
+    });
+    const { attemptId } = f.start("b");
+    const submit = () => f.submit("b", attemptId, [{ photoBase64: png }], { actionId: "same-final" });
+    const submission = submit();
+    if (stage === "prepare") lock();
+    resume(Buffer.from("prepared"));
+    const rejected = { ok: false, error: "landmark-locked" };
+    assert.deepEqual(await submission, rejected, stage);
+    assert.deepEqual(await submit(), rejected, stage);
+    assert.equal(f.stored(), 0, stage);
+    assert.equal(f.match.view("b2").lastAttemptCancellation.attemptId, attemptId);
+    assert.deepEqual(f.match.view("b2").discoveries, []);
+    assert.equal(f.match.view("b2").claimRight, null);
+    assert.equal(f.match.view("b2").landmarks[0].cooldown, undefined);
+  }
+});
+
+test("C06/C10/C12 same-time confirmed photo success before lock retains evidence, discovery, and entitlement", async () => {
+  const f = fixture({
+    steps: [photoStep],
+    initialOwnership: [{ landmarkId: "L1", ownerTeamId: "A", protectedUntil: epoch + 5 * minute }],
+  });
+  const { attemptId } = f.start("b");
+  const submit = () => f.submit("b", attemptId, [{ photoBase64: png }], { actionId: "same-final" });
+  const accepted = await submit();
+  assert.deepEqual(accepted, { ok: true, ownership: "conditional-right" });
+  const earned = f.match.view("b2").discoveries;
+  assert.deepEqual(earned[0].rewardEntitlement, { effortMinutes: 4 });
+  assert.equal(earned[0].discoveredAt, epoch);
+  assert.equal(f.match.permanentLock("a", { landmarkId: "L1", actionId: "lock-a", fix: f.fix() }).ok, true);
+  assert.deepEqual(await submit(), accepted);
+  assert.equal(f.stored(), 1);
+  assert.deepEqual(f.match.view("b2").discoveries, earned);
+  assert.equal(f.match.view("b2").lastAttemptCancellation, null);
+  assert.deepEqual(f.match.view("b2").lastClaimRightOutcome, {
+    landmarkId: "L1", rightId: attemptId, reason: "landmark-locked", at: epoch,
+  });
+  assert.equal(f.match.view("b2").claimRight, null);
+});
+
+test("C10/C12 an unprotected owner loses authority if rival success commits first at the same time", async () => {
+  const f = fixture({
+    initialOwnership: [{ landmarkId: "L1", ownerTeamId: "A", protectedUntil: epoch }],
+  });
+  const { attemptId } = f.start("b");
+  assert.equal((await f.submit("b", attemptId, [answer, choice])).ownership, "acquired");
+  assert.equal(f.match.permanentLock("a", { landmarkId: "L1", actionId: "lock-a", fix: f.fix() }).error, "not-landmark-owner");
+  assert.deepEqual(f.match.view("a").permanentLockToken, { status: "available" });
+  assert.equal(f.match.view("b").landmarks[0].ownership.ownerTeamId, "B");
+});
+
+test("C10/C12 attempt timeout wins a same-time lock and a later retry stays unavailable", async () => {
+  const f = fixture({
+    initialOwnership: [{ landmarkId: "L1", ownerTeamId: "A", protectedUntil: epoch + 5 * minute }],
+  });
+  const { attemptId } = f.start("b");
+  f.at(3 * minute);
+  assert.equal(f.match.permanentLock("a", { landmarkId: "L1", actionId: "lock-a", fix: f.fix() }).ok, true);
+  assert.equal(f.match.view("b").lastAttemptCancellation, null);
+  assert.equal(f.match.view("b").landmarks[0].cooldown, undefined);
+  assert.equal((await f.submit("b", attemptId, [answer, choice])).error, "timeout");
+  f.at(23 * minute);
+  assert.equal(f.start("b").error, "landmark-locked");
+});
+
 test("C03 a newer on-site presence report does not invalidate in-flight photo submission", async () => {
   let resume;
   const pending = new Promise(resolve => { resume = resolve; });
