@@ -18,6 +18,12 @@ The draft owner or community owner can stage a private lobby for that version us
 
 The staging lobby is in memory, grants no pass or room access, and has no match start. Integration with player-facing invites, GPS, persisted recovery and competitive projections belongs to later slices. The existing publisher, checkout, field and runtime protections from #278 continue to gate gameplay. See the [E01a API scenarios](../../apps/api/test/claim-team-foundation.test.mjs).
 
+### E02a challenge lifecycle
+
+The server-only [team match](../../apps/api/src/claim-engine/claim-team-match.ts) uses the E01a roster and current captain authority. A draft can still omit challenges. A match requires a validated challenge at each landmark. Its team view exposes landmark previews before arrival, instructions during an accepted attempt, and learned answers and explanations after success. Use [C03–C07 and the C12 photo cases](../../apps/api/test/claim-team-challenge.test.mjs) for deterministic evidence.
+
+Photo evidence uses the shared image sanitizer and a trusted transactional storage adapter. The adapter stages a whole submission and checks the captain, active attempt, GPS and deadline before committing. Invalid images and server storage errors leave eligible attempts open on their original timers. The HTTP admission boundary remains closed. E03a owns resolving conditional rights through Wait, Abandon and FIFO. E03b owns permanent lock and cancellation. E04a/b own full scheduling, restart recovery and evidence access. E06 owns tactical reward offers.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

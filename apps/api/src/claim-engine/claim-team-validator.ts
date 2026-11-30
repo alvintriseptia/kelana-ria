@@ -1,4 +1,4 @@
-import type { ClaimTeamRulebookPack, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
+import type { ClaimTeamChallenge, ClaimTeamRulebookPack, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
 import { computeGeoSnapshotHash, isValidCoordinate, pointInPolygon } from "../seek-engine/rulebook-validator.js";
 import { validateStudioPoint } from "../studio-field-verification.js";
 
@@ -13,12 +13,51 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+function isPreviewImageUrl(value: unknown): boolean {
+  if (!text(value, 1) || /[\s\\]/.test(value)) return false;
+  return (value.startsWith("/") && !value.startsWith("//")) || URL.canParse(value) && new URL(value).protocol === "https:";
+}
+
+function isValidChallenge(challenge: ClaimTeamChallenge, durationMs: number | undefined): boolean {
+  if (!challenge || !positive(challenge.timeLimitMs) || !durationMs || challenge.timeLimitMs > durationMs ||
+      !Number.isInteger(challenge.effortMinutes) || challenge.effortMinutes < 3 || challenge.effortMinutes > 10 ||
+      !Array.isArray(challenge.steps) || challenge.steps.length === 0 ||
+      (challenge.narrativeHook !== undefined && !text(challenge.narrativeHook, 1)) ||
+      (challenge.learningExplanation !== undefined && !text(challenge.learningExplanation, 1)) ||
+      (challenge.imageUrl !== undefined && !isPreviewImageUrl(challenge.imageUrl))) return false;
+
+  return Array.from(challenge.steps).every(step => {
+    if (!step || !text(step.prompt, 1)) return false;
+    switch (step.primitive) {
+      case "observation_mcq":
+        return Array.isArray(step.choices) && step.choices.length >= 2 &&
+          step.choices.every(choice => choice && text(choice.id, 1) && text(choice.label, 1)) &&
+          new Set(step.choices.map(choice => choice.id)).size === step.choices.length &&
+          step.choices.some(choice => choice.id === step.correctChoiceId);
+      case "observation_input":
+        if (step.numericRange !== undefined) {
+          if (step.inputMode !== "number" || !step.numericRange ||
+              !Number.isFinite(step.numericRange.min) || !Number.isFinite(step.numericRange.max) ||
+              step.numericRange.min > step.numericRange.max) return false;
+        }
+        if (step.acceptedAnswers === undefined) return step.numericRange !== undefined;
+        return (step.inputMode === "text" || step.inputMode === "number") && Array.isArray(step.acceptedAnswers) &&
+          step.acceptedAnswers.length > 0 && step.acceptedAnswers.every(answer => text(answer, 1) &&
+            (step.inputMode !== "number" || Number.isFinite(Number(answer))));
+      case "photo_proof":
+        return !Object.hasOwn(step, "verificationMode") && !Object.hasOwn(step, "autoApproveMs");
+      default:
+        return false;
+    }
+  });
+}
+
 export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot: GeoSnapshot) {
   const errors: RulebookValidationIssue[] = [];
   const add = (code: string, path: string, message: string) => errors.push({ code, path, message, severity: "error" });
   const meta = pack?.meta;
   for (const field of ["claiming", "tacticalDeck", "challenges"]) {
-    if (pack && Object.hasOwn(pack, field)) add("unsupported-claim-setting", field, "This draft contains team and geography rules.");
+    if (pack && Object.hasOwn(pack, field)) add("unsupported-claim-setting", field, "This draft does not support prototype Claim settings.");
   }
   if (meta?.schemaVersion !== "claim-city-rulebook-v2" || meta.format !== "claim-the-city") {
     add("unsupported-schema-version", "meta.schemaVersion", "Expected a teams-only Claim rulebook.");
@@ -103,6 +142,13 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
       }
       ids.add(landmark.id);
       if (Object.hasOwn(landmark, "zoneId")) add("unsupported-claim-zone", `${path}.zoneId`, "Team Claim has no zones.");
+      if (landmark.interactionRadiusMeters !== undefined && (!positive(landmark.interactionRadiusMeters) ||
+          landmark.interactionRadiusMeters < 10 || landmark.interactionRadiusMeters > 500)) {
+        add("invalid-interaction-radius", `${path}.interactionRadiusMeters`, "Use a landmark radius between 10 and 500 meters.");
+      }
+      if (landmark.challenge !== undefined && !isValidChallenge(landmark.challenge, session?.durationMs)) {
+        add("invalid-team-challenge", `${path}.challenge`, "Check the authored time, effort, instructions and answer or photo requirements.");
+      }
       validateStudioPoint(landmark, path, "landmark", add);
     }
   }

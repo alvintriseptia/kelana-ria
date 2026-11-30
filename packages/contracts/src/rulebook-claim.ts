@@ -509,7 +509,7 @@ export type ClaimRoomPayloadResponse = {
 };
 
 
-// Foundation teams-only draft and lobby. Gameplay rules are delivered in later slices.
+// Foundation teams-only draft, lobby and challenge contracts.
 export type ClaimTeamRules = {
   minTeams: number;
   maxTeams: number;
@@ -522,7 +522,7 @@ export type ClaimTeamRulebookPack = {
   meta: RulebookMeta<"claim-city-rulebook-v2", "claim-the-city">;
   session: ClaimTeamRules;
   geography: Omit<ClaimGeographyRules, "zones" | "landmarks"> & {
-    landmarks: Omit<ClaimLandmarkDefinition, "zoneId">[];
+    landmarks: ClaimTeamLandmarkDefinition[];
   };
 };
 
@@ -547,3 +547,80 @@ export type ClaimTeamLobbyView = {
 export function isClaimTeamRulebook(pack: { meta?: { schemaVersion?: string } } | null | undefined): pack is ClaimTeamRulebookPack {
   return pack?.meta?.schemaVersion === "claim-city-rulebook-v2";
 }
+
+export type ClaimTeamChallengeStep =
+  | ClaimObservationMcqPayload
+  | ClaimObservationInputPayload
+  | Pick<ClaimPhotoProofPayload, "primitive" | "prompt">;
+
+export type ClaimTeamChallenge = {
+  timeLimitMs: number;
+  effortMinutes: number;
+  narrativeHook?: string;
+  imageUrl?: string;
+  learningExplanation?: string;
+  steps: ClaimTeamChallengeStep[];
+};
+
+export type ClaimTeamLandmarkDefinition = Omit<ClaimLandmarkDefinition, "zoneId"> & {
+  interactionRadiusMeters?: number;
+  challenge?: ClaimTeamChallenge;
+};
+
+export type ClaimTeamChallengeResponse =
+  | { choiceId: string }
+  | { inputValue: string }
+  | { photoBase64: string };
+
+export type ClaimTeamChallengeAnswer =
+  | { choiceId: string; label: string }
+  | Pick<ClaimObservationInputPayload, "acceptedAnswers" | "numericRange">
+  | null;
+
+export type ClaimTeamChallengeFailure = "wrong-answer" | "timeout" | "abandoned" | "departed";
+
+export type ClaimTeamOwnershipResolution = "acquired" | "conditional-right";
+
+export type ClaimTeamDiscovery = {
+  landmarkId: string;
+  discoveredAt: number;
+  ownership: ClaimTeamOwnershipResolution;
+  rewardEntitlement: { effortMinutes: number };
+  answers: ClaimTeamChallengeAnswer[];
+  learningExplanation?: string;
+};
+
+export type ClaimTeamLandmarkOwnership =
+  | { status: "unclaimed" }
+  | { status: "claimed" | "locked"; ownerTeamId: string }
+  | { status: "protected"; ownerTeamId: string; protectedUntil: number };
+
+export type ClaimTeamChallengeView = {
+  teamId: string;
+  isCaptain: boolean;
+  now: number;
+  deadline: number;
+  ended: boolean;
+  attempt: {
+    id: string;
+    landmarkId: string;
+    deadline: number;
+    steps: (
+      | Omit<ClaimObservationMcqPayload, "correctChoiceId">
+      | Omit<ClaimObservationInputPayload, "acceptedAnswers" | "numericRange">
+      | Pick<ClaimPhotoProofPayload, "primitive" | "prompt">
+    )[];
+  } | null;
+  landmarks: {
+    id: string;
+    name: string;
+    ownership: ClaimTeamLandmarkOwnership;
+    eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "active-attempt" | "pending-claim-right";
+    effortMinutes: number;
+    narrativeHook?: string;
+    imageUrl?: string;
+    distanceMeters?: number;
+    cooldown?: { reason: ClaimTeamChallengeFailure; until: number };
+  }[];
+  discoveries: ClaimTeamDiscovery[];
+};

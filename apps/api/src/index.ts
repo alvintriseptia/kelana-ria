@@ -139,6 +139,7 @@ export {
   validateHideSeekRulebook,
 } from "./seek-engine/rulebook-validator.js";
 export { validateClaimRulebook } from "./claim-engine/claim-rulebook-validator.js";
+export { createClaimTeamMatch } from "./claim-engine/claim-team-match.js";
 export {
   evaluateLeafSubmission,
   resolveActiveLeafChallenge,
