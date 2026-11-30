@@ -595,12 +595,35 @@ export type ClaimTeamLandmarkOwnership =
   | { status: "claimed" | "locked"; ownerTeamId: string }
   | { status: "protected"; ownerTeamId: string; protectedUntil: number };
 
+export type ClaimTeamClaimRightDecision =
+  | { type: "wait"; rightId: string; actionId: string; fix: LocationFix }
+  | { type: "abandon"; rightId: string; actionId: string };
+
+export type ClaimTeamClaimRightView = {
+  id: string;
+  landmarkId: string;
+  estimatedWaitMs: number | null;
+  presence: { status: "verified" } | { status: "unverified"; graceExpiresAt: number };
+} & (
+  | { status: "decision"; decisionExpiresAt: number; prospectivePosition: number }
+  | { status: "queued"; position: number }
+);
+
+export type ClaimTeamClaimRightOutcome = {
+  rightId: string;
+  landmarkId: string;
+  at: number;
+  reason: "acquired" | "abandoned" | "decision-expired" | "departed" | "presence-expired" | "game-ended";
+};
+
 export type ClaimTeamChallengeView = {
   teamId: string;
   isCaptain: boolean;
   now: number;
   deadline: number;
   ended: boolean;
+  claimRight: ClaimTeamClaimRightView | null;
+  lastClaimRightOutcome: ClaimTeamClaimRightOutcome | null;
   attempt: {
     id: string;
     landmarkId: string;

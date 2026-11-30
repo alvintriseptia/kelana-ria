@@ -279,11 +279,14 @@ test("C03 captain transfer preserves the team attempt and requires the new capta
   assert.equal(match.view("a").discoveries.length, 1);
 });
 
-test("C07 an existing conditional right prevents bypass at protection expiry", async () => {
-  const { match, start, submit, at } = fixture({
+test("C07 a queued but unverified head prevents bypass at protection expiry", async () => {
+  const { match, start, submit, at, fix } = fixture({
     initialOwnership: [{ landmarkId: "L1", ownerTeamId: "A", protectedUntil: epoch + 5 * minute }],
   });
+  at(4.5 * minute);
   assert.equal((await submit("b", start("b").attemptId, [answer, choice])).ownership, "conditional-right");
+  const rightId = match.view("b").claimRight.id;
+  assert.equal(match.decideClaimRight("b", { type: "wait", rightId, actionId: "keep-right", fix: fix() }).ok, true);
   assert.equal(start("b", "L2").error, "pending-claim-right");
   at(5 * minute);
   assert.equal((await submit("a", start().attemptId, [answer, choice])).ownership, "conditional-right");

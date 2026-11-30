@@ -24,6 +24,12 @@ The server-only [team match](../../apps/api/src/claim-engine/claim-team-match.ts
 
 Photo evidence uses the shared image sanitizer and a trusted transactional storage adapter. The adapter stages a whole submission. The match checks the captain, active attempt, GPS and deadline before the write commits and again after storage confirms it. A confirmed write that arrives too late is discarded. Known-invalid images, unclassified decoder errors and trusted storage failures leave eligible attempts open on their original timers. The HTTP admission boundary remains closed. E03a owns resolving conditional rights through Wait, Abandon and FIFO. E03b owns permanent lock and cancellation. E04a/b own full scheduling, restart recovery and evidence access. E06 owns tactical reward offers.
 
+### E03a Claim Rights and queue
+
+The server-only team view carries the Wait/Abandon decision or queue position alongside the board and discoveries. It includes a wait estimate when the known queue and presence allow one. Closing a panel or reading another view does not forfeit the right. A captain can give up the right explicitly without losing the discovery or reward entitlement.
+
+A pending decision keeps its 30-second window, subject to cutoff. FIFO priority begins when the server accepts Wait with verified captain GPS. At each timestamp, decision and presence expirations take effect before ownership transfer and before incoming actions. An unverified head holds its place for the existing grace, and a scheduled event at cutoff cannot transfer ownership. These boundaries are exercised in [C08–C09 and the queue cutoff cases](../../apps/api/test/claim-team-queue.test.mjs). Re-verification after connection loss or a captain change requires a newer GPS sample. A fresh departure report supersedes older on-site proof. The engine accepts trusted connection-loss events and exposes clock advancement for its caller. Player transport and UI integration, restart recovery, Shield, and permanent lock are scheduled separately.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |
