@@ -1,7 +1,7 @@
 # Real-World Exploration Game
 ## Product requirements · platform, Hide & Seek and marketplace
 
-[Foundation v1.0](foundation/README.md) supersedes the product direction and the Claim the City prototype rules in the 20 November 2026 draft. Use the [Foundation decision log](foundation/05-decision-log.md), [Claim rulebook](foundation/02-claim-the-city-rulebook.md) and [C-series acceptance index](foundation/06-acceptance.md#scenarios) for Claim design and delivery. This PRD continues to define shared platform, Hide & Seek and marketplace requirements. The [transition inventory](qa/claim-foundation-transition.md) identifies prototype fixtures and release evidence.
+[Foundation v1.1](foundation/README.md) supersedes the product direction and the Claim the City prototype rules in the 20 November 2026 draft. Use the [Foundation decision log](foundation/05-decision-log.md), [Claim rulebook](foundation/02-claim-the-city-rulebook.md) and [C-series acceptance index](foundation/06-acceptance.md#scenarios) for Claim design and delivery. This PRD continues to define shared platform, Hide & Seek and marketplace requirements. The [transition inventory](qa/claim-foundation-transition.md) identifies prototype fixtures and release evidence.
 
 **Product scope.** Kelana Ria is a mobile exploration platform. Players can discover free official experiences or buy a session of a reviewed creator pack. Pursue the approved platform direction in [Product Identity](foundation/01-product-identity.md). Values marked **trial** are reproducible development settings pending field calibration.
 
@@ -158,7 +158,7 @@ The main references are [Taiwan: Rail Rush](https://nebula.tv/jetlag/season/17) 
 
 **Field settings, configurable per board.** Suggested QA fixture only: 100 m radius, maximum reported accuracy 50 m, maximum fix age 30 s. Use inclusive thresholds for distance and accuracy. Match the received sample to its timestamp. These values require field checks at street level on a typical Android phone. Store checkpoint ID and success for gameplay; discard raw coordinates and precision after the check. Showing visited checkpoints is sufficient for the round recap.
 
-Travel restrictions operate by the visible board and player agreement. Only designated public points trigger game actions. The MVP does not record continuous route histories or store raw GPS tracks to police how players travel. Hide & Seek keeps live hider coordinates private and exposes only permitted clues. Foundation Claim uses the captain's GPS for location-sensitive actions under the [rulebook and open presence gate O02](foundation/05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document). Show the difference between routes available to travel and checkpoints eligible for scoring or hiding.
+Travel restrictions operate by the visible board and player agreement. Only designated public points trigger game actions. The MVP does not record continuous route histories or store raw GPS tracks to police how players travel. Hide & Seek keeps live hider coordinates private and exposes only permitted clues. Foundation Claim uses the captain's GPS for location-sensitive actions under the [approved presence rules](foundation/02-claim-the-city-rulebook.md#1-mode-and-participants-d01d03). Show the difference between routes available to travel and checkpoints eligible for scoring or hiding.
 
 ## 7. AI editions and transit data
 

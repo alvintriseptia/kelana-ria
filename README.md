@@ -1,6 +1,6 @@
 # Kelana Ria
 
-Kelana Ria is a mobile-first exploration platform. [Foundation v1.0](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers Hide & Seek, the shared platform and marketplace.
+Kelana Ria is a mobile-first exploration platform. [Foundation v1.1](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers Hide & Seek, the shared platform and marketplace.
 
 | Workspace | Responsibility |
 | --- | --- |

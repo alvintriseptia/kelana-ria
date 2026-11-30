@@ -1,6 +1,6 @@
 # Kelana Ria
 
-One Codex session owns one GitHub issue at a time. [Foundation v1.0](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers shared platform, Hide & Seek and marketplace requirements. Use the [acceptance ownership index](docs/acceptance.md) to find the applicable scenarios and issues. Label trial rules, simulated evidence, and field observations.
+One Codex session owns one GitHub issue at a time. [Foundation v1.1](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers shared platform, Hide & Seek and marketplace requirements. Use the [acceptance ownership index](docs/acceptance.md) to find the applicable scenarios and issues. Label trial rules, simulated evidence, and field observations.
 
 ## Delivery
 
@@ -26,7 +26,7 @@ Use the full issue and the relevant guidance. Follow the packet's specification,
 ## Product and evidence rules
 
 - Use [the work issue template](.github/ISSUE_TEMPLATE/work.yml) for approved plans. List dependencies alone under `## Dependencies` as `None` or comma-separated issue references. Set ready or blocked status through the delivery skill.
-- For Claim, link relevant Foundation sections and stable C-series IDs. The product owner resolves applicable [open decisions](docs/foundation/05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document). The [delivery gates](docs/foundation/07-engineering-roadmap.md#delivery-gates) govern when gameplay work can start, including the community-interest gate.
+- For Claim, link relevant Foundation sections and stable C-series IDs. The product owner resolves applicable [open decisions](docs/foundation/05-decision-log.md#remaining-technical-and-field-questions). The [delivery gates](docs/foundation/07-engineering-roadmap.md#delivery-gates) govern MVP engineering and playtests. Use the playable MVP to assess community interest.
 - Use the [Claim transition inventory](docs/qa/claim-foundation-transition.md) to identify superseded prototype rules, fixtures and QA evidence. Preserve meaningful regression coverage through the transition.
 - Keep game engines generic. Author official data as validated `RulebookPack` and `GeoSnapshot` with the same schema and pre-publish validation as creator packs.
 - Design player flows for phones first. Design Studio Kreator for desktop and tablet authoring with the complete workflow reachable on phones. Use the [Studio workspace concept](docs/qa/studio-concept/README.md) for step navigation, map tools, inspectors, saves, and validation.

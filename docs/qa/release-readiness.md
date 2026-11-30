@@ -2,7 +2,7 @@
 
 This report records automated verification for [issue #15](https://github.com/alvintriseptia/kelana-ria/issues/15) (`§§2, 8–11`, `A01`, `A18`, `A20`, `A21`) across all six playable configurations on `2026-11-21`, separating **`simulated` / `recorded-sandbox`** software checks from pending **`live` / `field` / `owner`** sign-off gates (`#6`, `#7`, `#13`, `#14`).
 
-> The Claim rows record the superseded solo/zone prototype. The six-configuration matrix remains useful for regression and historical comparison. For future Claim release evidence, use [C27 and the Foundation acceptance scenarios](../foundation/06-acceptance.md#scenarios). Retain both Hide & Seek boards, attribution, shared mobile QA, provider recovery and marketplace sandbox gates. [Transition plan for #15](claim-foundation-transition.md#open-issues)
+> The Claim rows record the superseded solo/zone prototype. The six-configuration matrix remains useful for regression and historical comparison. For future Claim release evidence, use [C27 and the Foundation acceptance scenarios](../foundation/06-acceptance.md#scenarios). Retain both Hide & Seek boards, attribution, shared mobile QA, provider recovery and marketplace sandbox gates. [Transition plan for #15](claim-foundation-transition.md#backlog-status)
 
 ## Six-configuration release matrix (`A01`)
 

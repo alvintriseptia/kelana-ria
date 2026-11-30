@@ -1,6 +1,6 @@
 # Jakarta field calibration protocol (Issue #14)
 
-This log retains the earlier Compact and Wide Claim candidate routes and timings as historical planning material. Keep the access, GPS, prompt and timing methods and the Hide & Seek regroup exercise. Foundation field verification follows [C27](../foundation/06-acceptance.md#scenarios), O10 and the [community-interest gate](../foundation/07-engineering-roadmap.md#delivery-gates).
+This log retains the earlier Compact and Wide Claim candidate routes and timings as historical planning material. Keep the access, GPS, prompt and timing methods and the Hide & Seek regroup exercise. Foundation field verification follows [C27](../foundation/06-acceptance.md#scenarios), O10 and the [official release gates](../foundation/07-engineering-roadmap.md#delivery-gates).
 
 Use this log sheet to record applicable on-site Jakarta observations for [issue #14](https://github.com/alvintriseptia/kelana-ria/issues/14) (`§§2, 9–11`, `A17`, `A21`). Always keep **observed** timings separate from **modeled estimates**.
 
@@ -49,4 +49,4 @@ Give uncoached first-time players either the current prompt, the candidate, or i
 After recording the answer, present the learning reveal. Ask the player to explain it in their own words and record what they remember at the next stop. Compare first-try accuracy, hint use, median time, and reports of ambiguity between variants. Look for a difference greater than 20 seconds or a clear accuracy gap as a signal to review difficulty. Compare enjoyment and the ability to name both the clue and the new fact. Record the sample size and individual outcomes so a small trial does not imply general balance. Report accessible and inaccessible cases separately and label any simulated result.
 
 ## Post-field update
-Attach applicable Hide & Seek observations to [issue #14](https://github.com/alvintriseptia/kelana-ria/issues/14). Update board timing or prompt defaults via a reviewed PR when field evidence warrants it. See the [transition inventory](claim-foundation-transition.md#open-issues) for remaining Claim scope.
+Attach applicable Hide & Seek observations to [issue #14](https://github.com/alvintriseptia/kelana-ria/issues/14). Update board timing or prompt defaults via a reviewed PR when field evidence warrants it. See the [transition inventory](claim-foundation-transition.md#backlog-status) for remaining Claim scope.

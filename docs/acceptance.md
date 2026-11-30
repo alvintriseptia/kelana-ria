@@ -1,12 +1,14 @@
 # Acceptance ownership
 
-[Foundation v1.0](foundation/README.md) defines Claim the City scenarios in the [C-series index](foundation/06-acceptance.md#scenarios). The [PRD](Exploration_Game_MVP_PRD.md#9-release-acceptance-and-test-scenarios) defines A-series scenarios for Hide & Seek, the shared platform and marketplace, and retains the historical Claim IDs. Issue links record coverage. Record actual results on the delivering issue or PR.
+[Foundation v1.1](foundation/README.md) defines Claim the City scenarios in the [C-series index](foundation/06-acceptance.md#scenarios). The [PRD](Exploration_Game_MVP_PRD.md#9-release-acceptance-and-test-scenarios) defines A-series scenarios for Hide & Seek, the shared platform and marketplace, and retains the historical Claim IDs. Issue links record coverage. Record actual results on the delivering issue or PR.
 
 ## Foundation Claim the City
 
 | Work item | Foundation coverage |
 | --- | --- |
 | [#269 Establish Foundation v1.0 as the authoritative specification](https://github.com/alvintriseptia/kelana-ria/issues/269) | E00a, C25 documentation alignment and transition inventory |
+| [#272 Consolidate Foundation v1.1](https://github.com/alvintriseptia/kelana-ria/issues/272) | E00b, C25 documentation alignment and approved owner decisions |
+| [#273 Team contracts and captain authority](https://github.com/alvintriseptia/kelana-ria/issues/273) | E01a, C01–C02 and C25 engineering scope |
 | [#268 Foundation redesign epic](https://github.com/alvintriseptia/kelana-ria/issues/268) | Tracks the [proposed slices](foundation/07-engineering-roadmap.md#m1m4--vertical-slices) and C01–C28. Individual delivery issues need targeted spec links and stable IDs once their gates permit work. |
 
 ## Hide & Seek, platform and marketplace
