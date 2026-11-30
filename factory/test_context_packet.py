@@ -37,6 +37,19 @@ class ContextTests(unittest.TestCase):
         self.assertIn(8, {item.get("issue") for item in first["prd_pointers"]})
         self.assertEqual(cp.build_packet(*args, limit=0)["source_and_test_hints"], [])
 
+    def test_claim_packet_points_to_foundation_without_prototype_scenarios(self):
+        index = cp.Index(ROOT, "HEAD")
+        body = ("See [ownership](docs/foundation/02-claim-the-city-rulebook.md"
+                "#4-ownership-and-claim-right) for C08 and C09.")
+        issue = sample(title="Claim the City queue", body=body)
+        report = cp.build_packet(index, issue, [], [], index.sha, index.sha, limit=0)
+        pointers = report["foundation_pointers"]
+        self.assertIn("4. Ownership and Claim Right", {item.get("section") for item in pointers})
+        self.assertEqual({"C08", "C09"}, {item["scenario"] for item in pointers if "scenario" in item})
+        for pointer in pointers:
+            self.assertLessEqual(pointer["line"], len(index.lines(pointer["path"])))
+        self.assertFalse({"A08", "A09", "A10"} & {item.get("scenario") for item in report["prd_pointers"]})
+
     def test_strict_dependencies_before_indexing_and_unavailable_evidence(self):
         fake = {"issues/8": sample(), "git/ref/heads/main": {"object": {"sha": "a" * 40}}}
         def request(path):

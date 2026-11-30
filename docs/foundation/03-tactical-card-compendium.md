@@ -42,6 +42,8 @@ Only the captain can cast for the team. No turns or reaction window; valid actio
 Normal challenge activity is visible. Undercover and Decoy affect only permitted activity projections, not ownership, score, genuine queue, protection or organizer safety data. Undercover and Decoy can combine; one active decoy per team. Stakeout follows visible activity (may detect Decoy; not Undercover); Wiretap can reveal activation of Undercover but not hidden location. Enforce visibility at server projection, not CSS alone. Double Agent is not deck forecasting or location tracking. No raw GPS manipulation; simulated signals are game indicators only.
 
 ## Open balancing and semantic decisions
+
+See [gate O07](05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document) for ownership and affected delivery slices.
 - Fog's hidden owner identities may be inferable through public standings/queue; resolve without falsifying those facts. Open Hand live vs snapshot and Wiretap permitted target detail need exact definitions.
 - Empty Pocket does not reduce a keep-1 offer: decide target eligibility and when effect is consumed on rejected offers. Memory and Broken Signal need concrete tasks, accessible alternatives and retry limits.
 - Fortune/Trade-off: working baseline maximum one filtering activation between successful challenges; define whether filtering before first discovery is possible, offer expiry, and exclude casting/sacrifice instances from same draw. Recycle eligibility must track prior use provenance, not rejected/sacrificed cards.

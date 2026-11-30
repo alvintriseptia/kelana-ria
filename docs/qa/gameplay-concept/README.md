@@ -2,6 +2,8 @@
 
 A clickable practice board for the active Claim the City and Hide & Seek screens. It uses the fictional Kota Arunika edition, the game’s palette, DM Sans, Barlow Condensed, and the existing question and reward illustrations. All geography, events, and timing are simulated in the page.
 
+The Claim screens record prototype gameplay. Use the [Foundation rulebook](../../foundation/02-claim-the-city-rulebook.md) for future Claim rules and the [transition inventory](../claim-foundation-transition.md) for regression coverage.
+
 ## Open the prototype
 
 From the repository root, install the workspace with the Node version in `.nvmrc` and serve the repository on localhost.

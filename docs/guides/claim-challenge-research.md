@@ -2,7 +2,9 @@
 
 Desk review for [issue #85](https://github.com/alvintriseptia/kelana-ria/issues/85), 23 November 2026. The sample cards are editor and field-test material. Their answers, location access, signage, and time estimates still require the checks in [the field protocol](../qa/field-calibration-protocol.md#3-claim-the-city-question-comparison-a17-a21).
 
-## What the official packs offer today
+The pack and route references below describe the earlier Claim prototype. Treat the observation prompts as research candidates. Field review for Rediscover Blok M follows [Foundation C27 and O10](../foundation/06-acceptance.md#scenarios) and the community-interest gate.
+
+## Content in the prototype packs
 
 Both v1 packs assign one authored challenge per landmark in `per_landmark` mode. Compact has 10 landmarks and uses 4 multiple-choice questions, 3 typed or numeric answers, and 3 photo proofs. Wide has 17 landmarks and uses 5 multiple-choice questions, 5 typed answers, 3 photo proofs, 2 Standard/Bold choices, 1 timed task, and 1 two-step task. The 7 shared landmarks reuse identical challenges. Each pack also has the same three backup templates, two generic photo proofs and one transit-operator input. Each Standard/Bold pair offers a choice inside one authored challenge. [Compact pack](../../apps/api/packs/official/official-jakarta-compact-claim.pack.json) · [Wide pack](../../apps/api/packs/official/official-jakarta-wide-claim.pack.json)
 

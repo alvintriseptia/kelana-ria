@@ -1,6 +1,6 @@
 # Kelana Ria
 
-One Codex session owns one GitHub issue at a time. The [PRD](docs/Exploration_Game_MVP_PRD.md) defines the game. The [acceptance index](docs/acceptance.md) links each scenario to its owning issue. Label trial rules, simulated evidence, and field observations.
+One Codex session owns one GitHub issue at a time. [Foundation v1.0](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers shared platform, Hide & Seek and marketplace requirements. Use the [acceptance ownership index](docs/acceptance.md) to find the applicable scenarios and issues. Label trial rules, simulated evidence, and field observations.
 
 ## Delivery
 
@@ -15,7 +15,7 @@ python3 factory/agent.py context ISSUE_NUMBER
 
 The [GitHub delivery skill](.agents/skills/github-delivery/SKILL.md) defines worktree preparation, verification, exact-head review and squash merge, and recovery. Never merge with failing or pending required checks. After a verified merge, clean up its completed worktree and continue the ready queue without pausing after each PR. When there is no unclaimed ready work left, report outstanding evidence and blockers together.
 
-Use the full issue and the relevant guidance. Follow the packet's source, test, dependency and PRD pointers to start reading. Widen the search when evidence warrants it. Run workspace checks with the Node version in `.nvmrc`, factory unit tests, and all applicable issue checks listed in the delivery skill.
+Use the full issue and the relevant guidance. Follow the packet's specification, source, test and dependency pointers to start reading. Widen the search when evidence warrants it. Run workspace checks with the Node version in `.nvmrc`, factory unit tests, and all applicable issue checks listed in the delivery skill.
 
 | Affected work | Required guidance |
 | --- | --- |
@@ -26,6 +26,8 @@ Use the full issue and the relevant guidance. Follow the packet's source, test, 
 ## Product and evidence rules
 
 - Use [the work issue template](.github/ISSUE_TEMPLATE/work.yml) for approved plans. List dependencies alone under `## Dependencies` as `None` or comma-separated issue references. Set ready or blocked status through the delivery skill.
+- For Claim, link relevant Foundation sections and stable C-series IDs. The product owner resolves applicable [open decisions](docs/foundation/05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document). The [delivery gates](docs/foundation/07-engineering-roadmap.md#delivery-gates) govern when gameplay work can start, including the community-interest gate.
+- Use the [Claim transition inventory](docs/qa/claim-foundation-transition.md) to identify superseded prototype rules, fixtures and QA evidence. Preserve meaningful regression coverage through the transition.
 - Keep game engines generic. Author official data as validated `RulebookPack` and `GeoSnapshot` with the same schema and pre-publish validation as creator packs.
 - Design player flows for phones first. Design Studio Kreator for desktop and tablet authoring with the complete workflow reachable on phones. Use the [Studio workspace concept](docs/qa/studio-concept/README.md) for step navigation, map tools, inspectors, saves, and validation.
 - Keep player and Studio controls tactile and readable. Use existing art and shape plus color to signal state, keep touch targets usable, and test zero horizontal overflow at 390 × 844. Keep each MapLibre instance mounted and update its data in place.

@@ -1,21 +1,42 @@
 # Acceptance ownership
 
-The PRD defines each scenario. Issues own implementation and evidence. An issue link records planned coverage. Use the release issue to report verified results for each configuration.
+[Foundation v1.0](foundation/README.md) defines Claim the City scenarios in the [C-series index](foundation/06-acceptance.md#scenarios). The [PRD](Exploration_Game_MVP_PRD.md#9-release-acceptance-and-test-scenarios) defines A-series scenarios for Hide & Seek, the shared platform and marketplace, and retains the historical Claim IDs. Issue links record coverage. Record actual results on the delivering issue or PR.
+
+## Foundation Claim the City
+
+| Work item | Foundation coverage |
+| --- | --- |
+| [#269 Establish Foundation v1.0 as the authoritative specification](https://github.com/alvintriseptia/kelana-ria/issues/269) | E00a, C25 documentation alignment and transition inventory |
+| [#268 Foundation redesign epic](https://github.com/alvintriseptia/kelana-ria/issues/268) | Tracks the [proposed slices](foundation/07-engineering-roadmap.md#m1m4--vertical-slices) and C01–C28. Individual delivery issues need targeted spec links and stable IDs once their gates permit work. |
+
+## Hide & Seek, platform and marketplace
 
 | Work item | PRD coverage |
 | --- | --- |
 | [#2 Rehearse one routine documentation PR](https://github.com/alvintriseptia/kelana-ria/issues/2) | Factory acceptance |
 | [#3 Establish the mobile PWA shell and performance baseline](https://github.com/alvintriseptia/kelana-ria/issues/3) | §8, A05, A18 |
-| [#4 Play simulated Compact solo Claim from briefing to result](https://github.com/alvintriseptia/kelana-ria/issues/4) | §§2–6, A11, A12, A16, A19, A27 |
-| [#5 Validate Compact editions and same-configuration fallback](https://github.com/alvintriseptia/kelana-ria/issues/5) | §7, A13, A14, A17, A20, A22 |
+| [#5 Validate Compact editions and same-configuration fallback](https://github.com/alvintriseptia/kelana-ria/issues/5) | §7, A13, A14, A17, A20 for validation and fallback |
 | [#6 Capture live generation and walking-route evidence](https://github.com/alvintriseptia/kelana-ria/issues/6) | §7, A13, A14, A16 |
-| [#7 Observe a first-time player using Compact Claim](https://github.com/alvintriseptia/kelana-ria/issues/7) | §§8–10, A11, A16, A27 |
 | [#8 Review and publish a versioned creator pack](https://github.com/alvintriseptia/kelana-ria/issues/8) | §8.1, A28, A31 |
-| [#231 Author and validate Claim zone polygons](https://github.com/alvintriseptia/kelana-ria/issues/231) | §§3, 8.1, A28, A31 |
 | [#9 Settle one sandbox order and unlock one room](https://github.com/alvintriseptia/kelana-ria/issues/9) | §8.1, A29, A30, A31 |
-| [#10 Resolve contested Compact claims across two devices](https://github.com/alvintriseptia/kelana-ria/issues/10) | §§3,5–6, A02, A08, A09, A10, A12 |
-| [#11 Play a two-turn private Hide & Seek match](https://github.com/alvintriseptia/kelana-ria/issues/11) | §§3–4, A03, A04, A05, A07, A15, A25 |
+| [#11 Play a two-turn private Hide & Seek match](https://github.com/alvintriseptia/kelana-ria/issues/11) | §§3–4, A02, A03, A04, A05, A07, A12, A15, A25 |
 | [#12 Resolve Hide & Seek questions, photos and cards](https://github.com/alvintriseptia/kelana-ria/issues/12) | §4, A06, A23, A24, A25, A26 |
-| [#13 Resolve closure decisions and approve trial settings](https://github.com/alvintriseptia/kelana-ria/issues/13) | §11 |
-| [#14 Field-check both boards and calibrate one-day outings](https://github.com/alvintriseptia/kelana-ria/issues/14) | §§2,9–11, A17, A21 |
-| [#15 Verify Jakarta-wide and the six release configurations](https://github.com/alvintriseptia/kelana-ria/issues/15) | §§2,8–11, A01, A18, A20, A21 |
+| [#7 Observe a first-time player using Compact Claim](https://github.com/alvintriseptia/kelana-ria/issues/7) | Retain shared first-use evidence for A11 and A16 and the Hide & Seek observation task |
+| [#13 Resolve closure decisions and approve trial settings](https://github.com/alvintriseptia/kelana-ria/issues/13) | §11 for Hide & Seek closure and trial settings |
+| [#14 Field-check both boards and calibrate one-day outings](https://github.com/alvintriseptia/kelana-ria/issues/14) | §§2, 9–11, A17, A21 for field methods and Hide & Seek |
+| [#15 Verify Jakarta-wide and the six release configurations](https://github.com/alvintriseptia/kelana-ria/issues/15) | §§2, 8–11, A01, A18, A20, A21 for Hide & Seek and shared gates |
+
+## Historical Claim prototype coverage
+
+Use these mappings to interpret earlier evidence. See the [transition inventory](qa/claim-foundation-transition.md) for replacement coverage and issue dependencies.
+
+| Work item | Prototype scope |
+| --- | --- |
+| [#4 Simulated Compact solo Claim](https://github.com/alvintriseptia/kelana-ria/issues/4) | A11, A12, A16, A19, A27 |
+| [#5 Compact edition validation and fallback](https://github.com/alvintriseptia/kelana-ria/issues/5) | A22 and prototype Claim assumptions in A13, A17 and A20 |
+| [#7 First-time Compact Claim](https://github.com/alvintriseptia/kelana-ria/issues/7) | A27 and prototype-specific tasks |
+| [#10 Contested Compact claims](https://github.com/alvintriseptia/kelana-ria/issues/10) | A02, A08, A09, A10, A12 |
+| [#13 Closure and trial settings](https://github.com/alvintriseptia/kelana-ria/issues/13) | §11 solo closure and Claim trial presets |
+| [#14 Both-board field calibration](https://github.com/alvintriseptia/kelana-ria/issues/14) | Prototype Claim routes and timers under A17 and A21 |
+| [#15 Six-configuration release](https://github.com/alvintriseptia/kelana-ria/issues/15) | Prototype Claim entries in the old release matrix (A01) |
+| [#231 Claim zone polygons](https://github.com/alvintriseptia/kelana-ria/issues/231) | Claim zone authoring under §§3 and 8.1, A28 and A31 retain their marketplace scope |

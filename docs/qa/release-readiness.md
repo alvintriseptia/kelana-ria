@@ -1,6 +1,8 @@
-# Release readiness checklist (six configurations)
+# Historical release readiness checklist (six configurations)
 
 This report records automated verification for [issue #15](https://github.com/alvintriseptia/kelana-ria/issues/15) (`§§2, 8–11`, `A01`, `A18`, `A20`, `A21`) across all six playable configurations on `2026-11-21`, separating **`simulated` / `recorded-sandbox`** software checks from pending **`live` / `field` / `owner`** sign-off gates (`#6`, `#7`, `#13`, `#14`).
+
+> The Claim rows record the superseded solo/zone prototype. The six-configuration matrix remains useful for regression and historical comparison. For future Claim release evidence, use [C27 and the Foundation acceptance scenarios](../foundation/06-acceptance.md#scenarios). Retain both Hide & Seek boards, attribution, shared mobile QA, provider recovery and marketplace sandbox gates. [Transition plan for #15](claim-foundation-transition.md#open-issues)
 
 ## Six-configuration release matrix (`A01`)
 
@@ -32,7 +34,7 @@ Unsupported combinations (`players=1` with `hide-and-seek` per `A05`, and unknow
 | Product owner closure & trial preset decisions | `§11` | Owner decision | **Untested (Blocked)** | Tracked in [#13](https://github.com/alvintriseptia/kelana-ria/issues/13) · worksheet ready in [`owner-decisions-worksheet.md`](./owner-decisions-worksheet.md) |
 | On-site Jakarta board & one-day outing calibration | `§§2, 9–11`, `A17`, `A21` | Physical field playtests | **Untested (Blocked)** | Tracked in [#14](https://github.com/alvintriseptia/kelana-ria/issues/14) · protocol ready in [`field-calibration-protocol.md`](./field-calibration-protocol.md) |
 
-## Quick handoff checklist for remaining external gates
+## Historical handoff checklist
 
 1. **[#13](https://github.com/alvintriseptia/kelana-ria/issues/13) (Owner decisions):** Complete [`owner-decisions-worksheet.md`](./owner-decisions-worksheet.md) (offline-rival closure, impossible-solo-goal closure, approved trial durations/prices/bonuses per board) and record in PRD §11.
 2. **Live provider credentials (optional upgrade over recorded rehearsal):** Run `npm run capture:integration --workspace @kelana-ria/api -- --require-live` with live `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and `GEOAPIFY_API_KEY`, and set `MIDTRANS_SERVER_KEY` to test live Midtrans Snap sandbox. Start the single-origin production server with `npm run build && npm start` (check `GET /api/health` and `GET /api/map/usage`).

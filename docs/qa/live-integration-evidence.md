@@ -4,6 +4,8 @@ This note tracks provider adapters, quotas, attribution, data rights, and redact
 
 > **Evidence status (21 November 2026):** HTTP provider adapters, credential redaction, retry-on-invalid-output, outage fallback rehearsal, and mobile tile/list fallback telemetry are implemented and verified in **`recorded-rehearsal`** and **`simulated`** modes. **Live** provider capture remains **pending** external `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, and `GEOAPIFY_API_KEY` credentials and a live phone tile/routing usage run.
 
+Claim zone fields and Compact examples below describe the prototype payloads used for the rehearsal. The provider evidence remains relevant to shared integration and fallback behavior. [Claim transition inventory](claim-foundation-transition.md)
+
 ## Provider access, quotas, attribution, and data rights
 
 | Integration | Model / Endpoint | Quota & Credit Model | Attribution & License | Privacy & Commercial Conditions |

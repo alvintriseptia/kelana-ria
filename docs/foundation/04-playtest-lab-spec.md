@@ -1,6 +1,6 @@
 # Studio Kreator — Playtest Lab v1.0
 
-Status: D07 mode design approved; detailed controls and implementation gates remain open.
+Status: D07 mode design approved; detailed controls and implementation [gate O08](05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document) remain open.
 
 ## Purpose and architecture
 Reuse the authoritative Claim the City engine for both live and virtual sessions. Simulate the environment, not ownership/scoring/card rules. Private draft snapshots, room membership and invitations may reuse existing infrastructure. Test mode is server-owned and immutable; no fake GPS or client-forced challenge success in live rooms. Clearly label simulated evidence. Virtual and real field outcomes cannot be pooled as equivalent exploration evidence.
@@ -26,4 +26,4 @@ Working configuration: 120m reference duration, 85% synthetic success probabilit
 - Reconnect preserves valid state, travel timer, pending outcome and queue; finish/cancel creates labeled isolated recap. Validate against actual device multiplayer and engine fixtures.
 
 ## Human validation
-Guided (~45m): concurrent challenges, FIFO, strict lock interruption, retry cooldown, Shield, Curse protection, Undercover/Decoy and deadline. Full (~120m): real human tactical decisions, record comprehension, agency, perceived fairness, waiting, card use, frustration and desire to replay. Earlier synthetic tests suggested 8 discoveries/team and 12m average waiting as diagnostic targets, not release gates or promises; strict lock and 20m cooldown invalidate earlier discovery assumptions. Observe high-wait teams and missed-opportunity recovery. Community interest before implementation/field work remains a separate gate.
+Guided (~45m): concurrent challenges, FIFO, strict lock interruption, retry cooldown and deadline. Exercise Shield, Curse protection and Undercover/Decoy once the relevant card slices are available. Full (~120m): real human tactical decisions, record comprehension, agency, perceived fairness, waiting, card use, frustration and desire to replay. Earlier synthetic tests suggested 8 discoveries/team and 12m average waiting as diagnostic targets, not release gates or promises; strict lock and 20m cooldown invalidate earlier discovery assumptions. Observe high-wait teams and missed-opportunity recovery. Community interest before implementation/field work remains a separate gate.

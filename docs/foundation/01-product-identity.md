@@ -33,4 +33,4 @@ The previous gamepacks and game rules were feasibility prototypes, not official 
 Initial synthetic simulations are exploratory, not proof of real-world balance, fun or safety. Field content, challenge answer keys, permissions, walking routes and audience interest remain unvalidated. No new implementation or repository changes are authorized by this document alone; the community-interest gate remains in effect. No automated bot platform, general-purpose game scripting, or AI balancing in initial scope.
 
 ## Companion specifications
-02-claim-the-city-rulebook.md; 03-tactical-card-compendium.md; 04-playtest-lab-spec.md. A conflict or unresolved rule requires product-owner resolution, not silent inference from prototype code.
+See the [rulebook](02-claim-the-city-rulebook.md), [tactical card compendium](03-tactical-card-compendium.md) and [Playtest Lab](04-playtest-lab-spec.md). Refer any conflict or unresolved rule to the product owner through the [decision log](05-decision-log.md).

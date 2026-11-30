@@ -1,6 +1,6 @@
 # Decision log — Foundation v1.0
 
-Status: nine major directions approved through the conversation. Approval of direction does not imply approval of every example, parameter or implementation detail.
+Nine major directions are approved for [Foundation v1.0](README.md). Examples, working parameters and open semantics retain their status in the relevant specifications.
 
 | ID | Approved decision | Consequence |
 |---|---|---|

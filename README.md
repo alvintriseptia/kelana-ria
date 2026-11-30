@@ -1,6 +1,6 @@
 # Kelana Ria
 
-Kelana Ria is a mobile-first exploration game set in Jakarta. The client and API share the public game configuration defined by the [product requirements](docs/Exploration_Game_MVP_PRD.md).
+Kelana Ria is a mobile-first exploration platform. [Foundation v1.0](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers Hide & Seek, the shared platform and marketplace.
 
 | Workspace | Responsibility |
 | --- | --- |
@@ -41,8 +41,9 @@ npm run qa --workspace @kelana-ria/web
 
 The checks exercise the chooser, keyboard flow, Chromium installability and offline launch. They also measure three cold loads at 390 × 844 with a 4× CPU slowdown and throttled mobile network. Screenshots, traces and the run report are written to `apps/web/qa-results/` and uploaded with PR checks. Use the [agent guide](AGENTS.md) to claim the next issue.
 
-## Play Claim the City & Hide & Seek (Unified Rulebook Engine)
+## Run the current rulebook build
 
+The runtime still includes the Compact and Jakarta-wide Claim prototypes. The [transition inventory](docs/qa/claim-foundation-transition.md) maps those modes and their QA to Foundation follow-up work.
 After building, start the API in one terminal and the web server in another.
 
 ```sh
@@ -79,9 +80,9 @@ Open **Studio Kreator** (`/?play=rulebook-studio`) and sign in with Email OTP to
 
 Set `MIDTRANS_SERVER_KEY` in the API runtime environment to enable live Midtrans Snap sandbox requests (`POST /snap/v1/transactions`, `GET /v2/{order_id}/status`, and SHA-512 verification on `POST /api/rulebooks/midtrans-notification`); optionally override `MIDTRANS_SANDBOX_SNAP_URL` and `MIDTRANS_SANDBOX_API_URL`. When `MIDTRANS_SERVER_KEY` is unset, the API runs in clearly labeled `recorded-sandbox` mode so checkout, idempotent settlement, and pack ownership entitlements can still be verified offline and in CI without committing secrets.
 
-## Verify Jakarta-wide and all six release configurations
+## Run the six-configuration regression suite
 
-Both **Jakarta (Compact)** and **Jakarta (Wide)** official Rulebook packs are playable across Solo Claim, Group Claim, and Hide & Seek.
+This suite covers the current Compact and Wide packs across prototype Solo Claim, prototype Group Claim and Hide & Seek. See the [historical release matrix](docs/qa/release-readiness.md) for the origin and limits of those results.
 
 Run `npm run qa:release --workspace @kelana-ria/web` after building to execute all six configuration smoke journeys from `/catalog` to terminal state with reload persistence and inspiration credit (`A18`) checks, writing `apps/web/qa-results/release-report.json`. See [release readiness](docs/qa/release-readiness.md) for the full pass/fail/untested release checklist.
 
@@ -107,7 +108,7 @@ Set `NOMINATIM_API_URL` to use a configured Nominatim instance. When place
 lookup is unavailable, the API returns names for manual placement. Draft
 proposals require creator selection and field review before publication.
 
-### Claim zone geometry
+### Prototype Claim zone geometry
 
 A Claim edition can carry `GeoSnapshot.claimZonePolygons`. Each entry names a
 zone ID from the pack and holds a closed coordinate ring. The first coordinate

@@ -1,14 +1,14 @@
 # Engineering roadmap — Foundation Redesign v1.0
 
-Status: proposed work breakdown, not GitHub issues or authorization to code. Relative sizes only; no hours or dates committed. Latest reviewed audit snapshot 36c967c12aa2d159c80b2c45e01ec1b3c7859f0f; AGENTS/release-readiness reviewed at b9341eaa23b01c110a79c6c51580ffa0f36d9ed4. Recheck main and issue status when planning actual work.
+Status: E00a is tracked by [issue #269](https://github.com/alvintriseptia/kelana-ria/issues/269) under [epic #268](https://github.com/alvintriseptia/kelana-ria/issues/268). Later slices and relative sizes are proposals subject to the delivery gates. The original technical audit used revision `36c967c`.
 
 ## M0 — Source of truth
-Current repository AGENTS.md points to docs/Exploration_Game_MVP_PRD.md and docs/acceptance.md. First issue must reconcile these pointers and Claim-specific acceptance with Foundation v1.0 without removing unrelated requirements. Keep a compact index so agents read only relevant specs, acceptance IDs, dependency evidence and source files. Use existing work issue template, dependency conventions and factory delivery gates. Do not enable implementation issues before owner approval and community-interest gate.
+E00a attaches Foundation v1.0, aligns the [agent guide](../../AGENTS.md), [PRD](../Exploration_Game_MVP_PRD.md), [acceptance ownership](../acceptance.md) and Factory navigation, and records the [transition inventory](../qa/claim-foundation-transition.md). Gameplay work remains subject to the owner and community-interest gates.
 
 ## M1–M4 — Vertical slices
 | Slice | Depends on | Scope / user value | Acceptance IDs | Size |
 |---|---|---|---|---|
-| E00a | none | Commit approved source-of-truth docs, reconcile old PRD/acceptance and prototype inventory, retain other formats; resolve applicable O gates | C25 | S |
+| E00a | none | Establish the source of truth, align PRD and acceptance, inventory the prototype and document open gates | C25 | S |
 | E01a | E00a | Team-only contracts, captain permission, zone-free validators; reject unsupported modes | C01–C02,C25 | M |
 | E02a | E01a | Team challenge, discovery, cooldown, first ownership and reward entitlement | C03–C07 | M |
 | E03a | E02a | Claim Right, Wait/Abandon and FIFO with presence | C08–C09 | M |
@@ -24,7 +24,7 @@ Current repository AGENTS.md points to docs/Exploration_Game_MVP_PRD.md and docs
 | E09 | E06,E02a | Power-ups, including cooldown reset, filtering and provenance | C21,C23 | M |
 | E10 | E06,E08 | Espionage effects and server projections | C22–C23 | L |
 | E11 | incremental alongside E01a–E10 | Studio + player UX, final integration | C24–C25 | L |
-| E12 | E05c for guided core; E07–E11 for full deck | Human guided then full tabletop, observe decisions | C26 | M |
+| E12 | E05c for guided core; E07–E11 for card exercises and full deck | Human guided then full tabletop, observe decisions | C26 | M |
 | E13 | community interest, field verification, E12 | Authentic Rediscover Blok M official gamepack and release validation | C27 | L |
 | E14 | E05c | P1 Sandbox facilitator tools and test analytics; align existing field reports | C28 | M |
 
@@ -36,8 +36,8 @@ Static audit found seat-based hands/attempts and required zones in contracts and
 ## Clean transition (D09)
 Delete unused Claim dummy packs, obsolete zone/solo/FFA rules, stale UI, tests and disposable Claim prototype data. No legacy compatibility or archive/migration solely for old prototypes. No blanket deletion of shared database/accounts/community/payment/Hide & Seek records; check dependencies and use targeted cleanup. Git history is historical source reference, not a validated rollback release. Preserve reusable platform, marketplace and other formats. Replace obsolete CI checks rather than disabling meaningful checks.
 
-## Existing backlog alignment (historical audit)
-#243 founding community pilot stays; outreach may begin now. Align #241/#242 analytics and iteration comparison, don't duplicate. #224 Rive deferred. Recheck #7/#13/#14/#15 and supersede obsolete Claim scope while retaining useful first-time UX, field and Hide & Seek coverage. No issue changes performed.
+## Existing backlog alignment
+See the [backlog inventory](../qa/claim-foundation-transition.md#open-issues) for the proposed disposition of #7, #13, #14 and #15 and the relationship to #243, #224, #241 and #242.
 
 ## Delivery gates
-Owner resolves applicable O gates in 05-decision-log.md; community-interest gate stays unless explicitly revised. Each task carries objective, scope/non-goals, dependencies, acceptance IDs, relevant files, relative effort and DoD. Factory context: issue + linked relevant sections + tests + dependency evidence; broaden only when needed. DoD: exact-head tests and applicable UI QA pass, permissions/idempotency/edge cases tested, no unrelated regressions, compact PR evidence, unresolved limits stated. No field-validation or production-readiness claims from synthetic tests.
+The product owner resolves the applicable [O01–O10 gates](05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document). Confirm community interest before gameplay implementation or field research. Each approved task records the objective, scope, dependencies, targeted specification links, stable acceptance IDs, relevant files, relative effort and verification. Factory starts with the issue, linked sections, tests and dependency evidence. Require exact-head tests, applicable UI QA and regression coverage, including permissions, idempotency and edge cases where relevant. Record observed results and unresolved limits in the PR. Field validation and release sign-off require their own evidence.

@@ -1,5 +1,7 @@
 # Studio Kreator workflow audit
 
+This audit records an earlier editor revision. Preserve reusable Studio and Hide & Seek workflow findings. Claim zone and solo settings describe the prototype. [Foundation transition inventory](../claim-foundation-transition.md)
+
 ## Evidence and method
 
 The before frames show the production editor from revision `83e25da` running in Chromium 156.0.8078.79 at 1440 × 900 and 390 × 844 (CSS pixels, device scale 1). The local QA server used an in-memory database, sandbox email login and recorded POI data. Both drafts clone the corresponding Jakarta Compact template and share the same viewport-independent data. The basemap uses the repository's recorded Jakarta OpenStreetMap geometry with a local style. The editor, MapLibre controls, persistence, validation and selection are the shipped implementation. Records, locations and submission checks in this audit are fixture evidence. [Studio QA](../../../apps/web/qa/rulebook-studio.mjs) · [QA navigation](../../../apps/web/qa/studio-navigation.mjs) · [Jakarta map fixture](../../../apps/web/qa/fixtures/map/jakarta-osm.geojson)
