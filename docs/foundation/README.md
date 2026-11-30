@@ -11,6 +11,7 @@ Foundation v1.1 is the approved product direction and Claim the City specificati
 | [Decision log](05-decision-log.md) | Approved decisions and unresolved blockers |
 | [Acceptance](06-acceptance.md) | Testable scenarios and QA |
 | [Engineering roadmap](07-engineering-roadmap.md) | Issue planning, dependencies, transition |
+| [In-game & Community UX](08-in-game-community-ux.md) | Approved UX01–UX08, delivery mapping and mobile acceptance |
 | [Jakarta edition supplement](09-jakarta-edition.md) | Edition rules, owner gates and J-series acceptance |
 
 Apply the latest explicitly approved decision in the [decision log](05-decision-log.md) together with the relevant specification. Refer any remaining conflict or open gate to the product owner before affected work starts. Foundation supersedes v0.1, the earlier Teams-first plan and the repository's Claim prototype rules. The [PRD](../Exploration_Game_MVP_PRD.md) retains shared platform, Hide & Seek and marketplace requirements. Follow the [acceptance ownership index](../acceptance.md) for scenario scope.
