@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 import * as api from "../dist/index.js";
+import { makeClient } from "./auth-client.mjs";
 
 const SECRET_ACCOUNT_ID = "cf-acct-secret-99887766";
 const SECRET_API_TOKEN = "cf-token-secret-aabbccdd";
@@ -269,64 +270,32 @@ test("provider HTTP 503 outages and malformed Geoapify payloads fall back to lab
   const apiUrl = `http://127.0.0.1:${server.address().port}`;
 
   const callsBeforePlay = totalCalls;
-  const createRes = await fetch(`${apiUrl}/api/rulebooks`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
-      mode: "solo",
-      hostName: "Pemain",
-    }),
-  });
-  assert.equal(createRes.status, 200);
-  const cookie = createRes.headers.get("set-cookie").split(";")[0];
-  const created = await createRes.json();
-  assert.equal(created.ok, true);
-
-  const roomRes = await fetch(`${apiUrl}/api/rulebooks/rooms/${created.roomCode}`, {
-    headers: { cookie },
-  });
-  assert.equal(roomRes.status, 200);
-  const roomData = await roomRes.json();
-  const sp = roomData.publicBoard.startPoint;
-
-  const checkIn = await fetch(`${apiUrl}/api/rulebooks`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", cookie },
-    body: JSON.stringify({
-      type: "room-action",
-      roomCode: created.roomCode,
-      action: {
-        type: "check-in-start",
-        actionId: "prov-a1",
-        fix: { latitude: sp.latitude, longitude: sp.longitude, accuracy: 5, timestamp: now },
-      },
-    }),
-  });
-  assert.equal(checkIn.status, 200);
-  const ready = await fetch(`${apiUrl}/api/rulebooks`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", cookie },
-    body: JSON.stringify({
-      type: "room-action",
-      roomCode: created.roomCode,
-      action: { type: "ready", actionId: "prov-a2", ready: true },
-    }),
-  });
-  assert.equal(ready.status, 200);
-  const start = await fetch(`${apiUrl}/api/rulebooks`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", cookie },
-    body: JSON.stringify({
-      type: "room-action",
-      roomCode: created.roomCode,
-      action: { type: "start", actionId: "prov-a3" },
-    }),
-  });
-  assert.equal(start.status, 200);
-  assert.equal((await start.json()).room.phase, "active");
+  const host = makeClient(apiUrl);
+  const guest = makeClient(apiUrl);
+  const { packId, version } = api.loadOfficialSeekPacks()
+    .find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
+  const created = await host.post("/api/rulebooks", { type: "create-free-room", packId, version, hostName: "Hider" });
+  assert.equal(created.status, 200);
+  const { roomCode } = created.body;
+  assert.equal((await guest.post("/api/rulebooks", { type: "join-room", roomCode, name: "Seeker" })).status, 200);
+  const roomPath = `/api/rulebooks/rooms/${roomCode}`;
+  const initial = await host.get(roomPath);
+  assert.equal(initial.status, 200);
+  const { startPoint, stations } = initial.body.publicBoard;
+  const act = async (client, action) => {
+    const result = await client.post("/api/rulebooks", { type: "room-action", roomCode, action });
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    return result.body.room;
+  };
+  const fix = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 5, timestamp: now });
+  for (const [seat, player] of [host, guest].entries()) {
+    await act(player, { type: "check-in-start", actionId: `provider-check-in-${seat}`, fix: fix(startPoint) });
+    await act(player, { type: "ready", actionId: `provider-ready-${seat}`, ready: true });
+  }
+  assert.equal((await act(host, { type: "start", actionId: "provider-start" })).phase, "head_start");
+  const anchor = stations[0];
+  await act(host, { type: "lock-anchor", actionId: "provider-lock", stationId: anchor.id, fix: fix(anchor) });
+  assert.deepEqual((await guest.get(roomPath)).body.publicBoard, initial.body.publicBoard);
   assert.equal(totalCalls, callsBeforePlay, "Active rulebook session makes zero external provider calls");
 });
 

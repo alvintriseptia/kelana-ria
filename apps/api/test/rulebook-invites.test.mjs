@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createSoloServer, loadOfficialClaimPacks, loadOfficialSeekPacks } from "../dist/index.js";
+import { createSoloServer, loadOfficialSeekPacks } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const rulebooks = "/api/rulebooks";
-const claimEdition = loadOfficialClaimPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-claim").pack.meta;
-const seekEdition = loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
+const seekEditions = loadOfficialSeekPacks().map(({ pack }) => pack.meta);
+const compact = seekEditions.find(({ packId }) => packId === "official-jakarta-compact-seek");
+const wide = seekEditions.find(({ packId }) => packId === "official-jakarta-wide-seek");
 
 async function listen(t, databasePath = ":memory:") {
   const server = createSoloServer({ databasePath, allowSandboxAuthOtp: true });
@@ -18,9 +19,9 @@ async function listen(t, databasePath = ":memory:") {
   return () => makeClient(`http://127.0.0.1:${server.address().port}`);
 }
 
-async function openRoom(host, { packId, version }, mode = "group") {
+async function openRoom(host, { packId, version }) {
   const result = await host.post(`${rulebooks}/catalog`, {
-    type: "play", edition: packId, version, mode, requestId: "open-invite-test-room",
+    type: "play", edition: packId, version, mode: "group", requestId: "open-invite-test-room",
   });
   assert.equal(result.status, 200, JSON.stringify(result.body));
   return result.body;
@@ -32,7 +33,7 @@ function preview(client, roomCode) {
 
 test("Rulebook invitation previews show display metadata without taking a seat", async t => {
   const client = await listen(t);
-  for (const edition of [claimEdition, seekEdition]) {
+  for (const edition of [compact, wide]) {
     const { format, title } = edition;
     const host = client();
     const guest = client();
@@ -65,7 +66,7 @@ test("Rulebook invitation previews distinguish missing, full and closed rooms wh
   assert.equal(missing.status, 404);
   assert.deepEqual(missing.body, { error: "room-not-found" });
 
-  for (const edition of [claimEdition, seekEdition]) {
+  for (const edition of [compact, wide]) {
     const { format, title } = edition;
     const host = client();
     const { roomCode, pass } = await openRoom(host, edition);
@@ -85,10 +86,6 @@ test("Rulebook invitation previews distinguish missing, full and closed rooms wh
     assert.deepEqual((await preview(host, roomCode)).body, { status: "member", format, title });
   }
 
-  const { roomCode } = await openRoom(client(), claimEdition, "solo");
-  assert.deepEqual((await preview(stranger, roomCode)).body, {
-    status: "full", format: "claim-the-city", title: claimEdition.title,
-  });
 });
 
 test("Draft playtest invite previews withhold the title until the caller has a seat", async t => {
@@ -121,14 +118,14 @@ test("Stored passes identify closed rooms after restart while keeping draft titl
   await t.test("cancel the room", async previous => {
     const client = await listen(previous, databasePath);
     const host = client();
-    ({ roomCode } = await openRoom(host, claimEdition));
+    ({ roomCode } = await openRoom(host, compact));
     const canceled = await host.post(rulebooks, {
       type: "room-action", roomCode, action: { type: "leave", actionId: "cancel-room" },
     });
     assert.equal(canceled.body.room.phase, "canceled");
 
-    const draft = await openRoom(host, seekEdition);
-    playtestCode = draft.roomCode;
+    const wideRoom = await openRoom(host, wide);
+    playtestCode = wideRoom.roomCode;
     await host.post(rulebooks, {
       type: "room-action", roomCode: playtestCode, action: { type: "leave", actionId: "cancel-playtest" },
     });
@@ -144,7 +141,7 @@ test("Stored passes identify closed rooms after restart while keeping draft titl
   const invite = await preview(client(), roomCode);
   assert.equal(invite.status, 200);
   assert.deepEqual(invite.body, {
-    status: "closed", format: "claim-the-city", title: claimEdition.title,
+    status: "closed", format: compact.format, title: compact.title,
   });
   assert.deepEqual((await preview(client(), playtestCode)).body, { status: "closed", format: "hide-and-seek" });
 });

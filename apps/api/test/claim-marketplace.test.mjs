@@ -4,6 +4,7 @@ import * as api from "../dist/index.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
+const verifiedPayment = { transaction_status: "settlement", status_code: "200", gross_amount: "25000.00", currency: "IDR" };
 
 test("Official Jakarta Compact and Wide Claim the City RulebookPacks load from JSON and pass validator with 0 errors", () => {
   const loaded = api.loadOfficialClaimPacks();
@@ -30,9 +31,8 @@ test("Official Jakarta Compact and Wide Claim the City RulebookPacks load from J
   assert.equal(wide.pack.tacticalDeck.cards.some((c) => c.effect.primitive === "sabotage_curse"), true);
 });
 
-test("Unified Claim RulebookPack marketplace: clone official template, custom photo_proof challenge, validator gate, Midtrans settlement unlocking Solo & 3-player paid Claim rooms without leaking answers", async () => {
-  const midtrans = api.createRecordedMidtransAdapter();
-  const store = api.rulebookStore(":memory:", { midtrans });
+test("Claim marketplace validates a custom photo challenge before publication and keeps answers private", () => {
+  const store = api.rulebookStore(":memory:");
 
   try {
     // Public Claim listings expose zones & primitive types, NEVER private answer keys
@@ -85,42 +85,60 @@ test("Unified Claim RulebookPack marketplace: clone official template, custom ph
     assert.equal(store.submitDraft("claim-creator-1", goodPack.meta.packId, 1, T0 + 5000).ok, true);
     assert.equal(store.reviewVersion(goodPack.meta.packId, 1, { action: "publish" }, TEST_ADMIN, T0 + 6000).ok, true);
 
-    // Order 1: Solo paid Claim room
-    const ordSolo = await store.createOrder("solo-buyer", goodPack.meta.packId, 1, T0 + 7000);
-    assert.equal(ordSolo.ok, true);
-    const setSolo = await store.settleVerifiedOrder(
-      ordSolo.order.orderId,
-      "solo-buyer",
-      "Solo Host",
-      { transaction_status: "settlement", status_code: "200", gross_amount: "25000.00", currency: "IDR" },
-      T0 + 8000,
-    );
-    assert.equal(setSolo.ok, true);
-    assert.equal(setSolo.pass.format, "claim-the-city");
-    const soloView = store.viewRoom(setSolo.pass.roomCode, "solo-buyer", T0 + 9000);
-    assert.equal(soloView.format, "claim-the-city");
-    assert.equal(soloView.room.isSolo, true);
+    const listing = store.listPublicListings("claim-the-city").find(({ packId }) => packId === goodPack.meta.packId);
+    assert.ok(listing);
+    assert.equal(listing.version, 1);
+    assert.doesNotMatch(JSON.stringify(listing), /correctChoiceId|acceptedAnswers|Terlihat dari trotoar/);
+  } finally {
+    store.close();
+  }
+});
 
-    // Order 2: 3-player paid Claim room under single host pass + idempotent webhook retry
-    const ordGroup = await store.createOrder("group-host", goodPack.meta.packId, 1, T0 + 10_000);
-    assert.equal(ordGroup.ok, true);
-    const setGroup = await store.settleVerifiedOrder(
-      ordGroup.order.orderId,
-      "group-host",
-      "Host",
-      { transaction_status: "settlement", status_code: "200", gross_amount: "25000.00", currency: "IDR" },
-      T0 + 11_000,
+test("Midtrans settlement unlocks one paid Hide & Seek room per buyer and lets guests join under the host pass", async () => {
+  const midtrans = api.createRecordedMidtransAdapter();
+  const store = api.rulebookStore(":memory:", { midtrans });
+
+  try {
+    const packId = "comm-culinary-seek";
+    const cloned = store.cloneOfficialTemplate("official-jakarta-compact-seek", "seek-creator", {
+      packId, title: "Jejak Rasa Jakarta", byline: "Kreator Blok M", priceIdr: 25_000,
+    }, T0);
+    assert.ok(cloned.ok);
+    assert.ok(store.submitDraft("seek-creator", packId, 1, T0 + 1000).ok);
+    assert.ok(store.reviewVersion(packId, 1, { action: "publish" }, TEST_ADMIN, T0 + 2000).ok);
+
+    const order1 = await store.createOrder("buyer-1", packId, 1, T0 + 3000, "group");
+    assert.ok(order1.ok);
+    const settled1 = await store.settleVerifiedOrder(
+      order1.order.orderId, "buyer-1", "Host 1", verifiedPayment, T0 + 4000,
     );
-    assert.equal(setGroup.ok, true);
-    const dupGroup = await store.settleVerifiedOrder(ordGroup.order.orderId, "group-host", "Host", undefined, T0 + 12_000);
-    assert.equal(dupGroup.duplicate, true);
+    assert.ok(settled1.ok);
+    assert.equal(settled1.pass.format, "hide-and-seek");
+    assert.equal(settled1.pass.paid, true);
+    assert.ok(store.joinRoom(settled1.pass.roomCode, "guest-1", "Guest 1", T0 + 5000).ok);
+    assert.equal(store.viewRoom(settled1.pass.roomCode, "buyer-1", T0 + 6000).room.seats.length, 2);
+
+    const order2 = await store.createOrder("buyer-2", packId, 1, T0 + 7000, "group");
+    assert.ok(order2.ok);
+    const settled2 = await store.settleVerifiedOrder(
+      order2.order.orderId, "buyer-2", "Host 2", verifiedPayment, T0 + 8000,
+    );
+    assert.ok(settled2.ok);
+    assert.notEqual(settled2.pass.roomCode, settled1.pass.roomCode);
+    const replay = await store.settleVerifiedOrder(order2.order.orderId, "buyer-2", "Host 2", undefined, T0 + 9000);
+    assert.equal(replay.duplicate, true);
+    assert.deepEqual(replay.pass, settled2.pass);
+
+    for (const name of ["Guest 2A", "Guest 2B"]) {
+      assert.ok(store.joinRoom(settled2.pass.roomCode, name, name, T0 + 10_000).ok);
+      assert.equal(store.viewRoom(settled2.pass.roomCode, name, T0 + 11_000).pass.passId, settled2.pass.passId);
+    }
+    assert.equal(store.viewRoom(settled2.pass.roomCode, "buyer-2", T0 + 12_000).room.seats.length, 3);
+    assert.deepEqual(
+      new Set(store.listEarnings().map(({ orderId }) => orderId)),
+      new Set([order1.order.orderId, order2.order.orderId]),
+    );
     assert.equal(store.listEarnings().length, 2);
-
-    assert.equal(store.joinRoom(setGroup.pass.roomCode, "p2", "Player 2", T0 + 13_000).ok, true);
-    assert.equal(store.joinRoom(setGroup.pass.roomCode, "p3", "Player 3", T0 + 14_000).ok, true);
-    const groupView = store.viewRoom(setGroup.pass.roomCode, "group-host", T0 + 15_000);
-    assert.equal(groupView.room.seats.length, 3);
-    assert.equal(groupView.room.isSolo, false);
   } finally {
     store.close();
   }
@@ -191,11 +209,14 @@ test("Published custom variants keep review notes and solutions private and reve
     assert.doesNotMatch(JSON.stringify(publicEditions), safe);
     assert.doesNotMatch(JSON.stringify(publicEditions), early);
     for (const version of [1, 2]) {
-      const live = store.createFreeRoomFromRulebook(packId, version, "host", "Pemain A", T0 + 3000, false, "group");
-      assert.ok(live.ok, live.error);
-      assert.equal(live.pass.version, version);
-      const lobby = store.viewRoom(live.roomCode, "host", T0 + 3000);
-      assert.equal(lobby.room.ownActiveAttempt, null);
+      const { pack, snapshot } = store.listAllVersions().find((record) => record.packId === packId && record.version === version);
+      const match = api.createClaimEngineMatch({
+        code: `VARIANT-LOBBY-${version}`, mode: "group", pack, snapshot,
+        hostSeatId: "p1", hostName: "Pemain A", hostCredentialHash: "hash-one",
+      });
+      const lobby = api.viewClaimEngineMatch(match, "p1", T0 + 3000);
+      assert.equal(lobby.packMeta.version, version);
+      assert.equal(lobby.ownActiveAttempt, null);
       assert.doesNotMatch(JSON.stringify(lobby), safe);
       assert.doesNotMatch(JSON.stringify(lobby), early);
     }

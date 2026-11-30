@@ -17,6 +17,9 @@ const adminEmail = "studio-admin@kelana.test";
 const creatorEmail = "studio-creator@kelana.test";
 const studioUrl = "/?play=rulebook-studio";
 const reviewUrl = `${studioUrl}&studio=review`;
+const claimId = "pack-claim-studio-qa";
+const seekId = "pack-seek-admin-qa";
+const seekTitle = "Rute Stasiun untuk Tinjauan";
 
 const server = createSoloServer({
   databasePath: ":memory:",
@@ -38,10 +41,31 @@ const browser = await chromium.launch({
 });
 
 async function clickAndWaitPost(page, selector) {
-  await Promise.all([
+  const [response] = await Promise.all([
     page.waitForResponse((r) => r.url().includes("/api/rulebooks") && r.request().method() === "POST"),
     page.click(selector),
   ]);
+  return response;
+}
+
+async function assertClaimPlaytestUnavailable(page, action, trigger) {
+  const [response] = await Promise.all([
+    page.waitForResponse(result => result.url().endsWith("/api/rulebooks") &&
+      result.request().method() === "POST" && result.request().postDataJSON()?.type === action),
+    trigger(),
+  ]);
+  assert.equal(response.request().postDataJSON().packId, claimId);
+  const result = await response.json();
+  assert.equal(response.status(), 400, JSON.stringify(result));
+  assert.equal(result.error, "pack-unavailable");
+  assert.equal(result.roomCode, undefined);
+  assert.equal(result.pass, undefined);
+  const alert = page.locator(':is(.rb-errors, .rb-banner-error)[role="alert"]:visible');
+  await alert.waitFor();
+  assert.ok((await alert.innerText()).trim());
+  assert.equal(new URL(page.url()).searchParams.get("play"), "rulebook-studio");
+  assert.equal(await page.getByTestId("draft-playtest-badge").count(), 0);
+  return alert;
 }
 
 async function clickAndWaitStudioSave(page, selector) {
@@ -542,8 +566,6 @@ async function checkCreatorReviewAccess(page) {
 }
 
 async function exerciseAdminConsole(creator, creatorContext) {
-  const claimId = "pack-claim-studio-qa";
-  const seekId = "pack-seek-admin-qa";
   const revisionNote = "Perjelas jalur masuk untuk pengunjung.";
   const pauseReason = "Lokasi ditutup sementara untuk pemeliharaan.";
   await checkCreatorReviewAccess(creator);
@@ -551,7 +573,7 @@ async function exerciseAdminConsole(creator, creatorContext) {
   const clone = await creatorContext.request.post(`${baseUrl}/api/rulebooks`, {
     data: {
       type: "clone-official", templatePackId: "official-jakarta-compact-seek",
-      packId: seekId, title: "Rute Stasiun untuk Tinjauan", byline: "Kreator Studio", priceIdr: 0,
+      packId: seekId, title: seekTitle, byline: "Kreator Studio", priceIdr: 25_000,
     },
   });
   assert.equal(clone.status(), 200, await clone.text());
@@ -597,10 +619,10 @@ async function exerciseAdminConsole(creator, creatorContext) {
     assert.match(await status("paused").innerText(), /Dijeda\D+0\b/s);
     assert.match(await status("all").innerText(), /Semua\D+2\b/s);
     const claimSummary = await claim.innerText();
-    for (const pattern of [/Studio QA Claim Pack/, /Kreator Studio/, /Claim the City/, /Rp\s*25\.000/, /v1/, /Menunggu Tinjauan/, /\bValid\b/, /zona/i, /landmark/i, /tantangan/i]) {
+    for (const pattern of [/Studio QA Claim Pack/, /Kreator Studio/, /Claim the City/, /Gratis/, /v1/, /Menunggu Tinjauan/, /\bValid\b/, /zona/i, /landmark/i, /tantangan/i]) {
       assert.match(claimSummary, pattern);
     }
-    assert.match(await seek.innerText(), /Gratis/);
+    assert.match(await seek.innerText(), /Rp\s*25\.000/);
     await checkAdminPhoneLayout(admin, console, "Admin queue");
     await admin.setViewportSize({ width: 320, height: 640 });
     await admin.evaluate(() => window.scrollTo(0, 0));
@@ -611,8 +633,13 @@ async function exerciseAdminConsole(creator, creatorContext) {
     assert.equal(await format("hide-and-seek").getAttribute("aria-pressed"), "true");
     await claim.waitFor({ state: "hidden" });
     await seek.waitFor();
-    const seekInspect = seek.locator("details[data-admin-inspect] > summary");
-    await seekInspect.tap();
+    const openInspection = async pack => {
+      const drawer = pack.locator("details[data-admin-inspect]");
+      const summary = drawer.locator("summary");
+      await summary.waitFor();
+      if (!(await drawer.evaluate(details => details.open))) await summary.tap();
+    };
+    await openInspection(seek);
     await seek.getByRole("heading", { name: "Lokasi", exact: true }).waitFor();
     await checkAdminPhoneLayout(admin, console, "Hide & Seek inspection");
     await seek.getByRole("button", { name: "Uji Coba (Admin QA)", exact: true }).tap();
@@ -624,13 +651,7 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await format("claim-the-city").tap();
     assert.equal(await format("claim-the-city").getAttribute("aria-pressed"), "true");
     await seek.waitFor({ state: "hidden" });
-    const inspectionDrawer = claim.locator("details[data-admin-inspect]");
-    const inspect = inspectionDrawer.locator("summary");
-    const openClaimInspection = async () => {
-      await inspect.waitFor();
-      if (!(await inspectionDrawer.evaluate(details => details.open))) await inspect.tap();
-    };
-    await openClaimInspection();
+    await openInspection(claim);
     await claim.getByRole("heading", { name: "Lokasi", exact: true }).waitFor();
     const inspection = await claim.innerText();
     for (const pattern of [/Taman Literasi/, /Jam Buka Umum/, /Catatan Akses/, /Koordinat/, /Lihat dari sisi undakan/, /Posisi yang lebih tinggi membantu penonton/, /Sabotase Kemang/]) {
@@ -640,15 +661,14 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await claim.locator('dt:text-is("Catatan Verifikasi Kreator") + dd').filter({ hasText: /Sumber Plaza Kabaresi/ }).waitFor();
     await checkAdminPhoneLayout(admin, console, "Claim inspection");
     await admin.setViewportSize({ width: 320, height: 640 });
-    await claim.getByRole("button", { name: "Uji Coba (Admin QA)", exact: true }).tap();
-    assert.match(await admin.getByTestId("draft-playtest-badge").innerText(), /Uji Draf/);
-    await admin.getByTestId("claim-qa-location").waitFor();
-    await assertNoHorizontalOverflow(admin, "Claim admin playtest at 320×640");
-    await admin.getByRole("link", { name: "← Kembali ke Panel Admin", exact: true }).tap();
-    await admin.getByRole("heading", { name: "Panel Admin", exact: true }).waitFor();
-    await openClaimInspection();
+    await assertClaimPlaytestUnavailable(admin, "start-admin-playtest", () =>
+      claim.getByRole("button", { name: "Uji Coba (Admin QA)", exact: true }).tap());
+    await assertNoHorizontalOverflow(admin, "Claim admin playtest rejection at 320×640");
 
-    const revise = claim.getByRole("button", { name: "Minta Revisi", exact: true });
+    await format("hide-and-seek").tap();
+    await openInspection(seek);
+
+    const revise = seek.getByRole("button", { name: "Minta Revisi", exact: true });
     const reviseDialog = await openAdminAction(admin, revise);
     const note = reviseDialog.getByRole("textbox", { name: "Catatan Revisi" });
     await note.fill("   ");
@@ -659,29 +679,29 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await checkAdminPhoneLayout(admin, reviseDialog, "Revision dialog");
     await confirmRevision.tap();
     await admin.getByText("Permintaan revisi dikirim ke kreator.", { exact: true }).waitFor();
-    await claim.waitFor({ state: "hidden" });
+    await seek.waitFor({ state: "hidden" });
     await creator.goto(`${baseUrl}${studioUrl}`);
-    await openDraft(creator, claimId);
+    await openDraft(creator, seekId);
     await creator.getByTestId("revision-note-banner").getByText(revisionNote, { exact: true }).waitFor();
     await creator.locator('button[data-step="4"]').click();
     await clickAndWaitPost(creator, 'button[data-action="submit-draft"]');
     await creator.getByText("Draf diajukan ke peninjau editorial.", { exact: true }).waitFor();
 
     await admin.reload();
-    await openClaimInspection();
-    const publish = claim.getByRole("button", { name: "Terbitkan ke Katalog", exact: true });
+    await openInspection(seek);
+    const publish = seek.getByRole("button", { name: "Terbitkan ke Katalog", exact: true });
     const publishDialog = await openAdminAction(admin, publish);
     await admin.keyboard.press("Escape");
     await publishDialog.waitFor({ state: "hidden" });
     assert.ok(await publish.evaluate(button => button === document.activeElement), "Escape should restore focus to Publish");
     await checkAdminPhoneLayout(admin, console, "Resubmitted queue");
-    await moderateAdminPack(admin, claimId, "Terbitkan ke Katalog");
+    await moderateAdminPack(admin, seekId, "Terbitkan ke Katalog");
     await admin.getByText("Paket diterbitkan ke katalog.", { exact: true }).waitFor();
     await selectStatus("published");
-    await openClaimInspection();
+    await openInspection(seek);
     assert.match(await status("published").innerText(), /Terbit\D+1\b/s);
 
-    const pause = claim.getByRole("button", { name: "Jeda Penjualan", exact: true });
+    const pause = seek.getByRole("button", { name: "Jeda Penjualan", exact: true });
     const pauseDialog = await openAdminAction(admin, pause);
     const confirmPause = pauseDialog.getByRole("button", { name: "Jeda Penjualan", exact: true });
     const reason = pauseDialog.getByRole("textbox", { name: "Alasan Jeda" });
@@ -691,14 +711,14 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await confirmPause.tap();
     await admin.getByText("Penjualan paket dijeda.", { exact: true }).waitFor();
     await selectStatus("paused");
-    await openClaimInspection();
+    await openInspection(seek);
     assert.match(await status("paused").innerText(), /Dijeda\D+1\b/s);
-    await moderateAdminPack(admin, claimId, "Aktifkan Kembali");
+    await moderateAdminPack(admin, seekId, "Aktifkan Kembali");
     await admin.getByText("Paket kembali tersedia di katalog.", { exact: true }).waitFor();
     await selectStatus("published");
-    await openClaimInspection();
+    await openInspection(seek);
 
-    const audit = claim.getByRole("region", { name: "Riwayat Tinjauan" });
+    const audit = seek.getByRole("region", { name: "Riwayat Tinjauan" });
     const rows = await audit.getByRole("listitem").allTextContents();
     assert.equal(rows.length, 4);
     for (const [index, label] of ["Minta Revisi", "Terbit", "Dijeda", "Aktifkan Kembali"].entries()) {
@@ -1175,7 +1195,7 @@ try {
   const seekDryText = await page.textContent('[data-testid="dry-seek-result"]');
   assert.match(seekDryText, /Hasil Uji Radar.*m\)/);
 
-  // #148: Hide & Seek live private draft playtest room -> Uji Draf badge, simulated GPS, and 1-tap return to Studio
+  // #148: Run a private Hide & Seek draft playtest through the first playing phase and return to Studio.
   await page.getByTestId("studio-playtest-btn").click();
   await page.getByTestId("draft-playtest-badge").waitFor();
   assert.match(await page.getByTestId("draft-playtest-badge").innerText(), /Uji Draf/);
@@ -1184,19 +1204,44 @@ try {
   await page.setViewportSize({ width: 320, height: 640 });
   await assertNoHorizontalOverflow(page, "Hide & Seek draft playtest room at 320x640");
   await page.setViewportSize({ width: 390, height: 844 });
+  const playtestRoom = new URL(page.url()).searchParams.get("room");
+  assert.ok(playtestRoom);
+  const tester = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const joined = await tester.request.post(`${baseUrl}/api/rulebooks`, {
+      data: { type: "join-room", roomCode: playtestRoom, name: "Rekan Uji" },
+    });
+    assert.equal(joined.status(), 200, await joined.text());
+    const guest = await tester.newPage();
+    await guest.goto(page.url());
+    for (const participant of [page, guest]) {
+      await clickAndWaitPost(participant, 'button[data-action="sim-start-checkin"]');
+      await clickAndWaitPost(participant, 'button[data-action="mark-ready"]');
+    }
+    const started = await clickAndWaitPost(page, 'button[data-action="start-match"]');
+    assert.equal(started.status(), 200, await started.text());
+    await page.locator('[data-testid="phase-cue-strip"][data-cue-key="seek-head-start-hider"]').waitFor();
+    await page.getByTestId("draft-playtest-badge").waitFor();
+    await assertNoHorizontalOverflow(page, "Hide & Seek draft playtest board at 390x844");
+    await page.setViewportSize({ width: 320, height: 640 });
+    await assertNoHorizontalOverflow(page, "Hide & Seek draft playtest board at 320x640");
+    await page.setViewportSize({ width: 390, height: 844 });
+  } finally {
+    await tester.close();
+  }
   await page.getByTestId("back-to-studio-btn").click();
   await page.locator("#ed-meta-title").waitFor();
 
-  // 2. Claim the City Studio: Step 2 zone+landmark -> Step 3 challenge+card -> Step 4 interactive modal test -> Publish -> Midtrans
+  // 2. Claim the City draft authoring, validation, and interactive previews.
   await page.click('button[data-studio-view="home"]');
   await startDraft(page, "claim-the-city");
   await page.waitForSelector('button[data-action="clone"]');
   await checkCompactForm(page, '[data-testid="clone-template-card"]', "Claim template");
   assert.equal(await page.inputValue("#st-byline"), "Kreator Studio", "Claim template byline must prefill signed-in displayName");
   await page.locator('[data-testid="pack-id-advanced"] summary').click();
-  await page.fill("#st-pack-id", "pack-claim-studio-qa");
+  await page.fill("#st-pack-id", claimId);
   await page.fill("#st-title", "Studio QA Claim Pack");
-  await page.fill("#st-price", "25000");
+  await page.fill("#st-price", "0");
   await clickAndWaitPost(page, 'button[data-action="clone"]');
   await page.locator("#ed-meta-title").waitFor();
   await page.reload();
@@ -1538,35 +1583,22 @@ try {
   await assertNoHorizontalOverflow(page, "Claim custom variant preview");
   await page.screenshot({ path: path.join(results, "studio-claim-variant-preview.png") });
 
-  // #148: Claim live private draft playtest room -> Uji Draf badge, simulated GPS, solo start, and 1-tap return to Studio
-  await page.getByTestId("studio-playtest-btn").click();
-  await page.getByTestId("draft-playtest-badge").waitFor();
-  assert.match(await page.getByTestId("draft-playtest-badge").innerText(), /Uji Draf/);
-  await page.getByTestId("claim-qa-location").waitFor();
-  await assertNoHorizontalOverflow(page, "Claim draft playtest lobby at 390x844");
+  const playtestAlert = await assertClaimPlaytestUnavailable(page, "start-draft-playtest", () =>
+    page.getByTestId("studio-playtest-btn").click());
+  await assertNoHorizontalOverflow(page, "Claim draft playtest rejection at 390x844");
+  await playtestAlert.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(results, "studio-claim-playtest-unavailable-390.png") });
   await page.setViewportSize({ width: 320, height: 640 });
-  await assertNoHorizontalOverflow(page, "Claim draft playtest lobby at 320x640");
+  await assertNoHorizontalOverflow(page, "Claim draft playtest rejection at 320x640");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.click('button[data-action="sim-start-checkin"]');
-  await page.click('button[data-action="mark-ready"]');
-  await page.click('button[data-action="start-match"]');
-  await page.locator('button[data-action="claim-qa-advance"][data-step="minute"]').waitFor();
-  await page.getByTestId("draft-playtest-badge").waitFor();
-  await assertNoHorizontalOverflow(page, "Claim draft playtest active board at 390x844");
-  await page.setViewportSize({ width: 320, height: 640 });
-  await assertNoHorizontalOverflow(page, "Claim draft playtest active board at 320x640");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("back-to-studio-btn").click();
-  await page.locator("#ed-meta-title").waitFor();
-  await page.click('button[data-step="4"]');
 
-  // Submit -> full Admin review lifecycle -> Public Catalog -> Midtrans settlement -> Live Room
+  // Submit Claim for inspection and exercise Hide & Seek revision, publication, and settlement.
   await clickAndWaitPost(page, 'button[data-action="submit-draft"]');
   await page.waitForFunction(() => document.body.textContent.includes("diajukan ke peninjau"));
   const adminStorageState = await exerciseAdminConsole(page, ctx);
 
   await page.click('button[data-nav="back"]');
-  await buyPublishedDraft(page, "pack-claim-studio-qa");
+  await buyPublishedDraft(page, seekId);
   await page.waitForFunction(
     () => document.body.textContent.includes("Ruang Tunggu") && document.body.textContent.includes("Pass Berbayar"),
   );
@@ -1575,7 +1607,7 @@ try {
   await page.goto(`${baseUrl}/?play=rulebook-studio`, { waitUntil: "networkidle" });
   const homeEarnings = page.getByTestId("studio-home-earnings");
   await homeEarnings.waitFor();
-  assert.match(await homeEarnings.innerText(), /Studio QA Claim Pack/);
+  await homeEarnings.getByText(seekTitle, { exact: true }).waitFor();
   assert.match(await homeEarnings.innerText(), /Rp\s*25\.000/);
 
   // Compact has a searchable boundary within the curator's area limit.

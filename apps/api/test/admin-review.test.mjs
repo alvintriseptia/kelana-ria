@@ -104,7 +104,7 @@ test("moderation requires OTP admin and keeps the review trail and playtest priv
   const packId = "qa-admin-review";
   const target = { packId, version: 1 };
   const draft = await creator.post(rulebooks, {
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
+    type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId,
     title: "QA Admin Review", byline: "Kreator QA", priceIdr: 30_000,
   });
   assert.equal(draft.status, 200);
@@ -112,14 +112,14 @@ test("moderation requires OTP admin and keeps the review trail and playtest priv
 
   const submit = () => creator.post(rulebooks, { type: "submit-draft", ...target });
   assert.equal((await submit()).status, 200);
-  const listed = (await admin.get(reviewQueue + "&status=submitted&format=claim-the-city")).body.versions;
+  const listed = (await admin.get(reviewQueue + "&status=submitted&format=hide-and-seek")).body.versions;
   assert.equal(listed.length, 1);
   assert.equal(listed[0].pack.meta.packId, packId);
   assert.ok(listed[0].snapshot.boundaryPolygon.length > 0);
   assert.equal(listed[0].validation.ok, true);
   assert.deepEqual(listed[0].auditLog, []);
   assert.equal(listed[0].ownerHash, undefined);
-  assert.deepEqual((await admin.get(reviewQueue + "&format=hide-and-seek")).body.versions, []);
+  assert.deepEqual((await admin.get(reviewQueue + "&format=claim-the-city")).body.versions, []);
 
   const playtest = await admin.post(rulebooks, { type: "start-admin-playtest", ...target });
   assert.equal(playtest.status, 200);
@@ -167,4 +167,34 @@ test("moderation requires OTP admin and keeps the review trail and playtest priv
   const publicAfter = (await guest.get(rulebooks + "/catalog")).body;
   assert.ok(publicAfter.editions.some(edition => edition.packId === packId));
   assert.doesNotMatch(JSON.stringify(publicAfter), /auditLog|admin-review@kelana.test/);
+});
+
+test("submitted Claim drafts remain reviewable while admin playtest admission is unavailable", async t => {
+  const app = await listen({ adminEmails: [adminEmail] });
+  t.after(app.close);
+  const admin = app.client();
+  const creator = app.client();
+  await signInWithSandboxOtp(admin, adminEmail);
+  await signInWithSandboxOtp(creator, creatorEmail);
+
+  const packId = "qa-admin-claim-review";
+  const target = { packId, version: 1 };
+  const draft = await creator.post(rulebooks, {
+    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
+    title: "Claim Authoring Review", byline: "Kreator QA", priceIdr: 0,
+  });
+  assert.equal(draft.status, 200);
+  assert.equal((await creator.post(rulebooks, { type: "submit-draft", ...target })).status, 200);
+  const playtest = await admin.post(rulebooks, { type: "start-admin-playtest", ...target });
+  assert.equal(playtest.status, 400);
+  assert.equal(playtest.body.error, "pack-unavailable");
+  assert.equal(playtest.body.roomCode, undefined);
+  assert.equal(playtest.body.pass, undefined);
+
+  const queue = await admin.get(reviewQueue + "&status=submitted&format=claim-the-city");
+  assert.equal(queue.status, 200);
+  assert.equal(queue.body.versions.length, 1);
+  assert.equal(queue.body.versions[0].packId, packId);
+  assert.equal(queue.body.versions[0].validation.ok, true);
+  assert.deepEqual(queue.body.versions[0].auditLog, []);
 });

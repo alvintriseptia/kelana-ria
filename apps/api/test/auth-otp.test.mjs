@@ -8,6 +8,7 @@ import * as api from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
+const compactSeek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
 
 test("Email 6-digit OTP lifecycle: HttpOnly session, single-use, 5-attempt lockout, 10m expiry, rate limits, profile update, and logout", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-auth-otp-"));
@@ -225,7 +226,7 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "e2e.sqlite");
   const clock = { now: T0 };
-  const packId = "comm-account-bound-claim";
+  const packId = "comm-account-bound-seek";
   let migratedMatchId = "";
   let creatorUserId = "";
   let buyerUserId = "";
@@ -256,7 +257,7 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
       assert.equal(
         (await guest.post("/api/rulebooks", {
           type: "clone-official",
-          templatePackId: "official-jakarta-compact-claim",
+          templatePackId: compactSeek.packId,
           packId,
           title: "Unauth",
           byline: "Anon",
@@ -265,49 +266,55 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
         401,
       );
 
-      // Guest can launch & finish a free official solo room without signing in
+      // Guest can launch & finish a free official Hide & Seek room without signing in
       const freeRoom = await guest.post("/api/rulebooks/catalog", {
         type: "play",
-        edition: "official-jakarta-compact-claim",
-        version: 1,
-        mode: "solo",
-        requestId: "req-guest-free-solo-0001",
+        edition: compactSeek.packId,
+        version: compactSeek.version,
+        mode: "group",
+        requestId: "req-guest-free-seek-0001",
       });
       assert.equal(freeRoom.status, 200);
       migratedMatchId = freeRoom.body.roomCode;
+      const freeGuest = makeClient(baseUrl);
+      assert.equal((await freeGuest.post("/api/rulebooks", {
+        type: "join-room", roomCode: migratedMatchId, name: "Teman Bermain",
+      })).status, 200);
       const roomView = await guest.get(`/api/rulebooks/rooms/${migratedMatchId}`);
-      const sp = roomView.body.publicBoard.startPoint;
-      await guest.post("/api/rulebooks", {
-        type: "room-action",
-        roomCode: migratedMatchId,
-        action: { type: "check-in-start", actionId: "ci-1", fix: { latitude: sp.latitude, longitude: sp.longitude, accuracy: 10, timestamp: clock.now } },
+      assert.equal(roomView.body.format, "hide-and-seek");
+      const { latitude, longitude } = roomView.body.room.turnStartPoint;
+      const fix = { latitude, longitude, accuracy: 10, timestamp: clock.now };
+      for (const [index, player] of [guest, freeGuest].entries()) {
+        assert.equal((await player.post("/api/rulebooks", {
+          type: "room-action", roomCode: migratedMatchId,
+          action: { type: "check-in-start", actionId: `ci-${index}`, fix },
+        })).status, 200);
+        assert.equal((await player.post("/api/rulebooks", {
+          type: "room-action", roomCode: migratedMatchId,
+          action: { type: "ready", actionId: `ready-${index}`, ready: true },
+        })).status, 200);
+      }
+      const started = await guest.post("/api/rulebooks", {
+        type: "room-action", roomCode: migratedMatchId,
+        action: { type: "start", actionId: "start" },
       });
-      await guest.post("/api/rulebooks", {
-        type: "room-action",
-        roomCode: migratedMatchId,
-        action: { type: "ready", actionId: "r-1", ready: true },
+      assert.equal(started.body.room.phase, "head_start");
+      const finished = await freeGuest.post("/api/rulebooks", {
+        type: "room-action", roomCode: migratedMatchId,
+        action: { type: "leave", actionId: "leave" },
       });
-      await guest.post("/api/rulebooks", {
-        type: "room-action",
-        roomCode: migratedMatchId,
-        action: { type: "start", actionId: "s-1" },
-      });
-      await guest.post("/api/rulebooks", {
-        type: "room-action",
-        roomCode: migratedMatchId,
-        action: { type: "leave", actionId: "l-1" },
-      });
+      assert.equal(finished.body.room.phase, "finished");
       const guestRecaps = await guest.get("/api/rulebooks/recaps");
       assert.equal(guestRecaps.body.recaps.length, 1);
       assert.equal(guestRecaps.body.recaps[0].matchId, migratedMatchId);
 
-      // Creator submits a paid Claim pack for an admin to publish
+      // Creator submits a paid Hide & Seek pack for an admin to publish
       const creator = makeClient(baseUrl);
       const creatorVer = await signInWithSandboxOtp(creator, "creator@kelana.test", "Studio Selatan");
       creatorUserId = creatorVer.body.user.userId;
       const cloned = await creator.post("/api/rulebooks", {
         type: "clone-official",
-        templatePackId: "official-jakarta-compact-claim",
+        templatePackId: compactSeek.packId,
         packId,
         title: "Tur Akun Premium",
         byline: "Studio Selatan",
@@ -423,7 +430,7 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
         type: "play",
         edition: packId,
         version: 1,
-        mode: "solo",
+        mode: "group",
         requestId: "req-phone-b-replay-0001",
       });
       assert.equal(replay.status, 200);

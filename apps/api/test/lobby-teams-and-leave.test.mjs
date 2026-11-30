@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
+import { claimMatchRecap } from "../dist/rulebook-recaps.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_100_000_000;
@@ -112,7 +113,7 @@ async function openSseReader(baseUrl, path, cookieHeader) {
   };
 }
 
-test("monotonic seat IDs avoid seat-taken collision on lobby leave & rejoin in Claim and Seek, and universal join-room normalizes codes with format", async (t) => {
+test("monotonic seat IDs avoid seat-taken collision on lobby leave and rejoin, and join-room normalizes Hide & Seek codes", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-lobby-seats-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const clock = { now: T0 };
@@ -126,53 +127,6 @@ test("monotonic seat IDs avoid seat-taken collision on lobby leave & rejoin in C
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
 
-  // Claim 3-player lobby leave & rejoin + universal join-room normalization
-  const host = makeClient(baseUrl);
-  const g2 = makeClient(baseUrl);
-  const g3 = makeClient(baseUrl);
-  const g4 = makeClient(baseUrl);
-
-  const createdClaim = await host.post("/api/rulebooks/catalog", {
-    type: "play",
-    edition: "official-jakarta-compact-claim",
-    version: 1,
-    mode: "group",
-    requestId: "req-claim-monotonic-0001",
-  });
-  assert.equal(createdClaim.status, 200, JSON.stringify(createdClaim.body));
-  const claimCode = createdClaim.body.roomCode;
-  assert.match(claimCode, /^RC-/);
-  // Anonymous guest defaults to "Host"
-  assert.equal(createdClaim.body.room.seats[0].name, "Host");
-
-  // Join g2 using lowercase + spaces to verify universal join-room code normalization & format
-  const messyClaimCode = `  ${claimCode.toLowerCase().slice(0, 3)} ${claimCode.toLowerCase().slice(3)}  `;
-  const join2 = await g2.post("/api/rulebooks", { type: "join-room", roomCode: messyClaimCode, name: "Budi" });
-  assert.equal(join2.status, 200, JSON.stringify(join2.body));
-  assert.equal(join2.body.format, "claim-the-city");
-  assert.equal(join2.body.roomCode, claimCode);
-  assert.equal(join2.body.seatId, "seat-2");
-
-  const join3 = await g3.post("/api/rulebooks", { type: "join-room", roomCode: claimCode, name: "Citra" });
-  assert.equal(join3.status, 200);
-  assert.equal(join3.body.seatId, "seat-3");
-
-  // seat-2 leaves lobby -> seats are now [seat-1, seat-3] (length 2)
-  const leave2 = await g2.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode: claimCode,
-    action: { type: "leave", actionId: "leave-seat-2" },
-  });
-  assert.equal(leave2.status, 200);
-  assert.deepEqual(leave2.body.room.seats.map((s) => s.seatId), ["seat-1", "seat-3"]);
-
-  // g4 joins -> MUST get monotonic seat-4 instead of colliding with seat-3 (seat-taken)
-  const join4 = await g4.post("/api/rulebooks", { type: "join-room", roomCode: claimCode, name: "Dina" });
-  assert.equal(join4.status, 200, JSON.stringify(join4.body));
-  assert.equal(join4.body.seatId, "seat-4");
-  assert.deepEqual(join4.body.room.seats.map((s) => s.seatId), ["seat-1", "seat-3", "seat-4"]);
-
-  // Hide & Seek 3-player lobby leave & rejoin + universal join-room normalization
   const seekHost = makeClient(baseUrl);
   const s2 = makeClient(baseUrl);
   const s3 = makeClient(baseUrl);
@@ -187,6 +141,7 @@ test("monotonic seat IDs avoid seat-taken collision on lobby leave & rejoin in C
   assert.equal(createdSeek.status, 200, JSON.stringify(createdSeek.body));
   const seekCode = createdSeek.body.roomCode;
   assert.match(seekCode, /^RB-/);
+  assert.equal(createdSeek.body.room.seats[0].name, "Host");
 
   const messySeekCode = ` ${seekCode.toLowerCase().replace("-", " - ")} `;
   const sj2 = await s2.post("/api/rulebooks", { type: "join-room", roomCode: messySeekCode, name: "Eko" });
@@ -213,7 +168,7 @@ test("monotonic seat IDs avoid seat-taken collision on lobby leave & rejoin in C
   assert.deepEqual(sj4.body.room.seats.map((s) => s.seatId), ["seat-1", "seat-3", "seat-4"]);
 });
 
-test("hostName defaults to signed-in displayName and lobby rename-seat validates names in Claim and Seek", async (t) => {
+test("hostName defaults to signed-in displayName and lobby rename-seat validates names in Hide & Seek", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-rename-seat-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const clock = { now: T0 };
@@ -231,35 +186,35 @@ test("hostName defaults to signed-in displayName and lobby rename-seat validates
   await signIn(host, "alvin@kelana.test", "Alvin Senayan");
 
   // Catalog play defaults hostName to signed-in displayName
-  const claimRes = await host.post("/api/rulebooks/catalog", {
+  const defaultRoom = await host.post("/api/rulebooks/catalog", {
     type: "play",
-    edition: "official-jakarta-compact-claim",
-    version: 1,
+    edition: compactSeek.packId,
+    version: compactSeek.version,
     mode: "group",
     requestId: "req-host-displayname-01",
   });
-  assert.equal(claimRes.status, 200);
-  assert.equal(claimRes.body.room.seats[0].name, "Alvin Senayan");
-  const claimCode = claimRes.body.roomCode;
+  assert.equal(defaultRoom.status, 200);
+  assert.equal(defaultRoom.body.room.seats[0].name, "Alvin Senayan");
+  const defaultRoomCode = defaultRoom.body.roomCode;
 
   // rename-seat rejects empty, whitespace, and >32 chars
   const emptyRename = await host.post("/api/rulebooks", {
     type: "room-action",
-    roomCode: claimCode,
+    roomCode: defaultRoomCode,
     action: { type: "rename-seat", name: "   ", actionId: "ren-empty" },
   });
   assert.equal(emptyRename.body.error, "invalid-seat-name");
 
   const longRename = await host.post("/api/rulebooks", {
     type: "room-action",
-    roomCode: claimCode,
+    roomCode: defaultRoomCode,
     action: { type: "rename-seat", name: "A".repeat(33), actionId: "ren-long" },
   });
   assert.equal(longRename.body.error, "invalid-seat-name");
 
   const okRename = await host.post("/api/rulebooks", {
     type: "room-action",
-    roomCode: claimCode,
+    roomCode: defaultRoomCode,
     action: { type: "rename-seat", name: "  Kapten   Blok M  ", actionId: "ren-ok" },
   });
   assert.equal(okRename.body.error, undefined);
@@ -313,7 +268,7 @@ test("Host canceling paid-pack lobby via leave notifies guests over SSE and free
   await signIn(creator, "creator-141@kelana.test", "Kreator 141");
   const cloned = await creator.post("/api/rulebooks", {
     type: "clone-official",
-    templatePackId: "official-jakarta-compact-claim",
+    templatePackId: compactSeek.packId,
     packId: "pack-paid-cancel-141",
     title: "Paid Cancel Test",
     byline: "Kreator 141",
@@ -401,199 +356,83 @@ test("Host canceling paid-pack lobby via leave notifies guests over SSE and free
   assert.ok(openSecond.body.roomCode && openSecond.body.roomCode !== room1);
 });
 
-test("dynamic Claim teams (set-team, ready reset, not-enough-teams) and multi-team mid-match leave rules", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "kelana-claim-teams-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const clock = { now: T0 };
-  const server = api.createSoloServer({
-    databasePath: join(dir, "db.sqlite"),
-    now: () => clock.now,
-    allowSandboxAuthOtp: true,
-    allowRulebookSandboxCheckout: true,
+test("Claim engine assigns teams, resets readiness, and preserves participation and claims after departures", () => {
+  const { pack, snapshot } = api.loadOfficialClaimPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-claim");
+  const seats = ["seat-1", "seat-2", "seat-3", "seat-4"];
+  const [host, player2, player3, player4] = seats;
+  const match = api.createClaimEngineMatch({
+    code: "CLAIM-ENGINE-TEAMS", mode: "group", pack, snapshot,
+    hostSeatId: host, hostName: "Andi", hostCredentialHash: "hash-1",
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
-
-  const p1 = makeClient(baseUrl);
-  const p2 = makeClient(baseUrl);
-  const p3 = makeClient(baseUrl);
-  const p4 = makeClient(baseUrl);
-
-  const created = await p1.post("/api/rulebooks/catalog", {
-    type: "play",
-    edition: "official-jakarta-compact-claim",
-    version: 1,
-    mode: "group",
-    hostName: "Andi",
-    requestId: "req-claim-teams-0001",
-  });
-  assert.equal(created.status, 200);
-  const roomCode = created.body.roomCode;
-  const startPoint = (await p1.get(`/api/rulebooks/rooms/${roomCode}`)).body.publicBoard.startPoint;
-  const landmarks = (await p1.get(`/api/rulebooks/rooms/${roomCode}`)).body.publicBoard.landmarks;
-
-  assert.equal((await p2.post("/api/rulebooks", { type: "join-room", roomCode, name: "Bela" })).status, 200);
-  assert.equal((await p3.post("/api/rulebooks", { type: "join-room", roomCode, name: "Ciko" })).status, 200);
-  assert.equal((await p4.post("/api/rulebooks", { type: "join-room", roomCode, name: "Dewi" })).status, 200);
-
-  // Check in and mark ready for all 4 players
-  const startFix = { latitude: startPoint.latitude, longitude: startPoint.longitude, accuracy: 8, timestamp: clock.now };
-  for (const [idx, client] of [p1, p2, p3, p4].entries()) {
-    await client.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "check-in-start", fix: startFix, actionId: `ci-${idx}` },
-    });
-    const rdy = await client.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "ready", ready: true, actionId: `rdy-${idx}` },
-    });
-    assert.equal(rdy.body.error, undefined);
+  for (const [index, name] of ["Bela", "Ciko", "Dewi"].entries()) {
+    assert.ok(api.joinClaimEngineMatch(match, {
+      seatId: seats[index + 1], name, credentialHash: `hash-${index + 2}`,
+    }).ok);
   }
 
-  // Non-host trying to move another seat must fail with host-only
-  const nonHostMove = await p2.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "set-team", teamId: "team-1", targetSeatId: "seat-3", actionId: "bad-move" },
-  });
-  assert.equal(nonHostMove.body.error, "host-only");
-
-  // Put everyone onto the SAME team (team-1): p2 moves self, Host moves seat-1, seat-3, seat-4
-  const move2 = await p2.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "set-team", teamId: "team-1", actionId: "m2-t1" },
-  });
-  assert.equal(move2.body.error, undefined);
-  // Changing teams resets ready across all seats
-  assert.ok(move2.body.room.seats.every((s) => s.ready === false), "set-team must reset ready flags");
-
-  for (const [idx, targetSeatId] of ["seat-1", "seat-3", "seat-4"].entries()) {
-    const mv = await p1.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "set-team", teamId: "team-1", targetSeatId, actionId: `host-same-${idx}` },
-    });
-    assert.equal(mv.body.error, undefined);
+  let now = T0;
+  let sequence = 0;
+  const fixAt = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 8, timestamp: now });
+  const act = (seatId, action) => api.applyClaimEngineAction(
+    match, seatId, { actionId: `teams-${++sequence}`, ...action }, now,
+  );
+  const readyAll = () => {
+    for (const seatId of seats) assert.equal(act(seatId, { type: "ready", ready: true }).error, undefined);
+  };
+  for (const seatId of seats) {
+    assert.equal(act(seatId, { type: "check-in-start", fix: fixAt(snapshot.startPoint) }).error, undefined);
   }
-  for (const [idx, client] of [p1, p2, p3, p4].entries()) {
-    await client.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "ready", ready: true, actionId: `rdy-same-${idx}` },
-    });
+  readyAll();
+
+  assert.equal(act(player2, { type: "set-team", teamId: "team-1", targetSeatId: player3 }).error, "host-only");
+  const moved2 = act(player2, { type: "set-team", teamId: "team-1" });
+  assert.equal(moved2.error, undefined);
+  assert.ok(moved2.room.seats.every((seat) => !seat.ready), "Changing teams must reset readiness");
+  for (const targetSeatId of [host, player3, player4]) {
+    assert.equal(act(host, { type: "set-team", teamId: "team-1", targetSeatId }).error, undefined);
   }
+  readyAll();
+  assert.equal(act(host, { type: "start" }).error, "not-enough-teams");
 
-  // Starting with all players on 1 team must fail with not-enough-teams
-  const startSameTeam = await p1.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "start", actionId: "start-same-team" },
-  });
-  assert.equal(startSameTeam.body.error, "not-enough-teams");
+  assert.equal(act(player3, { type: "set-team", teamId: "team-2" }).error, undefined);
+  assert.equal(act(host, { type: "set-team", teamId: "team-3", targetSeatId: player4 }).error, undefined);
+  readyAll();
+  const started = act(host, { type: "start" });
+  assert.equal(started.error, undefined);
+  assert.equal(started.room.phase, "active");
 
-  // Now form 3 dynamic teams: team-1 (seat-1, seat-2), team-2 (seat-3), team-3 (seat-4) [2v1v1]
-  await p3.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "set-team", teamId: "team-2", actionId: "p3-t2" },
-  });
-  await p1.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "set-team", teamId: "team-3", targetSeatId: "seat-4", actionId: "p1-move-p4-t3" },
-  });
+  const [firstLandmark, secondLandmark] = pack.geography.landmarks;
+  const claim4 = act(player4, { type: "check-in-landmark", landmarkId: firstLandmark.id, fix: fixAt(firstLandmark) });
+  assert.equal(claim4.error, undefined);
 
-  // Re-ready all 4 and start
-  for (const [idx, client] of [p1, p2, p3, p4].entries()) {
-    await client.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "ready", ready: true, actionId: `rdy-final-${idx}` },
-    });
-  }
-  const started = await p1.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "start", actionId: "start-3-teams" },
-  });
-  assert.equal(started.body.error, undefined);
-  assert.equal(started.body.room.phase, "active");
+  now += 5000;
+  const leave4 = act(player4, { type: "leave" });
+  assert.equal(leave4.error, undefined);
+  assert.equal(leave4.room.phase, "active", "The match continues with two active teams");
+  assert.equal(leave4.room.outcome, null);
+  const seat4 = leave4.room.seats.find((seat) => seat.seatId === player4);
+  assert.equal(seat4.leftAt, now);
+  assert.equal(seat4.name, "Dewi");
+  assert.equal(leave4.room.landmarks.find(({ landmarkId }) => landmarkId === firstLandmark.id).ownerTeamId, "team-3");
+  assert.equal(act(player4, {
+    type: "check-in-landmark", landmarkId: secondLandmark.id, fix: fixAt(secondLandmark),
+  }).error, "player-left");
 
-  // seat-4 (team-3) claims landmark 0 and sends presence, then leaves mid-match
-  const lm0 = landmarks[0];
-  const lmFix = { latitude: lm0.latitude, longitude: lm0.longitude, accuracy: 8, timestamp: clock.now };
-  const claim4 = await p4.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "check-in-landmark", landmarkId: lm0.id, fix: lmFix, actionId: "p4-ci-lm0" },
-  });
-  assert.equal(claim4.body.error, undefined);
+  now += 5000;
+  const leave1 = act(host, { type: "leave" });
+  assert.equal(leave1.error, undefined);
+  assert.equal(leave1.room.phase, "active", "Team 1 still has a player");
 
-  // Confirm room shows up in p4's active rooms before leaving
-  const catBeforeLeave = await p4.get("/api/rulebooks/catalog");
-  assert.ok(catBeforeLeave.body.activeRooms.some((r) => r.roomCode === roomCode));
+  now += 5000;
+  const leave3 = act(player3, { type: "leave" });
+  assert.equal(leave3.error, undefined);
+  assert.equal(leave3.room.phase, "finished");
+  assert.equal(leave3.room.outcome.reason, "forfeit");
+  assert.equal(leave3.room.outcome.winnerTeamId, "team-1");
 
-  // seat-4 leaves: 2 active teams remain (team-1 and team-2), so match MUST continue!
-  clock.now += 5_000;
-  const leave4 = await p4.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "leave", actionId: "p4-mid-leave" },
-  });
-  assert.equal(leave4.body.error, undefined);
-  assert.equal(leave4.body.room.phase, "active", "Match must continue when >= 2 active teams remain");
-  assert.equal(leave4.body.room.outcome, null);
-  const seat4View = leave4.body.room.seats.find((s) => s.seatId === "seat-4");
-  assert.equal(seat4View.leftAt, clock.now);
-  assert.equal(seat4View.name, "Dewi");
-  // Team-3's claimed landmark attribution is preserved
-  const lm0After = leave4.body.room.landmarks.find((l) => l.landmarkId === lm0.id);
-  assert.equal(lm0After.ownerTeamId, "team-3");
-
-  // Departed player is removed from listActiveRooms and blocked from further actions & presence pings
-  const catAfterLeave = await p4.get("/api/rulebooks/catalog");
-  assert.equal(catAfterLeave.body.activeRooms.some((r) => r.roomCode === roomCode), false);
-  const p4BlockedAction = await p4.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "check-in-landmark", landmarkId: landmarks[1].id, fix: { latitude: landmarks[1].latitude, longitude: landmarks[1].longitude, accuracy: 8, timestamp: clock.now }, actionId: "p4-after-leave" },
-  });
-  assert.equal(p4BlockedAction.body.error, "player-left");
-  const p4Presence = await p4.post(`/api/rulebooks/rooms/${roomCode}/presence`, {
-    fix: { latitude: lm0.latitude, longitude: lm0.longitude, accuracy: 8, timestamp: clock.now },
-  });
-  assert.equal(p4Presence.status, 400);
-  assert.equal(p4Presence.body.error, "player-left");
-
-  // Also seat-1 (one of 2 members on team-1) leaves -> team-1 still has seat-2, team-2 still has seat-3 -> 2 active teams remain -> match STILL continues!
-  clock.now += 5_000;
-  const leave1 = await p1.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "leave", actionId: "p1-mid-leave" },
-  });
-  assert.equal(leave1.body.error, undefined);
-  assert.equal(leave1.body.room.phase, "active", "Match must continue while team-1 still has seat-2 and team-2 has seat-3");
-
-  // Finally seat-3 (sole member of team-2) leaves -> only 1 active team (team-1) remains -> finishes as forfeit awarding winnerTeamId = "team-1"!
-  clock.now += 5_000;
-  const leave3 = await p3.post("/api/rulebooks", {
-    type: "room-action",
-    roomCode,
-    action: { type: "leave", actionId: "p3-mid-leave" },
-  });
-  assert.equal(leave3.body.error, undefined);
-  assert.equal(leave3.body.room.phase, "finished");
-  assert.equal(leave3.body.room.outcome.reason, "forfeit");
-  assert.equal(leave3.body.room.outcome.winnerTeamId, "team-1");
-
-  // Recap preserves all 4 players including departed seats
-  const recapRes = await p2.get(`/api/rulebooks/recaps/${roomCode}`);
-  assert.equal(recapRes.status, 200);
-  assert.equal(recapRes.body.recap.players.length, 4);
-  assert.ok(recapRes.body.recap.players.some((p) => p.seatId === "seat-4" && p.name === "Dewi"));
+  const terminal = api.viewClaimEngineMatch(match, player2, now);
+  const landmarkNames = new Map(pack.geography.landmarks.map(({ id, name }) => [id, name]));
+  const recap = claimMatchRecap(terminal, landmarkNames);
+  assert.equal(recap.players.length, 4);
+  assert.ok(recap.players.some((player) => player.seatId === player4 && player.name === "Dewi"));
 });

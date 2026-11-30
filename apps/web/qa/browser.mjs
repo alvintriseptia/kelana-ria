@@ -113,68 +113,12 @@ async function verifySeekPractice(page, results, family, timing, responseTime) {
   await dialog.getByTestId('practice-ready-btn').waitFor();
   assert.equal((await dialog.getByTestId('practice-ready-btn').innerText()).trim(), 'Siap Main');
   await assertCleanUiCopy(page, `seek practice card (${family})`);
+  await dialog.getByRole('button', { name: 'Ulangi latihan' }).click();
+  await dialog.getByRole('heading', { name: 'Waktunya bersembunyi' }).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'hidden' });
   assert.ok(await practice.evaluate(el => el === document.activeElement), 'Practice should restore keyboard focus');
   assert.equal(new URL(page.url()).searchParams.get('room'), null);
-}
-
-async function verifyClaimPractice(page, results, mode, hasDeck = true) {
-  const practice = page.getByRole('button', { name: 'Coba Panduan', exact: true });
-  await practice.click();
-  const dialog = page.locator('#edition-practice[open]');
-  assert.match(await dialog.getByTestId('practice-progress').innerText(), /Langkah 1\//);
-  assert.match(await dialog.innerText(), mode === 'solo' ? /1 pemain · Solo/ : /2–4 pemain/);
-  assert.match(await dialog.innerText(), /90 menit/);
-  await dialog.getByRole('button', { name: 'Pilih landmark latihan' }).click();
-  assert.match(await dialog.getByTestId('practice-progress').innerText(), /Langkah 2\//);
-  // #150: Step back with ← Sebelumnya and advance again
-  await dialog.getByTestId('practice-prev-btn').click();
-  await dialog.getByRole('heading', { name: 'Pilih landmark' }).waitFor();
-  await dialog.getByRole('button', { name: 'Pilih landmark latihan' }).click();
-  assert.match(await dialog.innerText(), /radius 100 meter/);
-  await assertCleanUiCopy(page, `claim practice checkin (${mode})`);
-  const check = dialog.getByRole('button', { name: 'Check-in latihan' });
-  await check.click();
-  const toast = dialog.getByRole('alert');
-  assert.match(await toast.innerText(), /Kamu masih terlalu jauh dari titik ini/);
-  assert.ok(await check.evaluate(el => el === document.activeElement));
-  if (mode === 'solo' && hasDeck) await page.screenshot({ path: join(results, 'practice-claim-retry.png') });
-  await dialog.getByRole('button', { name: 'Dekati titik latihan' }).click();
-  await check.click();
-  await dialog.getByRole('button', { name: 'Tiga arah' }).click();
-  await dialog.getByRole('button', { name: 'Kirim jawaban' }).click();
-  assert.match(await toast.innerText(), /Hitung kembali panah/);
-  await dialog.getByRole('button', { name: 'Dua arah' }).click();
-  await dialog.getByRole('button', { name: 'Kirim jawaban' }).click();
-  await dialog.getByRole('heading', { name: 'Landmark terkunci!' }).waitFor();
-  assert.match(await dialog.getByRole('status').innerText(), mode === 'solo'
-    ? /1\/4 landmark terkunci · 1\/2 zona/ : /1 zona dikuasai · 1 landmark terkunci/);
-  if (mode === 'group') assert.match(await dialog.innerText(), /Klaim berbobot 1 dan kunci berbobot 1/);
-  const cardLesson = dialog.getByRole('button', { name: 'Lihat kartu latihan' });
-  if (hasDeck) {
-    await cardLesson.click();
-    await dialog.getByRole('heading', { name: 'Pilih kartu latihan' }).waitFor();
-    assert.match(await dialog.innerText(), /Tarik 3 kartu, simpan 1/);
-    const confirm = dialog.getByRole('button', { name: 'Simpan 1 kartu' });
-    assert.equal(await confirm.isDisabled(), true);
-    const firstCard = dialog.getByRole('button', { name: 'Balik kartu 1' });
-    await tabTo(page, firstCard);
-    await page.keyboard.press('Enter');
-    await dialog.getByRole('button', { name: 'Pilih Intip Tantangan' }).click();
-    await confirm.click();
-    await dialog.getByRole('heading', { name: 'Kartu di tangan' }).waitFor();
-    const hand = dialog.getByRole('region', { name: 'Kartu latihan' });
-    assert.deepEqual(await hand.locator('strong').allTextContents(), ['Intip Tantangan']);
-    await assertCleanUiCopy(page, `claim practice card (${mode})`);
-    assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth));
-    if (mode === 'solo') await page.screenshot({ path: join(results, 'practice-claim-card.png') });
-  } else assert.equal(await cardLesson.count(), 0);
-  await dialog.getByTestId('practice-ready-btn').waitFor();
-  await dialog.getByRole('button', { name: 'Ulangi latihan' }).click();
-  await dialog.getByRole('heading', { name: 'Pilih landmark' }).waitFor();
-  await dialog.getByRole('button', { name: 'Lewati latihan' }).click();
-  await dialog.waitFor({ state: 'hidden' });
 }
 
 async function checkPwa(page, cdp, origin) {
@@ -218,11 +162,10 @@ export async function exerciseChooser(context, origin, dist, results) {
     assert.equal(await page.locator('html').getAttribute('lang'), 'id');
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
     assert.ok(await noOverflow(), 'Horizontal overflow');
-    const soloEdition = page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').first();
+    const claimEdition = page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').first();
     const seekEdition = page.locator('.cat-card[data-pack-id="official-jakarta-wide-seek"]').first();
-    await soloEdition.waitFor();
+    await claimEdition.waitFor();
     await seekEdition.waitFor();
-    assert.match(await soloEdition.innerText(), /1–4 pemain/);
     assert.match(
       await page.getByTestId('catalog-subtitle-claim-the-city').innerText(),
       /Rebut & kunci landmark nyata untuk kuasai zona kota\./,
@@ -263,7 +206,7 @@ export async function exerciseChooser(context, origin, dist, results) {
     await verifySeekPractice(page, results, 'Radar', /45 menit.*120 menit/, /hingga 4 menit/);
     const versionedUrl = new URL(page.url());
     versionedUrl.searchParams.set('version', '32');
-    // Public catalog fixtures for a different clue reward and a disabled tactical deck.
+    // Public catalog fixture for a different clue reward and timer configuration.
     const alternate = '**/api/rulebooks/catalog';
     await page.route(alternate, async route => {
       const response = await route.fetch();
@@ -274,9 +217,6 @@ export async function exerciseChooser(context, origin, dist, results) {
         headStartMs: 930_000, searchLimitMs: 4_200_000, objectiveResponseMs: 75_000,
         title: 'Edisi Latihan Termometer', questionFamilies: [{ family: 'thermometer', drawCount: 1, keepCount: 1 }],
       });
-      const claim = payload.editions.find(edition => edition.packId === 'official-jakarta-compact-claim');
-      payload.editions.push({ ...claim, version: 33, title: 'Edisi Landmark Tanpa Dek',
-        tacticalDeckSummary: { ...claim.tacticalDeckSummary, enabled: false }, cardExamples: [] });
       await route.fulfill({ response, json: payload });
     });
     await page.goto(versionedUrl.href);
@@ -284,38 +224,20 @@ export async function exerciseChooser(context, origin, dist, results) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await verifySeekPractice(page, results, 'Termometer', /15 menit 30 detik.*70 menit/, /hingga 1 menit 15 detik/);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.goto(new URL('/?edition=official-jakarta-compact-claim&version=33', origin).href);
-    await page.getByRole('heading', { name: 'Edisi Landmark Tanpa Dek' }).waitFor();
-    await verifyClaimPractice(page, results, 'solo', false);
     await page.unroute(alternate);
-    await page.goto(`${origin}/catalog`);
-    await soloEdition.waitFor();
-    await soloEdition.click();
-    assert.match(await detail.innerText(), /Cara bermain.*Jelajahi landmark di peta/s);
-    const group = page.getByRole('button', { name: 'Grup', exact: true });
-    const solo = page.getByRole('button', { name: 'Solo', exact: true });
-    await tabTo(page, group);
-    await page.keyboard.press('Enter');
-    assert.equal(await group.getAttribute('aria-pressed'), 'true');
-    assert.match(await detail.innerText(), /2–4 pemain/);
-    await verifyClaimPractice(page, results, 'group');
-    await tabTo(page, solo);
-    await page.keyboard.press('Enter');
-    assert.equal(await solo.getAttribute('aria-pressed'), 'true');
-    await verifyClaimPractice(page, results, 'solo');
     const pwa = await checkPwa(page, cdp, origin);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
     await page.getByRole('link', { name: /Katalog/ }).click();
-    await soloEdition.waitFor();
+    await seekEdition.waitFor();
     assert.equal(new URL(page.url()).pathname, '/catalog');
     await context.setOffline(true);
     const offline = await page.reload();
     assert.ok(offline.ok() && offline.fromServiceWorker(), 'Previously opened /catalog relaunches offline');
-    await soloEdition.waitFor();
-    await soloEdition.click();
+    await seekEdition.waitFor();
+    await seekEdition.click();
     await detail.waitFor();
-    assert.match(await detail.innerText(), /Claim the City/);
-    assert.ok(await detail.getByRole('button', { name: 'Main Solo', exact: true }).isDisabled());
+    assert.match(await detail.innerText(), /Hide\s*&\s*Seek/);
+    assert.ok(await detail.getByRole('button', { name: 'Main Grup', exact: true }).isDisabled());
     await checkChooserTraffic(traffic, origin, dist);
     assert.deepEqual(errors, [], 'Uncaught client errors');
     return pwa;

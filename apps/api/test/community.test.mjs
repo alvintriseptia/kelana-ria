@@ -121,7 +121,7 @@ test("community drafts keep their ownership through moderation, without enabling
   assert.equal((await editor.post(communities, { type: "accept", token: invitation.body.invite.token })).status, 200);
 
   const clone = {
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId: "test-komunitas",
+    type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId: "test-komunitas",
     title: "Jelajah Landmark", byline: "Jelajah Kota", priceIdr: 0, communitySlug: profile.slug,
   };
   for (const nonOwner of [editor, outsider]) {

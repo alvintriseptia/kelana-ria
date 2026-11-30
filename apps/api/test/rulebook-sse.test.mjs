@@ -5,6 +5,8 @@ import sharp from "sharp";
 import * as api from "../dist/index.js";
 
 const T0 = 1_800_000_000_000;
+const compactSeek = api.loadOfficialSeekPacks()
+  .find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
 
 async function sampleJpegBase64() {
   const buf = await sharp({ create: { width: 16, height: 12, channels: 3, background: "#2a6e5b" } }).jpeg().toBuffer();
@@ -179,8 +181,8 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
 
     const created = await host.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
+      packId: compactSeek.packId,
+      version: compactSeek.version,
       hostName: "Host",
       mode: "group",
     });
@@ -190,10 +192,10 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
     // Issue a valid guest cookie for outsider by creating an unrelated free room (not a member of roomCode)
     await outsider.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
+      packId: compactSeek.packId,
+      version: compactSeek.version,
       hostName: "Outsider",
-      mode: "solo",
+      mode: "group",
     });
     assert.ok(outsider.cookie.includes("kelana_rulebook="));
 
@@ -236,7 +238,7 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
   }
 });
 
-test("Claim the City two-seat SSE pushes immediate rev updates on join, ready, start, and landmark claim", async () => {
+test("Hide & Seek two-seat SSE pushes immediate rev updates on join, ready, start, and anchor lock", async () => {
   const clock = { now: T0 };
   const { server, port, baseUrl } = await startServer(clock);
   try {
@@ -245,11 +247,12 @@ test("Claim the City two-seat SSE pushes immediate rev updates on join, ready, s
 
     const created = await p1.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
+      packId: compactSeek.packId,
+      version: compactSeek.version,
       hostName: "Ayu",
       mode: "group",
     });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
     const roomCode = created.body.roomCode;
     const initialBoard = (await p1.get(`/api/rulebooks/rooms/${roomCode}`)).body.publicBoard;
 
@@ -267,59 +270,29 @@ test("Claim the City two-seat SSE pushes immediate rev updates on join, ready, s
 
       const p2Stream = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`, p2.cookie);
       try {
-        await p2Stream.waitForEvent((ev) => ev.event === "rev");
-
-        // Check in & ready both players, start match
+        let { data: { stateRev } } = await p2Stream.waitForEvent((ev) => ev.event === "rev");
+        const fix = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 10, timestamp: clock.now });
+        const actAndObserve = async (client, action) => {
+          const sentAt = Date.now();
+          const result = await client.post("/api/rulebooks", { type: "room-action", roomCode, action });
+          assert.equal(result.status, 200, JSON.stringify(result.body));
+          const update = await p2Stream.waitForEvent((ev) => ev.data.stateRev > stateRev);
+          assert.ok(update.receivedAt - sentAt < 500, `${action.type} SSE notification must arrive immediately`);
+          stateRev = update.data.stateRev;
+          return result.body.room;
+        };
         for (const [idx, client] of [p1, p2].entries()) {
-          await client.post("/api/rulebooks", {
-            type: "room-action",
-            roomCode,
-            action: {
-              type: "check-in-start",
-              actionId: `start-checkin-${idx}`,
-              fix: {
-                latitude: initialBoard.startPoint.latitude,
-                longitude: initialBoard.startPoint.longitude,
-                accuracy: 10,
-                timestamp: clock.now,
-              },
-            },
+          await actAndObserve(client, {
+            type: "check-in-start", actionId: `start-checkin-${idx}`, fix: fix(initialBoard.startPoint),
           });
-          await client.post("/api/rulebooks", {
-            type: "room-action",
-            roomCode,
-            action: { type: "ready", ready: true, actionId: `ready-${idx}` },
-          });
+          await actAndObserve(client, { type: "ready", ready: true, actionId: `ready-${idx}` });
         }
-
-        const beforeStartRev = p2Stream.events.at(-1).data.stateRev;
-        const startSentAt = Date.now();
-        const started = await p1.post("/api/rulebooks", {
-          type: "room-action",
-          roomCode,
-          action: { type: "start", actionId: "start-claim" },
+        const started = await actAndObserve(p1, { type: "start", actionId: "start-seek" });
+        assert.equal(started.phase, "head_start");
+        const anchor = initialBoard.stations[0];
+        await actAndObserve(p1, {
+          type: "lock-anchor", stationId: anchor.id, actionId: "lock-sse-anchor", fix: fix(anchor),
         });
-        assert.equal(started.status, 200);
-        const startEv = await p2Stream.waitForEvent((ev) => ev.data.stateRev > beforeStartRev);
-        assert.ok(startEv.receivedAt - startSentAt < 500, "Match start SSE notification must arrive immediately");
-
-        // P1 checks in landmark -> P2 gets immediate SSE rev update
-        const lm = initialBoard.landmarks[0];
-        const beforeClaimRev = p2Stream.events.at(-1).data.stateRev;
-        const claimSentAt = Date.now();
-        const claimRes = await p1.post("/api/rulebooks", {
-          type: "room-action",
-          roomCode,
-          action: {
-            type: "check-in-landmark",
-            landmarkId: lm.id,
-            actionId: "claim-lm-0",
-            fix: { latitude: lm.latitude, longitude: lm.longitude, accuracy: 10, timestamp: clock.now },
-          },
-        });
-        assert.equal(claimRes.status, 200);
-        const claimEv = await p2Stream.waitForEvent((ev) => ev.data.stateRev > beforeClaimRev);
-        assert.ok(claimEv.receivedAt - claimSentAt < 500, "Claim SSE notification must arrive immediately");
       } finally {
         p2Stream.close();
       }
@@ -531,11 +504,12 @@ test("server.close() cleanly terminates all active SSE streams without hanging",
   const host = makeClient(baseUrl);
   const created = await host.post("/api/rulebooks", {
     type: "create-free-room",
-    packId: "official-jakarta-compact-claim",
-    version: 1,
+    packId: compactSeek.packId,
+    version: compactSeek.version,
     hostName: "Host",
     mode: "group",
   });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
   const roomCode = created.body.roomCode;
 
   const s1 = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`, host.cookie);

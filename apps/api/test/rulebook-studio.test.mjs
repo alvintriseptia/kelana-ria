@@ -132,7 +132,7 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
   // Draft #1: draft status + open playtest room -> deleted cleanly & playtest room invalidated
   const draft1Res = await post({
     type: "clone-official",
-    templatePackId: "official-jakarta-compact-claim",
+    templatePackId: "official-jakarta-compact-seek",
     packId: "pack-delete-draft-1",
     title: "Draft Delete One",
     byline: "Owner",
@@ -143,7 +143,6 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
     type: "start-draft-playtest",
     packId: "pack-delete-draft-1",
     version: 1,
-    mode: "solo",
   }, owner);
   assert.equal(playtestRes.status, 200);
   const playtestData = await playtestRes.json();
@@ -202,136 +201,130 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
   assert.equal((await delPaused.json()).error, "invalid-status");
 });
 
-test("start-draft-playtest validates drafts, supports Claim & Hide & Seek QA playtests, and enforces strict public isolation", async t => {
-  const server = createSoloServer({
-    databasePath: ":memory:",
-    allowSandboxAuthOtp: true,
-    allowHideSeekQa: false,
-  });
-  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const baseUrl = `http://127.0.0.1:${server.address().port}`;
-  const endpoint = `${baseUrl}/api/rulebooks`;
-  const get = (query = "", headers) => fetch(endpoint + query, { headers });
-  const post = (body, headers) => fetch(endpoint, {
-    method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  const signIn = async (email) => {
-    const req = await fetch(`${baseUrl}/api/auth/request-otp`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email }),
-    });
-    const { challengeId, sandboxCode } = await req.json();
-    const ver = await fetch(`${baseUrl}/api/auth/verify-otp`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ challengeId, code: sandboxCode }),
-    });
-    return { cookie: ver.headers.get("set-cookie").split(";")[0] };
-  };
-
+test("draft playtests validate Seek drafts and keep simulated results private", async t => {
+  const { get, post, signIn } = await studioServer(t);
   const owner = await signIn("playtest-owner@kelana.test");
   const outsider = await signIn("playtest-outsider@kelana.test");
-
-  // Clone a paid Claim draft and make it invalid first
-  const claimClone = await (await post({
-    type: "clone-official",
-    templatePackId: "official-jakarta-compact-claim",
-    packId: "pack-playtest-claim",
-    title: "Playtest Claim Draft",
-    byline: "Kreator Uji",
-    priceIdr: 25000,
-  }, owner)).json();
-  const brokenPack = structuredClone(claimClone.record.pack);
-  brokenPack.session.maxPlayers = 99;
-  await post({ type: "save-draft", pack: brokenPack, snapshot: claimClone.record.snapshot, rehashSnapshot: true }, owner);
-
-  // Outsider cannot start playtest (403)
-  const outsiderStart = await post({ type: "start-draft-playtest", packId: "pack-playtest-claim", version: 1 }, outsider);
-  assert.equal(outsiderStart.status, 403);
-  assert.equal((await outsiderStart.json()).error, "forbidden");
-
-  // Invalid draft fails with validation-failed + errors
-  const invalidStart = await post({ type: "start-draft-playtest", packId: "pack-playtest-claim", version: 1 }, owner);
-  assert.equal(invalidStart.status, 400);
-  const invalidBody = await invalidStart.json();
-  assert.equal(invalidBody.error, "validation-failed");
-  assert.ok(Array.isArray(invalidBody.validation?.errors) && invalidBody.validation.errors.length > 0);
-
-  // Fix draft -> start Claim draft playtest (even though allowHideSeekQa=false and priceIdr=25000!)
-  brokenPack.session.maxPlayers = 6;
-  await post({ type: "save-draft", pack: brokenPack, snapshot: claimClone.record.snapshot, rehashSnapshot: true }, owner);
-  const claimPlay = await post({ type: "start-draft-playtest", packId: "pack-playtest-claim", version: 1, mode: "solo" }, owner);
-  assert.equal(claimPlay.status, 200);
-  const claimPlayBody = await claimPlay.json();
-  assert.equal(claimPlayBody.qa, true);
-  assert.equal(claimPlayBody.draftPlaytest, true);
-  assert.equal(claimPlayBody.pass.paid, false);
-  assert.equal(claimPlayBody.pass.draftPlaytest, true);
-
-  // Verify viewRoom exposes qa + draftPlaytest and simulated qaLocationId + QA clock advance work to finish the match
-  const viewClaim = await (await get(`/rooms/${claimPlayBody.roomCode}`, owner)).json();
-  assert.equal(viewClaim.qa, true);
-  assert.equal(viewClaim.draftPlaytest, true);
-  assert.equal((await post({
-    type: "room-action",
-    roomCode: claimPlayBody.roomCode,
-    action: { type: "check-in-start", actionId: "a1", fix: { qaLocationId: viewClaim.publicBoard.startPoint.id } },
-  }, owner)).status, 200);
-  assert.equal((await post({
-    type: "room-action",
-    roomCode: claimPlayBody.roomCode,
-    action: { type: "ready", actionId: "a2", ready: true },
-  }, owner)).status, 200);
-  assert.equal((await post({
-    type: "room-action",
-    roomCode: claimPlayBody.roomCode,
-    action: { type: "start", actionId: "a3" },
-  }, owner)).status, 200);
-  const activeClaim = await (await get(`/rooms/${claimPlayBody.roomCode}`, owner)).json();
-  assert.equal(activeClaim.room.phase, "active");
-  assert.equal((await post({
-    type: "qa-advance",
-    roomCode: claimPlayBody.roomCode,
-    step: "phase-end",
-    actionId: "qa-end-1",
-    expectedDeadline: activeClaim.room.deadline,
-  }, owner)).status, 200);
-  const finishedClaim = await (await get(`/rooms/${claimPlayBody.roomCode}`, owner)).json();
-  assert.equal(finishedClaim.room.phase, "finished");
-
-  // Strict isolation: excluded from public catalog listings, activeRooms, entitlements, personal recaps, and sharedRecaps
-  const catalog = await (await get("/catalog", owner)).json();
-  assert.equal(catalog.editions.some(l => l.packId === "pack-playtest-claim"), false);
-  assert.equal(catalog.activeRooms.some(r => r.roomCode === claimPlayBody.roomCode), false);
-  assert.equal(catalog.ownedPackIds.includes("pack-playtest-claim"), false);
-  assert.equal(catalog.sharedRecaps.some(r => r.packId === "pack-playtest-claim"), false);
-  const myRecaps = await (await get("/recaps", owner)).json();
-  assert.equal((myRecaps.recaps ?? []).some(r => r.matchId === claimPlayBody.roomCode), false);
-
-  // Also verify Hide & Seek unpublished draft playtest room works cleanly
-  const seekClone = await post({
-    type: "clone-official",
-    templatePackId: "official-jakarta-compact-seek",
-    packId: "pack-playtest-seek",
-    title: "Playtest Seek Draft",
-    byline: "Kreator Uji",
-    priceIdr: 30000,
+  const packId = "pack-playtest-seek";
+  const clone = await post({
+    type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId,
+    title: "Playtest Seek Draft", byline: "Kreator Uji", priceIdr: 30000,
   }, owner);
-  assert.equal(seekClone.status, 200);
-  const seekPlay = await post({ type: "start-draft-playtest", packId: "pack-playtest-seek", version: 1 }, owner);
-  assert.equal(seekPlay.status, 200);
-  const seekPlayBody = await seekPlay.json();
-  assert.equal(seekPlayBody.format, "hide-and-seek");
-  assert.equal(seekPlayBody.qa, true);
-  assert.equal(seekPlayBody.draftPlaytest, true);
-  assert.equal(seekPlayBody.pass.paid, false);
-  const viewSeek = await (await get(`/rooms/${seekPlayBody.roomCode}`, owner)).json();
-  assert.equal(viewSeek.qa, true);
-  assert.equal(viewSeek.draftPlaytest, true);
+  assert.equal(clone.status, 200);
+  const { record } = await clone.json();
+  const brokenPack = structuredClone(record.pack);
+  brokenPack.session.maxPlayers = 99;
+  const save = async pack => {
+    const result = await post({ type: "save-draft", pack, snapshot: record.snapshot, rehashSnapshot: true }, owner);
+    assert.equal(result.status, 200);
+    return result.json();
+  };
+  assert.equal((await save(brokenPack)).validation.ok, false);
+
+  const playtest = { type: "start-draft-playtest", packId, version: 1 };
+  const forbidden = await post(playtest, outsider);
+  assert.equal(forbidden.status, 403);
+  assert.equal((await forbidden.json()).error, "forbidden");
+
+  const invalid = await post(playtest, owner);
+  assert.equal(invalid.status, 400);
+  const invalidBody = await invalid.json();
+  assert.equal(invalidBody.error, "validation-failed");
+  assert.ok(invalidBody.validation?.errors.length > 0);
+
+  assert.equal((await save(record.pack)).validation.ok, true);
+  const started = await post(playtest, owner);
+  assert.equal(started.status, 200);
+  const { roomCode, format, qa, draftPlaytest, pass } = await started.json();
+  assert.equal(format, "hide-and-seek");
+  assert.equal(qa, true);
+  assert.equal(draftPlaytest, true);
+  assert.equal(pass.paid, false);
+  assert.equal(pass.draftPlaytest, true);
+
+  const roomPath = `/rooms/${roomCode}`;
+  assert.equal((await get(roomPath, outsider)).status, 404);
+  const initial = await (await get(roomPath, owner)).json();
+  assert.equal(initial.qa, true);
+  assert.equal(initial.draftPlaytest, true);
+  assert.equal((await post({ type: "join-room", roomCode, name: "Pemain Uji" }, outsider)).status, 200);
+  const act = async (member, action) => {
+    const result = await post({ type: "room-action", roomCode, action }, member);
+    assert.equal(result.status, 200);
+    const body = await result.json();
+    assert.equal(body.error, undefined, JSON.stringify(body));
+    return body.room;
+  };
+  const { startPoint, stations } = initial.publicBoard;
+  for (const [idx, member] of [owner, outsider].entries()) {
+    await act(member, { type: "check-in-start", actionId: `check-in-${idx}`, fix: { qaLocationId: startPoint.id } });
+    await act(member, { type: "ready", actionId: `ready-${idx}`, ready: true });
+  }
+  const headStart = await act(owner, { type: "start", actionId: "start" });
+  assert.equal(headStart.phase, "head_start");
+  const activeCatalog = await (await get("/catalog", owner)).json();
+  assert.equal(activeCatalog.activeRooms.some(room => room.roomCode === roomCode), false);
+  const lock = { type: "lock-anchor", stationId: stations[0].id, fix: { qaLocationId: stations[0].id } };
+  await act(owner, { ...lock, actionId: "lock-1" });
+
+  const advance = async expectedPhase => {
+    const current = await (await get(roomPath, owner)).json();
+    const result = await post({
+      type: "seek-qa-advance", roomCode, step: "phase-end",
+      actionId: `advance-${current.room.turnNumber}-to-${expectedPhase}`, expectedDeadline: current.room.phaseEndsAt,
+    }, owner);
+    assert.equal(result.status, 200);
+    const { room } = await (await get(roomPath, owner)).json();
+    assert.equal(room.phase, expectedPhase);
+    return room;
+  };
+  await advance("seeking");
+  const regroup = await advance("regroup");
+  for (const [idx, member] of [owner, outsider].entries()) {
+    await act(member, {
+      type: "regroup-check-in", actionId: `regroup-${idx}`, fix: { qaLocationId: regroup.regroupPoint.id },
+    });
+  }
+  await act(outsider, { ...lock, actionId: "lock-2" });
+  assert.equal((await advance("seeking")).turnNumber, 2);
+  await advance("finished");
+
+  const catalog = await (await get("/catalog", owner)).json();
+  assert.equal(catalog.editions.some(l => l.packId === packId), false);
+  assert.equal(catalog.activeRooms.some(r => r.roomCode === roomCode), false);
+  assert.equal(catalog.ownedPackIds.includes(packId), false);
+  assert.equal(catalog.sharedRecaps.some(r => r.packId === packId), false);
+  const myRecaps = await (await get("/recaps", owner)).json();
+  assert.equal(myRecaps.recaps.some(recap => recap.matchId === roomCode), false);
+  assert.equal((await get(`/recaps/${roomCode}`, owner)).status, 404);
+});
+
+test("valid Claim drafts stay editable while creator playtest admission is unavailable", async t => {
+  const { get, post, signIn } = await studioServer(t);
+  const owner = await signIn("claim-playtest-owner@kelana.test");
+  const packId = "park-claim-playtest";
+  const clone = await post({
+    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
+    title: "Claim Authoring Fixture", byline: "Creator", priceIdr: 25000,
+  }, owner);
+  assert.equal(clone.status, 200);
+  const { record } = await clone.json();
+  const saved = await post({ type: "save-draft", pack: record.pack, snapshot: record.snapshot }, owner);
+  assert.equal(saved.status, 200);
+  assert.equal((await saved.json()).validation.ok, true);
+
+  const stateBefore = await (await get("/catalog", owner)).json();
+  for (const mode of ["group", "solo"]) {
+    const play = await post({ type: "start-draft-playtest", packId, version: 1, mode }, owner);
+    assert.equal(play.status, 400);
+    const failure = await play.json();
+    assert.equal(failure.error, "pack-unavailable");
+    assert.equal(failure.roomCode, undefined);
+    assert.equal(failure.pass, undefined);
+  }
+  const stateAfter = await (await get("/catalog", owner)).json();
+  assert.deepEqual(stateAfter.activeRooms, stateBefore.activeRooms);
+  assert.deepEqual(stateAfter.ownedPackIds, stateBefore.ownedPackIds);
 });
 
 test("Studio saves unverified content and gates submission and publication on current field evidence", async t => {

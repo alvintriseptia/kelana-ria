@@ -86,13 +86,13 @@ function makeClient(baseUrl, initialCookies = {}) {
   };
 }
 
-test("Paid pack settlement grants durable account-bound ownership, replayable Solo/Group rooms, 1-active-room guard, and cross-device persistence across restarts", async (t) => {
+test("Paid pack settlement grants durable account-bound ownership, replayable Hide & Seek rooms, 1-active-room guard, and cross-device persistence across restarts", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-entitlements-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "entitlements.sqlite");
   const clock = { now: T0 };
 
-  const packId = "comm-owned-claim-v1";
+  const packId = "comm-owned-seek-v1";
   let orderId;
   let room1Code;
   let buyerCookies;
@@ -120,7 +120,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
 
       const cloned = await creator.post("/api/rulebooks", {
         type: "clone-official",
-        templatePackId: "official-jakarta-compact-claim",
+        templatePackId: "official-jakarta-compact-seek",
         packId,
         title: "Tur Blok M Premium",
         byline: "Studio Selatan",
@@ -210,7 +210,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "buy",
         edition: packId,
         version: 1,
-        mode: "solo",
+        mode: "group",
         requestId: "req-double-buy-owned-0002",
       });
       assert.equal(doubleBuy.status, 409);
@@ -242,7 +242,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "play",
         edition: packId,
         version: 1,
-        mode: "solo",
+        mode: "group",
         requestId: "req-concurrent-room-0002",
       });
       assert.equal(secondConcurrent.status, 409);
@@ -270,7 +270,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "buy",
         edition: packId,
         version: 1,
-        mode: "solo",
+        mode: "group",
         requestId: "req-buy-paused-v1-0001",
       });
       assert.equal(buyPaused.status, 400);
@@ -293,12 +293,12 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
       assert.deepEqual(catAfterRestart.body.ownedPackIds, [packId]);
       assert.equal(catAfterRestart.body.entitlements[0].activeRoomCode, null);
 
-      // Owner cannot launch paused v1, CAN launch published v2 in Solo mode without paying again!
+      // Owner cannot launch paused v1, CAN launch published v2 in Group mode without paying again!
       const pausedPlay = await buyer.post("/api/rulebooks/catalog", {
         type: "play",
         edition: packId,
         version: 1,
-        mode: "solo",
+        mode: "group",
         requestId: "req-play-paused-v1-0001",
       });
       assert.equal(pausedPlay.status, 400);
@@ -308,13 +308,15 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "play",
         edition: packId,
         version: 2,
-        mode: "solo",
-        requestId: "req-replay-solo-v2-0001",
+        mode: "group",
+        requestId: "req-replay-group-v2-0001",
       });
       assert.equal(room2Res.status, 200);
       assert.equal(room2Res.body.ok, true);
       assert.notEqual(room2Res.body.roomCode, room1Code);
-      assert.equal(room2Res.body.room.isSolo, true);
+      assert.equal(room2Res.body.pass.format, "hide-and-seek");
+      assert.equal(room2Res.body.pass.mode, "group");
+      assert.equal(room2Res.body.room.seats.length, 1);
       assert.equal(room2Res.body.pass.paid, true);
       const room2Code = room2Res.body.roomCode;
 
@@ -323,8 +325,8 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "play",
         edition: packId,
         version: 2,
-        mode: "solo",
-        requestId: "req-replay-solo-v2-0001",
+        mode: "group",
+        requestId: "req-replay-group-v2-0001",
       });
       assert.equal(room2Retry.status, 200);
       assert.equal(room2Retry.body.roomCode, room2Code);
@@ -356,7 +358,14 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
       });
       assert.equal(room3Res.status, 200);
       assert.equal(room3Res.body.ok, true);
-      assert.equal(room3Res.body.room.isSolo, false);
+      assert.equal(room3Res.body.pass.format, "hide-and-seek");
+      assert.equal(room3Res.body.pass.mode, "group");
+      const guest = makeClient(baseUrl);
+      const joined = await guest.post("/api/rulebooks", {
+        type: "join-room", roomCode: room3Res.body.roomCode, name: "Tamu Telepon Baru",
+      });
+      assert.equal(joined.status, 200);
+      assert.equal(joined.body.room.seats.length, 2);
       assert.equal(room3Res.body.pass.paid, true);
 
       // Concurrency anti-sharing guard still applies across devices signed into the same account!
@@ -364,7 +373,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable So
         type: "play",
         edition: packId,
         version: 2,
-        mode: "solo",
+        mode: "group",
         requestId: "req-old-phone-concurrent-0001",
       });
       assert.equal(concurrentOldPhone.status, 409);

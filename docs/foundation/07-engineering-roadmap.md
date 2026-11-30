@@ -10,7 +10,8 @@ E00a ([#269](https://github.com/alvintriseptia/kelana-ria/issues/269)) attached 
 |---|---|---|---|---|
 | E00a | none | Establish the source of truth, align PRD and acceptance, inventory the prototype and document open gates | C25 | S |
 | E00b | E00a | Incorporate approved owner decisions and authorize MVP-first delivery | C25 | S |
-| E01a | E00b | Team-only contracts, captain permission and manual transfer, zone-free validators and rejection of unsupported modes | C01–C02,C25 | M |
+| E01-Pre | E00b | Isolate prototype admission from shared room and checkout flows ([#278](https://github.com/alvintriseptia/kelana-ria/issues/278)) | C25 | M |
+| E01a | E01-Pre | Team-only contracts, captain permission and manual transfer, zone-free validators and rejection of unsupported modes | C01–C02,C25 | M |
 | E02a | E01a | Team challenge, discovery, cooldown, first ownership and reward entitlement | C03–C07 | M |
 | E03a | E02a | Claim Right, Wait/Abandon and FIFO with presence | C08–C09 | M |
 | E03b | E03a | Permanent Lock Token; strict cancellation and retained earned outcomes | C10 | S/M |

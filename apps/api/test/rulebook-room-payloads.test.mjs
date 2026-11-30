@@ -180,43 +180,23 @@ test("GET /api/rulebooks/rooms/:code exposes monotonic stateRev, seat-scoped ETa
   const wideReduction = 1 - wideSlim.body.length / wideFull.body.length;
   assert.ok(wideReduction >= 0.5, `Expected >= 50% payload reduction on Wide Seek, got ${(wideReduction * 100).toFixed(1)}%`);
 
-  // Also verify Claim the City exposes monotonic stateRev and ETag 304 + mutation busting
-  const claimListing = (await host.get("/api/rulebooks?format=claim-the-city")).body.listings.find(
-    (l) => l.packId === "official-jakarta-compact-claim",
-  );
-  const claimRoom = await host.post("/api/rulebooks", {
-    type: "create-free-room",
-    packId: claimListing.packId,
-    version: claimListing.version,
-    hostName: "Claim Host",
-    mode: "solo",
-  });
-  const claimCode = claimRoom.body.roomCode;
-  const c1 = await host.get(`/api/rulebooks/rooms/${claimCode}`);
-  assert.equal(c1.status, 200);
-  assert.equal(c1.body.stateRev, 1);
-  assert.ok(c1.body.publicBoard);
-  const c304 = await host.get(`/api/rulebooks/rooms/${claimCode}`, { "If-None-Match": c1.headers.get("etag") });
-  assert.equal(c304.status, 304);
-  assert.equal(c304.rawText, "");
-
-  // Valid check-in-start mutation bumps Claim stateRev -> stale ETag returns 200
-  const startPoint = c1.body.publicBoard.startPoint;
-  const checkInRes = await host.post("/api/rulebooks", {
+  const { startPoint } = r1.body.publicBoard;
+  const checkIn = await host.post("/api/rulebooks", {
     type: "room-action",
-    roomCode: claimCode,
+    roomCode: code,
     action: {
       type: "check-in-start",
-      actionId: "claim-checkin-etag-1",
+      actionId: "seek-checkin-etag-1",
       fix: { latitude: startPoint.latitude, longitude: startPoint.longitude, accuracy: 8, timestamp: clock.now },
     },
   });
-  assert.equal(checkInRes.status, 200);
-  assert.equal(checkInRes.body.error, undefined);
-  const c2 = await host.get(`/api/rulebooks/rooms/${claimCode}?includeBoard=0`, { "If-None-Match": c1.headers.get("etag") });
-  assert.equal(c2.status, 200);
-  assert.equal(c2.body.stateRev, 2);
-  assert.equal("publicBoard" in c2.body, false);
+  assert.equal(checkIn.status, 200);
+  assert.equal(checkIn.body.error, undefined);
+  const afterCheckIn = await host.get(`/api/rulebooks/rooms/${code}?includeBoard=0`, { "If-None-Match": hostEtagAfterJoin });
+  assert.equal(afterCheckIn.status, 200);
+  assert.equal(afterCheckIn.body.stateRev, 3);
+  assert.notEqual(afterCheckIn.headers.get("etag"), hostEtagAfterJoin);
+  assert.equal("publicBoard" in afterCheckIn.body, false);
 });
 
 test("apps/api/src/http.ts gzips JSON responses > 1 KiB when Accept-Encoding includes gzip and skips <= 1 KiB or identity", async (t) => {

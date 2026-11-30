@@ -62,18 +62,30 @@ try {
     for (const [name, value] of Object.entries(ready)) {
       await panel.locator(`[name='${name}']`).fill(value);
     }
-    await panel.getByRole("button", { name: "Buat uji lapangan", exact: true }).click();
+    const [created] = await Promise.all([
+      ownerPage.waitForResponse(response => response.url().endsWith("/api/rulebooks/field-tests") &&
+        response.request().method() === "POST" && response.request().postDataJSON()?.type === "create"),
+      panel.getByRole("button", { name: "Buat uji lapangan", exact: true }).click(),
+    ]);
+    const result = await created.json();
+    if (slug === "claim") {
+      assert.equal(created.status(), 400, JSON.stringify(result));
+      assert.equal(result.error, "pack-unavailable");
+      assert.equal(result.test, undefined);
+      assert.equal(result.invitation, undefined);
+      await panel.locator('[data-field-status][data-error="true"]').waitFor();
+      assert.equal(await panel.locator("[data-field-test]").count(), 0);
+      await layout(ownerPage, "field-claim-unavailable", 390);
+      continue;
+    }
+    assert.equal(created.status(), 200, JSON.stringify(result));
     await panel.getByRole("heading", { name: "Pagi di kota", exact: true }).waitFor();
     await panel.getByRole("button", { name: /^Buat ruang(?: grup)?$/i }).click();
     const fieldLink = panel.getByLabel(/^Tautan undangan ruang/);
     await fieldLink.waitFor();
     const invite = await fieldLink.inputValue();
     assert.ok(new URL(invite).hash.length > 30, "Invitation secret must stay in the URL fragment");
-    if (slug === "claim") {
-      await layout(ownerPage, "field-studio", 390, [fieldLink]);
-      await layout(ownerPage, "field-studio", 320, [fieldLink]);
-      await layout(ownerPage, "field-studio", 1024, [fieldLink]);
-    }
+    for (const width of [390, 320, 1024]) await layout(ownerPage, "field-studio", width, [fieldLink]);
 
     const start = record.snapshot.startPoint;
     const participant = await browser.newContext({
@@ -99,11 +111,9 @@ try {
       assert.ok(await page.getByText(ready.stopPlan, { exact: true }).isVisible());
       assert.match(await page.locator("#field-invite-terms").textContent(), /30 hari/);
       assert.equal(await page.getByRole("button", { name: "Gabung ruang", exact: true }).isVisible(), false);
-      if (slug === "claim") {
-        await layout(page, "field-consent", 320);
-        const safety = await page.locator(".field-invite-safety dd").first().boundingBox();
-        assert.ok(safety?.width >= 140, "Emergency instructions must remain readable at 320px");
-      }
+      await layout(page, "field-consent", 320);
+      const safety = await page.locator(".field-invite-safety dd").first().boundingBox();
+      assert.ok(safety?.width >= 140, "Emergency instructions must remain readable at 320px");
       await page.locator("input[name='consent']").check();
       await page.getByLabel("Nama pemain").fill("Peserta QA");
       await page.getByRole("button", { name: "Gabung ruang", exact: true }).click();
@@ -153,14 +163,6 @@ try {
         await seatAction(context, "ready", { ready: true });
       }
       await seatAction(owner, "start");
-      const landmark = slug === "claim" ? record.pack.geography.landmarks[0] : undefined;
-      if (landmark) {
-        for (const context of cohort) {
-          const landmarkFix = { latitude: landmark.latitude, longitude: landmark.longitude, timestamp: Date.now(), accuracy: 10 };
-          await seatAction(context, "check-in-landmark", { landmarkId: landmark.id, fix: landmarkFix });
-          await seatAction(context, "bail-challenge", { landmarkId: landmark.id });
-        }
-      }
       const analyticsToggle = panel.getByText("Lihat analitik uji", { exact: true });
       const analytics = panel.getByTestId("studio-field-analytics");
       await analyticsToggle.click();
@@ -191,16 +193,21 @@ try {
       assert.ok(await roomMenu.evaluate(element => element === document.activeElement), "Closing feedback should restore menu focus");
       const guestCookie = (await participant.cookies()).find(cookie => cookie.name === "kelana_rulebook");
       assert.equal(guestCookie?.path, "/api");
-      if (slug === "seek") {
-        // Recreate the cookie scope shipped before account migration was repaired.
-        await participant.clearCookies({ name: guestCookie.name });
-        await participant.addCookies([{ ...guestCookie, path: "/api/rulebooks" }]);
-      }
       const auth = await signInQaContext(participant, origin, `field-${slug}-guest@kelana.test`, "Peserta QA");
-      assert.equal(auth.migrated, slug === "claim");
+      assert.equal(auth.migrated, true);
       await page.reload();
       await roomMenu.waitFor();
       assert.equal((await participant.cookies()).some(cookie => cookie.name === "kelana_rulebook"), false);
+      // Recreate the legacy cookie scope on the second guest and preserve its feedback access.
+      const legacyCookie = (await witness.cookies()).find(cookie => cookie.name === "kelana_rulebook");
+      assert.equal(legacyCookie?.path, "/api");
+      await witness.clearCookies({ name: legacyCookie.name });
+      await witness.addCookies([{ ...legacyCookie, path: "/api/rulebooks" }]);
+      const legacyAuth = await signInQaContext(witness, origin, "field-legacy-guest@kelana.test", "Saksi QA");
+      assert.equal(legacyAuth.migrated, false);
+      const legacyFeedback = await witness.request.get(`${origin}/api/rulebooks/field-tests/feedback?${new URLSearchParams({ roomCode: fieldRoomCode })}`);
+      assert.equal(legacyFeedback.status(), 200, await legacyFeedback.text());
+      assert.equal((await witness.cookies()).some(cookie => cookie.name === "kelana_rulebook"), false);
       await roomMenu.click();
       await page.getByTestId("menu-leave-btn").click();
       await page.getByTestId("confirm-dialog-submit").click();
@@ -267,7 +274,7 @@ try {
       await analyticsToggle.click();
       await analytics.getByText(/100% respons/).waitFor();
       await analytics.getByText("Titik dan tantangan", { exact: true }).click();
-      await analytics.getByText(landmark?.name ?? /tanpa rincian lokasi persembunyian/, { exact: Boolean(landmark) }).waitFor();
+      await analytics.getByText(/tanpa rincian lokasi persembunyian/).waitFor();
       const exportButton = analytics.getByRole("button", { name: "Unduh ringkasan JSON" });
       const downloaded = ownerPage.waitForEvent("download");
       await exportButton.click();
@@ -291,7 +298,7 @@ try {
       await witness.close();
     }
   }
-  console.log("Community field QA passed with fixture GPS (consent, feedback, organizer review, analytics, safe export)");
+  console.log("Community field QA passed (Claim admission blocked, Hide & Seek consent, fixture GPS, feedback, analytics and safe export)");
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

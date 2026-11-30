@@ -4,6 +4,7 @@ import * as api from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
+const compactSeek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
 
 async function startServer(nowRef) {
   const server = api.createSoloServer({
@@ -28,15 +29,15 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
     const freeReq = "req-free-room-retry-0001";
     const r1 = await client.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
+      packId: compactSeek.packId,
+      version: compactSeek.version,
       hostName: "Raka",
       requestId: freeReq,
     });
     const r2 = await client.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: "official-jakarta-compact-claim",
-      version: 1,
+      packId: compactSeek.packId,
+      version: compactSeek.version,
       hostName: "Raka",
       requestId: freeReq,
     });
@@ -50,16 +51,16 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
     // Publish a paid pack and confirm create-order deduplicates by requestId
     const cloned = await client.post("/api/rulebooks", {
       type: "clone-official",
-      templatePackId: "official-jakarta-compact-claim",
-      packId: "paid-retry-claim",
-      title: "Paid Retry Claim",
+      templatePackId: compactSeek.packId,
+      packId: "paid-retry-seek",
+      title: "Paid Retry Hide & Seek",
       byline: "QA",
       priceIdr: 25_000,
     });
     assert.equal(cloned.status, 200);
     const submitted = await client.post("/api/rulebooks", {
       type: "submit-draft",
-      packId: "paid-retry-claim",
+      packId: "paid-retry-seek",
       version: 1,
     });
     assert.equal(submitted.status, 200);
@@ -67,20 +68,20 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
     await signInWithSandboxOtp(admin, TEST_ADMIN.email);
     const published = await admin.post(
       "/api/rulebooks",
-      { type: "publish-version", packId: "paid-retry-claim", version: 1 },
+      { type: "publish-version", packId: "paid-retry-seek", version: 1 },
     );
     assert.equal(published.status, 200);
 
     const orderReq = "req-paid-order-retry-0001";
     const o1 = await client.post("/api/rulebooks", {
       type: "create-order",
-      packId: "paid-retry-claim",
+      packId: "paid-retry-seek",
       version: 1,
       requestId: orderReq,
     });
     const o2 = await client.post("/api/rulebooks", {
       type: "create-order",
-      packId: "paid-retry-claim",
+      packId: "paid-retry-seek",
       version: 1,
       requestId: orderReq,
     });
@@ -222,17 +223,17 @@ test("Hide & Seek deck-action and play-card deduplicate retries by actionId with
   }
 });
 
-test("GET /api/rulebooks/catalog tracks Claim room from lobby to active and clears once finished", async () => {
+test("GET /api/rulebooks/catalog tracks a Hide & Seek room from lobby to play and clears once finished", async () => {
   const clock = { now: T0 };
   const { server, baseUrl } = await startServer(clock);
   try {
     const player = makeClient(baseUrl);
     const created = await player.post("/api/rulebooks/catalog", {
       type: "play",
-      edition: "official-jakarta-compact-claim",
-      version: 1,
-      mode: "solo",
-      requestId: "resume-claim-001",
+      edition: compactSeek.packId,
+      version: compactSeek.version,
+      mode: "group",
+      requestId: "req-resume-seek-0001",
     });
     assert.equal(created.status, 200);
     const roomCode = created.body.roomCode;
@@ -241,39 +242,40 @@ test("GET /api/rulebooks/catalog tracks Claim room from lobby to active and clea
     const lobbyCat = await player.get("/api/rulebooks/catalog");
     assert.equal(lobbyCat.body.activeRooms.length, 1);
     assert.equal(lobbyCat.body.activeRooms[0].roomCode, roomCode);
-    assert.equal(lobbyCat.body.activeRooms[0].format, "claim-the-city");
+    assert.equal(lobbyCat.body.activeRooms[0].format, "hide-and-seek");
     assert.equal(lobbyCat.body.activeRooms[0].phase, "lobby");
-    assert.equal(lobbyCat.body.activeRooms[0].role, "solo");
+    assert.equal(lobbyCat.body.activeRooms[0].role, "lobby");
 
+    const guest = makeClient(baseUrl);
+    assert.equal((await guest.post("/api/rulebooks", {
+      type: "join-room", roomCode, name: "Seeker",
+    })).status, 200);
     const roomView = await player.get(`/api/rulebooks/rooms/${roomCode}`);
-    const startPoint = roomView.body.publicBoard.startPoint;
-    await player.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: {
-        type: "check-in-start",
-        actionId: "resume-start-ci",
-        fix: { latitude: startPoint.latitude, longitude: startPoint.longitude, accuracy: 10, timestamp: clock.now },
-      },
-    });
-    await player.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
-      action: { type: "ready", actionId: "resume-ready", ready: true },
-    });
-    await player.post("/api/rulebooks", {
-      type: "room-action",
-      roomCode,
+    const { latitude, longitude } = roomView.body.room.turnStartPoint;
+    const fix = { latitude, longitude, accuracy: 10, timestamp: clock.now };
+    for (const [index, client] of [player, guest].entries()) {
+      assert.equal((await client.post("/api/rulebooks", {
+        type: "room-action", roomCode,
+        action: { type: "check-in-start", actionId: `resume-ci-${index}`, fix },
+      })).status, 200);
+      assert.equal((await client.post("/api/rulebooks", {
+        type: "room-action", roomCode,
+        action: { type: "ready", actionId: `resume-ready-${index}`, ready: true },
+      })).status, 200);
+    }
+    assert.equal((await player.post("/api/rulebooks", {
+      type: "room-action", roomCode,
       action: { type: "start", actionId: "resume-start" },
-    });
+    })).status, 200);
 
     const activeCat = await player.get("/api/rulebooks/catalog");
     assert.equal(activeCat.body.activeRooms.length, 1);
     assert.equal(activeCat.body.activeRooms[0].roomCode, roomCode);
-    assert.equal(activeCat.body.activeRooms[0].phase, "active");
+    assert.equal(activeCat.body.activeRooms[0].phase, "head_start");
 
-    // Expire match clock -> room finishes and disappears from activeRooms
-    clock.now += 200 * 60_000;
+    // Without an anchor lock, reaching the head-start deadline ends the room.
+    const headStart = await player.get(`/api/rulebooks/rooms/${roomCode}`);
+    clock.now = headStart.body.room.phaseEndsAt;
     const finishedCat = await player.get("/api/rulebooks/catalog");
     assert.deepEqual(finishedCat.body.activeRooms, []);
   } finally {

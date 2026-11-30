@@ -31,7 +31,7 @@ async function startServer() {
   };
 }
 
-test("ClaimPublicBoard and SeekPublicBoard expose data-driven checkInRadiusMeters and maxGpsAccuracyMeters from pack geography", async () => {
+test("Hide & Seek public boards expose the published pack thresholds while Claim admission stays unavailable", async () => {
   const srv = await startServer();
   try {
     const host = makeClient(srv.baseUrl);
@@ -50,13 +50,8 @@ test("ClaimPublicBoard and SeekPublicBoard expose data-driven checkInRadiusMeter
       mode: "solo",
       hostName: "Alvin",
     });
-    assert.equal(claimCreated.status, 200);
-    const claimRoom = await host.get(`/api/rulebooks/rooms/${claimCreated.body.roomCode}`);
-    assert.equal(claimRoom.status, 200);
-    assert.equal(typeof claimRoom.body.publicBoard.checkInRadiusMeters, "number");
-    assert.equal(typeof claimRoom.body.publicBoard.maxGpsAccuracyMeters, "number");
-    assert.ok(claimRoom.body.publicBoard.checkInRadiusMeters > 0);
-    assert.ok(claimRoom.body.publicBoard.maxGpsAccuracyMeters > 0);
+    assert.equal(claimCreated.status, 400);
+    assert.deepEqual(claimCreated.body, { ok: false, error: "pack-unavailable" });
 
     const seekCreated = await host.post("/api/rulebooks", {
       type: "create-free-room",
@@ -78,7 +73,7 @@ test("ClaimPublicBoard and SeekPublicBoard expose data-driven checkInRadiusMeter
 
     const cloned = await creator.post("/api/rulebooks", {
       type: "clone-official",
-      templatePackId: claimEdition.packId,
+      templatePackId: seekEdition.packId,
       packId: "custom-thresholds-143",
       title: "Custom Thresholds 143",
       byline: "Creator143",
@@ -111,7 +106,7 @@ test("ClaimPublicBoard and SeekPublicBoard expose data-driven checkInRadiusMeter
       type: "create-free-room",
       packId: "custom-thresholds-143",
       version: 1,
-      mode: "solo",
+      mode: "group",
       hostName: "Creator143",
     });
     assert.equal(customCreated.status, 200, JSON.stringify(customCreated.body));

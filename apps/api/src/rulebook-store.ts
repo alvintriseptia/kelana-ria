@@ -45,7 +45,6 @@ import type {
 import {
   applyClaimEngineAction,
   cancelClaimEngineMatch,
-  createClaimEngineMatch,
   expireClaimEngineMatch,
   findClaimEngineSeat,
   joinClaimEngineMatch,
@@ -288,6 +287,13 @@ function supportsMode(pack: AnyRulebookPack, mode?: RulebookPlayMode): boolean {
   return mode === "solo"
     ? pack.meta.format === "claim-the-city" && pack.session.minPlayers === 1
     : pack.session.maxPlayers >= 2;
+}
+
+// Only supported editions may cross the room creation and checkout boundary.
+function supportsRoomAdmission<T extends { pack: AnyRulebookPack }>(
+  edition: T,
+): edition is T & { pack: HideSeekRulebookPack } {
+  return edition.pack.meta.format === "hide-and-seek";
 }
 
 function isClaimPack(pack: AnyRulebookPack): pack is ClaimRulebookPack {
@@ -673,8 +679,14 @@ export function rulebookStore(
       touch_seq = excluded.touch_seq,
       payload = excluded.payload
   `);
-  const listLiveRoomsStmt = db.prepare("SELECT room_code, state_rev, touch_seq, payload FROM rulebook_live_rooms ORDER BY touch_seq ASC, updated_at ASC");
-  const listRoomPhotosStmt = db.prepare("SELECT room_code, photo_id, bytes FROM rulebook_room_photos");
+  const listLiveRoomsStmt = db.prepare(
+    "SELECT room_code, state_rev, touch_seq, payload FROM rulebook_live_rooms WHERE format = 'hide-and-seek' ORDER BY touch_seq ASC, updated_at ASC",
+  );
+  const listRoomPhotosStmt = db.prepare(`
+    SELECT photos.room_code, photos.photo_id, photos.bytes FROM rulebook_room_photos photos
+    JOIN rulebook_live_rooms rooms ON rooms.room_code = photos.room_code
+    WHERE rooms.format = 'hide-and-seek'
+  `);
   const upsertRoomPhotoStmt = db.prepare(`
     INSERT INTO rulebook_room_photos (room_code, photo_id, bytes, created_at)
     VALUES (?, ?, ?, ?)
@@ -808,7 +820,8 @@ export function rulebookStore(
     });
   }
 
-  // Rehydrate photos, active rooms, catalog room idempotency mappings, and unexpired pending orders.
+  // Leave historical Claim records in place without reopening their runtime sessions.
+  // Rehydrate supported rooms, photos, catalog idempotency mappings and pending orders.
   const photosByRoom = new Map<string, Map<string, Buffer>>();
   for (const row of listRoomPhotosStmt.all() as { room_code: string; photo_id: string; bytes: Uint8Array }[]) {
     let bucket = photosByRoom.get(row.room_code);
@@ -821,9 +834,10 @@ export function rulebookStore(
   for (const row of listLiveRoomsStmt.all() as { room_code: string; state_rev: number; touch_seq: number; payload: string }[]) {
     if (row.touch_seq > touchSeq) touchSeq = row.touch_seq;
     const parsed = JSON.parse(row.payload) as SerializedLiveSession;
+    if (parsed.format !== "hide-and-seek" || parsed.pass.format !== "hide-and-seek") continue;
     const rec = parsed.pass.fieldTestId ? fieldTests.frozenRules(parsed.pass.fieldTestId) :
       getRecord(parsed.pass.packId, parsed.pass.version);
-    if (!rec) continue;
+    if (!rec || !supportsRoomAdmission(rec)) continue;
     const roomPhotos = photosByRoom.get(row.room_code) ?? new Map<string, Buffer>();
     const session = deserializeLiveSession(parsed, rec.pack, rec.snapshot, roomPhotos);
     session.stateRev = Math.max(session.stateRev, row.state_rev);
@@ -1276,7 +1290,7 @@ export function rulebookStore(
   }
 
   function instantiateRoom(
-    rec: Pick<StoredRulebookRecord, "packId" | "version" | "format" | "pack" | "snapshot">,
+    rec: Pick<StoredRulebookRecord, "packId" | "version" | "snapshot"> & { pack: HideSeekRulebookPack },
     hostCredentialHash: string,
     hostName: string,
     now: number,
@@ -1287,12 +1301,11 @@ export function rulebookStore(
     draftPlaytest = false,
     fieldTestId?: string,
     fieldMetricsVersion?: 1,
-  ): LiveSession {
+  ): LiveSeekSession {
     return transact(() => {
-      const prefix = rec.format === "claim-the-city" ? "RC" : "RB";
       let roomCode: string;
       do {
-        roomCode = `${prefix}-${randomBytes(3).toString("hex").toUpperCase()}`;
+        roomCode = `RB-${randomBytes(3).toString("hex").toUpperCase()}`;
       } while (
         liveRooms.has(roomCode) ||
         getPassByCodeStmt.get(roomCode) ||
@@ -1308,9 +1321,9 @@ export function rulebookStore(
         roomCode,
         packId: rec.packId,
         version: rec.version,
-        format: rec.format,
-        maxPlayers: mode === "solo" ? 1 : rec.pack.session.maxPlayers,
-        minPlayers: mode ? (mode === "group" ? Math.max(2, rec.pack.session.minPlayers) : 1) : rec.pack.session.minPlayers,
+        format: "hide-and-seek",
+        maxPlayers: rec.pack.session.maxPlayers,
+        minPlayers: mode === "group" ? Math.max(2, rec.pack.session.minPlayers) : rec.pack.session.minPlayers,
         ...(mode ? { mode } : {}),
         paid: !draftPlaytest && (orderId !== null || entitlementId !== null),
         ...(draftPlaytest ? { draftPlaytest: true } : {}),
@@ -1319,51 +1332,25 @@ export function rulebookStore(
         createdAt: now,
       };
 
-      let session: LiveSession;
-      if (rec.format === "claim-the-city") {
-        const claimPack = rec.pack as ClaimRulebookPack;
-        const match = createClaimEngineMatch({
-          code: roomCode,
-          mode,
-          pack: claimPack,
-          snapshot: rec.snapshot,
-          hostSeatId: "seat-1",
-          hostName,
-          hostCredentialHash,
-        });
-        session = {
-          format: "claim-the-city",
-          pass,
-          match,
-          photos: new Map(),
-          seatPositions: new Map(),
-          activity: createRoomActivity(),
-          ...(qa ? { qa: { offsetMs: 0, advances: new Set<string>() } } : {}),
-          stateRev: 1,
-        };
-      } else {
-        const seekPack = rec.pack as HideSeekRulebookPack;
-        const match = createSeekEngineMatch({
-          code: roomCode,
-          pack: seekPack,
-          snapshot: rec.snapshot,
-          hostSeatId: "seat-1",
-          hostName,
-          hostCredentialHash,
-        });
-        const deck = createSeekDeckState(seekPack);
-        session = {
-          format: "hide-and-seek",
-          pass,
-          match,
-          deck,
-          photos: new Map(),
-          appliedDeckActions: new Map(),
-          activity: createRoomActivity(),
-          ...(qa ? { qa: { offsetMs: 0, advances: new Set<string>() } } : {}),
-          stateRev: 1,
-        };
-      }
+      const match = createSeekEngineMatch({
+        code: roomCode,
+        pack: rec.pack,
+        snapshot: rec.snapshot,
+        hostSeatId: "seat-1",
+        hostName,
+        hostCredentialHash,
+      });
+      const session: LiveSeekSession = {
+        format: "hide-and-seek",
+        pass,
+        match,
+        deck: createSeekDeckState(rec.pack),
+        photos: new Map(),
+        appliedDeckActions: new Map(),
+        activity: createRoomActivity(),
+        ...(qa ? { qa: { offsetMs: 0, advances: new Set<string>() } } : {}),
+        stateRev: 1,
+      };
 
       if (!qa && !draftPlaytest) insertPassStmt.run(pass.passId, pass.orderId, pass.roomCode, JSON.stringify(pass));
       if (fieldTestId) fieldTests.addRoom(fieldTestId, roomCode, pass.maxPlayers);
@@ -1383,11 +1370,10 @@ export function rulebookStore(
     requestId?: string,
     qa = false,
   ):
-    | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView | ClaimEngineRoomView }
+    | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView }
     | { ok: false; error: string; roomCode?: string } {
     const rec = getRecord(packId, version);
-    if (!rec || rec.status !== "published") return { ok: false, error: "pack-unavailable" };
-    if (qa && rec.format !== "hide-and-seek") return { ok: false, error: "seek-qa-only" };
+    if (!rec || rec.status !== "published" || !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
     const hostHash = digest(hostCredential);
     const entitlement = getEntitlementByOwnerPackStmt.get(hostHash, packId) as EntitlementRow | undefined;
@@ -1395,11 +1381,8 @@ export function rulebookStore(
     const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, qa, requestId]) : undefined;
     const previousCode = requestKey && catalogRooms.get(requestKey);
     const previous = previousCode ? liveRooms.get(previousCode) : undefined;
-    if (previous) {
-      const room =
-        previous.format === "claim-the-city"
-          ? viewClaimEngineMatch(previous.match, "seat-1", now)
-          : viewSeekEngineMatch(previous.match, "seat-1", now);
+    if (previous?.format === "hide-and-seek") {
+      const room = viewSeekEngineMatch(previous.match, "seat-1", now);
       return { ok: true, roomCode: previous.pass.roomCode, pass: previous.pass, room };
     }
     const activeRoomCode = findActiveRoomForEntitlement(entitlement.entitlement_id, entitlement.order_id, now);
@@ -1414,10 +1397,7 @@ export function rulebookStore(
       }
       return created;
     });
-    const room =
-      session.format === "claim-the-city"
-        ? viewClaimEngineMatch(session.match, "seat-1", now)
-        : viewSeekEngineMatch(session.match, "seat-1", now);
+    const room = viewSeekEngineMatch(session.match, "seat-1", now);
     return { ok: true, roomCode: session.pass.roomCode, pass: session.pass, room };
   }
 
@@ -1431,10 +1411,10 @@ export function rulebookStore(
     mode?: RulebookPlayMode,
     requestId?: string,
   ):
-    | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView | ClaimEngineRoomView }
+    | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView }
     | { ok: false; error: string; roomCode?: string } {
     const rec = getRecord(packId, version);
-    if (!rec || rec.status !== "published") return { ok: false, error: "pack-unavailable" };
+    if (!rec || rec.status !== "published" || !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
     if (rec.pack.meta.priceIdr > 0) {
       const hostHash = digest(hostCredential);
       if (getEntitlementByOwnerPackStmt.get(hostHash, packId)) {
@@ -1442,13 +1422,12 @@ export function rulebookStore(
       }
       return { ok: false, error: "payment-required" };
     }
-    if (qa && rec.format !== "hide-and-seek") return { ok: false, error: "seek-qa-only" };
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
     const hostHash = digest(hostCredential);
     const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, qa, requestId]) : undefined;
     const previousCode = requestKey && catalogRooms.get(requestKey);
     const previous = previousCode ? liveRooms.get(previousCode) : undefined;
-    const session = previous ?? transact(() => {
+    const session = previous?.format === "hide-and-seek" ? previous : transact(() => {
       const created = instantiateRoom(rec, hostHash, hostName, now, null, qa, mode);
       if (requestKey) {
         upsertCatalogRoomStmt.run(requestKey, created.pass.roomCode, now);
@@ -1456,10 +1435,7 @@ export function rulebookStore(
       }
       return created;
     });
-    const room =
-      session.format === "claim-the-city"
-        ? viewClaimEngineMatch(session.match, "seat-1", now)
-        : viewSeekEngineMatch(session.match, "seat-1", now);
+    const room = viewSeekEngineMatch(session.match, "seat-1", now);
     return { ok: true, roomCode: session.pass.roomCode, pass: session.pass, room };
   }
 
@@ -1479,7 +1455,7 @@ export function rulebookStore(
         qa: true;
         draftPlaytest: true;
         pass: RulebookRoomPass;
-        room: SeekEngineRoomView | ClaimEngineRoomView;
+        room: SeekEngineRoomView;
       }
     | { ok: false; status: 400 | 403 | 404; error: string; validation?: AnyRulebookValidationResult } {
     if (!packId || !Number.isInteger(version) || version < 1) {
@@ -1493,26 +1469,12 @@ export function rulebookStore(
       if (access === "admin" && rec.status !== "submitted" && rec.status !== "published" && rec.status !== "paused") {
         return { ok: false, status: 400, error: "invalid-status" };
       }
-      const validation = validateAnyPack(rec.pack, rec.snapshot);
+      if (!supportsRoomAdmission(rec)) return { ok: false, status: 400, error: "pack-unavailable" };
+      const validation = validateHideSeekRulebook(rec.pack, rec.snapshot);
       if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
-      let mode: RulebookPlayMode | undefined = requestedMode;
-      if (rec.format === "claim-the-city") {
-        if (mode && !supportsMode(rec.pack, mode)) {
-          return { ok: false, status: 400, error: "mode-unavailable" };
-        }
-        if (!mode) {
-          mode = rec.pack.session.minPlayers <= 1 ? "solo" : "group";
-        }
-      } else if (mode === "solo") {
-        return { ok: false, status: 400, error: "mode-unavailable" };
-      } else {
-        mode = undefined;
-      }
-      const session = instantiateRoom(rec, hostHash, hostName, now, null, true, mode, null, true);
-      const room =
-        session.format === "claim-the-city"
-          ? viewClaimEngineMatch(session.match, "seat-1", now)
-          : viewSeekEngineMatch(session.match, "seat-1", now);
+      if (requestedMode === "solo") return { ok: false, status: 400, error: "mode-unavailable" };
+      const session = instantiateRoom(rec, hostHash, hostName, now, null, true, undefined, null, true);
+      const room = viewSeekEngineMatch(session.match, "seat-1", now);
       return {
         ok: true,
         roomCode: session.pass.roomCode,
@@ -1575,6 +1537,7 @@ export function rulebookStore(
       if (rec.status !== "draft" && rec.status !== "changes-requested") {
         return { ok: false, status: 400, error: "invalid-status" };
       }
+      if (!supportsRoomAdmission(rec)) return { ok: false, status: 400, error: "pack-unavailable" };
       const label = typeof input.label === "string" ? input.label.trim() : "";
       if (!label || label.length > 80) return { ok: false, status: 400, error: "invalid-field-label" };
       const readiness = readFieldTestReadiness(input.readiness);
@@ -1901,11 +1864,14 @@ export function rulebookStore(
       if (test.stoppedAt !== null) return { ok: false, status: 409, error: "field-test-stopped" };
       const rules = fieldTests.frozenRules(testId);
       if (!rules) return { ok: false, status: 404, error: "field-test-not-found" };
-      const { packId, version, format } = test;
+      if (test.format !== "hide-and-seek" || !supportsRoomAdmission(rules)) {
+        return { ok: false, status: 400, error: "pack-unavailable" };
+      }
       const mode = requestedMode ?? test.modes[0];
       if (!test.modes.includes(mode)) return { ok: false, status: 400, error: "mode-unavailable" };
-      const session = instantiateRoom({ packId, version, format, ...rules }, digest(principal), hostName, now,
-        null, false, format === "claim-the-city" ? mode : undefined, null, true, testId, test.metricsVersion);
+      const { packId, version } = test;
+      const session = instantiateRoom({ packId, version, snapshot: rules.snapshot, pack: rules.pack },
+        digest(principal), hostName, now, null, false, undefined, null, true, testId, test.metricsVersion);
       const invitation = fieldTests.issueInvite(session.pass.roomCode, now);
       return { ok: true, test: summarizeFieldTest(test, principal, now, session.pass.roomCode), invitation };
     });
@@ -1999,6 +1965,9 @@ export function rulebookStore(
     mode?: RulebookPlayMode,
     requestId?: string,
   ): Promise<{ ok: true; order: RulebookOrder } | { ok: false; error: string }> {
+    const rec = getRecord(packId, version);
+    if (rec && !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
+
     const buyerHash = digest(buyerCredential);
     const orderId = requestId
       ? catalogOrderId(buyerHash, packId, version, mode, requestId)
@@ -2011,7 +1980,6 @@ export function rulebookStore(
     if (existing?.buyer_hash === buyerHash) return { ok: true, order: JSON.parse(existing.payload) as RulebookOrder };
     const pending = pendingOrders.get(orderId);
     if (pending) return pending;
-    const rec = getRecord(packId, version);
     if (!rec || rec.status !== "published") return { ok: false, error: "pack-unavailable" };
     if (rec.pack.meta.priceIdr <= 0) return { ok: false, error: "pack-is-free" };
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
@@ -2125,6 +2093,9 @@ export function rulebookStore(
         pass: passRow ? (JSON.parse(passRow.payload) as RulebookRoomPass) : undefined,
       };
     }
+    // A disabled edition may replay an existing receipt above but cannot be newly fulfilled.
+    const edition = getRecord(order.packId, order.version);
+    if (edition && !supportsRoomAdmission(edition)) return { ok: false, error: "pack-unavailable" };
     if (now >= order.expiresAt) {
       transact(() => {
         order.status = "expired";
@@ -2177,6 +2148,7 @@ export function rulebookStore(
       }
       const rec = getRecord(freshOrder.packId, freshOrder.version);
       if (!rec) return { ok: false as const, error: "pack-not-found" };
+      if (!supportsRoomAdmission(rec)) return { ok: false as const, error: "pack-unavailable" };
 
       const existingEntitlement = (getEntitlementByOrderStmt.get(orderId) ??
         getEntitlementByOwnerPackStmt.get(freshRow.buyer_hash, rec.packId)) as EntitlementRow | undefined;

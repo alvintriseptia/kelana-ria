@@ -49,16 +49,16 @@ test("rulebookStore configures SQLite WAL mode, busy_timeout=5000, secure_delete
     } finally {
       inspect.close();
     }
-    // Verify busy_timeout and foreign_keys / secure_delete by checking behavior through a store room + photo cascade.
-    const listing = store.listPublicListings("claim-the-city")[0];
-    const created = store.createFreeRoomFromRulebook(listing.packId, listing.version, "host-wal", "Host", T0, false, "solo");
+    // A new room is visible from a second connection while the store stays open.
+    const listing = store.listPublicListings("hide-and-seek")[0];
+    const created = store.createFreeRoomFromRulebook(listing.packId, listing.version, "host-wal", "Host", T0, false, "group");
     assert.equal(created.ok, true);
 
     const inspect2 = new DatabaseSync(dbPath, { timeout: 5000 });
     try {
       const liveRow = inspect2.prepare("SELECT room_code, format, state_rev FROM rulebook_live_rooms WHERE room_code = ?").get(created.roomCode);
       assert.equal(liveRow.room_code, created.roomCode);
-      assert.equal(liveRow.format, "claim-the-city");
+      assert.equal(liveRow.format, "hide-and-seek");
       assert.equal(liveRow.state_rev, 1);
     } finally {
       inspect2.close();
@@ -68,202 +68,7 @@ test("rulebookStore configures SQLite WAL mode, busy_timeout=5000, secure_delete
   }
 });
 
-test("Claim the City solo & group rooms, catalogRooms idempotency, photos, and activity survive restart and purge photos on expiry/completion", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "kelana-rb-claim-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const dbPath = join(dir, "rulebooks.sqlite");
-  const photoBase64 = await sampleJpegBase64();
-
-  const hostSolo = "solo-host-cred-0001";
-  const hostGroup = "group-host-cred-0001";
-  const guestGroup = "group-guest-cred-0002";
-  const soloReqId = "req-solo-persist-0001";
-  const groupReqId = "req-group-persist-0001";
-
-  let soloCode;
-  let groupCode;
-  let photoId;
-  let photoAutoApproveAt;
-  let groupDeadline;
-  let soloDeadline;
-  let soloReward;
-  let priorGuestActivitySeq;
-  let priorStateRev;
-  let photoLandmarkId;
-
-  // Phase 1: Create and play solo + group Claim matches, submit rival-reviewed photo, then stop store
-  {
-    const store = api.rulebookStore(dbPath, { now: () => T0 });
-    try {
-      // Clone official Claim pack into a creator pack with a known photo challenge + quiz challenge for deterministic testing
-      const officialClaim = store.listPublicListings("claim-the-city").find((l) => l.packId === "official-jakarta-compact-claim");
-      assert.ok(officialClaim);
-
-      // Start solo room using official free pack with requestId to verify catalogRooms persistence
-      const soloCreated = store.createFreeRoomFromRulebook(
-        officialClaim.packId, officialClaim.version, hostSolo, "Solo Host", T0, false, "solo", soloReqId,
-      );
-      assert.equal(soloCreated.ok, true);
-      soloCode = soloCreated.roomCode;
-      const soloStartPoint = store.viewRoom(soloCode, hostSolo, T0).publicBoard.startPoint;
-      act(store, soloCode, hostSolo, T0 + 1000, { type: "check-in-start", fix: fixAt(soloStartPoint, T0 + 1000) });
-      act(store, soloCode, hostSolo, T0 + 1500, { type: "ready", ready: true });
-      const soloStarted = act(store, soloCode, hostSolo, T0 + 2000, { type: "start" });
-      soloDeadline = soloStarted.room.deadline;
-      assert.equal(soloStarted.room.phase, "active");
-      const mBlok = store.viewRoom(soloCode, hostSolo, T0 + 2000).publicBoard.landmarks.find(landmark => landmark.id === "m-bloc");
-      act(store, soloCode, hostSolo, T0 + 3000, { type: "check-in-landmark", landmarkId: mBlok.id, fix: fixAt(mBlok, T0 + 3000) });
-      const lock = act(store, soloCode, hostSolo, T0 + 4000, { type: "submit-challenge", landmarkId: mBlok.id, inputValue: "2" });
-      assert.equal(lock.error, undefined);
-      soloReward = lock.room.ownClaimReward;
-      assert.equal(soloReward.cards.length, 3);
-
-      // Start group room on official free pack
-      const groupCreated = store.createFreeRoomFromRulebook(
-        officialClaim.packId, officialClaim.version, hostGroup, "Host Tim A", T0, false, "group", groupReqId,
-      );
-      assert.equal(groupCreated.ok, true);
-      groupCode = groupCreated.roomCode;
-      assert.equal(store.joinRoom(groupCode, guestGroup, "Rival Tim B", T0 + 500).ok, true);
-      const groupView0 = store.viewRoom(groupCode, hostGroup, T0 + 1000);
-      const groupStartPoint = groupView0.publicBoard.startPoint;
-      for (const cred of [hostGroup, guestGroup]) {
-        act(store, groupCode, cred, T0 + 1000, { type: "check-in-start", fix: fixAt(groupStartPoint, T0 + 1000) });
-        act(store, groupCode, cred, T0 + 1500, { type: "ready", ready: true });
-      }
-      const groupStarted = act(store, groupCode, hostGroup, T0 + 2000, { type: "start" });
-      groupDeadline = groupStarted.room.deadline;
-      assert.equal(groupStarted.room.phase, "active");
-
-      // Find a landmark whose assigned challenge uses photo_proof (or create a custom free published pack if needed)
-      // Check each landmark by checking in with hostGroup until we find one with photo_proof or inspect via pack record
-      const record = store.listAllVersions().find((r) => r.packId === officialClaim.packId && r.version === officialClaim.version);
-      const photoLm = record.pack.geography.landmarks.find((lm) =>
-        (record.pack.challenges.landmarkChallenges[lm.id] ?? []).every((c) => c.payload.primitive === "photo_proof"),
-      );
-      assert.ok(photoLm, "Official Claim pack should have at least one photo_proof landmark");
-      photoLandmarkId = photoLm.id;
-
-      // Host checks in at the photo_proof landmark (using slightly offset coordinates to verify raw GPS isn't stored!)
-      const checkInAt = T0 + 10_000;
-      const rawHostFix = { latitude: photoLm.latitude + 0.0000123, longitude: photoLm.longitude - 0.0000123, accuracy: 7, timestamp: checkInAt };
-      act(store, groupCode, hostGroup, checkInAt, { type: "check-in-landmark", landmarkId: photoLandmarkId, fix: rawHostFix });
-      const photoSubmit = await store.submitClaimPhoto(
-        groupCode, hostGroup, "claim-photo-action-1", photoBase64, { landmarkId: photoLandmarkId }, () => checkInAt + 1000,
-      );
-      assert.equal(photoSubmit.error, undefined);
-
-      const rivalView = store.viewRoom(groupCode, guestGroup, checkInAt + 2000);
-      assert.equal(rivalView.room.pendingRivalPhotoReviews.length, 1);
-      photoId = rivalView.room.pendingRivalPhotoReviews[0].photoId;
-      photoAutoApproveAt = rivalView.room.pendingRivalPhotoReviews[0].autoApproveAt;
-      priorGuestActivitySeq = rivalView.activity.sequence;
-      assert.ok(priorGuestActivitySeq >= 1);
-
-      // Verify raw check-in coordinates are NOT persisted anywhere in rulebook_live_rooms!
-      const inspect = new DatabaseSync(dbPath, { timeout: 5000 });
-      try {
-        const row = inspect.prepare("SELECT state_rev, payload FROM rulebook_live_rooms WHERE room_code = ?").get(groupCode);
-        priorStateRev = row.state_rev;
-        assert.ok(priorStateRev > 1);
-        assert.equal(row.payload.includes(String(rawHostFix.latitude)), false);
-        assert.equal(row.payload.includes(String(rawHostFix.longitude)), false);
-        const photoCount = inspect.prepare("SELECT count(*) AS count FROM rulebook_room_photos WHERE room_code = ?").get(groupCode).count;
-        assert.equal(photoCount, 1);
-      } finally {
-        inspect.close();
-      }
-    } finally {
-      store.close();
-    }
-  }
-
-  // Phase 2: Restart rulebookStore against the exact same SQLite file!
-  {
-    const restarted = api.rulebookStore(dbPath, { now: () => T0 + 15_000 });
-    try {
-      // 1. catalogRooms idempotency survives restart
-      const officialClaim = restarted.listPublicListings("claim-the-city").find((l) => l.packId === "official-jakarta-compact-claim");
-      const retrySolo = restarted.createFreeRoomFromRulebook(
-        officialClaim.packId, officialClaim.version, hostSolo, "Solo Host", T0 + 15_000, false, "solo", soloReqId,
-      );
-      assert.equal(retrySolo.ok, true);
-      assert.equal(retrySolo.roomCode, soloCode, "catalogRooms idempotency must survive restart");
-
-      const retryGroup = restarted.createFreeRoomFromRulebook(
-        officialClaim.packId, officialClaim.version, hostGroup, "Host Tim A", T0 + 15_000, false, "group", groupReqId,
-      );
-      assert.equal(retryGroup.ok, true);
-      assert.equal(retryGroup.roomCode, groupCode);
-
-      // 2. Solo room state & deadline survive restart
-      const soloView = restarted.viewRoom(soloCode, hostSolo, T0 + 15_000);
-      assert.ok(soloView);
-      assert.equal(soloView.room.phase, "active");
-      assert.equal(soloView.room.deadline, soloDeadline);
-      assert.equal(soloView.room.isSolo, true);
-      assert.deepEqual(soloView.room.ownClaimReward, soloReward);
-      const keep = act(restarted, soloCode, hostSolo, T0 + 16_000, {
-        type: "choose-claim-reward", offerId: soloReward.offerId, cardInstanceId: soloReward.cards[0].instanceId,
-      });
-      assert.equal(keep.error, undefined);
-      assert.equal(keep.room.ownClaimReward, undefined);
-      assert.deepEqual(keep.room.ownHand, [soloReward.cards[0]]);
-
-      // 3. Group room seats, deadline, pending photo review, photo BLOB, and activity notices survive restart
-      const rivalView = restarted.viewRoom(groupCode, guestGroup, T0 + 15_000);
-      assert.ok(rivalView);
-      assert.equal(rivalView.room.phase, "active");
-      assert.equal(rivalView.room.deadline, groupDeadline);
-      assert.equal(rivalView.room.seats.length, 2);
-      assert.equal(rivalView.room.pendingRivalPhotoReviews.length, 1);
-      assert.equal(rivalView.room.pendingRivalPhotoReviews[0].photoId, photoId);
-      assert.equal(rivalView.activity.sequence, priorGuestActivitySeq);
-
-      // Retrieve sanitized photo BLOB after restart (and verify EXIF GPS was stripped!)
-      const photoBytes = restarted.viewRoomPhoto(groupCode, guestGroup, photoId, T0 + 15_000);
-      assert.ok(Buffer.isBuffer(photoBytes) && photoBytes.length > 0);
-      const meta = await sharp(photoBytes).metadata();
-      assert.equal(meta.format, "jpeg");
-      assert.equal(meta.exif, undefined);
-
-      // 4. Advance clock past photo autoApproveAt -> photo expires/auto-approves and is purged from rulebook_room_photos!
-      const afterAutoApprove = restarted.viewRoom(groupCode, hostGroup, photoAutoApproveAt + 1000);
-      const updatedLandmark = afterAutoApprove.room.landmarks.find((lm) => lm.landmarkId === photoLandmarkId);
-      assert.ok(updatedLandmark);
-      assert.ok(updatedLandmark.status === "claimed" || updatedLandmark.status === "locked");
-      assert.ok(updatedLandmark.ownerTeamId !== null);
-      assert.equal(restarted.viewRoomPhoto(groupCode, guestGroup, photoId, photoAutoApproveAt + 1000), undefined);
-
-      const inspectAfterExpiry = new DatabaseSync(dbPath, { timeout: 5000 });
-      try {
-        const photoCount = inspectAfterExpiry.prepare("SELECT count(*) AS count FROM rulebook_room_photos WHERE room_code = ?").get(groupCode).count;
-        assert.equal(photoCount, 0, "Expired/auto-approved Claim photo must be purged from rulebook_room_photos");
-        const row = inspectAfterExpiry.prepare("SELECT state_rev FROM rulebook_live_rooms WHERE room_code = ?").get(groupCode);
-        assert.ok(row.state_rev > priorStateRev, "stateRev must increase on photo auto-approval expiry");
-      } finally {
-        inspectAfterExpiry.close();
-      }
-
-      // 5. Complete solo room -> removed from rulebook_live_rooms cleanly while recap persists
-      const soloFinished = restarted.viewRoom(soloCode, hostSolo, soloDeadline + 1000);
-      assert.equal(soloFinished.room.phase, "finished");
-      assert.ok(restarted.readRecap(soloCode, hostSolo));
-
-      const inspectAfterFinish = new DatabaseSync(dbPath, { timeout: 5000 });
-      try {
-        const liveSolo = inspectAfterFinish.prepare("SELECT 1 FROM rulebook_live_rooms WHERE room_code = ?").get(soloCode);
-        assert.equal(liveSolo, undefined, "Finished room should be cleared from rulebook_live_rooms");
-      } finally {
-        inspectAfterFinish.close();
-      }
-    } finally {
-      restarted.close();
-    }
-  }
-});
-
-test("Hide & Seek room survives restart mid-match with locked anchor, private hand/curses, clues, photo BLOB, QA clock offset, and purges photos on completion", async (t) => {
+test("Hide & Seek persists room retries, private state, activity and photos across restart and purges media on expiry", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-rb-seek-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "rulebooks.sqlite");
@@ -271,12 +76,16 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
 
   const hider = "seek-hider-cred-0001";
   const seeker = "seek-seeker-cred-0002";
+  const packId = "official-jakarta-compact-seek";
+  const requestId = "req-seek-persist-0001";
 
+  let version;
   let roomCode;
   let anchorId;
   let photoQuestionId;
   let expectedDeadline;
   let expectedHandIds;
+  let expectedPendingDraw;
   let expectedQaOffset;
   let expectedHiderActSeq;
   let expectedSeekerActSeq;
@@ -287,12 +96,11 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
   {
     const store = api.rulebookStore(dbPath, { now: () => T0 });
     try {
-      const seekListing = store.listPublicListings("hide-and-seek").find((l) => l.packId === "official-jakarta-compact-seek");
+      const seekListing = store.listPublicListings("hide-and-seek").find((l) => l.packId === packId);
       assert.ok(seekListing);
+      version = seekListing.version;
 
-      const created = store.createFreeRoomFromRulebook(
-        seekListing.packId, seekListing.version, hider, "Hider A", T0, true, "group", "req-seek-persist-0001",
-      );
+      const created = store.createFreeRoomFromRulebook(packId, version, hider, "Hider A", T0, true, "group", requestId);
       assert.equal(created.ok, true);
       roomCode = created.roomCode;
       assert.equal(store.joinRoom(roomCode, seeker, "Seeker B", T0 + 500).ok, true);
@@ -308,11 +116,10 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
       const headStart = store.viewRoom(roomCode, hider, T0 + 2500);
       anchorId = headStart.publicBoard.stations[0].id;
       const anchor = headStart.publicBoard.stations[0];
-      act(store, roomCode, hider, T0 + 3000, {
-        type: "lock-anchor",
-        stationId: anchorId,
-        fix: fixAt({ latitude: anchor.latitude + 0.000008, longitude: anchor.longitude - 0.000008 }, T0 + 3000),
-      });
+      const anchorFix = fixAt({
+        latitude: anchor.latitude + 0.000008, longitude: anchor.longitude - 0.000008,
+      }, T0 + 3000);
+      act(store, roomCode, hider, T0 + 3000, { type: "lock-anchor", stationId: anchorId, fix: anchorFix });
 
       // Advance QA clock to end head_start and add +1 minute during seeking so qa.offsetMs is non-zero!
       const adv1 = store.advanceQaClock(roomCode, hider, "qa-adv-head-start", "phase-end", headStart.room.phaseEndsAt, T0 + 4000);
@@ -362,16 +169,21 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
       );
       assert.equal(photoReply.error, undefined);
 
-      let hiderView = store.viewRoom(roomCode, hider, tPhoto + 1500);
-      if (hiderView.deck.activeDraw) {
-        const keepIds = hiderView.deck.activeDraw.cards
-          .slice(0, hiderView.deck.activeDraw.keepCount)
-          .map((c) => c.instanceId);
-        store.deckActionInRoom(roomCode, hider, {
-          kind: "choose-draw", actionId: "draw-persist-2", keepInstanceIds: keepIds,
-        }, tPhoto + 2000);
-        hiderView = store.viewRoom(roomCode, hider, tPhoto + 2500);
-      }
+      // The photo clue automatically keeps one card. A different radar clue leaves a choice pending.
+      const nextRadar = seekSeekerView.room.menu.find((item) =>
+        item.family === "radar" && !item.isCustomRadius && item.itemId !== radar.itemId,
+      );
+      assert.ok(nextRadar);
+      act(store, roomCode, seeker, tPhoto + 1500, {
+        type: "ask", family: "radar", itemId: nextRadar.itemId, fix: fixAt(startPt, tPhoto + 1500),
+      });
+      const hiderQ2 = store.viewRoom(roomCode, hider, tPhoto + 2000).room.questions.find((q) => q.status === "pending");
+      act(store, roomCode, hider, tPhoto + 2000, {
+        type: "answer-question", questionId: hiderQ2.id, answerCode: hiderQ2.privateComputedAnswer.code,
+      });
+      let hiderView = store.viewRoom(roomCode, hider, tPhoto + 2500);
+      expectedPendingDraw = hiderView.deck.activeDraw;
+      assert.ok(expectedPendingDraw?.cards.length, "The radar clue should leave a draw to resolve after restart");
 
       // If hider drew a curse with castingCost "none" or discard, try playing a curse so activeCurses persistence is tested too
       const freeCurse = hiderView.deck.hand.find((c) =>
@@ -393,6 +205,18 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
       assert.ok(expectedHandIds.length >= 1, "Hider should hold drawn cards before restart");
       expectedHiderActSeq = hiderView.activity.sequence;
       expectedSeekerActSeq = seekerView.activity.sequence;
+      assert.ok(expectedSeekerActSeq >= 1);
+
+      const inspect = new DatabaseSync(dbPath, { timeout: 5000 });
+      try {
+        const live = inspect.prepare("SELECT state_rev, payload FROM rulebook_live_rooms WHERE room_code = ?").get(roomCode);
+        assert.ok(live.state_rev > 1);
+        assert.equal(live.payload.includes(String(anchorFix.latitude)), false);
+        assert.equal(live.payload.includes(String(anchorFix.longitude)), false);
+        assert.equal(inspect.prepare("SELECT count(*) AS count FROM rulebook_room_photos WHERE room_code = ?").get(roomCode).count, 1);
+      } finally {
+        inspect.close();
+      }
     } finally {
       store.close();
     }
@@ -402,7 +226,10 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
   {
     const restarted = api.rulebookStore(dbPath, { now: () => T0 + 10_000 });
     try {
-      // QA clock offset & replay deduplication survive restart
+      // The original free-room request and QA advance still resolve to existing state.
+      const retry = restarted.createFreeRoomFromRulebook(packId, version, hider, "Hider A", T0 + 10_000, true, "group", requestId);
+      assert.ok(retry.ok);
+      assert.equal(retry.roomCode, roomCode);
       const offsetAfter = restarted.roomTime(roomCode, T0 + 10_000) - (T0 + 10_000);
       assert.equal(offsetAfter, expectedQaOffset);
       const dupQa = restarted.advanceQaClock(roomCode, hider, "qa-adv-one-min", "minute", null, T0 + 10_000);
@@ -416,16 +243,18 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
       assert.equal(hiderView.room.phase, "seeking");
       assert.equal(hiderView.room.phaseEndsAt, expectedDeadline);
       assert.equal(hiderView.room.ownAnchorStationId, anchorId);
+      assert.equal(hiderView.room.seats.length, 2);
       assert.deepEqual(hiderView.deck.hand.map((c) => c.instanceId), expectedHandIds);
+      assert.deepEqual(hiderView.deck.activeDraw, expectedPendingDraw);
       assert.equal(hiderView.deck.activeCurses.length, expectedActiveCurseCount);
-      assert.equal(hiderView.room.questions.length, 2);
+      assert.equal(hiderView.room.questions.length, 3);
       assert.equal(hiderView.activity.sequence, expectedHiderActSeq);
 
       // Strict secret isolation for seeker after restart
       assert.equal(seekerView.room.ownAnchorStationId, undefined);
       assert.equal(seekerView.room.foundCode, undefined);
       assert.equal("hand" in seekerView.deck, false);
-      assert.equal(seekerView.room.questions.length, 2);
+      assert.equal(seekerView.room.questions.length, 3);
       assert.equal(seekerView.activity.sequence, expectedSeekerActSeq);
       if (savedCurseCardInstanceId) {
         const dupPlay = restarted.playCardInRoom(roomCode, hider, { cardInstanceId: savedCurseCardInstanceId }, nowAfter, "play-curse-1");
@@ -439,9 +268,32 @@ test("Hide & Seek room survives restart mid-match with locked anchor, private ha
       assert.equal(meta.format, "jpeg");
       assert.equal(meta.exif, undefined);
 
-      // End match via leave -> photo BLOB is purged from rulebook_room_photos and live room is deleted!
-      act(restarted, roomCode, hider, nowAfter + 1000, { type: "leave" });
-      assert.equal(restarted.viewRoomPhoto(roomCode, seeker, photoQuestionId, nowAfter + 1500), undefined);
+      // The unresolved draw can be completed exactly once after the restart.
+      const keepInstanceIds = expectedPendingDraw.cards
+        .slice(0, expectedPendingDraw.keepCount).map(({ instanceId }) => instanceId);
+      const choose = { kind: "choose-draw", actionId: "draw-persist-2", keepInstanceIds };
+      assert.ok(restarted.deckActionInRoom(roomCode, hider, choose, nowAfter + 1000).ok);
+      assert.ok(restarted.deckActionInRoom(roomCode, hider, choose, nowAfter + 1000).ok);
+      const afterChoose = restarted.viewRoom(roomCode, hider, nowAfter + 1000);
+      assert.equal(afterChoose.deck.activeDraw, null);
+      assert.deepEqual(afterChoose.deck.hand.map(({ instanceId }) => instanceId), [...expectedHandIds, ...keepInstanceIds]);
+
+      // Timing out applies the turn result and eventually removes the archived photo and live room.
+      const regroup = restarted.viewRoom(roomCode, hider, expectedDeadline);
+      assert.equal(regroup.room.phase, "regroup");
+      assert.ok(Buffer.isBuffer(restarted.viewRoomPhoto(roomCode, seeker, photoQuestionId, regroup.room.phaseEndsAt - 1)));
+      const inspectRegroup = new DatabaseSync(dbPath, { timeout: 5000 });
+      try {
+        const row = inspectRegroup.prepare("SELECT state_rev FROM rulebook_live_rooms WHERE room_code = ?").get(roomCode);
+        assert.ok(row.state_rev > afterChoose.stateRev);
+      } finally {
+        inspectRegroup.close();
+      }
+      const terminal = restarted.viewRoom(roomCode, seeker, regroup.room.phaseEndsAt);
+      assert.equal(terminal.room.phase, "incomplete");
+      assert.equal(terminal.room.outcome.reason, "regroup_timeout");
+      assert.equal(restarted.viewRoomPhoto(roomCode, seeker, photoQuestionId, regroup.room.phaseEndsAt), undefined);
+      assert.equal(restarted.readRecap(roomCode, seeker).players.length, 2);
 
       const inspect = new DatabaseSync(dbPath, { timeout: 5000 });
       try {
@@ -465,7 +317,7 @@ test("Pending Midtrans orders and settled paid pass, room, and earnings persist 
 
   const creator = "creator-persist-0001";
   const buyer = "buyer-persist-0001";
-  const packId = "comm-persist-paid-claim";
+  const packId = "comm-persist-paid-seek";
   const orderReqId = "req-paid-persist-0001";
 
   let orderId;
@@ -477,7 +329,7 @@ test("Pending Midtrans orders and settled paid pass, room, and earnings persist 
     const store = api.rulebookStore(dbPath, { midtrans, now: () => T0 });
     try {
       const cloned = store.cloneOfficialTemplate(
-        "official-jakarta-compact-claim",
+        "official-jakarta-compact-seek",
         creator,
         { packId, title: "Paid Persistence Pack", byline: "Studio QA", priceIdr: 30_000 },
         T0,
