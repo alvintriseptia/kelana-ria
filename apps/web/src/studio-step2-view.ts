@@ -57,6 +57,8 @@ export type Step2State = {
   mapFailed: boolean;
   lastClickedCoord: GeoCoordinate | null;
   transitCatalog: JakartaTransitCatalog | null;
+  transitStatus: "idle" | "loading" | "ready" | "error";
+  transitPage: number;
   enabledTransitModes: Record<StudioTransitMode, boolean>;
   excludedTransitIds: Set<string>;
   transitQuery: string;
@@ -358,9 +360,6 @@ function renderInspector(
 ): string {
   if (!selected) return "";
   const dis = editable ? "" : "disabled";
-  const gpsBtn = editable
-    ? `<button type="button" class="secondary" data-map-action="gps-move-selected" data-testid="studio-gps-move" ${locatingGps ? "disabled" : ""}>${locatingGps ? "Mencari lokasi…" : "Pakai Lokasi Saya"}</button>`
-    : "";
 
   if (selected.kind === "start") {
     const sp = record.snapshot.startPoint;
@@ -371,7 +370,7 @@ function renderInspector(
         <label class="rb-field"><span>Catatan Akses</span><input id="ed-sp-notes" value="${escapeText(sp.accessNotes ?? "")}" ${dis}></label>
       </div>
       ${renderCoordAccordion(sp.id, "ed-sp-lat", "ed-sp-lng", sp.latitude, sp.longitude, dis)}
-      ${editable ? `<div class="rb-actions"><button type="button" class="primary" data-map-action="apply-selected">Terapkan Titik Awal</button>${gpsBtn}</div>` : ""}
+      ${editable ? `<div class="rb-actions"><button type="button" class="primary" data-map-action="apply-selected">Terapkan Titik Awal</button></div>` : ""}
     </details>`;
   }
 
@@ -403,7 +402,6 @@ function renderInspector(
         editable
           ? `<div class="rb-actions">
               <button type="button" class="primary" data-map-action="apply-selected">Simpan titik</button>
-              ${gpsBtn}
               <button type="button" class="secondary" data-map-action="delete-selected">Hapus Stasiun</button>
             </div>`
           : ""
@@ -426,7 +424,6 @@ function renderInspector(
         editable
           ? `<div class="rb-actions">
               <button type="button" class="primary" data-map-action="apply-selected">Simpan titik</button>
-              ${gpsBtn}
               <button type="button" class="secondary" data-map-action="delete-selected">Hapus POI</button>
             </div>`
           : ""
@@ -463,7 +460,6 @@ function renderInspector(
         editable
           ? `<div class="rb-actions">
               <button type="button" class="primary" data-map-action="apply-selected">Simpan titik</button>
-              ${gpsBtn}
               <button type="button" class="secondary" data-map-action="delete-selected">Hapus Landmark</button>
             </div>`
           : ""
@@ -502,10 +498,7 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
     </div>
     <div class="studio-map-tools" role="group" aria-label="Cari lokasi dan atur tampilan peta">
       <button type="button" class="studio-tool studio-find-location" data-map-drawer="points" aria-expanded="${state.drawer === "points"}">Cari lokasi</button>
-      <button type="button" class="studio-tool" data-map-drawer="transit" aria-expanded="${state.drawer === "transit"}">Transit Jakarta</button>
-      ${editable ? `<button type="button" class="studio-tool" data-map-drawer="osm-pois" aria-controls="st-poi-drawer" aria-expanded="${state.drawer === "osm-pois"}">Kurasi POI</button>` : ""}
       ${state.mapFailed ? "" : '<button type="button" class="studio-tool" data-map-action="recenter">Pusatkan</button>'}
-      ${editable ? `<button type="button" class="studio-tool" data-map-action="gps-add" data-testid="studio-gps-add" ${state.locatingGps ? "disabled" : ""}>${state.locatingGps ? "Mencari lokasi…" : "Pakai Lokasi Saya"}</button>` : ""}
       ${editable ? `<button type="button" class="studio-tool" data-map-action="undo-map" data-testid="studio-map-undo" ${state.undoStack.length === 0 ? "disabled" : ""} aria-label="${lastUndo ? escapeText(`Urungkan: ${lastUndo.label}`) : "Urungkan"}">Urungkan${state.undoStack.length > 0 ? ` (${state.undoStack.length})` : ""}</button>` : ""}
     </div>
     ${state.gpsError ? `<p class="studio-gps-feedback studio-gps-error" role="alert" data-testid="studio-gps-status">${escapeText(state.gpsError)}</p>`
@@ -520,7 +513,7 @@ function renderTransitModes(record: StudioVersionRecord, state: Step2State) {
     </div>`;
 }
 
-function renderBuiltInTransitPanel(
+export function renderBuiltInTransitPanel(
   record: StudioVersionRecord,
   state: Step2State,
   editable: boolean,
@@ -544,7 +537,7 @@ function renderBuiltInTransitPanel(
   const activeCount = inArea.filter(
     (st) => findCatalogStationMatchIndex(record.snapshot.stations, st) >= 0,
   ).length;
-  const page = listPage(state.pointPage, matching.length);
+  const page = listPage(state.transitPage, matching.length);
 
   return `<div class="st-transit-panel" data-testid="jakarta-transit-panel">
     <div class="st-transit-panel-head">
@@ -557,8 +550,10 @@ function renderBuiltInTransitPanel(
       ${TRANSIT_MODE_META.map(({ mode, label }) => `<option value="${mode}" ${state.transitFilter === mode ? "selected" : ""}>${label}</option>`).join("")}
     </select></label>
     ${
-      stations.length === 0
-        ? `<small role="status">Memuat katalog stasiun MRT/LRT/KRL/Transjakarta…</small>`
+      state.transitStatus === "error"
+        ? '<p role="alert">Katalog transit belum dapat dimuat.</p><button type="button" class="secondary" data-map-action="retry-transit">Coba lagi</button>'
+        : state.transitStatus !== "ready"
+        ? '<p role="status">Memuat katalog stasiun…</p>'
         : `<label class="rb-field"><span>Cari stasiun di area</span><input id="st-transit-search" type="search" placeholder="MRT, KRL, LRT, atau Halte TJ..." value="${escapeText(state.transitQuery)}"></label>
            <ul class="st-transit-list">
              ${
@@ -577,7 +572,7 @@ function renderBuiltInTransitPanel(
                      })
                      .join("")
              }
-           </ul>${renderListControls(page, matching.length)}`
+           </ul>${renderListControls(page, matching.length, "transit")}`
     }
     ${editable && !isClaimStudioPack(record.pack) ? '<button type="button" class="secondary" data-map-action="seed-geo">Muat Ulang Data Peta</button>' : ""}
   </div>`;
@@ -589,11 +584,11 @@ function listPage(requested: number, count: number) {
   return Math.min(Math.max(0, requested), Math.max(0, Math.ceil(count / pageSize) - 1));
 }
 
-function renderListControls(page: number, count: number) {
+function renderListControls(page: number, count: number, panel: "point" | "transit" = "point") {
   if (count <= pageSize) return "";
   return `<div class="rb-actions">
-    <button type="button" class="secondary" data-point-page="${page - 1}" ${page === 0 ? "disabled" : ""}>Sebelumnya</button>
-    <button type="button" class="secondary" data-point-page="${page + 1}" ${(page + 1) * pageSize >= count ? "disabled" : ""}>Berikutnya</button>
+    <button type="button" class="secondary" data-${panel}-page="${page - 1}" ${page === 0 ? "disabled" : ""}>Sebelumnya</button>
+    <button type="button" class="secondary" data-${panel}-page="${page + 1}" ${(page + 1) * pageSize >= count ? "disabled" : ""}>Berikutnya</button>
   </div>`;
 }
 
@@ -721,7 +716,6 @@ export function renderStep2Bottom(
     </div>
     <div id="st-map-details" class="studio-map-details" data-collapsed="${state.inspectorCollapsed}">
     ${state.drawer === "points" ? renderPointList(record, state) : ""}
-    ${state.drawer === "transit" ? renderBuiltInTransitPanel(record, state, editable) : ""}
     ${showLandmarkChallenges && isClaimStudioPack(record.pack) && claimStep3
       ? `<fieldset class="studio-point-inspector" data-challenge-fields aria-label="Editor tantangan lokasi">
           <button type="button" class="studio-tool" data-map-action="close-challenges">‹ Kembali ke lokasi</button>
@@ -741,6 +735,13 @@ export function renderStep2Bottom(
     </div>`;
 }
 
+export function renderStudioSources(state: Step2State, editable: boolean) {
+  return `<div class="studio-section-tabs studio-source-tabs" role="group" aria-label="Sumber lokasi">
+    <button type="button" data-map-drawer="transit" aria-controls="st-transit-source" aria-expanded="${state.drawer === "transit"}">Transit Jakarta</button>
+    ${editable ? `<button type="button" data-map-drawer="osm-pois" aria-controls="st-poi-drawer" aria-expanded="${state.drawer === "osm-pois"}">Kurasi POI</button>` : ""}
+  </div>`;
+}
+
 export function renderStep2View(
   record: StudioVersionRecord,
   state: Step2State,
@@ -748,6 +749,11 @@ export function renderStep2View(
   claimStep3?: ClaimStep3State,
 ): string {
   return `<div class="studio-map-editor" data-studio-slot="map-editor">
+    <aside class="studio-map-source" aria-label="Sumber lokasi">
+      <div id="st-source-tabs">${renderStudioSources(state, editable)}</div>
+      <div id="st-transit-source" role="region" aria-label="Katalog transit" tabindex="-1" ${state.drawer === "transit" ? "" : "hidden"}>${state.drawer === "transit" ? renderBuiltInTransitPanel(record, state, editable) : ""}</div>
+      <div id="st-poi-drawer" hidden></div>
+    </aside>
     <section class="studio-map-board" aria-label="Peta permainan">
       <div id="st-step2-top">${renderStep2Top(state, editable)}</div>
       <div id="st-map-host" class="rb-map-host" data-testid="studio-map-host" ${state.mapFailed ? "hidden" : ""}></div>
@@ -757,7 +763,6 @@ export function renderStep2View(
       </div>
     </section>
     <aside class="studio-map-side" aria-label="Editor lokasi dan peta">
-      <div id="st-poi-drawer" hidden></div>
       <div id="st-step2-bottom">${renderStep2Bottom(record, state, editable, claimStep3)}</div>
     </aside>
     <div class="studio-stage-actions">

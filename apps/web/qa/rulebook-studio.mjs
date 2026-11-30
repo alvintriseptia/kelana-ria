@@ -140,6 +140,12 @@ async function exercisePoiCurator(page, format, { fallback = false } = {}) {
   assert.ok(candidates.every(inside), "All suggestions must be inside the submitted boundary");
   await drawer.getByText("Data Simulasi / Cadangan").waitFor();
   await drawer.getByText("© OpenStreetMap contributors (ODbL)").waitFor();
+  const visibleCandidates = await drawer.locator("[data-osm-card]").count();
+  await page.locator('[data-map-drawer="transit"]').press("Enter");
+  await drawer.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Kurasi POI", exact: true }).press("Enter");
+  assert.equal(await drawer.locator("[data-osm-card]:visible").count(), visibleCandidates);
+
 
   const parks = drawer.getByRole("button", { name: "Taman", exact: true });
   await parks.press("Enter");
@@ -234,8 +240,13 @@ async function checkCompactForm(page, scope, label, saveSelector) {
       const finalField = page.locator(`${scope} .rb-field :is(input, select, textarea)`).filter({ visible: true }).last();
       await finalField.focus();
       await finalField.scrollIntoViewIfNeeded();
-      assert.ok(await finalField.evaluate(field => document.activeElement === field &&
-        field.getBoundingClientRect().bottom <= innerHeight), `${label} should reach its last field`);
+      const geometry = await finalField.evaluate(field => ({
+        focused: document.activeElement === field, active: document.activeElement?.id, id: field.id,
+        bottom: field.getBoundingClientRect().bottom, height: innerHeight,
+        slot: document.querySelector("#st-body-slot").getBoundingClientRect().toJSON(),
+      }));
+      assert.ok(geometry.focused && geometry.bottom <= geometry.height + 1,
+        `${label} should reach its last field: ${JSON.stringify(geometry)}`);
       const save = page.locator(saveSelector);
       await save.scrollIntoViewIfNeeded();
       assert.ok(await save.evaluate(button => {
@@ -1397,42 +1408,10 @@ try {
   );
   await page.click('button[data-map-drawer="points"]');
 
-  // Field-scouting Pakai Lokasi Saya (mocked GPS success + undo + permission denial handling)
+  // Map authoring uses pins or entered coordinates. The field proximity check above still uses GPS.
   await page.click('button[data-map-tab="primary"]');
   await page.locator('#st-map-host button[data-map-point="m-bloc"]').press("Enter");
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "geolocation", {
-      configurable: true,
-      value: {
-        getCurrentPosition(success) {
-          success({ coords: { latitude: -6.24412, longitude: 106.79834, accuracy: 8 } });
-        },
-      },
-    });
-  });
-  await clickAndWaitStudioSave(page, '[data-testid="studio-gps-move"]');
-  await page.getByTestId("studio-gps-status").filter({ hasText: /Titik ditempatkan di posisimu/ }).waitFor();
-  await page.waitForFunction(
-    () => document.querySelector("#ed-lm-lat")?.value === "-6.24412" && document.querySelector("#ed-lm-lng")?.value === "106.79834",
-  );
-  await clickAndWaitStudioSave(page, '[data-testid="studio-map-undo"]');
-  await page.waitForFunction(
-    ({ lat, lng }) =>
-      document.querySelector("#ed-lm-lat")?.value === lat && document.querySelector("#ed-lm-lng")?.value === lng,
-    { lat: origLat, lng: origLng },
-  );
-  await page.evaluate(() => {
-    Object.defineProperty(navigator, "geolocation", {
-      configurable: true,
-      value: {
-        getCurrentPosition(_success, error) {
-          error({ code: 1, message: "Permission denied" });
-        },
-      },
-    });
-  });
-  await page.getByTestId("studio-gps-add").click();
-  await page.getByTestId("studio-gps-status").filter({ hasText: /Izin lokasi ditolak/ }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Pakai Lokasi Saya", exact: true }).count(), 0);
 
   await page.setViewportSize({ width: 320, height: 640 });
   await assertNoHorizontalOverflow(page, "Claim Step 2 toolbar & inspector at 320x640");

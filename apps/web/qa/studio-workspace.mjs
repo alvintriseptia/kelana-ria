@@ -40,7 +40,8 @@ async function transfer(page) {
 
 async function inspectViewport(page, label) {
   await assertCleanUiCopy(page, label);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow on ${label}`);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth &&
+    document.documentElement.scrollHeight <= innerHeight), `Overflow on ${label}`);
   const undersized = await page.locator("#st-stepper-slot button:visible, .studio-map-tools button:visible, .studio-stage-actions button:visible, [data-validate-from]:visible").evaluateAll(
     controls => controls.filter(control => {
       const { width, height } = control.getBoundingClientRect();
@@ -70,6 +71,11 @@ try {
       measurements.formats[tag] = formatMeasurements;
       const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
       let canvas;
+      if (tag === "claim" && !baseline) {
+        await page.route("**/api/transit/jakarta", route => route.fulfill({
+          status: 503, json: { error: "synthetic-unavailable" },
+        }), { times: 1 });
+      }
 
       for (let number = 1; number <= 4; number++) {
         const started = performance.now();
@@ -100,7 +106,9 @@ try {
               assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")));
               if (viewport.width >= 731) {
                 const map = await page.locator(".studio-map-board").boundingBox();
+                const source = await page.locator(".studio-map-source").boundingBox();
                 const inspector = await page.locator(".studio-map-side").boundingBox();
+                assert.ok(map.x >= source.x + source.width && Math.abs(source.y - map.y) < 2);
                 assert.ok(inspector.x >= map.x + map.width && Math.abs(inspector.y - map.y) < 2);
               }
             }
@@ -115,6 +123,32 @@ try {
       assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")),
         "The same MapLibre canvas must survive other steps and returning after validation");
       formatMeasurements.retainedCanvasAfterValidation = true;
+      const transit = page.getByRole("button", { name: "Transit Jakarta", exact: true });
+      const poi = page.locator('[data-map-drawer="osm-pois"]');
+      await transit.press("Enter");
+      if (tag === "claim") {
+        await page.getByText("Katalog transit belum dapat dimuat.").waitFor();
+        await page.locator('[data-map-action="retry-transit"]').press("Enter");
+      }
+      const transitQuery = page.getByRole("searchbox", { name: "Cari stasiun di area" });
+      await transitQuery.fill("tidak-ada-stasiun-uji");
+      await page.getByText("Tidak ada stasiun cocok di dalam batas area.").waitFor();
+      await poi.press("Enter");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "st-osm-heading");
+      const [curated] = await Promise.all([
+        page.waitForResponse(response => response.url().endsWith("/studio/curate-pois")),
+        page.getByRole("button", { name: "Cari POI di Area" }).click(),
+      ]);
+      assert.equal((await curated.json()).error, "poi-area-too-large");
+      const poiAlert = page.getByRole("region", { name: "Kurasi POI" }).getByRole("alert");
+      await poiAlert.waitFor();
+      const initialPoiError = await poiAlert.textContent();
+      await transit.press("Enter");
+      assert.equal(await transitQuery.inputValue(), "tidak-ada-stasiun-uji");
+      await poi.press("Enter");
+      assert.equal(await poiAlert.textContent(), initialPoiError);
+      await poi.press("Enter");
+      assert.ok(await canvas.evaluate(el => el.isConnected));
       const inspector = page.getByTestId("step2-inspector");
       const pointName = inspector.locator("input[data-field=name]");
       const originalName = await pointName.inputValue();
@@ -136,15 +170,20 @@ try {
       await save.filter({ hasText: "Tersimpan" }).waitFor();
       assert.equal(await pointName.inputValue(), originalName);
       await step(1).press("Enter");
-      await page.fill("#ed-meta-summary", "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      const summary = "Ringkasan yang tetap ada jika penyimpanan gagal.\n\nParagraf kedua.";
+      const priceHelp = page.getByText("Panduan harga paket", { exact: true });
+      await priceHelp.press("Enter");
+      assert.ok(await page.getByText("Setelah terbit, paket bisa dijual sekali beli di katalog.").isVisible());
+      await page.fill("#ed-meta-summary", summary);
+      assert.equal(await page.locator('[data-preview-field="summary"]').textContent(), summary);
       await page.route("**/api/rulebooks", route => route.fulfill({ status: 503, json: { error: "simulated" } }), { times: 1 });
       await page.locator('button[data-action="save-draft"]').press("Enter");
       await save.filter({ hasText: "Penyimpanan gagal" }).waitFor();
-      assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      assert.equal(await page.inputValue("#ed-meta-summary"), summary);
       await page.locator('button[data-action="save-draft"]').press("Enter");
       await save.filter({ hasNotText: "Penyimpanan gagal" }).waitFor();
       await page.reload();
-      assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang tetap ada jika penyimpanan gagal.");
+      assert.equal(await page.inputValue("#ed-meta-summary"), summary);
       if (tag === "claim") {
         await step(2).press("Enter");
         await pointName.fill("Catatan pribadi sebelum keluar");
