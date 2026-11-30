@@ -13,7 +13,7 @@ Use these stable IDs to scope future Claim issues. They describe expected behavi
 | C05 | Wrong final answer, timeout, abandon or departure starts 20m team-and-landmark cooldown. Verified technical failure preserves eligible active attempt and original timer. Final multi-step evaluation is atomic, retries start fresh and answers reveal only after success. | E02a |
 | C06 | Duplicate/replayed success cannot grant discovery, reward or right twice; successful landmark never repeatable | E02a/E06 |
 | C07 | First claim and each later transfer starts 5m protection; at most one owner | E02a/E03a |
-| C08 | Protected success gives 30 game seconds for Wait/Abandon. Only one attempt or queue at a time. FIFO by Wait acceptance, automatic transfer and no stockpiled rights. Abandon or inaction forfeits right and preserves earned outcomes. | E03a |
+| C08 | Protected success gives 30 game seconds for Wait/Abandon. Only one attempt or queue at a time. FIFO by Wait acceptance, automatic transfer and no stockpiled rights. Abandon, voluntary queue exit or inaction forfeits the right and preserves earned outcomes. | E03a |
 | C09 | Confirmed departure forfeits immediately. Unverified queue head holds position for existing 60s grace, no transfer or bypass until fresh GPS or forfeiture. Old owner retains ownership without renewed protection and may lock. Queue estimates respond to departures, Shield and lock. | E03a/E07 |
 | C10 | Owner on-site uses one lock token; atomically cancels rivals' active attempts and pending rights; locked landmark rejects new starts/retries; already-earned rewards stay | E03b |
 | C11 | Owned counts one regardless of lock; tied ownership uses discoveries; equal both yields shared winners | E04a |
