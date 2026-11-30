@@ -54,7 +54,7 @@ import {
   type ClaimEngineMatch,
 } from "./claim-engine/claim-engine.js";
 import { validateClaimRulebook, validateClaimTeamRulebook } from "./claim-engine/claim-rulebook-validator.js";
-import { createClaimTeamLobby } from "./claim-engine/claim-team-lobby.js";
+import { createClaimTeamRoomStore } from "./claim-engine/claim-team-room-store.js";
 import {
   createMidtransAdapterFromEnv,
   parseMidtransIdrAmount,
@@ -586,55 +586,6 @@ export function rulebookStore(
     return role === "owner" || (!ownerOnly && role === "editor");
   }
 
-  const claimTeamLobbies = new Map<string, NonNullable<ReturnType<typeof createClaimTeamLobby>>>();
-  const claimLobbyKey = (packId: string, version: number) => JSON.stringify([packId, version]);
-
-  function claimTeamLobbyAction(credential: string, packId: string, version: number, input: Record<string, unknown>) {
-    const unavailable = { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
-    const record = getRecord(packId, version);
-    if (!credential.startsWith("user:") || !record || !isClaimTeamRulebook(record.pack) ||
-        (record.status !== "draft" && record.status !== "changes-requested")) return unavailable;
-    const organizer = canAuthor(record, credential, true);
-    const actor = credential.slice(5);
-    const key = claimLobbyKey(packId, version);
-    let lobby = claimTeamLobbies.get(key);
-    if (input.type === "create-claim-team-lobby") {
-      if (!organizer) return unavailable;
-      if (lobby) return { ok: false, status: 409, error: "claim-team-lobby-exists" } as const;
-      if (!validateClaimTeamRulebook(record.pack, record.snapshot).ok) {
-        return { ok: false, status: 400, error: "validation-failed" } as const;
-      }
-      if (!options.hasAccount) return unavailable;
-      lobby = createClaimTeamLobby(record.pack.session, input.roster, options.hasAccount);
-      if (!lobby) return { ok: false, status: 400, error: "invalid-team-roster" } as const;
-      claimTeamLobbies.set(key, lobby);
-    }
-    if (!lobby?.view(packId, version, actor, organizer)) return unavailable;
-    let error: string | undefined;
-    switch (input.type) {
-      case "read-claim-team-lobby":
-      case "create-claim-team-lobby":
-        break;
-      case "set-claim-team-ready":
-        error = lobby.setReady(actor, input.ready);
-        break;
-      case "transfer-claim-captain":
-        error = lobby.transfer(actor, organizer, input.teamId, input.memberId);
-        break;
-      case "close-claim-team-lobby":
-        if (!organizer) return { ok: false, status: 403, error: "organizer-only" } as const;
-        claimTeamLobbies.delete(key);
-        return { ok: true } as const;
-      default:
-        return { ok: false, status: 400, error: "invalid-request" } as const;
-    }
-    if (error) {
-      const status = error === "captain-only" || error === "transfer-forbidden" ? 403 : 400;
-      return { ok: false, status, error } as const;
-    }
-    return { ok: true, lobby: lobby.view(packId, version, actor, organizer) } as const;
-  }
-
   function ownedStudioDraft(credential: string, packId: string, version: number) {
     const record = getRecord(packId, version);
     if (!record || !canAuthor(record, credential)) return undefined;
@@ -802,6 +753,15 @@ export function rulebookStore(
   }
 
   const initNow = (options.now ?? Date.now)();
+  const claimTeamRooms = createClaimTeamRoomStore({
+    db, transact, onCommit, now: options.now ?? Date.now, hasAccount: options.hasAccount ?? (() => false),
+    accessDraft({ packId, version }, credential) {
+      const record = getRecord(packId, version);
+      if (!record || !isClaimTeamRulebook(record.pack) ||
+          (record.status !== "draft" && record.status !== "changes-requested")) return;
+      return { pack: record.pack, snapshot: record.snapshot, organizer: canAuthor(record, credential, true) };
+    },
+  });
   const seedOfficial = (pack: AnyRulebookPack, snapshot: GeoSnapshot) => {
     const existing = getVersionStmt.get(pack.meta.packId, pack.meta.version) as { payload: string } | undefined;
     if (!existing) {
@@ -1152,7 +1112,7 @@ export function rulebookStore(
       }
       if (existing && (isClaimTeamRulebook(existing.pack) || isClaimTeamRulebook(pack)) &&
           existing.pack.meta.schemaVersion !== pack.meta.schemaVersion) return { ok: false, error: "invalid-schema-change" };
-      if (existing && claimTeamLobbies.has(claimLobbyKey(existing.packId, existing.version))) {
+      if (existing && claimTeamRooms.has(existing)) {
         return { ok: false, error: "claim-team-lobby-exists" };
       }
       const previous = existing ?? latestRecord(pack.meta.packId);
@@ -1242,9 +1202,12 @@ export function rulebookStore(
       if (rec.communitySlug && fieldTests.hasOpenTest(rec.communitySlug, packId, version)) {
         return { ok: false, status: 400, error: "field-tests-open" };
       }
+      if (claimTeamRooms.hasStarted({ packId, version })) {
+        return { ok: false, status: 400, error: "claim-team-match-started" } as const;
+      }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
-      onCommit(() => claimTeamLobbies.delete(claimLobbyKey(packId, version)));
+      claimTeamRooms.closeLobby({ packId, version });
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
     });
@@ -3369,7 +3332,10 @@ export function rulebookStore(
     getPassByRoomCode,
     cloneOfficialTemplate,
     saveDraft,
-    claimTeamLobbyAction,
+    claimTeamLobbyAction: (
+      credential: string, packId: string, version: number, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
+    ) => claimTeamRooms.action(credential, { packId, version }, input, stillAuthenticated),
+    subscribeClaimTeam: claimTeamRooms.subscribe,
     submitDraft,
     deleteDraft,
     reviewVersion,
@@ -3415,6 +3381,7 @@ export function rulebookStore(
     seedGeoFromOfficialFixture,
     close: () => {
       clearInterval(fieldDataCleanup);
+      claimTeamRooms.close();
       for (const subs of [...roomSubscribers.values()]) {
         for (const sub of [...subs]) {
           try {

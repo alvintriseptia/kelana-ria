@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { catalogUrl } from "./catalog.mjs";
+import { verifyClaimTeamReconnect } from "./claim-team-reconnect.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -125,7 +126,8 @@ try {
   } finally {
     await buyer.close();
   }
-  console.log("qa:rulebook-claim passed (published edition denies checkout, payment retry, and direct purchase without provider calls or ownership)");
+  await verifyClaimTeamReconnect(browser);
+  console.log("qa:rulebook-claim passed (public admission denial and authorized private team SSE reconnect)");
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));

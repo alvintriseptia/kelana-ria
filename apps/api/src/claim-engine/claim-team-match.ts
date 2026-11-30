@@ -9,7 +9,9 @@ import type {
   ClaimTeamChallengeView,
   ClaimTeamClaimRightDecision,
   ClaimTeamDiscovery,
+  ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
+  ClaimTeamMatchOverview,
   ClaimTeamMatchResult,
   ClaimTeamOwnershipResolution,
   ClaimTeamPermanentLockAction,
@@ -23,7 +25,7 @@ import { verifyGpsAtPoint } from "../seek-engine/geo-evaluator.js";
 import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-validator.js";
 import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
-import { createClaimTeamQueue, type ClaimTeamOwnership } from "./claim-team-queue.js";
+import { createClaimTeamQueue, type ClaimTeamOwnership, type ClaimTeamQueueState } from "./claim-team-queue.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
@@ -47,6 +49,35 @@ type Team = {
   completions: Map<string, Completed>;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
+};
+
+type SavedAttempt = Omit<Attempt, "landmark"> & { landmarkId: string };
+type SavedTeam = Omit<Team, "attempt" | "cooldowns" | "starts" | "discoveries" | "completions"> & {
+  attempt?: SavedAttempt;
+  cooldowns: [string, Cooldown][];
+  starts: [string, { id: string; landmarkId: string }][];
+  discoveries: [string, ClaimTeamDiscovery][];
+  completions: [string, Completed][];
+};
+export type ClaimTeamMatchState = {
+  deadline: number;
+  teams: SavedTeam[];
+  ownership: ClaimTeamOwnership[];
+  queue: ClaimTeamQueueState;
+  finalResult: ClaimTeamMatchResult | null;
+};
+
+type Submission = {
+  attemptId: string;
+  actionId: string;
+  fix: LocationFix;
+  responses: ClaimTeamChallengeResponse[];
+};
+export type ClaimTeamPreparedSubmission = Omit<Submission, "responses"> & {
+  captainRevision: number;
+  correct: boolean;
+  photos: Buffer[];
+  photoError?: string;
 };
 
 type Reply = { ok: false; error: string };
@@ -107,6 +138,8 @@ export function createClaimTeamMatch({
   initialOwnership = [],
   preparePhoto = sanitizeSeekPhoto,
   storePhotos,
+  restored,
+  record = () => {},
 }: {
   pack: ClaimTeamRulebookPack;
   snapshot: GeoSnapshot;
@@ -114,6 +147,8 @@ export function createClaimTeamMatch({
   now: () => number;
   initialOwnership?: ClaimTeamOwnership[];
   preparePhoto?: (encoded: string) => Promise<Buffer>;
+  restored?: ClaimTeamMatchState;
+  record?: (fact: ClaimTeamHistoryFact) => void;
   // Write the batch provisionally and call canCommit before committing. Return a private, discardable receipt
   // only after successful storage. An absent receipt or a thrown error leaves no accepted batch.
   storePhotos: (
@@ -136,24 +171,37 @@ export function createClaimTeamMatch({
   }
 
   const teams = new Map<string, Team>();
+  const saved = restored && structuredClone(restored);
   for (const teamId of lobby.teamIds) {
+    const previous = saved?.teams.find(team => team.id === teamId);
+    if (saved && !previous) throw new Error("Invalid saved Claim team");
+    let attempt: Attempt | undefined;
+    if (previous?.attempt) {
+      const { landmarkId, ...timing } = previous.attempt;
+      const landmark = landmarks.get(landmarkId);
+      if (!landmark) throw new Error("Invalid saved Claim attempt");
+      attempt = { ...timing, landmark };
+    }
     teams.set(teamId, {
-      id: teamId, cooldowns: new Map(), starts: new Map(), discoveries: new Map(), completions: new Map(),
-      permanentLockToken: { status: "available" }, attemptCancellations: [],
+      id: teamId, attempt, cooldowns: new Map(previous?.cooldowns), starts: new Map(previous?.starts),
+      discoveries: new Map(previous?.discoveries), completions: new Map(previous?.completions),
+      permanentLockToken: previous?.permanentLockToken ?? { status: "available" },
+      attemptCancellations: previous?.attemptCancellations ?? [],
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
-  for (const item of initialOwnership) {
+  for (const item of saved?.ownership ?? initialOwnership) {
     if (!landmarks.has(item.landmarkId) || !teams.has(item.ownerTeamId) || ownership.has(item.landmarkId) ||
         !Number.isFinite(item.protectedUntil)) {
       throw new Error("Invalid Claim landmark ownership");
     }
     ownership.set(item.landmarkId, { ...item });
   }
-  const deadline = now() + pack.session.durationMs;
-  let finalResult: ClaimTeamMatchResult | null = null;
+  const deadline = saved?.deadline ?? now() + pack.session.durationMs;
+  if (!saved) record({ activity: "match", kind: "started", at: deadline - pack.session.durationMs });
+  let finalResult = saved?.finalResult ?? null;
   const queue = createClaimTeamQueue({
-    ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs,
+    ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs, restored: saved?.queue, record,
     verify: (id, fix, at) => {
       const point = landmarks.get(id);
       if (!point) throw new Error("Claim Right refers to an unknown landmark");
@@ -165,17 +213,20 @@ export function createClaimTeamMatch({
     const at = reconcile();
     if (at >= deadline) return "game-ended";
     queue.captainChanging(teamId, at);
+    record({ activity: "team", kind: "captain-changed", teamId, at });
     return undefined;
   });
 
   function fail(team: Team, attempt: Attempt, reason: ClaimTeamChallengeFailure, at: number) {
     team.attempt = undefined;
     team.cooldowns.set(attempt.landmark.id, { reason, until: at + cooldownMs, attemptId: attempt.id });
+    record({ activity: "challenge", kind: "closed", teamId: team.id, landmarkId: attempt.landmark.id, reason, at });
   }
 
   function cancelAttempt(team: Team, attempt: Attempt, reason: ClaimTeamAttemptCancellation["reason"], at: number) {
     team.attempt = undefined;
     team.attemptCancellations.push({ attemptId: attempt.id, landmarkId: attempt.landmark.id, at, reason });
+    record({ activity: "challenge", kind: "closed", teamId: team.id, landmarkId: attempt.landmark.id, reason, at });
   }
 
   function standings(): ClaimTeamStanding[] {
@@ -225,8 +276,34 @@ export function createClaimTeamMatch({
         endedAt: deadline, standings: finalStandings,
         winnerTeamIds: finalStandings.filter(team => team.rank === 1).map(team => team.teamId),
       };
+      record({ activity: "match", kind: "ended", at: deadline });
     }
     return at;
+  }
+
+  function snapshotState(): ClaimTeamMatchState {
+    return structuredClone({
+      deadline, ownership: [...ownership.values()], queue: queue.snapshot(), finalResult,
+      teams: [...teams.values()].map(({ attempt, cooldowns, starts, discoveries, completions, ...team }) => {
+        const savedAttempt = attempt && {
+          id: attempt.id, landmarkId: attempt.landmark.id, startedAt: attempt.startedAt,
+          deadline: attempt.deadline, lastFix: attempt.lastFix,
+        };
+        return {
+          ...team, ...(savedAttempt ? { attempt: savedAttempt } : {}),
+          cooldowns: [...cooldowns], starts: [...starts], discoveries: [...discoveries], completions: [...completions],
+        };
+      }),
+    });
+  }
+
+  function overview(): ClaimTeamMatchOverview {
+    const at = reconcile();
+    const result = finalResult && structuredClone(finalResult);
+    return {
+      now: at, deadline, ended: result !== null, result, standings: result?.standings ?? standings(),
+      landmarks: [...landmarks.values()].map(({ id, name }) => ({ id, name, ownership: queue.currentOwnership(id, at) })),
+    };
   }
 
   function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
@@ -328,6 +405,7 @@ export function createClaimTeamMatch({
     };
     team.attempt = attempt;
     team.starts.set(input.actionId, { id: attempt.id, landmarkId: landmark.id });
+    record({ activity: "challenge", kind: "started", teamId: team.id, landmarkId: landmark.id, at });
     return { ok: true as const, attemptId: attempt.id };
   }
 
@@ -403,6 +481,7 @@ export function createClaimTeamMatch({
     // Commit without yielding. Photo submissions recheck the attempt before and after storage.
     owner.locked = true;
     team.permanentLockToken = { status: "spent", landmarkId: landmark.id, at };
+    record({ activity: "ownership", kind: "locked", teamId: team.id, landmarkId: landmark.id, at });
     queue.cancelForLock(landmark.id, at);
     for (const participant of teams.values()) {
       const attempt = participant.attempt;
@@ -412,8 +491,9 @@ export function createClaimTeamMatch({
     return { ok: true as const };
   }
 
-  function complete(team: Team, attempt: Attempt, actionId: string, at: number) {
+  function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
     const { id, challenge } = attempt.landmark;
+    record({ activity: "challenge", kind: "succeeded", teamId: team.id, landmarkId: id, photoCount, at });
     const resolution = queue.offerOrAcquire(team.id, id, attempt.id, attempt.lastFix.timestamp, at);
     team.discoveries.set(id, {
       landmarkId: id,
@@ -444,29 +524,24 @@ export function createClaimTeamMatch({
     return check.ok ? { ...current, attempt } : reject(check.error);
   }
 
-  async function submit(actor: string, input: {
-    attemptId: string; actionId: string; fix: LocationFix; responses: ClaimTeamChallengeResponse[];
-  }) {
+  async function preparePhotos(prepared: ClaimTeamPreparedSubmission, uploads: string[]) {
+    try {
+      return { ...prepared, photos: await Promise.all(uploads.map(preparePhoto)) };
+    } catch (error) {
+      const photoError = error instanceof InvalidPhotoError ? "invalid-photo" : "photo-processing-failed";
+      return { ...prepared, photoError };
+    }
+  }
+
+  function prepareSubmission(actor: string, input: Submission) {
     const { attemptId, actionId } = input;
     if (!isActionId(actionId)) return reject("invalid-request");
     const fix = { ...input.fix };
     const first = submissionEligibility(actor, attemptId, actionId, fix);
     if (!("attempt" in first)) return first;
-    const revision = first.authority.captainRevision;
     const { challenge } = first.attempt.landmark;
     const responses = readResponses(challenge, input.responses);
     if (!responses) return reject("invalid-submission");
-
-    const uploads = responses.flatMap(response => "photoBase64" in response ? [response.photoBase64] : []);
-    let photos: Buffer[] = [];
-    let photoError: string | undefined;
-    if (uploads.length) {
-      try {
-        photos = await Promise.all(uploads.map(preparePhoto));
-      } catch (error) {
-        photoError = error instanceof InvalidPhotoError ? "invalid-photo" : "photo-processing-failed";
-      }
-    }
 
     const correct = challenge.steps.every((step, index) => {
       const response = responses[index];
@@ -477,6 +552,15 @@ export function createClaimTeamMatch({
       }
       return true;
     });
+    const prepared: ClaimTeamPreparedSubmission = {
+      attemptId, actionId, fix, correct, captainRevision: first.authority.captainRevision, photos: [],
+    };
+    const uploads = responses.flatMap(response => "photoBase64" in response ? [response.photoBase64] : []);
+    return uploads.length ? preparePhotos(prepared, uploads) : prepared;
+  }
+
+  function commitSubmission(actor: string, prepared: ClaimTeamPreparedSubmission) {
+    const { attemptId, actionId, fix, captainRevision: revision, photoError, correct, photos } = prepared;
     const commit = submissionEligibility(actor, attemptId, actionId, fix, revision);
     if (!("attempt" in commit)) return commit;
     if (photoError) return reject(photoError);
@@ -511,12 +595,30 @@ export function createClaimTeamMatch({
         return reject("photo-storage-unavailable");
       }
     }
-    return complete(team, attempt, actionId, confirmedAt);
+    return complete(team, attempt, actionId, confirmedAt, photos.length);
+  }
+
+  async function submit(actor: string, input: Submission) {
+    const staged = prepareSubmission(actor, input);
+    const prepared = staged instanceof Promise ? await staged : staged;
+    return "attemptId" in prepared ? commitSubmission(actor, prepared) : prepared;
+  }
+
+  function recover(lastCheckAt: number) {
+    if (!finalResult) queue.recoverPresence(lastCheckAt, Math.max(lastCheckAt, now()));
+    reconcile();
+  }
+
+  function disconnect(actor: string) {
+    const captain = captainAt(actor);
+    if (!captain || captain.at >= deadline) return;
+    const right = queue.view(captain.team.id, captain.at);
+    if (right) queue.losePresence(captain.team.id, right.id, captain.at);
   }
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock,
-    advance: () => { reconcile(); },
+    permanentLock, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    advance: reconcile,
   };
 }

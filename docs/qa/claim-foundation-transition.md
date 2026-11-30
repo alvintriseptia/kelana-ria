@@ -42,6 +42,14 @@ One match clock reconciles attempt deadlines and the existing FIFO transitions i
 
 Future reward offers and effects must join the same clock, expire at or before cutoff, and leave earned discoveries and confirmed results intact. E04b owns persistence and history. The [challenge and replay cases](../../apps/api/test/claim-team-challenge.test.mjs) and [standings and FIFO cases](../../apps/api/test/claim-team-queue.test.mjs) use synthetic games.
 
+### E04b Private recovery and factual history
+
+The existing signed-in Studio staging lobby persists its roster and frozen draft edition. The organizer starts the private match after all teams are ready. Team members receive their own challenge and queue state with the shared standings. An organizer outside the roster receives the board and standings. The private event stream sends committed revision IDs for refreshing authorized state. At cutoff, authorized team members and the organizer can read factual history filtered by team and activity.
+
+The room transaction commits core state, action receipts, and technical photo storage together. Recovery starts a previously verified team's grace at the last durable clock check, preserves existing grace deadlines, and requires fresh captain GPS before transfer. The scheduler reconciles earlier due transitions through the original cutoff. History records confirmed photo outcomes. Private files are purged at cutoff and omitted from all projections. The owner-approved [photo policy follow-up](https://github.com/alvintriseptia/kelana-ria/issues/289) covers post-game file access and retention.
+
+The [SQLite and authorization tests](../../apps/api/test/claim-team-recovery.test.mjs) and [browser stream journey](../../apps/web/qa/claim-team-reconnect.mjs) use synthetic matches and reopen the server against the same SQLite database. Rendered player polish, tactical effects and virtual inputs follow in their respective slices.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

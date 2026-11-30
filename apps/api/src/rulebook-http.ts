@@ -74,6 +74,51 @@ export function rulebookHandler(
   const chat = createStudioAiChat(studioAi, store.studioKnowledge, { ...osmPoiOptions, now }, now);
   const activeSseStreams = new Set<() => void>();
 
+  function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: { packId: string; version: number }) {
+    const session = requireSignedIn(request, response, now());
+    if (!session) return;
+    let sentRevision = 0;
+    let closed = false;
+    let unsubscribe: (() => void) | undefined;
+    let keepalive: ReturnType<typeof setInterval> | undefined;
+    const authenticated = () => resolveUser?.(request, undefined, now())?.userId === session.user.userId;
+    function cleanup() {
+      if (closed) return;
+      closed = true;
+      activeSseStreams.delete(cleanup);
+      clearInterval(keepalive);
+      unsubscribe?.();
+      if (!response.destroyed && !response.writableEnded) response.end();
+    }
+    function write(revision: number) {
+      if (closed || response.destroyed || response.writableEnded || revision <= sentRevision) return;
+      if (!authenticated()) return cleanup();
+      sentRevision = revision;
+      response.write(`id: ${revision}\nevent: rev\ndata: ${JSON.stringify({ revision })}\n\n`);
+    }
+    const sub = store.subscribeClaimTeam(draft, session.cred, write, cleanup);
+    if (!sub) return json(response, 404, { error: "claim-team-lobby-unavailable" }, privateResponse);
+    unsubscribe = sub.unsubscribe;
+    request.socket?.setTimeout(0);
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "private, no-store, no-transform",
+      "X-Accel-Buffering": "no",
+      Connection: "keep-alive",
+    });
+    activeSseStreams.add(cleanup);
+    response.write("retry: 3000\n\n");
+    if (request.headers["last-event-id"] === String(sub.revision)) sentRevision = sub.revision;
+    else write(sub.revision);
+    keepalive = setInterval(() => {
+      if (response.destroyed || response.writableEnded || !authenticated()) cleanup();
+      else response.write(": keepalive\n\n");
+    }, SSE_KEEPALIVE_MS);
+    keepalive.unref?.();
+    response.once("close", cleanup);
+    response.once("error", cleanup);
+  }
+
   function resolveQaFix(action: Record<string, unknown>, roomCode: string, cred: string, ts: number): boolean {
     if (!isObject(action.fix) || !("qaLocationId" in action.fix)) return true;
     if ((!allowHideSeekQa && !store.isDraftPlaytestRoom(roomCode)) || typeof action.fix.qaLocationId !== "string") {
@@ -320,6 +365,13 @@ export function rulebookHandler(
       return;
     }
 
+    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/events$/.exec(path);
+    if (request.method === "GET" && claimTeamEvents) {
+      const draft = studioDraftInput(claimTeamEvents[1], Number(claimTeamEvents[2]));
+      if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      return streamClaimTeam(request, response, draft);
+    }
+
     const photoRoute = /^\/api\/rulebooks\/rooms\/([\w-]+)\/photos\/([\w-]+)$/.exec(path);
     if (request.method === "GET" && photoRoute) {
       const cred = resolveReadCred(request, response, now());
@@ -472,6 +524,9 @@ export function rulebookHandler(
     const isStudioSuggestion = path === "/api/rulebooks/studio/ai-suggest";
     const isKnowledgeIngest = path === knowledgePath + "/ingest";
     const isStudioChat = path === chatPath;
+    const claimTeamUpload = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/submit$/.exec(path);
+    const uploadSession = claimTeamUpload ? requireSignedIn(request, response, now()) : null;
+    if (claimTeamUpload && !uploadSession) return;
     const isPrivateStudioPost = isStudioSuggestion || isKnowledgeIngest || isStudioChat;
     const studioCreator = isPrivateStudioPost ? requireSignedIn(request, response, now()) : null;
     if (isPrivateStudioPost && !studioCreator) return;
@@ -482,7 +537,7 @@ export function rulebookHandler(
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
     const bodyLimit = path === communityPath || path === fieldTestPath || path === fieldFeedbackPath
       ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
-    const raw = await requestBody(request, photoUpload ? maxBase64Length + 1024 : bodyLimit);
+    const raw = await requestBody(request, claimTeamUpload ? 8 * 1024 * 1024 : photoUpload ? maxBase64Length + 1024 : bodyLimit);
     if (raw === undefined) return json(response, 413, { error: "invalid-request" });
     let body: unknown;
     try {
@@ -491,6 +546,16 @@ export function rulebookHandler(
       return json(response, 400, { error: "invalid-request" });
     }
     if (!isObject(body)) return json(response, 400, { error: "invalid-request" });
+    if (claimTeamUpload && uploadSession) {
+      const authenticated = () => resolveUser?.(request, undefined, now())?.userId === uploadSession.user.userId;
+      if (!authenticated()) return json(response, 401, { error: "auth-required" }, privateResponse);
+      const draft = studioDraftInput(claimTeamUpload[1], Number(claimTeamUpload[2]));
+      if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      const result = await store.claimTeamLobbyAction(uploadSession.cred, draft.packId, draft.version, {
+        type: "claim-team-match-action", action: { ...body, type: "submit" },
+      }, authenticated);
+      return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
+    }
 
     if (studioCreator) {
       const privateValues = [
@@ -850,13 +915,16 @@ export function rulebookHandler(
         return;
       }
       if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
-          type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby") {
+          type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
+          type === "start-claim-team-match" || type === "read-claim-team-match" ||
+          type === "claim-team-match-action" || type === "read-claim-team-history") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const draft = studioDraftInput(body.packId, body.version);
         if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
-        const result = store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body);
-        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+        const result = await store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body,
+          () => resolveUser?.(request, undefined, now())?.userId === signedIn.user.userId);
+        return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
       }
       if (type === "save-draft") {
         const signedIn = requireSignedIn(request, response, ts);

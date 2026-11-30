@@ -2,6 +2,7 @@ import type {
   ClaimTeamClaimRightDecision,
   ClaimTeamClaimRightOutcome,
   ClaimTeamClaimRightView,
+  ClaimTeamHistoryFact,
   ClaimTeamLandmarkOwnership,
   ClaimTeamOwnershipResolution,
   LocationFix,
@@ -28,22 +29,47 @@ type Right = {
   decisionExpiresAt: number;
   queued: boolean;
   lastFixAt: number;
-  verifyAfter: number;
+  verifyAfter?: number;
   presence: { verifiedUntil: number } | { graceExpiresAt: number };
 };
 
+export type ClaimTeamQueueState = {
+  rights: Right[];
+  queues: [string, string[]][];
+  outcomes: [string, ClaimTeamClaimRightOutcome][];
+  decisions: [string, [string, DecisionReceipt][]][];
+};
+
 export function createClaimTeamQueue({
-  ownership, deadline, maxFixAgeMs, verify,
+  ownership, deadline, maxFixAgeMs, verify, restored, record,
 }: {
   ownership: Map<string, ClaimTeamOwnership>;
   deadline: number;
   maxFixAgeMs: number;
   verify: (landmarkId: string, fix: LocationFix, at: number) => GpsCheckOutcome;
+  restored?: ClaimTeamQueueState;
+  record: (fact: ClaimTeamHistoryFact) => void;
 }) {
-  const rights = new Map<string, Right>();
-  const queues = new Map<string, Right[]>();
-  const outcomes = new Map<string, ClaimTeamClaimRightOutcome>();
-  const decisions = new Map<string, Map<string, DecisionReceipt>>();
+  const state = restored && structuredClone(restored);
+  const rights = new Map<string, Right>(state?.rights.map(right => [right.teamId, right]));
+  const queues = new Map<string, Right[]>(state?.queues.map(([id, members]) => [id, members.map(teamId => {
+    const right = rights.get(teamId);
+    if (!right || right.landmarkId !== id || !right.queued) throw new Error("Invalid saved Claim FIFO");
+    return right;
+  })]));
+  const outcomes = new Map<string, ClaimTeamClaimRightOutcome>(state?.outcomes);
+  const decisions = new Map<string, Map<string, DecisionReceipt>>(
+    state?.decisions.map(([teamId, receipts]) => [teamId, new Map(receipts)]),
+  );
+
+  function snapshot(): ClaimTeamQueueState {
+    return {
+      rights: [...rights.values()],
+      queues: [...queues].map(([id, entries]) => [id, entries.map(right => right.teamId)]),
+      outcomes: [...outcomes],
+      decisions: [...decisions].map(([teamId, receipts]) => [teamId, [...receipts]]),
+    };
+  }
 
   function verifiedUntil(fixAt: number) {
     // Millisecond clocks accept a fix at the inclusive freshness limit.
@@ -62,6 +88,7 @@ export function createClaimTeamQueue({
 
   function acquire(landmarkId: string, ownerTeamId: string, at: number) {
     ownership.set(landmarkId, { landmarkId, ownerTeamId, protectedUntil: at + protectionMs });
+    record({ activity: "ownership", kind: "acquired", teamId: ownerTeamId, landmarkId, at });
   }
 
   function offerOrAcquire(teamId: string, landmarkId: string, id: string, fixAt: number, at: number): ClaimTeamOwnershipResolution {
@@ -73,14 +100,16 @@ export function createClaimTeamQueue({
     rights.set(teamId, {
       id, teamId, landmarkId,
       decisionExpiresAt: Math.min(at + decisionMs, deadline), queued: false,
-      lastFixAt: fixAt, verifyAfter: -Infinity, presence: { verifiedUntil: verifiedUntil(fixAt) },
+      lastFixAt: fixAt, presence: { verifiedUntil: verifiedUntil(fixAt) },
     });
+    record({ activity: "ownership", kind: "right-offered", teamId, landmarkId, at });
     return "conditional-right";
   }
 
   function finish(right: Right, reason: ClaimTeamClaimRightOutcome["reason"], at: number) {
     rights.delete(right.teamId);
     outcomes.set(right.teamId, { rightId: right.id, landmarkId: right.landmarkId, reason, at });
+    record({ activity: "ownership", kind: "right-closed", teamId: right.teamId, landmarkId: right.landmarkId, reason, at });
     const entries = queues.get(right.landmarkId);
     if (entries && right.queued) {
       entries.splice(entries.indexOf(right), 1);
@@ -95,7 +124,17 @@ export function createClaimTeamQueue({
   }
 
   function enterGrace(right: Right, at: number) {
-    if ("verifiedUntil" in right.presence) right.presence = { graceExpiresAt: at + graceMs };
+    if ("verifiedUntil" in right.presence) {
+      right.presence = { graceExpiresAt: at + graceMs };
+      record({ activity: "ownership", kind: "presence-unverified", teamId: right.teamId, landmarkId: right.landmarkId, at });
+    }
+  }
+
+  function recoverPresence(lastCheckAt: number, recoveredAt: number) {
+    for (const right of rights.values()) {
+      enterGrace(right, lastCheckAt);
+      right.verifyAfter = Math.max(right.verifyAfter ?? -Infinity, recoveredAt);
+    }
   }
 
   function settle(landmarkId: string, at: number) {
@@ -139,10 +178,13 @@ export function createClaimTeamQueue({
   function receiveFix(right: Right, fix: LocationFix, at: number): string | undefined {
     const timestamp = fix?.timestamp;
     const orderedSample = Number.isFinite(timestamp) && timestamp >= 0 && timestamp <= at;
-    if (orderedSample && (timestamp < right.lastFixAt || timestamp <= right.verifyAfter)) return "stale-fix";
+    if (orderedSample && (timestamp < right.lastFixAt || timestamp <= (right.verifyAfter ?? -Infinity))) return "stale-fix";
     const check = verify(right.landmarkId, fix, at);
     if (check.ok) {
-      if ("graceExpiresAt" in right.presence && timestamp === right.lastFixAt) return "stale-fix";
+      if ("graceExpiresAt" in right.presence) {
+        if (timestamp === right.lastFixAt) return "stale-fix";
+        record({ activity: "ownership", kind: "presence-verified", teamId: right.teamId, landmarkId: right.landmarkId, at });
+      }
       right.lastFixAt = timestamp;
       right.presence = { verifiedUntil: verifiedUntil(timestamp) };
       settle(right.landmarkId, at);
@@ -176,6 +218,7 @@ export function createClaimTeamQueue({
       entries.push(right);
       queues.set(right.landmarkId, entries);
       right.queued = true;
+      record({ activity: "ownership", kind: "queued", teamId, landmarkId: right.landmarkId, at });
     } else {
       finish(right, "abandoned", at);
     }
@@ -227,7 +270,7 @@ export function createClaimTeamQueue({
   }
 
   return {
-    currentOwnership, offerOrAcquire, nextEventAt, applyScheduled, endGame,
+    currentOwnership, offerOrAcquire, nextEventAt, applyScheduled, endGame, snapshot, recoverPresence,
     decide, presence, losePresence, captainChanging, cancelForLock, view,
     hasRight: (teamId: string) => rights.has(teamId),
     lastOutcome: (teamId: string) => {
