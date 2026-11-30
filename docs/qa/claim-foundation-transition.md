@@ -56,6 +56,14 @@ Studio can stage a private Competitive Tabletop roster from a validated Claim dr
 
 The [server and browser scenarios](../../apps/api/test/claim-team-recovery.test.mjs) cover synthetic setup, restart and isolation from real GPS, admission and photos. Movement and sampled outcomes are unavailable in this slice and follow in E05b.
 
+### E05b Virtual walking and timed challenges
+
+Competitive Tabletop walks reciprocal frozen paths at 4.5 km/h in game time. Rerouting uses the current simulated position and the shortest available route through the authored path network, including either end of the current segment. Stationary virtual presence is authoritative through reconnect. Field GPS verification continues through its existing path.
+
+The server uses HMAC-SHA-256 to sample once and persists the outcome and accepted-start order with each active timed attempt. Virtual challenges use their configured durations. Earlier accepted starts resolve first when outcomes share a due timestamp. Existing FIFO scheduling precedes those outcomes, and cutoff wins. The same engine grants discoveries and Claim Rights or applies cooldown and lock cancellation. Virtual history follows the existing private-match lifecycle and carries zero photo proofs.
+
+The [recovery suite](../../apps/api/test/claim-team-recovery.test.mjs) exercises synthetic routes, seed repeatability, parity and cutoff. These routes and trial probabilities have no provider integration or field verification.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

@@ -21,7 +21,7 @@ import type {
   GeoSnapshot,
   LocationFix,
 } from "@kelana-ria/contracts";
-import { verifyGpsAtPoint } from "../seek-engine/geo-evaluator.js";
+import { verifyGpsAtPoint, type GpsCheckOutcome } from "../seek-engine/geo-evaluator.js";
 import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-validator.js";
 import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
@@ -37,6 +37,7 @@ type Attempt = {
   startedAt: number;
   deadline: number;
   lastFix: { captainRevision: number; timestamp: number };
+  sampled?: { success: boolean; order: number };
 };
 type Cooldown = { reason: ClaimTeamChallengeFailure; until: number; attemptId: string };
 type Completed = { actionId: string; result: { ok: true; ownership: ClaimTeamOwnershipResolution } };
@@ -65,6 +66,14 @@ export type ClaimTeamMatchState = {
   ownership: ClaimTeamOwnership[];
   queue: ClaimTeamQueueState;
   finalResult: ClaimTeamMatchResult | null;
+};
+
+type ClaimVirtualInputs = {
+  availableAt: (teamId: string, landmarkId: string) => boolean;
+  nextArrivalAt: () => number;
+  advance: (at: number) => void;
+  finish: (at: number) => void;
+  sample: (landmarkId: string, effortMinutes: number) => { durationMs: number; success: boolean; order: number };
 };
 
 type Submission = {
@@ -139,6 +148,7 @@ export function createClaimTeamMatch({
   preparePhoto = sanitizeSeekPhoto,
   storePhotos,
   restored,
+  virtual,
   record = () => {},
 }: {
   pack: ClaimTeamRulebookPack;
@@ -148,6 +158,7 @@ export function createClaimTeamMatch({
   initialOwnership?: ClaimTeamOwnership[];
   preparePhoto?: (encoded: string) => Promise<Buffer>;
   restored?: ClaimTeamMatchState;
+  virtual?: ClaimVirtualInputs;
   record?: (fact: ClaimTeamHistoryFact) => void;
   // Write the batch provisionally and call canCommit before committing. Return a private, discardable receipt
   // only after successful storage. An absent receipt or a thrown error leaves no accepted batch.
@@ -200,19 +211,25 @@ export function createClaimTeamMatch({
   const deadline = saved?.deadline ?? now() + pack.session.durationMs;
   if (!saved) record({ activity: "match", kind: "started", at: deadline - pack.session.durationMs });
   let finalResult = saved?.finalResult ?? null;
+  function verify(teamId: string, point: Landmark, fix: LocationFix | undefined, at: number): GpsCheckOutcome {
+    if (virtual) return virtual.availableAt(teamId, point.id)
+      ? { ok: true, distanceMeters: 0 } : { ok: false, error: "outside-radius" };
+    if (!fix) return { ok: false, error: "invalid-fix" };
+    return verifyGpsAtPoint(point, fix, at, gps, point.interactionRadiusMeters);
+  }
   const queue = createClaimTeamQueue({
-    ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs, restored: saved?.queue, record,
-    verify: (id, fix, at) => {
+    ownership, deadline, maxFixAgeMs: gps.maxGpsFixAgeMs, restored: saved?.queue, record, virtual: Boolean(virtual),
+    verify: (teamId, id, fix, at) => {
       const point = landmarks.get(id);
       if (!point) throw new Error("Claim Right refers to an unknown landmark");
-      return verifyGpsAtPoint(point, fix, at, gps, point.interactionRadiusMeters);
+      return verify(teamId, point, fix, at);
     },
   });
 
   lobby.beforeCaptainTransfer(teamId => {
     const at = reconcile();
     if (at >= deadline) return "game-ended";
-    queue.captainChanging(teamId, at);
+    if (!virtual) queue.captainChanging(teamId, at);
     record({ activity: "team", kind: "captain-changed", teamId, at });
     return undefined;
   });
@@ -248,7 +265,7 @@ export function createClaimTeamMatch({
   }
 
   function nextScheduledAt() {
-    let due = queue.nextEventAt();
+    let due = Math.min(queue.nextEventAt(), virtual?.nextArrivalAt() ?? Infinity);
     for (const { attempt } of teams.values()) {
       if (attempt) due = Math.min(due, attempt.deadline);
     }
@@ -259,14 +276,22 @@ export function createClaimTeamMatch({
     const at = Math.max(now(), finalResult?.endedAt ?? -Infinity);
     if (finalResult) return at;
     for (let due = nextScheduledAt(); due <= at && due < deadline; due = nextScheduledAt()) {
+      virtual?.advance(due);
       queue.applyScheduled(due);
+      const dueAttempts: { team: Team; attempt: Attempt }[] = [];
       for (const team of teams.values()) {
         const attempt = team.attempt;
-        // Attempting and holding a Claim Right are mutually exclusive, so these transitions commute.
-        if (attempt?.deadline === due) fail(team, attempt, "timeout", due);
+        if (attempt?.deadline === due) dueAttempts.push({ team, attempt });
+      }
+      // Earlier accepted virtual starts resolve first when their outcomes share a due time.
+      if (virtual) dueAttempts.sort((a, b) => a.attempt.sampled!.order - b.attempt.sampled!.order);
+      for (const { team, attempt } of dueAttempts) {
+        if (attempt.sampled?.success) complete(team, attempt, attempt.id, due, 0);
+        else fail(team, attempt, attempt.sampled ? "wrong-answer" : "timeout", due);
       }
     }
     if (at >= deadline) {
+      virtual?.finish(deadline);
       queue.endGame();
       for (const team of teams.values()) {
         if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", deadline);
@@ -288,6 +313,7 @@ export function createClaimTeamMatch({
         const savedAttempt = attempt && {
           id: attempt.id, landmarkId: attempt.landmark.id, startedAt: attempt.startedAt,
           deadline: attempt.deadline, lastFix: attempt.lastFix,
+          ...(attempt.sampled ? { sampled: attempt.sampled } : {}),
         };
         return {
           ...team, ...(savedAttempt ? { attempt: savedAttempt } : {}),
@@ -338,7 +364,7 @@ export function createClaimTeamMatch({
       lastClaimRightOutcome: queue.lastOutcome(team.id),
       attempt: attempt ? {
         id: attempt.id, landmarkId: attempt.landmark.id, deadline: Math.min(attempt.deadline, deadline),
-        steps: instructions(attempt.landmark.challenge),
+        steps: virtual ? [] : instructions(attempt.landmark.challenge),
       } : null,
       landmarks: [...landmarks.values()].map(({ id, name, challenge, ...point }) => {
         const cooldown = team.cooldowns.get(id);
@@ -346,7 +372,8 @@ export function createClaimTeamMatch({
         return {
           id, name, ownership: owner, eligibility: eligibility(team, id, at),
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
-            (owner.status === "claimed" || owner.status === "protected") && owner.ownerTeamId === team.id,
+            (owner.status === "claimed" || owner.status === "protected") && owner.ownerTeamId === team.id &&
+            (!virtual || virtual.availableAt(team.id, id)),
           effortMinutes: challenge.effortMinutes,
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
@@ -382,7 +409,7 @@ export function createClaimTeamMatch({
     return check;
   }
 
-  function start(actor: string, input: { landmarkId: string; actionId: string; fix: LocationFix }) {
+  function start(actor: string, input: { landmarkId: string; actionId: string; fix?: LocationFix }) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
     const { team, at } = captain;
@@ -397,11 +424,13 @@ export function createClaimTeamMatch({
     }
     const eligible = eligibility(team, landmark.id, at);
     if (eligible !== "available") return reject(eligible);
-    const check = verifyGpsAtPoint(landmark, input.fix, at, gps, landmark.interactionRadiusMeters);
+    const check = verify(team.id, landmark, input.fix, at);
     if (!check.ok) return reject(check.error);
+    const sampled = virtual?.sample(landmark.id, landmark.challenge.effortMinutes);
     const attempt: Attempt = {
-      id: randomUUID(), landmark, startedAt: at, deadline: at + landmark.challenge.timeLimitMs,
-      lastFix: { captainRevision: captain.authority.captainRevision, timestamp: input.fix.timestamp },
+      id: randomUUID(), landmark, startedAt: at, deadline: at + (sampled?.durationMs ?? landmark.challenge.timeLimitMs),
+      lastFix: { captainRevision: captain.authority.captainRevision, timestamp: input.fix?.timestamp ?? at },
+      ...(sampled ? { sampled: { success: sampled.success, order: sampled.order } } : {}),
     };
     team.attempt = attempt;
     team.starts.set(input.actionId, { id: attempt.id, landmarkId: landmark.id });
@@ -442,7 +471,9 @@ export function createClaimTeamMatch({
     return check.ok ? { ok: true as const } : reject(check.error);
   }
 
-  function decideClaimRight(actor: string, input: ClaimTeamClaimRightDecision) {
+  function decideClaimRight(actor: string, input: ClaimTeamClaimRightDecision | {
+    type: "wait"; actionId: string; rightId: string; fix?: undefined;
+  }) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
     if (!isActionId(input.actionId) || (input.type !== "wait" && input.type !== "abandon")) return reject("invalid-request");
@@ -464,7 +495,7 @@ export function createClaimTeamMatch({
     return error ? reject(error) : { ok: true as const };
   }
 
-  function permanentLock(actor: string, input: ClaimTeamPermanentLockAction) {
+  function permanentLock(actor: string, input: Omit<ClaimTeamPermanentLockAction, "fix"> & { fix?: LocationFix }) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
     const { team, at } = captain;
@@ -475,7 +506,7 @@ export function createClaimTeamMatch({
     const owner = ownership.get(landmark.id);
     if (!owner || owner.ownerTeamId !== team.id) return reject("not-landmark-owner");
     if (owner.locked) return reject("landmark-locked");
-    const check = verifyGpsAtPoint(landmark, input.fix, at, gps, landmark.interactionRadiusMeters);
+    const check = verify(team.id, landmark, input.fix, at);
     if (!check.ok) return reject(check.error);
 
     // Commit without yielding. Photo submissions recheck the attempt before and after storage.
@@ -534,6 +565,7 @@ export function createClaimTeamMatch({
   }
 
   function prepareSubmission(actor: string, input: Submission) {
+    if (virtual) return reject("invalid-request");
     const { attemptId, actionId } = input;
     if (!isActionId(actionId)) return reject("invalid-request");
     const fix = { ...input.fix };
@@ -605,7 +637,7 @@ export function createClaimTeamMatch({
   }
 
   function recover(lastCheckAt: number) {
-    if (!finalResult) queue.recoverPresence(lastCheckAt, Math.max(lastCheckAt, now()));
+    if (!finalResult && !virtual) queue.recoverPresence(lastCheckAt, Math.max(lastCheckAt, now()));
     reconcile();
   }
 

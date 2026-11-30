@@ -7,6 +7,7 @@ import type {
   ClaimTeamRoomInfo,
   ClaimTeamRoomMode,
   ClaimTeamRulebookPack,
+  ClaimTabletopMap,
   ClaimTabletopSpeed,
   GeoSnapshot,
   LocationFix,
@@ -15,6 +16,8 @@ import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lob
 import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 import { freezeTabletopManifest, isTabletopSpeed, type FrozenTabletopManifest } from "./claim-tabletop-manifest.js";
+import { createTabletopTravel, type TabletopTravelState } from "./claim-tabletop-travel.js";
+import { sampleTabletopChallenge } from "./claim-tabletop-sampling.js";
 
 type Edition = { pack: ClaimTeamRulebookPack; snapshot: GeoSnapshot };
 type RoomKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode };
@@ -24,6 +27,8 @@ type Tabletop = {
   seed: string;
   manifest: FrozenTabletopManifest;
   startedAt?: number;
+  travel?: TabletopTravelState;
+  sampleOrder?: number;
 };
 type Snapshot = Edition & {
   schema: 1;
@@ -45,7 +50,7 @@ function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
 const roomKey = ({ packId, version, roomMode }: RoomKey) => JSON.stringify(
   roomMode === "competitive-tabletop" ? [packId, version, roomMode] : [packId, version],
 );
-const activityTypes = new Set(["match", "team", "challenge", "ownership"]);
+const activityTypes = new Set(["match", "team", "challenge", "ownership", "movement"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 
@@ -55,7 +60,7 @@ function rosterRules(pack: ClaimTeamRulebookPack, tabletop: boolean) {
 
 function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
   return state.tabletop
-    ? { mode: "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: false, coreOnly: true }
+    ? { mode: "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
 }
 
@@ -68,6 +73,16 @@ const actionFields: Record<string, readonly string[]> = {
   "leave-queue": ["rightId", "actionId"],
   "queue-presence": ["rightId", "fix"],
   "permanent-lock": ["landmarkId", "actionId", "fix"],
+};
+
+const tabletopActionFields: Record<string, readonly string[]> = {
+  travel: ["landmarkId", "actionId"],
+  "cancel-travel": ["actionId"],
+  start: ["landmarkId", "actionId"],
+  abandon: ["attemptId"],
+  wait: ["rightId", "actionId"],
+  "leave-queue": ["rightId", "actionId"],
+  "permanent-lock": ["landmarkId", "actionId"],
 };
 
 export function createClaimTeamRoomStore({
@@ -149,9 +164,24 @@ export function createClaimTeamRoomStore({
       return observedAt;
     };
     const record = (fact: ClaimTeamHistoryFact) => state.history.push({ sequence: state.history.length + 1, ...fact });
+    const map: ClaimTabletopMap | undefined = state.tabletop && {
+      start: { latitude: state.snapshot.startPoint.latitude, longitude: state.snapshot.startPoint.longitude },
+      boundary: state.snapshot.boundaryPolygon.map(({ latitude, longitude }) => ({ latitude, longitude })),
+      landmarks: state.pack.geography.landmarks.map(({ id, name, latitude, longitude }) => ({ id, name, latitude, longitude })),
+    };
+    const travel = state.tabletop && map && createTabletopTravel(state.tabletop.manifest, map, state.tabletop.travel, record);
+    const tabletop = state.tabletop;
+    const virtual = travel && tabletop && {
+      ...travel,
+      sample(landmarkId: string, effortMinutes: number) {
+        const order = (tabletop.sampleOrder ?? 0) + 1;
+        tabletop.sampleOrder = order;
+        return sampleTabletopChallenge(tabletop.seed, order, landmarkId, effortMinutes, tabletop.manifest);
+      },
+    };
     function startMatch(restored?: ClaimTeamMatchState) {
       return createClaimTeamMatch({
-        pack: state.pack, snapshot: state.snapshot, lobby, now: clock, restored, record,
+        pack: state.pack, snapshot: state.snapshot, lobby, now: clock, restored, record, virtual,
         storePhotos(attemptId, photos, canCommit) {
           // One insert represents the full sanitized batch. The surrounding room transaction owns both writes.
           insertPhoto.run(row.room_key, attemptId, Buffer.concat(photos));
@@ -169,6 +199,7 @@ export function createClaimTeamRoomStore({
     function persist() {
       state.lobby = lobby.snapshot();
       state.match = match?.snapshotState() ?? null;
+      if (state.tabletop && match && travel) state.tabletop.travel = travel.snapshot();
       const payload = JSON.stringify(state);
       let revision = row.revision;
       if (payload !== row.payload) {
@@ -183,7 +214,7 @@ export function createClaimTeamRoomStore({
       return revision;
     }
     return {
-      lobby, state, persist,
+      lobby, state, persist, map, travel,
       get match() { return match; },
       start() {
         if (state.tabletop) state.tabletop.startedAt = clock();
@@ -214,9 +245,45 @@ export function createClaimTeamRoomStore({
     return lobby.view(key.packId, key.version, actor, organizer);
   }
 
-  function matchView(match: Match, actor: string) {
+  type OpenRoom = ReturnType<typeof open>;
+  function matchView(match: Match, actor: string, room: OpenRoom) {
     const team = match.view(actor);
-    return team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
+    const projection = team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
+    return {
+      ...projection,
+      ...(room.map ? {
+        tabletop: { map: room.map, movement: team ? room.travel?.view(team.teamId, team.now) ?? null : null },
+      } : {}),
+    };
+  }
+
+  function actionInTabletop(match: Match, room: OpenRoom, actor: string, input: unknown) {
+    if (!isRecord(input)) return reject("invalid-request");
+    const { type, actionId, landmarkId, rightId, attemptId } = input;
+    const fields = typeof type === "string" && Object.hasOwn(tabletopActionFields, type) ? tabletopActionFields[type] : undefined;
+    if (!fields || Object.keys(input).some(field => field !== "type" && !fields.includes(field))) return reject("invalid-request");
+    const team = match.view(actor);
+    if (!team?.isCaptain) return reject("captain-only", 403);
+    if (type === "travel" || type === "cancel-travel") {
+      if (team.ended) return reject("game-ended");
+      if (typeof actionId !== "string" || (type === "travel" && typeof landmarkId !== "string") || !room.travel) {
+        return reject("invalid-request");
+      }
+      const destination = type === "travel" && typeof landmarkId === "string" ? landmarkId : null;
+      const error = room.travel.move(team.teamId, destination, actionId, team.now, Boolean(team.attempt || team.claimRight));
+      return error ? reject(error) : accept({});
+    }
+    if (type === "abandon" && typeof attemptId === "string") return mutationReply(match.abandon(actor, attemptId));
+    if (typeof actionId !== "string") return reject("invalid-request");
+    if (type === "start" && typeof landmarkId === "string") return mutationReply(match.start(actor, { landmarkId, actionId }));
+    if (type === "permanent-lock" && typeof landmarkId === "string") {
+      return mutationReply(match.permanentLock(actor, { landmarkId, actionId }));
+    }
+    if ((type === "wait" || type === "leave-queue") && typeof rightId === "string") {
+      const decision = type === "wait" ? { type, rightId, actionId } as const : { type: "abandon", rightId, actionId } as const;
+      return mutationReply(match.decideClaimRight(actor, decision));
+    }
+    return reject("invalid-request");
   }
 
   function actionInMatch(match: Match, actor: string, input: unknown) {
@@ -316,14 +383,14 @@ export function createClaimTeamRoomStore({
             return accept({});
           case "start-claim-team-match":
             if (!organizer) reply = reject("organizer-only", 403);
-            else if (match) reply = accept(matchView(match, actor));
+            else if (match) reply = accept(matchView(match, actor, room));
             else if (!lobby.allReady()) reply = reject("teams-not-ready");
             else if (!room.state.pack.geography.landmarks.length || room.state.pack.geography.landmarks.some(point => !point.challenge)) {
               reply = reject("claim-team-challenges-required");
-            } else reply = accept(matchView(room.start(), actor));
+            } else reply = accept(matchView(room.start(), actor, room));
             break;
           case "read-claim-team-match":
-            reply = match ? accept(matchView(match, actor)) : reject("claim-team-match-not-started");
+            reply = match ? accept(matchView(match, actor, room)) : reject("claim-team-match-not-started");
             break;
           case "read-claim-team-history": {
             const { activity, teamId } = input;
@@ -342,7 +409,7 @@ export function createClaimTeamRoomStore({
               break;
             }
             if (virtual) {
-              reply = reject("tabletop-gameplay-unavailable");
+              reply = actionInTabletop(match, room, actor, input.action);
               break;
             }
             const result = actionInMatch(match, actor, input.action);
