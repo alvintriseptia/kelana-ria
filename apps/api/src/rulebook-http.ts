@@ -8,6 +8,7 @@ import type {
   AuthUser,
   ClaimEngineAction,
   ClaimRulebookPack,
+  ClaimTeamRulebookPack,
   GeoSnapshot,
   HideSeekRulebookPack,
   LocationFix,
@@ -848,12 +849,21 @@ export function rulebookHandler(
         json(response, res.ok ? 200 : 400, res.ok ? { ...res, record: studioRecord(res.record) } : res);
         return;
       }
+      if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
+          type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const draft = studioDraftInput(body.packId, body.version);
+        if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const result = store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
       if (type === "save-draft") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const res = store.saveDraft(
           signedIn.cred,
-          body.pack as HideSeekRulebookPack | ClaimRulebookPack,
+          body.pack as HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack,
           body.snapshot as GeoSnapshot,
           ts,
           { rehashSnapshot: Boolean(body.rehashSnapshot) },

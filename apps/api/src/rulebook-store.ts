@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   ActiveRulebookRoomSummary,
   AuthUser,
@@ -11,6 +12,7 @@ import type {
   ClaimOpponentTrackingMode,
   ClaimPresenceEvent,
   ClaimRulebookPack,
+  ClaimTeamRulebookPack,
   ClaimRulebookValidationResult,
   ClaimSeatPosition,
   CommunityBrand,
@@ -51,7 +53,8 @@ import {
   viewClaimEngineMatch,
   type ClaimEngineMatch,
 } from "./claim-engine/claim-engine.js";
-import { validateClaimRulebook } from "./claim-engine/claim-rulebook-validator.js";
+import { validateClaimRulebook, validateClaimTeamRulebook } from "./claim-engine/claim-rulebook-validator.js";
+import { createClaimTeamLobby } from "./claim-engine/claim-team-lobby.js";
 import {
   createMidtransAdapterFromEnv,
   parseMidtransIdrAmount,
@@ -125,8 +128,8 @@ function isRecordedAdapter(adapter: MidtransAdapter): adapter is RecordedMidtran
   return adapter.mode === "recorded-sandbox" && typeof (adapter as Partial<RecordedMidtransAdapter>).setOrderState === "function";
 }
 
-export type AnyRulebookPack = HideSeekRulebookPack | ClaimRulebookPack;
-export type AnyRulebookValidationResult = HideSeekRulebookValidationResult | ClaimRulebookValidationResult;
+export type AnyRulebookPack = HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack;
+export type AnyRulebookValidationResult = HideSeekRulebookValidationResult | ClaimRulebookValidationResult | ReturnType<typeof validateClaimTeamRulebook>;
 
 type ReviewStatus = "submitted" | "published" | "paused";
 type ReviewDecision =
@@ -283,9 +286,10 @@ function catalogOrderId(buyerHash: string, packId: string, version: number, mode
 }
 
 function supportsMode(pack: AnyRulebookPack, mode?: RulebookPlayMode): boolean {
+  if (isClaimTeamRulebook(pack)) return false;
   if (!mode) return true;
   return mode === "solo"
-    ? pack.meta.format === "claim-the-city" && pack.session.minPlayers === 1
+    ? isClaimPack(pack) && pack.session.minPlayers === 1
     : pack.session.maxPlayers >= 2;
 }
 
@@ -293,14 +297,15 @@ function supportsMode(pack: AnyRulebookPack, mode?: RulebookPlayMode): boolean {
 function supportsRoomAdmission<T extends { pack: AnyRulebookPack }>(
   edition: T,
 ): edition is T & { pack: HideSeekRulebookPack } {
-  return edition.pack.meta.format === "hide-and-seek";
+  return edition.pack.meta.format === "hide-and-seek" && !isClaimTeamRulebook(edition.pack);
 }
 
-function isClaimPack(pack: AnyRulebookPack): pack is ClaimRulebookPack {
+function isClaimPack(pack: AnyRulebookPack): pack is ClaimRulebookPack | ClaimTeamRulebookPack {
   return pack.meta.format === "claim-the-city";
 }
 
 function validateAnyPack(pack: AnyRulebookPack, snapshot: GeoSnapshot, requireZonePolygons = false): AnyRulebookValidationResult {
+  if (isClaimTeamRulebook(pack)) return validateClaimTeamRulebook(pack, snapshot);
   return isClaimPack(pack)
     ? validateClaimRulebook(pack, snapshot, { requireZonePolygons })
     : validateHideSeekRulebook(pack, snapshot);
@@ -428,7 +433,7 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
 
 export function rulebookStore(
   databasePath: string,
-  options: { midtrans?: MidtransAdapter; officialPacksDir?: string; now?: () => number } = {},
+  options: { midtrans?: MidtransAdapter; officialPacksDir?: string; now?: () => number; hasAccount?: (id: string) => boolean } = {},
 ) {
   if (databasePath !== ":memory:") mkdirSync(dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath, { timeout: 5000 });
@@ -579,6 +584,55 @@ export function rulebookStore(
     if (!record.communitySlug) return record.ownerHash === digest(credential);
     const role = communityRole(credential, record.communitySlug);
     return role === "owner" || (!ownerOnly && role === "editor");
+  }
+
+  const claimTeamLobbies = new Map<string, NonNullable<ReturnType<typeof createClaimTeamLobby>>>();
+  const claimLobbyKey = (packId: string, version: number) => JSON.stringify([packId, version]);
+
+  function claimTeamLobbyAction(credential: string, packId: string, version: number, input: Record<string, unknown>) {
+    const unavailable = { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
+    const record = getRecord(packId, version);
+    if (!credential.startsWith("user:") || !record || !isClaimTeamRulebook(record.pack) ||
+        (record.status !== "draft" && record.status !== "changes-requested")) return unavailable;
+    const organizer = canAuthor(record, credential, true);
+    const actor = credential.slice(5);
+    const key = claimLobbyKey(packId, version);
+    let lobby = claimTeamLobbies.get(key);
+    if (input.type === "create-claim-team-lobby") {
+      if (!organizer) return unavailable;
+      if (lobby) return { ok: false, status: 409, error: "claim-team-lobby-exists" } as const;
+      if (!validateClaimTeamRulebook(record.pack, record.snapshot).ok) {
+        return { ok: false, status: 400, error: "validation-failed" } as const;
+      }
+      if (!options.hasAccount) return unavailable;
+      lobby = createClaimTeamLobby(record.pack.session, input.roster, options.hasAccount);
+      if (!lobby) return { ok: false, status: 400, error: "invalid-team-roster" } as const;
+      claimTeamLobbies.set(key, lobby);
+    }
+    if (!lobby?.view(packId, version, actor, organizer)) return unavailable;
+    let error: string | undefined;
+    switch (input.type) {
+      case "read-claim-team-lobby":
+      case "create-claim-team-lobby":
+        break;
+      case "set-claim-team-ready":
+        error = lobby.setReady(actor, input.ready);
+        break;
+      case "transfer-claim-captain":
+        error = lobby.transfer(actor, organizer, input.teamId, input.memberId);
+        break;
+      case "close-claim-team-lobby":
+        if (!organizer) return { ok: false, status: 403, error: "organizer-only" } as const;
+        claimTeamLobbies.delete(key);
+        return { ok: true } as const;
+      default:
+        return { ok: false, status: 400, error: "invalid-request" } as const;
+    }
+    if (error) {
+      const status = error === "captain-only" || error === "transfer-forbidden" ? 403 : 400;
+      return { ok: false, status, error } as const;
+    }
+    return { ok: true, lobby: lobby.view(packId, version, actor, organizer) } as const;
   }
 
   function ownedStudioDraft(credential: string, packId: string, version: number) {
@@ -1085,17 +1139,28 @@ export function rulebookStore(
     snapshot: GeoSnapshot,
     now: number,
     options?: { rehashSnapshot?: boolean },
-  ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string } {
+  ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string; validation?: AnyRulebookValidationResult } {
     if (!pack?.meta?.packId) return { ok: false, error: "invalid-metadata" };
     if (pack.meta.isOfficial) return { ok: false, error: "cannot-author-official-pack" };
+    if (isClaimTeamRulebook(pack) && (!snapshot || typeof snapshot !== "object")) {
+      return { ok: false, error: "invalid-snapshot" };
+    }
     return transact(() => {
       const existing = getRecord(pack.meta.packId, pack.meta.version);
       if (existing && (!canAuthor(existing, creatorCredential) || (existing.status !== "draft" && existing.status !== "changes-requested"))) {
         return { ok: false, error: "version-immutable" };
       }
+      if (existing && (isClaimTeamRulebook(existing.pack) || isClaimTeamRulebook(pack)) &&
+          existing.pack.meta.schemaVersion !== pack.meta.schemaVersion) return { ok: false, error: "invalid-schema-change" };
+      if (existing && claimTeamLobbies.has(claimLobbyKey(existing.packId, existing.version))) {
+        return { ok: false, error: "claim-team-lobby-exists" };
+      }
       const previous = existing ?? latestRecord(pack.meta.packId);
       if (previous && (!canAuthor(previous, creatorCredential, !existing) || previous.format !== pack.meta.format)) {
         return { ok: false, error: "pack-unavailable" };
+      }
+      if (previous && isClaimTeamRulebook(previous.pack) && !isClaimTeamRulebook(pack)) {
+        return { ok: false, error: "invalid-schema-change" };
       }
       const communitySlug = previous?.communitySlug;
       if (communitySlug && pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
@@ -1112,6 +1177,9 @@ export function rulebookStore(
           : pack.geography,
       } as AnyRulebookPack;
       const validation = validateAnyPack(normalizedPack, normalizedSnapshot, true);
+      if (isClaimTeamRulebook(normalizedPack) && !validation.ok) {
+        return { ok: false, error: "validation-failed", validation };
+      }
       const record: StoredRulebookRecord = {
         packId: normalizedPack.meta.packId,
         version,
@@ -1144,6 +1212,7 @@ export function rulebookStore(
       if (!canAuthor(rec, creatorCredential, true)) return { ok: false, error: "owner-only" };
       if (rec.status !== "draft" && rec.status !== "changes-requested") return { ok: false, error: "invalid-status" };
       if (rec.communitySlug && rec.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
+      if (isClaimTeamRulebook(rec.pack)) return { ok: false, error: "pack-unavailable" };
       const validation = validateAnyPack(rec.pack, rec.snapshot, true);
       if (!validation.ok) return { ok: false, error: "validation-failed", validation };
       rec.status = "submitted";
@@ -1175,6 +1244,7 @@ export function rulebookStore(
       }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
+      onCommit(() => claimTeamLobbies.delete(claimLobbyKey(packId, version)));
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
     });
@@ -1223,6 +1293,7 @@ export function rulebookStore(
 
       const note = (action === "pause" ? decision.reason : decision.note)?.trim() || null;
       if (action === "publish" || action === "resume") {
+        if (isClaimTeamRulebook(record.pack)) return { ok: false, error: "pack-unavailable" };
         if (record.communitySlug && record.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
         const validation = validateAnyPack(record.pack, record.snapshot, action === "publish");
         if (!validation.ok) return { ok: false, error: "validation-failed", validation };
@@ -1616,7 +1687,7 @@ export function rulebookStore(
     }
     if (metrics?.state === "available" && metrics.landmarkContext?.available) {
       const frozen = fieldTests.frozenRules(testId)?.pack;
-      if (frozen && isClaimPack(frozen)) {
+      if (frozen && isClaimPack(frozen) && !isClaimTeamRulebook(frozen)) {
         const landmarks = new Map(frozen.geography.landmarks.map(({ id, name }) => [id, name]));
         const values = metrics.landmarkContext.entries.flatMap(entry => {
           const name = landmarks.get(entry.landmarkId);
@@ -1655,7 +1726,7 @@ export function rulebookStore(
       ...(!isClaimPack(pack) && { hidingZoneRadiusMeters: pack.geography.hidingZoneRadiusMeters }),
     };
     const targets = isClaimPack(pack)
-      ? pack.geography.landmarks.map(item => ({ id: item.id, zoneId: item.zoneId, name: item.name, ...location(item) }))
+      ? pack.geography.landmarks.map(item => ({ id: item.id, ...("zoneId" in item && { zoneId: item.zoneId }), name: item.name, ...location(item) }))
       : {
           // Clue matching considers the nearest station, including stations where hiding is unavailable.
           stations: snapshot.stations.map(item => ({
@@ -2003,7 +2074,7 @@ export function rulebookStore(
   }
 
   async function createProviderOrder(
-    rec: StoredRulebookRecord, orderId: string, buyerHash: string, now: number, mode?: RulebookPlayMode,
+    rec: StoredRulebookRecord & { pack: HideSeekRulebookPack }, orderId: string, buyerHash: string, now: number, mode?: RulebookPlayMode,
   ): Promise<{ ok: true; order: RulebookOrder } | { ok: false; error: string }> {
     const gross = rec.pack.meta.priceIdr;
     const fee = Math.round(gross * PLATFORM_FEE_RATE);
@@ -3298,6 +3369,7 @@ export function rulebookStore(
     getPassByRoomCode,
     cloneOfficialTemplate,
     saveDraft,
+    claimTeamLobbyAction,
     submitDraft,
     deleteDraft,
     reviewVersion,

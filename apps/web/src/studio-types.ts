@@ -1,5 +1,8 @@
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   ClaimRulebookPack,
+  ClaimTeamGeoSnapshot,
+  ClaimTeamRulebookPack,
   GeoSnapshot,
   HideSeekRulebookPack,
   RulebookFormat,
@@ -22,6 +25,16 @@ export type StudioVersionRecord = {
   reviewNote: string | null;
   pausedReason?: string | null;
 };
+
+export type StudioTeamDraftRecord = Omit<StudioVersionRecord, "pack" | "snapshot"> & {
+  pack: ClaimTeamRulebookPack;
+  snapshot: ClaimTeamGeoSnapshot;
+};
+export type StudioLibraryRecord = StudioVersionRecord | StudioTeamDraftRecord;
+
+export function isTeamDraft(record: StudioLibraryRecord): record is StudioTeamDraftRecord {
+  return isClaimTeamRulebook(record.pack);
+}
 
 export type StudioEarningsRecord = {
   earningsEntryId: string;

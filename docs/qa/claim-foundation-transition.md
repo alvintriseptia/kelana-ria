@@ -10,6 +10,14 @@ For a historical settled order, an authorized settlement retry returns its origi
 
 [E01a / #273](https://github.com/alvintriseptia/kelana-ria/issues/273) owns C01 zone-free team draft and room contracts, C02 captain authorization and the remaining C25 transition at that boundary. Later slices own playable Claim gameplay. Supported platform flows use Hide & Seek fixtures, and historical Claim field reporting can be exercised through its persisted event inputs.
 
+### E01a team draft and lobby
+
+Studio's existing JSON import validates a `claim-city-rulebook-v2` bundle. Its session config specifies team count, team size and duration. Geography contains landmarks and a frozen snapshot without zone definitions, assignments or polygons. A team draft can be inspected and exported in Studio. Submission and Claim gameplay admission stay unavailable. See the [synthetic bundle](../../apps/api/test/fixtures/claim-team-draft.mjs) for the wire format.
+
+The draft owner or community owner can stage a private lobby for that version using an explicit team roster of authenticated account IDs. Read access belongs to the organizer and assigned members. Each team has one captain who can confirm team readiness and transfer authority to another member. Organizer recovery uses the same transfer. The transition changes the captain reference and preserves the team's readiness state.
+
+The staging lobby is in memory, grants no pass or room access, and has no match start. Integration with player-facing invites, GPS, persisted recovery and competitive projections belongs to later slices. The existing publisher, checkout, field and runtime protections from #278 continue to gate gameplay. See the [E01a API scenarios](../../apps/api/test/claim-team-foundation.test.mjs).
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

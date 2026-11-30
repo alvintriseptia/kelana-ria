@@ -466,6 +466,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     cancelChallenge,
     verifyOtp,
     authenticate,
+    hasUser: (userId: string) => Boolean(getUserByIdStmt.get(userId)),
     updateDisplayName,
     listAdmins,
     updateAdmin,

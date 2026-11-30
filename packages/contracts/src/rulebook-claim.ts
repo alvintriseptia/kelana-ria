@@ -5,6 +5,7 @@ import type {
   CurseClearCondition,
   ClaimZonePolygon,
   GeoCoordinate,
+  GeoSnapshot,
   GeoStartPoint,
   RulebookMeta,
   RulebookRoomPassSummary,
@@ -507,3 +508,42 @@ export type ClaimRoomPayloadResponse = {
   pass: RulebookRoomPassSummary;
 };
 
+
+// Foundation teams-only draft and lobby. Gameplay rules are delivered in later slices.
+export type ClaimTeamRules = {
+  minTeams: number;
+  maxTeams: number;
+  minTeamSize: number;
+  maxTeamSize: number;
+  durationMs: number;
+};
+
+export type ClaimTeamRulebookPack = {
+  meta: RulebookMeta<"claim-city-rulebook-v2", "claim-the-city">;
+  session: ClaimTeamRules;
+  geography: Omit<ClaimGeographyRules, "zones" | "landmarks"> & {
+    landmarks: Omit<ClaimLandmarkDefinition, "zoneId">[];
+  };
+};
+
+export type ClaimTeamGeoSnapshot = Omit<GeoSnapshot, "claimZonePolygons">;
+
+export type ClaimTeamRoster = {
+  teamId: string;
+  memberIds: string[];
+  captainId: string;
+};
+
+export type ClaimTeamLobbyView = {
+  packId: string;
+  version: number;
+  isOrganizer: boolean;
+  teamId: string | null;
+  isCaptain: boolean;
+  teams: { teamId: string; memberCount: number; ready: boolean }[];
+  roster: ClaimTeamRoster[];
+};
+
+export function isClaimTeamRulebook(pack: { meta?: { schemaVersion?: string } } | null | undefined): pack is ClaimTeamRulebookPack {
+  return pack?.meta?.schemaVersion === "claim-city-rulebook-v2";
+}

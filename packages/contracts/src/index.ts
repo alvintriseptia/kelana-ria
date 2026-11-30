@@ -99,6 +99,7 @@ export type MapUsageSummary = {
 export type * from "./rulebook.js";
 export type * from "./rulebook-seek.js";
 export type * from "./rulebook-claim.js";
+export { isClaimTeamRulebook } from "./rulebook-claim.js";
 export { matchesClaimInputAnswer } from "./claim-answer.js";
 export type * from "./rulebook-recap.js";
 export * from "./rulebook-activity.js";

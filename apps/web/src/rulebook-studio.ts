@@ -102,6 +102,8 @@ import type {
 } from "./studio-map-editor";
 import {
   isClaimStudioPack,
+  isTeamDraft,
+  type StudioLibraryRecord,
   type StudioEarningsRecord,
   type StudioPack,
   type StudioStep,
@@ -211,7 +213,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let packIdManual = false;
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let jsonBuffer = "";
-  let versions: StudioVersionRecord[] = [];
+  let versions: StudioLibraryRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
   let communities: StudioCommunity[] = [];
@@ -360,7 +362,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     claimStep3.editingCardDraft = null;
   }
 
-  function go(next: StudioView, draft?: StudioVersionRecord, message = "", errors: RulebookValidationIssue[] = []) {
+  function go(next: StudioView, draft?: StudioLibraryRecord, message = "", errors: RulebookValidationIssue[] = []) {
     if (signal.aborted) return;
     refreshSeq++;
     if (next !== "review") closeReviewDialog();
@@ -384,7 +386,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     resetStep3Editors();
     openAccordions.clear();
     step2.selected = null;
-    if (draft && isClaimStudioPack(draft.pack)) {
+    if (draft && !isTeamDraft(draft) && isClaimStudioPack(draft.pack)) {
       claimStep3.challengeTarget = draft.pack.geography.landmarks[0]?.id ?? "backup";
     }
     step2.mapMode = "select";
@@ -531,6 +533,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       ${state === "failed" || state === "pending" ? "<p>Temuan dari pemeriksaan terakhir</p>" : ""}
       <ul id="st-validation-issues" class="studio-validation-issues" aria-label="Kesalahan validasi">
       ${errors.map(error => {
+        if (view === "import") return `<li><div>${escapeText(error.path)}</div><small>${escapeText(error.message)}</small></li>`;
         const fieldVerification = /^(?:unverified-(?:osm|ai)|unedited-ai|unreviewed-challenge|osm-verification-note)/.test(error.code);
         const target = resolveValidationJump(error.path, format, fieldVerification);
         const zone = validationZoneId(error.path) || (error.code === "empty-zone" ? /"([^"]+)"/.exec(error.message)?.[1] ?? "" : "");
@@ -1254,7 +1257,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           reviewVersions = data.versions ?? [];
         }
       } else {
-        const data = await apiJson<{ versions?: StudioVersionRecord[]; earnings?: StudioEarningsRecord[]; communities?: StudioCommunity[]; listings?: StudioTemplate[]; isAdmin?: boolean; error?: string }>(
+        const data = await apiJson<{ versions?: StudioLibraryRecord[]; earnings?: StudioEarningsRecord[]; communities?: StudioCommunity[]; listings?: StudioTemplate[]; isAdmin?: boolean; error?: string }>(
           "/api/rulebooks?role=writer",
         );
         if (seq !== refreshSeq || signal.aborted) return;
@@ -1278,19 +1281,24 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     render();
   }
 
-  function currentDraft(): StudioVersionRecord | undefined {
+  function currentLibraryRecord() {
     return versions.find(v => v.format === format && `${v.packId}@${v.version}` === selectedKey);
   }
 
-  function isEditable(rec: StudioVersionRecord): boolean {
+  function currentDraft(): StudioVersionRecord | undefined {
+    const record = currentLibraryRecord();
+    return record && !isTeamDraft(record) ? record : undefined;
+  }
+
+  function isEditable(rec: StudioLibraryRecord): boolean {
     return rec.status === "draft" || rec.status === "changes-requested";
   }
 
-  function draftCommunity(record: StudioVersionRecord) {
+  function draftCommunity(record: StudioLibraryRecord) {
     return communities.find(community => community.slug === record.communitySlug);
   }
 
-  function canManageDraft(record: StudioVersionRecord): boolean {
+  function canManageDraft(record: StudioLibraryRecord): boolean {
     return !record.communitySlug || draftCommunity(record)?.role === "owner";
   }
 
@@ -1542,7 +1550,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           <div class="studio-empty-quickstarts">
             <button type="button" class="studio-quickstart-btn" data-quickstart-format="claim-the-city" data-testid="studio-quickstart-claim">
               <span class="studio-quickstart-art">${formatHeroCardSvg("claim-the-city")}</span>
-              <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Landmark, tantangan &amp; zona</small></span>
+              <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Templat prototipe</small></span>
             </button>
             <button type="button" class="studio-quickstart-btn" data-quickstart-format="hide-and-seek" data-testid="studio-quickstart-seek">
               <span class="studio-quickstart-art">${formatHeroCardSvg("hide-and-seek")}</span>
@@ -2282,7 +2290,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function renderShell() {
     if (signal.aborted) return;
     syncOpenAccordions();
-    const active = currentDraft();
+    const selected = currentLibraryRecord();
+    const active = selected && !isTeamDraft(selected) ? selected : undefined;
+    const teamDraft = view === "editor" && selected && isTeamDraft(selected) ? selected : undefined;
     if (!root.querySelector("#st-header-slot")) {
       root.innerHTML = `<section class="rb-shell studio-shell" aria-label="Studio Kreator">
         <p id="st-validation-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
@@ -2311,7 +2321,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const heading = {
       home: "Studio Kreator", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
       community: "Komunitas",
-      editor: active?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
+      editor: selected?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
     const saveInfo = editorSaveStatusInfo();
     const showMoreMenu = !authRequired && view !== "review";
@@ -2326,7 +2336,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
           <summary aria-label="Alat Lanjutan">⋯</summary>
           <div class="studio-more-popover" role="menu">
-            ${view === "editor" && active ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
+            ${view === "editor" && selected ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
             <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
           </div>
         </details>` : ""}
@@ -2360,6 +2370,22 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
           <button type="button" class="secondary" data-nav="back">‹ Kembali ke Katalog</button>
         </div>
       </div>`;
+      return;
+    }
+
+    if (teamDraft) {
+      const { minTeams, maxTeams, minTeamSize, maxTeamSize } = teamDraft.pack.session;
+      const landmarkCount = teamDraft.pack.geography.landmarks.length;
+      bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
+        <h3>Draf tim</h3>
+        <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${landmarkCount} landmark</p>
+        <p>Kapten mewakili tim. Permainan belum tersedia.</p>
+        <p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark.</p>
+        <div class="rb-actions">
+          <button type="button" class="secondary" data-action="export-json">Ekspor bundel</button>
+          <button type="button" class="primary" data-studio-view="import">Impor bundel</button>
+        </div>
+      </section>`;
       return;
     }
 
@@ -3989,7 +4015,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
       }
       if (action === "export-json") {
         if (formDirty && !(await flushDirtyFormIfNeeded())) return;
-        const active = currentDraft();
+        const active = currentLibraryRecord();
         if (!active) return;
         triggerStudioBundleDownload(active);
         statusMsg = `Bundel JSON ${active.packId} v${active.version} diekspor.`;
@@ -4014,7 +4040,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         }
         const res = await apiJson<{
           ok?: boolean;
-          record?: StudioVersionRecord;
+          record?: StudioLibraryRecord;
           validation?: { ok: boolean; errors: RulebookValidationIssue[] };
           error?: string;
         }>("/api/rulebooks", {
@@ -4029,7 +4055,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
             : `JSON diimpor sebagai ${res.record.packId} v${res.record.version} dengan kesalahan validasi.`;
           go("editor", res.record, message, res.validation?.errors ?? []);
         } else {
-          errorMsg = res.error ?? "Gagal mengimpor JSON.";
+          errorMsg = res.error === "validation-failed" ? "Aturan tim atau landmark belum valid."
+            : res.error === "claim-team-lobby-exists" ? "Tutup lobi tim sebelum mengubah draf."
+            : res.error ?? "Gagal mengimpor JSON.";
+          if (res.validation?.errors.length) {
+            validationErrors = res.validation.errors;
+            setValidationFeedback({ state: "findings", message: errorMsg });
+          }
           render();
         }
         return;
