@@ -1,6 +1,6 @@
 # Kelana Ria player basemap and tokens
 
-The map comparisons extend the [gameplay prototype](README.md) for [#223](https://github.com/alvintriseptia/kelana-ria/issues/223) and [#232](https://github.com/alvintriseptia/kelana-ria/issues/232). Claim and Seek each use the pastel MapLibre style in the lobby preview and during play. The map retains the upstream geometry and the current rules for check-in, position sharing, and clues.
+The map comparisons extend the [gameplay prototype](README.md) for [#223](https://github.com/alvintriseptia/kelana-ria/issues/223) and [#232](https://github.com/alvintriseptia/kelana-ria/issues/232). Claim and Seek each use the pastel MapLibre style in the lobby preview and during play. The map retains the upstream geometry and the rules used for the comparison. Claim position sharing and scoring reflect the prototype. Shared map and token evidence remains available for interaction design. [Claim transition inventory](../claim-foundation-transition.md)
 
 ## Style and tokens
 

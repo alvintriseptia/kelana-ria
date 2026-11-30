@@ -2,6 +2,8 @@
 
 This clickable workbench covers Claim the City and Hide & Seek using fictional Kota Arunika data. It builds on the current four-step workflow and the validation UX from #220. The production editor audit records what was observed and maps current controls to their proposed home. [Issue #227](https://github.com/alvintriseptia/kelana-ria/issues/227) · [Audit and control inventory](audit.md)
 
+Use this concept for shared Studio interaction patterns. Claim-specific zone authoring and gameplay settings reflect the prototype. Future Claim authoring follows [Foundation C24 and C25](../../foundation/06-acceptance.md#scenarios). [Claim transition inventory](../claim-foundation-transition.md)
+
 ## Open the prototype
 
 From the repository root, install dependencies with the Node version in `.nvmrc` and serve the repository.

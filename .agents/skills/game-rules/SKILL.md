@@ -3,10 +3,12 @@ name: game-rules
 description: Use for changes to edition validation, server-side session transitions, clocks, claims, hidden information, clues or scoring.
 ---
 
-# Exercise the relevant PRD scenarios
+# Exercise the relevant acceptance scenarios
 
-Locate the acceptance IDs on the issue and their exact rows in the PRD. Identify the actor, public and private inputs, server receipt time, phase and expected committed events. Use a deterministic clock, fixed editions and controlled locations. Keep game engines generic and rule-based — never hardcode city names, stations, timers, question catalogs, decks, powerups, or curses in engine code. Author official POC games as validated `RulebookPack` + `GeoSnapshot` assets using the same schema and pre-publish validator as community creator packs.
+For Claim the City, read the targeted [Foundation specifications](../../../docs/foundation/README.md), [C-series scenarios](../../../docs/foundation/06-acceptance.md#scenarios) and applicable [decision gates](../../../docs/foundation/05-decision-log.md#outstanding-semantic-gates-not-approved-by-this-document). The product owner resolves open semantics before affected gameplay work starts, and the community-interest gate still applies. Use the [PRD and acceptance ownership index](../../../docs/acceptance.md) for Hide & Seek and shared requirements. The [transition inventory](../../../docs/qa/claim-foundation-transition.md) identifies prototype evidence.
 
-Run the rule or session tests for the changed transition. Include submissions immediately before and exactly at the deadline, duplicate action IDs, a lost acknowledgment and reconnect after a rival acts. For claims, exercise one owner and the zone counts on two clients. For hiding, inspect the actual seeker payload during briefing, head start and reconnect, then verify reset of private state on role swap. Compare both clients' terminal state.
+Identify the actor, public and private inputs, server receipt time, phase and expected committed events. Use a deterministic clock, fixed editions and controlled locations. Keep engines generic and rule-based. Author official games as validated `RulebookPack` and `GeoSnapshot` assets using the same schema and pre-publish validator as creator packs.
 
-In the PR, link the issue's acceptance IDs to commands and observed results. Use the canonical rules to explain why each winner, draw or void occurs. If a fixture cannot resolve an open product decision, record it on the decision issue. Real-world route feasibility and balance need the field evidence in the release milestone.
+Run the rule or session tests for the changed transition. Include submissions immediately before and exactly at the deadline, duplicate action IDs, a lost acknowledgment and reconnect after a rival acts. For Claim, exercise captain authorization, one owner per landmark, preservation of discoveries and authorized team views as relevant to the cited scenarios. For Hide & Seek, inspect the seeker payload during briefing, head start and reconnect, verify reset of private state on role swap and compare both clients' terminal state.
+
+In the PR, link acceptance IDs to commands and observed results. Use the canonical rules to explain the outcome. Record any unresolved semantics against their owner decision gate. Real-world route feasibility and balance require field evidence.

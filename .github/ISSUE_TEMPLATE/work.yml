@@ -21,7 +21,7 @@ body:
     id: requirements
     attributes:
       label: Requirements
-      description: Link PRD sections and acceptance IDs, or identify the factory requirement.
+      description: Link targeted Foundation sections and C-series IDs for Claim, PRD sections and A-series IDs for Hide & Seek or shared requirements, or identify the Factory requirement.
     validations:
       required: true
   - type: textarea

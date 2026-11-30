@@ -2,6 +2,8 @@
 
 Delivery policy for [issue #87](https://github.com/alvintriseptia/kelana-ria/issues/87) and implementation [#91](https://github.com/alvintriseptia/kelana-ria/issues/91). Players need a prompt when a new decision is available, an acknowledgement after their own action, and a way to catch up after leaving the app.
 
+The Claim examples involving zones, rival photo review and prototype card effects record the earlier game. Keep shared delivery, privacy and recovery guidance. Use [Foundation visibility and timing rules](../foundation/03-tactical-card-compendium.md#espionage-integrity) for future Claim notifications and refer pending semantics to the owner.
+
 ## What players see
 
 | Surface | When it is appropriate |

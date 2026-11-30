@@ -14,6 +14,8 @@ The packet recommends a profile and caps optional source hints. Use `context ISS
 
 On the CLI, use `/model --reasoning=high` if the chosen model supports it, or start a run with `codex --config 'model_reasoning_effort="medium"'`. Use `/compact` as needed after saving a checkpoint. The CLI also supports manual session resume. In Cloud or web contexts, use the effort control if the account and selected model expose it. Otherwise use the current setting and record the profile as an advisory workflow choice. A fresh task or manual resume with the existing branch and handoff is the fallback when context becomes difficult to manage. [Developer settings](https://learn.chatgpt.com/docs/developer-settings) · [Developer commands](https://learn.chatgpt.com/docs/developer-commands?surface=cli)
 
+For Claim work, follow the context packet’s Foundation pointers and the issue’s linked C-series IDs. The PRD pointers still cover shared requirements and Hide & Seek. The [Claim transition inventory](claim-foundation-transition.md#factory-qa) explains why prototype checks remain in the required workflow.
+
 ## Run and recover
 
 1. From current clean main, pick up one ready issue or resume its existing claim with `prepare` after the previous session has stopped. Load its context packet, read the required guidance and follow targeted pointers. Use the full issue and validate the scope yourself.
