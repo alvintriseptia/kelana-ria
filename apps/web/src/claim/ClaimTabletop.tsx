@@ -10,8 +10,8 @@ import { createRoomEventBridge } from "../room-events";
 import { MapHost } from "../ui/MapHost";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
-import { CurseStatus, curseCardNames } from "./TabletopCurseCards";
-import { TabletopRewards } from "./TabletopRewards";
+import { CurseStatus } from "./TabletopCurseCards";
+import { cardNames, TabletopRewards } from "./TabletopRewards";
 import "./claim-tabletop.css";
 
 type Room = { lobby: ClaimTeamLobbyView; speed: ClaimTeamRoomInfo["speed"]; board: TabletopMatch | null; received: number };
@@ -310,6 +310,8 @@ function Board({ room, board, act, busy, events }: {
         onResolve={(offerId, keep, replace) => void action("resolve-reward", { offerId, keep, replace })}
         onShield={(instanceId, landmarkId, expectedProtectedUntil) =>
           action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })}
+        onSecondChance={(instanceId, landmarkId, expectedCooldownUntil) =>
+          action("activate-second-chance", { instanceId, landmarkId, expectedCooldownUntil })}
         onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
@@ -530,7 +532,7 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
       <time>{duration(event.at - startedAt)}</time> · {"teamId" in event && `${teamName(event.teamId)} · `}
       {"landmarkId" in event && event.landmarkId && `${name(event.landmarkId)} · `}
       {event.activity === "tactical" ? <>
-        {curseCardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
+        {cardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
         {event.targetTeamId && ` · Target ${teamName(event.targetTeamId)}`}
       </> : "reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
     </li>)}</ol> : <p>Belum ada catatan yang cocok.</p>}

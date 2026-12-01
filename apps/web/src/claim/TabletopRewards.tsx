@@ -3,7 +3,7 @@ import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeVie
 import { teamName } from "./tabletop-api";
 import { CurseCardForm, isCurseInteractionCard } from "./TabletopCurseCards";
 
-const cardNames: Record<ClaimTeamCardType, string> = {
+export const cardNames: Record<ClaimTeamCardType, string> = {
   fog: "Fog", detour: "Detour", "empty-pocket": "Empty Pocket", "silent-hand": "Silent Hand",
   "fragile-shield": "Fragile Shield", memory: "Memory", "broken-signal": "Broken Signal", "open-hand": "Open Hand",
   shield: "Shield", counter: "Counter", "safe-passage": "Safe Passage",
@@ -20,6 +20,9 @@ const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, strin
   empty: "Tidak ada kartu yang tersedia",
 };
 
+const isPlayable = (type: ClaimTeamCardType) =>
+  type === "shield" || type === "second-chance" || isCurseInteractionCard(type);
+
 type Selection = { keep: string[]; replace: string[] };
 const emptySelection: Selection = { keep: [], replace: [] };
 
@@ -27,19 +30,21 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onCurseCard }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
   duration: (ms: number) => string;
   enabled: boolean;
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
+  onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
 }) {
   const { rewardOffers, hand } = team;
   const [playedId, selectCard] = useState<string>();
   const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
+  const [cooldownTarget, chooseCooldownTarget] = useState<{ id: string; until: number }>();
   const [cardFeedback, setCardFeedback] = useState("");
   const played = hand.find(card => card.instanceId === playedId);
   const shield = played?.cardType === "shield" ? played : undefined;
@@ -47,6 +52,11 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
     point.canRequestShield && point.ownership.status === "protected" && point.ownership.protectedUntil > now
       ? [{ id: point.id, name: point.name, protectedUntil: point.ownership.protectedUntil }] : []);
   const target = eligibleTargets.find(point => shieldTarget?.id === point.id && shieldTarget.protectedUntil === point.protectedUntil);
+  const secondChance = played?.cardType === "second-chance" ? played : undefined;
+  const eligibleCooldowns = team.landmarks.flatMap(point =>
+    point.canRequestSecondChance && point.cooldown && point.cooldown.until > now
+      ? [{ id: point.id, name: point.name, until: point.cooldown.until }] : []);
+  const cooldown = eligibleCooldowns.find(point => cooldownTarget?.id === point.id && cooldownTarget.until === point.until);
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const pending = rewardOffers.filter(offer => offer.status === "pending");
@@ -103,14 +113,15 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
     </section>}
     {hand.length > 0 && <ul class="tabletop-standings" aria-label="Inventaris tim">
       {hand.map(card => <li key={card.instanceId}>
-        {(card.cardType === "shield" || isCurseInteractionCard(card.cardType)) && team.isCaptain && !team.ended
+        {isPlayable(card.cardType) && team.isCaptain && !team.ended
           ? <button type="button" class="secondary" aria-pressed={playedId === card.instanceId} disabled={!enabled}
             onClick={() => {
               selectCard(card.instanceId);
               chooseShieldTarget(undefined);
+              chooseCooldownTarget(undefined);
               setCardFeedback("");
             }}>Pilih {cardNames[card.cardType]}</button>
-          : `${cardNames[card.cardType]}${card.cardType === "shield" || isCurseInteractionCard(card.cardType) ? "" : " · Belum bisa dimainkan"}`}
+          : `${cardNames[card.cardType]}${isPlayable(card.cardType) ? "" : " · Belum bisa dimainkan"}`}
       </li>)}
     </ul>}
     {shield && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Shield">
@@ -132,6 +143,27 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         }}>Gunakan 1 Shield</button>
         <button type="button" class="secondary" disabled={!enabled}
           onClick={() => { selectCard(undefined); chooseShieldTarget(undefined); }}>Batal</button>
+      </div>
+    </section>}
+    {secondChance && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Second Chance">
+      <h3>Second Chance</h3>
+      <p>Gunakan 1 Second Chance untuk menghapus waktu tunggu percobaan ulang, sekali per landmark.</p>
+      {eligibleCooldowns.length > 0 ? <div class="tabletop-actions" role="group" aria-label="Target Second Chance">
+        {eligibleCooldowns.map(point => <button key={point.id} type="button" class="secondary" disabled={!enabled}
+          aria-pressed={cooldown?.id === point.id} onClick={() => chooseCooldownTarget(point)}>
+          {point.name} · {duration(point.until - now)} tersisa
+        </button>)}
+      </div> : <p>Tidak ada waktu tunggu yang dapat dihapus saat ini.</p>}
+      <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!enabled || !cooldown} onClick={async () => {
+          if (cooldown && await onSecondChance(secondChance.instanceId, cooldown.id, cooldown.until)) {
+            setCardFeedback(`Second Chance digunakan di ${cooldown.name}. Percobaan ulang tersedia.`);
+            selectCard(undefined);
+            chooseCooldownTarget(undefined);
+          }
+        }}>Gunakan 1 Second Chance</button>
+        <button type="button" class="secondary" disabled={!enabled}
+          onClick={() => { selectCard(undefined); chooseCooldownTarget(undefined); }}>Batal</button>
       </div>
     </section>}
     {played && isCurseInteractionCard(played.cardType) && team.isCaptain && !team.ended &&

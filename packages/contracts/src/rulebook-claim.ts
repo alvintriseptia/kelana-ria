@@ -726,6 +726,13 @@ export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: "counter" | "safe-passage" };
 export type ClaimTeamCurseAction = ClaimTeamCurseSelection & { actionId: string };
 
+export type ClaimTeamSecondChanceAction = {
+  actionId: string;
+  instanceId: string;
+  landmarkId: string;
+  expectedCooldownUntil: number;
+};
+
 export type ClaimTeamCurseView = {
   active: ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) & { expiresAt: number } | null;
   safePassageUntil: number | null;
@@ -745,7 +752,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"];
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | "second-chance";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
   | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" }
@@ -786,6 +793,7 @@ export type ClaimTeamChallengeView = {
     ownership: ClaimTeamLandmarkOwnershipView;
     canRequestPermanentLock: boolean;
     canRequestShield: boolean;
+    canRequestSecondChance: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
     narrativeHook?: string;

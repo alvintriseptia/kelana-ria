@@ -359,6 +359,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyChallengeRestrictions(curseFixture);
     await verifyInformationCurses(curseFixture);
     await verifyOpenHand(curseFixture);
+    await verifySecondChance(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -382,9 +383,9 @@ function seedDeck(databasePath, packId, seed) {
   }
 }
 
-async function openCurseTestRoom({
+async function openTacticalTestRoom({
   origin, version, draft, routes, challenges, databasePath, east, west, member, click, place, cards, offer,
-}, suffix, seed) {
+}, suffix, seed, failedLandmarkId) {
   const bundle = structuredClone(draft);
   const packId = `${bundle.pack.meta.packId}-${suffix}`;
   bundle.pack.meta.packId = packId;
@@ -404,7 +405,9 @@ async function openCurseTestRoom({
     ],
     manifest: {
       starts: [{ teamId: "east", landmarkId: garden.id }, { teamId: "west", landmarkId: hall.id }],
-      routes, challenges: challenges.map(challenge => ({ ...challenge, durationMs: 4_000, successProbability: 1 })),
+      routes, challenges: challenges.map(challenge => ({
+        ...challenge, durationMs: 4_000, successProbability: challenge.landmarkId === failedLandmarkId ? 0 : 1,
+      })),
     },
   });
   const url = `${origin}/?play=claim-tabletop&pack=${packId}&version=${version}`;
@@ -435,7 +438,7 @@ async function openCurseTestRoom({
 async function verifyCurseCards(fixture) {
   const { results, click, fit, advance, cards, walkTo, shortSuccess } = fixture;
   const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
-    await openCurseTestRoom(fixture, "curse", "12c4");
+    await openTacticalTestRoom(fixture, "curse", "12c4");
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
@@ -527,7 +530,7 @@ async function verifyCurseCards(fixture) {
 async function verifyChallengeRestrictions(fixture) {
   const { results, advance, cards, click, fit, place, shortSuccess, walkTo } = fixture;
   const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
-    await openCurseTestRoom(fixture, "restrictions", "2dc8");
+    await openTacticalTestRoom(fixture, "restrictions", "2dc8");
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
@@ -623,7 +626,7 @@ async function verifyChallengeRestrictions(fixture) {
 async function verifyInformationCurses(fixture) {
   const { results, advance, cards, click, fit, offer, place, walkTo } = fixture;
   const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
-    await openCurseTestRoom(fixture, "information", "2b");
+    await openTacticalTestRoom(fixture, "information", "2b");
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
@@ -725,7 +728,7 @@ async function verifyInformationCurses(fixture) {
 async function verifyOpenHand(fixture) {
   const { results, advance, cards, click, fit, offer, shortSuccess } = fixture;
   const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
-    await openCurseTestRoom(fixture, "open-hand", "17");
+    await openTacticalTestRoom(fixture, "open-hand", "17");
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
@@ -775,4 +778,54 @@ async function verifyOpenHand(fixture) {
   await disclosure(observer).waitFor({ state: "detached" });
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifySecondChance(fixture) {
+  const { results, advance, cards, click, fit, place, walkTo } = fixture;
+  const { a, b, observer, garden, stop, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "second-chance", "11", "reward-0");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Second Chance"]);
+  await cards(observer.page);
+  await observer.page.getByRole("list", { name: "Inventaris tim" }).getByText("Second Chance", { exact: true }).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: "Pilih Second Chance" }).count(), 0);
+  await cards(b.page);
+  assert.equal(await b.page.getByText("Second Chance", { exact: true }).count(), 0);
+
+  await click(a.page, "Pilih Second Chance");
+  const card = panel(a, "Second Chance");
+  const confirm = card.getByRole("button", { name: "Gunakan 1 Second Chance", exact: true });
+  await card.getByText("Tidak ada waktu tunggu yang dapat dihapus saat ini.").waitFor();
+  assert.ok(await confirm.isDisabled());
+  await click(card, "Batal");
+  await click(a.page, "Peta");
+  await walkTo(a, stop.name);
+  await start(a, stop);
+  advance(4_000);
+  await a.page.getByText(/Pos Hadiah 1 · Tantangan virtual gagal/).waitFor();
+  assert.ok(await a.page.getByRole("button", { name: "Mulai tantangan", exact: true }).isDisabled());
+
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await cards(a.page);
+  await click(a.page, "Pilih Second Chance");
+  const target = card.getByRole("button", { name: /Pos Hadiah 1/ });
+  await target.click();
+  assert.equal(await target.getAttribute("aria-pressed"), "true");
+  assert.ok((await target.boundingBox()).height >= 44);
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-second-chance-390.png"), fullPage: true });
+  await confirm.press("Enter");
+  await status(a, "Second Chance digunakan di Pos Hadiah 1. Percobaan ulang tersedia.").waitFor();
+  await click(a.page, "Peta");
+  await a.page.getByRole("button", { name: "Mulai tantangan", exact: true }).isEnabled().then(enabled => assert.ok(enabled));
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+  assert.equal((await a.send("read-claim-team-match")).match.attempt, null);
+  await place(a.page, stop.name);
+  await start(a, stop);
+  advance(4_000);
+  await a.page.getByText(/Pos Hadiah 1 · Tantangan virtual gagal/).waitFor();
 }

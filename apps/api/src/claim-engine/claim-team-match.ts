@@ -26,6 +26,7 @@ import type {
   ClaimTeamRulebookPack,
   ClaimTeamRewardOffer,
   ClaimTeamRewardSelection,
+  ClaimTeamSecondChanceAction,
   ClaimTeamShieldAction,
   ClaimTeamStanding,
   GeoSnapshot,
@@ -85,6 +86,7 @@ type Team = {
   id: string;
   attempt?: Attempt;
   cooldowns: Map<string, Cooldown>;
+  secondChanceUsed: Set<string>;
   starts: Map<string, { id: string; landmarkId: string }>;
   discoveries: Map<string, ClaimTeamDiscovery>;
   completions: Map<string, Completed>;
@@ -96,10 +98,11 @@ type Team = {
 };
 
 type SavedAttempt = Omit<Attempt, "landmark"> & { landmarkId: string };
-type SavedTeam = Omit<Team, "attempt" | "cooldowns" | "starts" | "discoveries" | "completions" | "rewardOffers"> & {
+type SavedTeam = Omit<Team, "attempt" | "cooldowns" | "secondChanceUsed" | "starts" | "discoveries" | "completions" | "rewardOffers"> & {
   rewardOffers?: RewardOffer[];
   attempt?: SavedAttempt;
   cooldowns: [string, Cooldown][];
+  secondChanceUsed?: string[];
   starts: [string, { id: string; landmarkId: string }][];
   discoveries: [string, ClaimTeamDiscovery][];
   completions: [string, Completed][];
@@ -242,6 +245,7 @@ export function createClaimTeamMatch({
     }
     teams.set(teamId, {
       id: teamId, attempt, cooldowns: new Map(previous?.cooldowns), starts: new Map(previous?.starts),
+      secondChanceUsed: new Set(previous?.secondChanceUsed),
       discoveries: new Map(previous?.discoveries), completions: new Map(previous?.completions),
       permanentLockToken: previous?.permanentLockToken ?? { status: "available" },
       attemptCancellations: previous?.attemptCancellations ?? [],
@@ -451,7 +455,7 @@ export function createClaimTeamMatch({
   function snapshotState(): ClaimTeamMatchState {
     return structuredClone({
       deadline, ownership: [...ownership.values()], queue: queue.snapshot(), finalResult, tacticalDeck: tacticalDeck.snapshot(),
-      teams: [...teams.values()].map(({ attempt, cooldowns, starts, discoveries, completions, ...team }) => {
+      teams: [...teams.values()].map(({ attempt, cooldowns, secondChanceUsed, starts, discoveries, completions, ...team }) => {
         const savedAttempt = attempt && {
           id: attempt.id, landmarkId: attempt.landmark.id, startedAt: attempt.startedAt,
           deadline: attempt.deadline, lastFix: attempt.lastFix,
@@ -459,7 +463,9 @@ export function createClaimTeamMatch({
         };
         return {
           ...team, ...(savedAttempt ? { attempt: savedAttempt } : {}),
-          cooldowns: [...cooldowns], starts: [...starts], discoveries: [...discoveries], completions: [...completions],
+          cooldowns: [...cooldowns],
+          ...(secondChanceUsed.size ? { secondChanceUsed: [...secondChanceUsed] } : {}),
+          starts: [...starts], discoveries: [...discoveries], completions: [...completions],
         };
       }),
     });
@@ -474,18 +480,18 @@ export function createClaimTeamMatch({
     };
   }
 
-  function landmarkEligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
+  function landmarkEligibility(team: Team, id: string, at: number, ignoreCooldown = false): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
     if (at >= deadline) return "game-ended";
     if (ownership.get(id)?.locked) return "landmark-locked";
     if (team.discoveries.has(id)) return "already-discovered";
-    if ((team.cooldowns.get(id)?.until ?? 0) > at) return "cooldown";
+    if (!ignoreCooldown && (team.cooldowns.get(id)?.until ?? 0) > at) return "cooldown";
     const curse = activeCurse(team);
     if (curse?.cardType === "detour" && curse.landmarkId === id) return "detour-blocked";
     return "available";
   }
 
-  function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
-    const landmark = landmarkEligibility(team, id, at);
+  function eligibility(team: Team, id: string, at: number, ignoreCooldown = false): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
+    const landmark = landmarkEligibility(team, id, at, ignoreCooldown);
     if (landmark !== "available") return landmark;
     if (team.attempt) return "active-attempt";
     if (queue.hasRight(team.id)) return "pending-claim-right";
@@ -554,6 +560,8 @@ export function createClaimTeamMatch({
             (!virtual || virtual.availableAt(team.id, id)),
           canRequestShield: authority.isCaptain && curse !== "fragile-shield" && owner.status === "protected" && owner.ownerTeamId === team.id &&
             !ownership.get(id)?.shieldUsed && (!virtual || virtual.availableAt(team.id, id)),
+          canRequestSecondChance: authority.isCaptain && Boolean(cooldown && cooldown.until > at) &&
+            !team.secondChanceUsed.has(id) && eligibility(team, id, at, true) === "available",
           ...(curse !== "memory" || team.discoveries.has(id) ? { effortMinutes: challenge.effortMinutes } : {}),
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
@@ -795,6 +803,37 @@ export function createClaimTeamMatch({
     return payment;
   }
 
+  function activateSecondChance(actor: string, input: ClaimTeamSecondChanceAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { landmarkId, instanceId, actionId, expectedCooldownUntil } = input;
+    if (!landmarks.has(landmarkId) || !isActionId(instanceId) || !isActionId(actionId) || !Number.isFinite(expectedCooldownUntil)) {
+      return reject("invalid-request");
+    }
+
+    const eligible = eligibility(team, landmarkId, at, true);
+    if (eligible !== "available") return reject(eligible);
+    if (team.secondChanceUsed.has(landmarkId)) return reject("second-chance-already-used");
+    const cooldown = team.cooldowns.get(landmarkId);
+    if (!cooldown || cooldown.until <= at) return reject("cooldown-unavailable");
+    if (cooldown.until !== expectedCooldownUntil) return reject("cooldown-changed");
+    if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === "second-chance")) {
+      return reject("card-unavailable");
+    }
+
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "discard",
+    });
+    if (!payment.ok) return payment;
+    // Keep the attempt outcome so a late submission still receives its original timeout.
+    cooldown.until = at;
+    team.secondChanceUsed.add(landmarkId);
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "second-chance", landmarkId, at });
+    return payment;
+  }
+
   function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -968,7 +1007,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),
