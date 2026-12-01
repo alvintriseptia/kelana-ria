@@ -68,7 +68,7 @@ Index previews by foundations/tokens, primitives, game objects and compatible st
 |---|---|
 | #386 · Board to mission | Persistent HUD/map/dock, own-team context, tactical marker and fallback, briefing and supported response through pending, rejection and confirmed feedback. |
 | #387 · Hand and competition | Extend that same path with actual offer semantics, inspection, consumption, Skor, prioritized notices, effects and optional cues. Preview a second edition. |
-| #387 · Separate lifecycle review units | Deliver lobby + readiness as an entry slice and final standings + recorded journeys as an exit slice. Each may land in an independently reviewed internal change. Keep evidence together for #388. |
+| [#391 · Entry](https://github.com/alvintriseptia/kelana-ria/issues/391) and [#392 · Results](https://github.com/alvintriseptia/kelana-ria/issues/392) | Each follows #386 in its own internal PR. Entry delivers lobby + readiness. Results delivers final standings + recorded journeys. Collect both alongside #387 for #388. |
 | #388 · Owner gate | Present exact interactive Lab revision, fixture instructions, mobile comparisons, behavior results, limits and open defects. Record explicit acceptance or revisions per reviewed surface. Only then wire accepted components to live adapters and regress normal entry points. Routine changes inside accepted patterns use ordinary review. |
 
 Consult the reuse inventory once per affected surface. Keep issue packets short, link the applicable section, and use existing Factory telemetry only for observed measurements. Independent gameplay rules, security, release and Studio work retain their existing gates.
