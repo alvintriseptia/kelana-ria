@@ -6,6 +6,10 @@ This pack accompanies [DS01 #384](https://github.com/alvintriseptia/kelana-ria/i
 
 Open [experience-reference.html](./experience-reference.html) locally in a browser (download raw file or use a checkout). It is a self-contained reconstruction of the discussion's illustrative wireframes and interaction demos, not an export of the original ChatGPT widgets, not approved production artwork, and not a replacement for the future shared-component Design Lab. No external dependencies, real GPS, server calls, or live game data. All fixtures are synthetic. A GitHub source preview does not execute HTML.
 
+## Current review status · 2 December 2026
+
+Use iteration 10 as the visual reference. The owner approved Nature Green (Forest `#104A40`, Lime `#D9F181`) during finalization. This supersedes the provisional D14 palette and historical pending-color notes below. Token pairings still need contrast checks in rendered components. The five-scene opening, horizontal multi-team score strip, inventory carousel and isolated finish cinematic are historical alternatives. See [reference browser evidence](browser-review.md) and [canonical specification delivery](https://github.com/alvintriseptia/kelana-ria/issues/384).
+
 ## How to use
 
 Read the relevant rows and corresponding examples, then inspect existing production components. The reference captures intention, not pixel-perfect acceptance. Do not copy third-party game branding, illustrations, sound, or screenshots into the product. Do not hardcode illustrative teams, ranks, card effects, timings, or mechanics. The exact images returned by the original conversation's dynamic image searches are not available for export here; the reference names and original search themes below preserve their intent. No third-party images are redistributed.
@@ -31,7 +35,7 @@ Read the relevant rows and corresponding examples, then inspect existing product
 | D11e | Emotional game lifecycle | HTML lobby, opening, final stretch, finish; all teams' journeys, optional phases, confirmed results, no replay on reconnect |
 | D12 | Cinematic + tactile audio, optional haptics | HTML original synthetic audio sampler; no continuous exploration BGM, independent controls, graceful unsupported fallback |
 | D13 | Shared DNA, unique edition identity | HTML Blok M / Jakarta theme comparison, protected team and semantic tokens; no theme editor scope |
-| D14 | Urban Energy | HTML swatches; provisional #E95D3F, #192B35, #F5F2E9, #EFC16C; validate contrast before locking |
+| D14 | Nature Green | Forest primary and Lime accent. Urban Energy remains a historical comparison. |
 | D15 | Geometric Editorial + Stylized 3D | Asset reference briefs below; static 3D-style artwork, original/licensed, not a real-time 3D engine |
 | D16 | Functional / Expressive / Immersive profiles | HTML three-surface comparison (Studio / catalog / gameplay) |
 | D17 | Production-component Design Lab, incremental Golden Vertical Slice | HTML reference path is illustrative only. Actual DS02/DS03 use real reusable components; owner approval DS04 before significant live visual rollout. |
