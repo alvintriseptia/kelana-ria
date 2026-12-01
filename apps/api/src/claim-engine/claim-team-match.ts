@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { matchesClaimInputAnswer } from "@kelana-ria/contracts";
 import type {
   ClaimTeamAttemptCancellation,
+  ClaimTeamCardType,
   ClaimTeamChallenge,
   ClaimTeamChallengeAnswer,
   ClaimTeamChallengeFailure,
@@ -43,6 +44,7 @@ const shieldExtensionMs = 120_000;
 const curseCards = {
   fog: { durationMs: 8 * 60_000, sacrifices: 1 },
   memory: { durationMs: 6 * 60_000, sacrifices: 1 },
+  "open-hand": { durationMs: 4 * 60_000, sacrifices: 1 },
   "fragile-shield": { durationMs: 5 * 60_000, sacrifices: 1 },
   "silent-hand": { durationMs: 5 * 60_000, sacrifices: 1 },
   detour: { durationMs: 5 * 60_000, sacrifices: 2 },
@@ -497,6 +499,18 @@ export function createClaimTeamMatch({
       : { status: owner.status, ownerIdentity: "hidden" };
   }
 
+  function revealedOpponentHands(team: Team): ClaimTeamChallengeView["revealedOpponentHands"] {
+    return [...teams.values()].flatMap(target => {
+      if (target === team || activeCurse(target)?.cardType !== "open-hand") return [];
+      const counts = new Map<ClaimTeamCardType, number>();
+      for (const { cardType } of tacticalDeck.hand(target.id)) {
+        counts.set(cardType, (counts.get(cardType) ?? 0) + 1);
+      }
+      const cards = [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([cardType, count]) => ({ cardType, count }));
+      return [{ teamId: target.id, cards }];
+    });
+  }
+
   function view(actor: string, fix?: LocationFix): ClaimTeamChallengeView | undefined {
     const authority = lobby.memberAuthority(actor);
     const team = authority && teams.get(authority.teamId);
@@ -515,6 +529,7 @@ export function createClaimTeamMatch({
       standings: result?.standings ?? standings(),
       result,
       hand: tacticalDeck.hand(team.id),
+      revealedOpponentHands: revealedOpponentHands(team),
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
         if (offer.status === "pending") return { ...offer, cards: tacticalDeck.reserved(team.id, offer.id) };

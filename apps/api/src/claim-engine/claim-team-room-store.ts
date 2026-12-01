@@ -285,7 +285,8 @@ export function createClaimTeamRoomStore({
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, landmarkId, sacrificeIds });
     }
     if (landmarkId !== undefined || sacrificeIds !== undefined) return reject("invalid-request");
-    if ((cardType === "fog" || cardType === "memory" || cardType === "fragile-shield" || cardType === "silent-hand") &&
+    if ((cardType === "fog" || cardType === "memory" || cardType === "fragile-shield" ||
+         cardType === "open-hand" || cardType === "silent-hand") &&
         typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }

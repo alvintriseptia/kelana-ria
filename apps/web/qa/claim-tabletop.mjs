@@ -358,6 +358,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyCurseCards(curseFixture);
     await verifyChallengeRestrictions(curseFixture);
     await verifyInformationCurses(curseFixture);
+    await verifyOpenHand(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -718,5 +719,60 @@ async function verifyInformationCurses(fixture) {
   const restoredPin = map.getByRole("button", { name: /Taman Uji Pusat.*Tim Barat/ });
   await restoredPin.waitFor({ state: "attached" });
   assert.match(await restoredPin.getAttribute("class"), /board-map-pin-rival/);
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyOpenHand(fixture) {
+  const { results, advance, cards, click, fit, offer, shortSuccess } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
+    await openCurseTestRoom(fixture, "open-hand", "17");
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await keep(a, garden, ["Open Hand", "Fog"]);
+  await keep(b, hall, ["Counter", "Detour"]);
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  const disclosure = actor => actor.page.getByRole("region", { name: "Open Hand · Tim Barat" });
+  assert.equal(await disclosure(a).count(), 0);
+
+  await click(a.page, "Pilih Open Hand");
+  const form = panel(a, "Open Hand");
+  await click(form, "Tim Barat");
+  const confirm = form.getByRole("button", { name: "Gunakan Open Hand", exact: true });
+  assert.ok(await confirm.isDisabled());
+  await click(form, "Fog");
+  assert.ok(await confirm.isEnabled());
+  await confirm.press("Enter");
+  await status(a, "Open Hand digunakan.").waitFor();
+  await disclosure(a).getByText("Counter × 1", { exact: true }).waitFor();
+  await disclosure(a).getByText("Detour × 1", { exact: true }).waitFor();
+  assert.equal(await disclosure(b).count(), 0);
+  await effect(b).getByText(/Jenis dan jumlah kartu tim terlihat oleh tim lawan/).waitFor();
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-open-hand-390.png"), fullPage: true });
+
+  await observer.page.reload();
+  await cards(observer.page);
+  await disclosure(observer).getByText("Counter × 1", { exact: true }).waitFor();
+  assert.equal(await disclosure(observer).getByRole("button").count(), 0);
+  await click(b.page, "Peta");
+  await shortSuccess(b, stop);
+  await cards(b.page);
+  await offer(b.page, stop.name).getByRole("button", { name: "Extra Draw", exact: true }).waitFor();
+  assert.equal(await disclosure(a).getByText(/Extra Draw/).count(), 0);
+  await click(offer(b.page, stop.name), "Extra Draw");
+  await click(offer(b.page, stop.name), "Simpan pilihan");
+  await disclosure(a).getByText("Extra Draw × 1", { exact: true }).waitFor();
+  await disclosure(observer).getByText("Extra Draw × 1", { exact: true }).waitFor();
+  await click(b.page, "Pilih Counter");
+  await click(panel(b, "Counter"), "Gunakan Counter");
+  await status(b, "Counter digunakan.").waitFor();
+  await disclosure(a).waitFor({ state: "detached" });
+  await disclosure(observer).waitFor({ state: "detached" });
+  await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }

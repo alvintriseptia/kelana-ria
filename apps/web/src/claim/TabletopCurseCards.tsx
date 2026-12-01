@@ -5,12 +5,13 @@ import { teamName } from "./tabletop-api";
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
 export const curseCardNames = {
-  fog: "Fog", memory: "Memory", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
+  fog: "Fog", memory: "Memory", "open-hand": "Open Hand", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
 };
 
 const restrictions = {
   fog: "Identitas pemilik landmark disembunyikan",
   memory: "Upaya dan hadiah landmark yang belum ditemukan disembunyikan",
+  "open-hand": "Jenis dan jumlah kartu tim terlihat oleh tim lawan",
   "fragile-shield": "Shield tidak dapat digunakan",
   "silent-hand": "Curse baru tidak dapat digunakan",
 };
@@ -18,6 +19,7 @@ const restrictions = {
 const attackDescriptions = {
   fog: "Sembunyikan identitas pemilik landmark dari tim lawan selama 8 menit.",
   memory: "Sembunyikan upaya dan hadiah untuk landmark yang belum ditemukan tim lawan selama 6 menit.",
+  "open-hand": "Tampilkan jenis dan jumlah kartu yang dipegang tim target kepada semua tim lawannya selama 4 menit.",
   "fragile-shield": "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit.",
   "silent-hand": "Cegah tim lawan menggunakan Curse baru selama 5 menit.",
   detour: "Blokir tantangan baru di satu landmark sampai tim lawan berhasil di landmark lain atau 5 menit berlalu.",

@@ -737,7 +737,7 @@ test("C13/C17/C19 Curse and Defense settle atomically across attackers, restart 
     const requestA = attack(fragileA, sacrificeA);
     const requestC = attack(fragileC, sacrificeC);
     assert.equal((await cast("a2", requestA)).status, 403);
-    assert.equal((await cast("a", { ...requestA, cardType: "open-hand" })).body.error, "invalid-request");
+    assert.equal((await cast("a", { ...requestA, cardType: "empty-pocket" })).body.error, "invalid-request");
     const concurrent = await Promise.all([cast("a", requestA), cast("c", requestC), cast("a", requestA)]);
     assert.deepEqual(concurrent.map(reply => reply.status).sort(), [200, 400, 400]);
     const loser = concurrent[1].status === 200 ? ["a", requestA] : ["c", requestC];
@@ -885,18 +885,27 @@ test("D10.1/D10.2 Detour uses frozen routes and restores a preserved active atte
   });
 });
 
-function seedInformationCards(f) {
+function seedTacticalHands(f, cardTypesByTeam) {
   return f.database(db => {
     const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
     const state = JSON.parse(payload);
     const deck = createClaimTeamTacticalDeck(["A", "B", "C"], state.match.tacticalDeck);
-    const reservationId = "test-information-casts";
-    const { cards } = deck.reserve("A", { reservationId, count: 60 });
-    const kept = ["fog", "memory", "shield", "counter"].map(type => cards.find(card => card.cardType === type).instanceId);
-    assert.equal(deck.resolve("A", { reservationId, keep: kept, replace: [] }).ok, true);
+    const hands = {};
+    for (const [teamId, types] of Object.entries(cardTypesByTeam)) {
+      const reservationId = `test-hand-${teamId}`;
+      const { cards } = deck.reserve(teamId, { reservationId, count: 60 });
+      const kept = new Set();
+      for (const type of types) {
+        const card = cards.find(card => card.cardType === type && !kept.has(card.instanceId));
+        assert.ok(card, `missing ${type}`);
+        kept.add(card.instanceId);
+      }
+      hands[teamId] = [...kept];
+      assert.equal(deck.resolve(teamId, { reservationId, keep: hands[teamId], replace: [] }).ok, true);
+    }
     state.match.tacticalDeck = deck.snapshot();
     db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
-    return kept;
+    return hands;
   });
 }
 
@@ -937,7 +946,7 @@ test("C13/C20 Fog and Memory protect API, SSE-derived reads and reconnect at 1×
       links: [["L1", "L2"], ["L2", "L3"]],
       challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 4 * second, successProbability: 1 })),
     });
-    const [fog, memory, first, secondPayment] = seedInformationCards(f);
+    const { A: [fog, memory, first, secondPayment] } = seedTacticalHands(f, { A: ["fog", "memory", "shield", "counter"] });
     const start = (actor, landmarkId) => f.act(actor, "start", { landmarkId, actionId: "start-" + landmarkId });
     assert.equal((await start("a", "L1")).status, 200);
     assert.equal((await start("c", "L2")).status, 200);
@@ -1023,5 +1032,121 @@ test("C13/C20 Fog and Memory protect API, SSE-derived reads and reconnect at 1×
     assert.ok(history.some(event => event.kind === "acquired" && event.teamId === "B" && event.landmarkId === "L1"));
     assert.ok(history.some(event => event.cardType === "fog" && event.outcome === "expired" && event.at === receivedAt + 480 * second));
     assert.doesNotMatch(JSON.stringify(history), new RegExp(fog + "|" + memory));
+  });
+});
+
+test("C13/C17/C20 Open Hand projects live type counts to both opponents across restart and SSE at every speed", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], geography: { efforts: [7, 5], secondOffset: 0.0001 },
+      challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 4 * second, successProbability: 1 })),
+    });
+    const { A: [instanceId, sacrificeId], B: [shield, secondShield, counter, spareCounter, passage] } = seedTacticalHands(f, {
+      A: ["open-hand", "fog"], B: ["shield", "shield", "counter", "counter", "safe-passage"],
+    });
+    const action = { cardType: "open-hand", actionId: "reveal", instanceId, sacrificeId, targetTeamId: "B" };
+    const read = async actor => (await f.read(actor)).match.revealedOpponentHands;
+    const entry = (cardType, count = 1) => ({ cardType, count });
+    const revealed = cards => [{ teamId: "B", cards }];
+    const startingHand = [entry("counter", 2), entry("safe-passage"), entry("shield", 2)];
+    function withChange(cards, addedType, removedType) {
+      const affected = new Set([...cards.map(card => card.cardType), addedType]);
+      return [...affected].sort().flatMap(type => {
+        const before = cards.find(card => card.cardType === type)?.count ?? 0;
+        const count = before + Number(type === addedType) - Number(type === removedType);
+        return count ? [entry(type, count)] : [];
+      });
+    }
+    assert.deepEqual(await read("c"), []);
+    assert.equal((await f.act("b", "start", { landmarkId: "L1", actionId: "earn" })).status, 200);
+    const activatedAt = f.anchor + 4 * second;
+    const endsAt = activatedAt + 240 * second;
+    f.gameAt(activatedAt);
+    const [offer] = (await f.read("b")).match.rewardOffers;
+    const [kept] = offer.cards;
+    assert.equal((await f.act("a2", "activate-curse-card", action)).status, 403);
+    assert.equal((await f.act("a", "activate-curse-card", { ...action, sacrificeId: instanceId })).body.error, "invalid-payment");
+    const controller = new AbortController();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      const [first, secondOpponent] = await Promise.all(["a2", "c2"].map(actor => watchTeamRevisions(f, actor, signal)));
+      await Promise.all([first(), secondOpponent()]);
+      const replies = await Promise.all([f.act("a", "activate-curse-card", action), f.act("a", "activate-curse-card", action)]);
+      assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+      const { revision } = replies.find(reply => reply.status === 200).body;
+      await Promise.all([first(revision), secondOpponent(revision)]);
+      for (const actor of ["a2", "c2"]) {
+        const { match } = await f.read(actor);
+        assert.deepEqual(match.revealedOpponentHands, revealed(startingHand));
+        for (const id of [shield, secondShield, counter, spareCounter, passage, ...offer.cards.map(card => card.instanceId)]) {
+          assert.ok(!JSON.stringify(match).includes(id));
+        }
+        assert.equal(match.rewardOffers.length, 0);
+      }
+      assert.deepEqual(await read("b2"), []);
+      assert.equal((await f.read("b2")).match.hand.length, 5);
+      assert.equal((await f.read("b2")).match.curse.active.expiresAt, endsAt);
+      assert.equal(await read("host"), undefined);
+      assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+      assert.match((await f.send("c2", "read-claim-team-match")).headers.get("cache-control"), /no-store/);
+
+      const protectedUntil = (await f.read("b")).match.landmarks[0].ownership.protectedUntil;
+      const shielded = await f.act("b", "activate-shield", { instanceId: shield, landmarkId: "L1", actionId: "shield", expectedProtectedUntil: protectedUntil });
+      assert.equal(shielded.status, 200);
+      await Promise.all([first(shielded.body.revision), secondOpponent(shielded.body.revision)]);
+      const afterShield = [entry("counter", 2), entry("safe-passage"), entry("shield")];
+      assert.deepEqual(await read("a2"), revealed(afterShield));
+      assert.deepEqual(await read("c2"), revealed(afterShield));
+
+      const selection = { offerId: offer.id, actionId: "keep", keep: [kept.instanceId], replace: [] };
+      const chosen = await f.act("b", "resolve-reward", selection);
+      assert.equal(chosen.status, 200);
+      await Promise.all([first(chosen.body.revision), secondOpponent(chosen.body.revision)]);
+      const added = withChange(afterShield, kept.cardType);
+      assert.deepEqual(await read("a2"), revealed(added));
+      assert.deepEqual(await read("c2"), revealed(added));
+
+      // Another earned choice at capacity replaces a held card, updating only the live summary.
+      assert.equal((await f.act("b", "travel", { landmarkId: "L2", actionId: "walk" })).status, 200);
+      f.gameAt((await f.read("b")).tabletop.movement.travel.arrivesAt);
+      assert.equal((await f.act("b", "start", { landmarkId: "L2", actionId: "earn-again" })).status, 200);
+      f.gameAt((await f.read("b")).match.attempt.deadline);
+      const another = (await f.read("b")).match.rewardOffers.find(item => item.landmarkId === "L2");
+      const candidate = another.cards[0];
+      const replacement = await f.act("b", "resolve-reward", {
+        offerId: another.id, actionId: "replace", keep: [candidate.instanceId], replace: [passage],
+      });
+      assert.equal(replacement.status, 200);
+      await Promise.all([first(replacement.body.revision), secondOpponent(replacement.body.revision)]);
+      const replaced = withChange(added, candidate.cardType, "safe-passage");
+      assert.deepEqual(await read("a2"), revealed(replaced));
+      assert.deepEqual(await read("c2"), revealed(replaced));
+    } finally {
+      controller.abort();
+    }
+    const beforeRestart = await read("c2");
+    await f.restartGameAt((await f.read("b")).match.now + 8 * second);
+    assert.deepEqual(await read("c2"), beforeRestart);
+    assert.deepEqual(await read("a2"), beforeRestart);
+    assert.equal((await f.read("b2")).match.curse.active.expiresAt, endsAt);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "B", memberId: f.accounts.b2.id })).status, 200);
+    const counterAction = { instanceId: counter, cardType: "counter", actionId: "counter" };
+    assert.equal((await f.act("b", "activate-curse-card", counterAction)).status, 403);
+    f.gameAt(endsAt - speed);
+    assert.equal((await read("a2")).length, 1);
+    assert.equal((await read("c2")).length, 1);
+    if (speed === 2) assert.equal((await f.act("b2", "activate-curse-card", counterAction)).status, 200);
+    else f.gameAt(endsAt);
+    assert.deepEqual(await read("a2"), []);
+    assert.deepEqual(await read("c2"), []);
+    assert.equal((await f.read("b2")).match.curse.immunityUntil, activatedAt + 20 * minute);
+    f.gameAt(f.deadline);
+    const history = (await f.send("c2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    const openHand = history.filter(event => event.cardType === "open-hand");
+    assert.deepEqual(openHand.map(event => event.kind), ["activated", "ended"]);
+    assert.equal(openHand[1].outcome, speed === 2 ? "countered" : "expired");
+    assert.equal(openHand[1].at, speed === 2 ? endsAt - speed : endsAt);
+    assert.doesNotMatch(JSON.stringify(history), /instanceId|sacrificeId|revealedOpponentHands|cards/);
+    assert.deepEqual(await read("c2"), []);
   });
 });

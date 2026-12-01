@@ -467,8 +467,8 @@ test("C20 Memory hides only unearned landmark effort while instructions, earned 
   assert.equal(f.loc(memory).reason, "played");
 });
 
-test("C19/C20 both information Curses share activation gates, expiry and cutoff without changing authoritative state", () => {
-  for (const cardType of ["fog", "memory"]) {
+test("C19/C20 information Curses share activation gates, expiry and cutoff without changing authoritative state", () => {
+  for (const cardType of ["fog", "memory", "open-hand"]) {
     const f = fixture(360);
     const [card, cost] = f.hand("a", [cardType, "detour"]);
     const [safe] = f.hand("b", ["safe-passage"]);
@@ -487,6 +487,7 @@ test("C19/C20 both information Curses share activation gates, expiry and cutoff 
     assert.equal(f.view("b").curse.active, null);
     assert.ok(f.view("b").landmarks.every(point => Object.hasOwn(point, "effortMinutes")));
     assert.doesNotMatch(JSON.stringify(f.view("b").landmarks), /ownerIdentity/);
+    assert.deepEqual(f.view("a2").revealedOpponentHands, []);
     assert.equal(f.loc(card).reason, "played");
     assert.equal(f.facts.find(event => event.cardType === cardType && event.kind === "ended").outcome, "game-ended");
   }
@@ -505,12 +506,14 @@ test("C20 Counter restores Fog ownership for the whole team without removing imm
   assert.equal(f.facts.find(event => event.cardType === "fog" && event.kind === "ended").outcome, "countered");
 });
 
-test("C20 cutoff wins when Fog or Memory would naturally expire at the same timestamp", () => {
-  for (const [type, duration] of [["fog", 480], ["memory", 360]]) {
+test("C20 cutoff wins when an information Curse would naturally expire at the same timestamp", () => {
+  for (const [type, duration] of [["fog", 480], ["memory", 360], ["open-hand", 240]]) {
     const f = fixture(duration);
     const [card, cost] = f.hand("a", [type, "detour"]);
     const [counter] = f.hand("b", ["counter"]);
     assert.equal(f.attack("a", card, cost).ok, true);
+    f.at(duration - 0.001);
+    if (type === "open-hand") assert.deepEqual(f.view("a2").revealedOpponentHands, [{ teamId: "B", cards: [{ cardType: "counter", count: 1 }] }]);
     f.at(duration);
     assert.equal(f.act("b", counter).error, "game-ended");
     assert.equal(f.loc(counter).kind, "hand");
@@ -519,5 +522,6 @@ test("C20 cutoff wins when Fog or Memory would naturally expire at the same time
     assert.equal(ended.outcome, "game-ended");
     assert.equal(f.view("b2").landmarks[0].ownership.ownerTeamId, "B");
     assert.equal(f.view("b2").landmarks[0].effortMinutes, 4);
+    assert.deepEqual(f.view("a2").revealedOpponentHands, []);
   }
 });

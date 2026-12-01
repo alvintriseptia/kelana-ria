@@ -718,7 +718,7 @@ export type ClaimTeamRewardSelection = {
   replace: string[];
 };
 
-export type ClaimTeamMinorCurse = "fog" | "fragile-shield" | "memory" | "silent-hand";
+export type ClaimTeamMinorCurse = "fog" | "fragile-shield" | "memory" | "open-hand" | "silent-hand";
 export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
@@ -763,6 +763,7 @@ export type ClaimTeamChallengeView = {
   standings: ClaimTeamStanding[];
   result: ClaimTeamMatchResult | null;
   hand: ClaimTeamCardInstance[];
+  revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;
   rewardOffers: ClaimTeamRewardOffer[];
   permanentLockToken: ClaimTeamPermanentLockToken;
