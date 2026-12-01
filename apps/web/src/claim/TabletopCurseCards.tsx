@@ -5,11 +5,12 @@ import { teamName } from "./tabletop-api";
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
 const curseCardNames = {
-  "broken-signal": "Broken Signal", fog: "Fog", memory: "Memory", "open-hand": "Open Hand", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
+  "broken-signal": "Broken Signal", "empty-pocket": "Empty Pocket", fog: "Fog", memory: "Memory", "open-hand": "Open Hand", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
 };
 
 const restrictions = {
   "broken-signal": "Espionage baru tidak dapat digunakan",
+  "empty-pocket": "Hadiah penemuan berikutnya dibatasi maksimal simpan 1 kartu",
   fog: "Identitas pemilik landmark disembunyikan",
   memory: "Upaya dan hadiah landmark yang belum ditemukan disembunyikan",
   "open-hand": "Jenis dan jumlah kartu tim terlihat oleh tim lawan",
@@ -19,6 +20,7 @@ const restrictions = {
 
 const attackDescriptions = {
   "broken-signal": "Cegah tim lawan menggunakan Espionage baru selama 5 menit.",
+  "empty-pocket": "Batasi tim lawan agar hanya bisa menyimpan maksimal 1 kartu pada hadiah penemuan berikutnya (maksimal 10 menit).",
   fog: "Sembunyikan identitas pemilik landmark dari tim lawan selama 8 menit.",
   memory: "Sembunyikan upaya dan hadiah untuk landmark yang belum ditemukan tim lawan selama 6 menit.",
   "open-hand": "Tampilkan jenis dan jumlah kartu yang dipegang tim target kepada semua tim lawannya selama 4 menit.",

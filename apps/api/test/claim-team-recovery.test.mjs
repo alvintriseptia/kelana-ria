@@ -737,7 +737,7 @@ test("C13/C17/C19 Curse and Defense settle atomically across attackers, restart 
     const requestA = attack(fragileA, sacrificeA);
     const requestC = attack(fragileC, sacrificeC);
     assert.equal((await cast("a2", requestA)).status, 403);
-    assert.equal((await cast("a", { ...requestA, cardType: "empty-pocket" })).body.error, "invalid-request");
+    assert.equal((await cast("a", { ...requestA, cardType: "fortune" })).body.error, "invalid-request");
     const concurrent = await Promise.all([cast("a", requestA), cast("c", requestC), cast("a", requestA)]);
     assert.deepEqual(concurrent.map(reply => reply.status).sort(), [200, 400, 400]);
     const loser = concurrent[1].status === 200 ? ["a", requestA] : ["c", requestC];
@@ -1635,5 +1635,75 @@ test("C13/C16/C17/C21/C23 Recycle enforces provenance, privacy, full-hand net ca
     const recEvents = history.filter(e => e.cardType === "recycle");
     assert.equal(recEvents.length, 1);
     assert.deepEqual(Object.keys(recEvents[0]).sort(), ["activity", "at", "cardType", "kind", "sequence", "teamId"]);
+  });
+});
+
+test("E08e/D14 Empty Pocket persists across 1×/2×/4× restart, transfer, concurrency, and enforces exact expiry/issuance", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async ctx => {
+    const f = await tabletopFixture(ctx, {
+      speed, teams: ["A", "B"], geography: { efforts: [7, 7] },
+      challenges: [
+        { landmarkId: "L1", durationMs: 4 * second, successProbability: 1 },
+        { landmarkId: "L2", durationMs: 4 * second, successProbability: 1 },
+      ],
+    });
+    const { A: [ep1, sac1, ep2], B: [bExtra] } = seedTacticalHands(f, {
+      A: ["empty-pocket", "shield", "empty-pocket"], B: ["extra-draw"],
+    });
+    const cast = (actor, fields = {}) => f.act(actor, "activate-curse-card", {
+      cardType: "empty-pocket", actionId: "ep-cast-1", instanceId: ep1, targetTeamId: "B", sacrificeId: sac1, ...fields,
+    });
+    assert.equal((await cast("outsider")).status, 404);
+    assert.equal((await cast("a2")).status, 403);
+    // Concurrent duplicate casts serialize atomically.
+    const both = await Promise.all([cast("a"), cast("a")]);
+    assert.deepEqual(both.map(r => r.status).sort(), [200, 400]);
+    f.database(db => {
+      const deck = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload).match.tacticalDeck;
+      assert.deepEqual(deck.cards.find(c => c.instanceId === sac1).location, { kind: "discard", teamId: "A", reason: "payment" });
+      assert.equal(deck.cards.find(c => c.instanceId === ep1).location.kind, "active");
+    });
+    const bView = (await f.read("b")).match;
+    assert.equal(bView.curse.active?.cardType, "empty-pocket");
+    assert.equal(bView.curse.active?.expiresAt, f.anchor + 10 * minute);
+    assert.equal((await f.read("host")).match.curse, undefined);
+
+    // Restart + captain transfer on B preserves active Empty Pocket and Extra Draw.
+    assert.equal((await f.act("b", "activate-extra-draw", { actionId: "b-ed", instanceId: bExtra })).status, 200);
+    await f.restartGameAt(f.anchor + 30 * second);
+    assert.equal((await f.read("b2")).match.curse.active?.cardType, "empty-pocket");
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "B", memberId: f.accounts.b2.id })).status, 200);
+    assert.equal((await f.act("b", "start", { landmarkId: "L1", actionId: "old-cap-b" })).status, 403);
+
+    // New captain B2 solves L1 (effort 7 -> draw 3 + Extra Draw = 4; Empty Pocket caps keep to 1).
+    assert.equal((await f.act("b2", "start", { landmarkId: "L1", actionId: "b2-l1" })).status, 200);
+    f.gameAt(f.anchor + 34 * second);
+    const afterWin = (await f.read("b2")).match;
+    const l1Offer = afterWin.rewardOffers.find(o => o.landmarkId === "L1");
+    assert.equal(l1Offer.drawLimit, 4);
+    assert.equal(l1Offer.drawCount, 4);
+    assert.equal(l1Offer.keepLimit, 1);
+    assert.equal(afterWin.curse.active, null);
+    assert.equal(afterWin.extraDrawPending, false);
+    assert.equal(l1Offer.cards.some(c => c.instanceId === ep1 || c.instanceId === bExtra), false);
+    // Reject keeping 2 cards on Empty-Pocket-capped offer; keeping 1 succeeds.
+    assert.equal((await f.act("b2", "resolve-reward", {
+      offerId: l1Offer.id, actionId: "b2-bad-keep", keep: l1Offer.cards.slice(0, 2).map(c => c.instanceId), replace: [],
+    })).body.error, "invalid-selection");
+    assert.equal((await f.act("b2", "resolve-reward", {
+      offerId: l1Offer.id, actionId: "b2-good-keep", keep: [l1Offer.cards[0].instanceId], replace: [],
+    })).status, 200);
+    f.database(db => {
+      const deck = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload).match.tacticalDeck;
+      assert.equal(new Set(deck.cards.map(c => c.instanceId)).size, 60);
+      assert.deepEqual(deck.cards.find(c => c.instanceId === ep1).location, { kind: "discard", teamId: "A", reason: "played" });
+    });
+    // Late cast at cutoff rejected.
+    f.gameAt(f.deadline);
+    assert.equal((await cast("a", { actionId: "late-ep", instanceId: ep2, sacrificeId: sac1 })).body.error, "game-ended");
+    const history = (await f.send("b2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    const epEnded = history.find(e => e.kind === "ended" && e.cardType === "empty-pocket");
+    assert.equal(epEnded?.outcome, "next-discovery");
+    assert.equal(epEnded?.landmarkId, "L1");
   });
 });

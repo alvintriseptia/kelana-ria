@@ -47,6 +47,7 @@ const cooldownMs = 20 * 60_000;
 const shieldExtensionMs = 120_000;
 const curseCards = {
   "broken-signal": { durationMs: 5 * 60_000, sacrifices: 1 },
+  "empty-pocket": { durationMs: 10 * 60_000, sacrifices: 1 },
   fog: { durationMs: 8 * 60_000, sacrifices: 1 },
   memory: { durationMs: 6 * 60_000, sacrifices: 1 },
   "open-hand": { durationMs: 4 * 60_000, sacrifices: 1 },
@@ -395,8 +396,8 @@ export function createClaimTeamMatch({
     });
   }
 
-  function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd) {
-    finishEffect(team, curse, curse.cardType, at, outcome, curse.cardType === "detour" ? curse.landmarkId : undefined);
+  function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd, landmarkId?: string) {
+    finishEffect(team, curse, curse.cardType, at, outcome, landmarkId ?? (curse.cardType === "detour" ? curse.landmarkId : undefined));
     curse.endedAt = at;
     curse.endReason = outcome;
   }
@@ -1041,15 +1042,19 @@ export function createClaimTeamMatch({
     const tier = rewardTiers.find(({ through }) => attempt.landmark.challenge.effortMinutes <= through);
     if (!tier) throw new Error("Missing Claim reward tier");
     const drawLimit = team.extraDraw ? Math.min(tier.draw + 1, 4) : tier.draw;
+    const curse = activeCurse(team);
+    const emptyPocket = curse?.cardType === "empty-pocket" ? curse : undefined;
     const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: drawLimit });
     if (!result.ok) throw new Error("Duplicate Claim reward reservation");
+    const keepLimit = emptyPocket ? Math.min(tier.keep, 1, result.cards.length) : tier.keep;
     team.rewardOffers.push({
       id: attempt.id, landmarkId: attempt.landmark.id, issuedAt: at, expiresAt: Math.min(deadline, at + rewardTimeMs),
-      drawLimit, drawCount: result.cards.length, keepLimit: tier.keep,
+      drawLimit, drawCount: result.cards.length, keepLimit,
       ...(result.cards.length ? { status: "pending" } : { status: "empty", resolvedAt: at }),
     });
-    // The active instance is excluded until the triggering offer is recorded, even for an empty draw (D12).
+    // Active instances stay excluded until the triggering offer is recorded, even for an empty draw (D12, D14).
     finishExtraDraw(team, at, "next-discovery", attempt.landmark.id);
+    if (emptyPocket) endCurse(team, emptyPocket, at, "next-discovery", attempt.landmark.id);
   }
 
   function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
