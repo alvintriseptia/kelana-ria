@@ -41,7 +41,8 @@ const shieldExtensionMs = 120_000;
 const curseCards = {
   "fragile-shield": { durationMs: 5 * 60_000, sacrifices: 1 },
   "silent-hand": { durationMs: 5 * 60_000, sacrifices: 1 },
-} satisfies Record<ClaimTeamMinorCurse, { durationMs: number; sacrifices: number }>;
+  detour: { durationMs: 5 * 60_000, sacrifices: 2 },
+} satisfies Record<ClaimTeamCurseCard, { durationMs: number; sacrifices: number }>;
 const safePassageMs = 5 * 60_000;
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
@@ -71,8 +72,8 @@ type RewardOffer = Omit<ClaimTeamRewardOffer, "status"> & (
 );
 type TimedCard = { sourceTeamId: string; instanceId: string; activationId: string; startedAt: number; expiresAt: number };
 type Curse = TimedCard & ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) &
-  { endedAt?: number; immunityReleased?: boolean };
-type EffectEnd = "expired" | "countered" | "game-ended";
+  { endedAt?: number; endReason?: EffectEnd; immunityReleased?: boolean };
+type EffectEnd = "expired" | "countered" | "game-ended" | "discovered-elsewhere";
 
 type Team = {
   id: string;
@@ -108,6 +109,7 @@ export type ClaimTeamMatchState = {
 
 type ClaimVirtualInputs = {
   availableAt: (teamId: string, landmarkId: string) => boolean;
+  reachableLandmarks: (teamId: string, at: number) => ReadonlySet<string>;
   nextArrivalAt: () => number;
   advance: (at: number) => void;
   finish: (at: number) => void;
@@ -320,9 +322,20 @@ export function createClaimTeamMatch({
     return at < deadline && !activeCurse(team) && !team.safePassage && at >= curseImmunityUntil(team);
   }
 
+  function detourLandmarks(team: Team, at: number) {
+    // An unrelated attempt or Claim Right keeps its exclusive activity, but does not make all landmarks ineligible for Detour.
+    const activityLandmark = team.attempt?.landmark.id ?? queue.view(team.id, at)?.landmarkId;
+    const reachable = virtual?.reachableLandmarks(team.id, at);
+    const candidates = [...landmarks.keys()].filter(id => id !== activityLandmark &&
+      landmarkEligibility(team, id, at) === "available" && (!reachable || reachable.has(id)));
+    return candidates.length >= 2 ? candidates : [];
+  }
+
   function curseView(team: Team, at: number, captain: boolean): ClaimTeamCurseView {
     const active = activeCurse(team);
     const immunityUntil = curseImmunityUntil(team);
+    const canSelectDetour = captain && at < deadline && active?.cardType !== "silent-hand" &&
+      tacticalDeck.hand(team.id).some(card => card.cardType === "detour");
     return {
       active: active ? {
         ...(active.cardType === "detour" ? { cardType: active.cardType, landmarkId: active.landmarkId } : { cardType: active.cardType }),
@@ -332,7 +345,10 @@ export function createClaimTeamMatch({
       immunityUntil: at < deadline && immunityUntil > at ? Math.min(immunityUntil, deadline) : null,
       canUseSafePassage: captain && curseEligible(team, at),
       targets: captain && at < deadline ? [...teams.values()].filter(target => target !== team)
-        .map(target => ({ teamId: target.id, eligible: curseEligible(target, at) })) : [],
+        .map(target => {
+          const eligible = curseEligible(target, at);
+          return { teamId: target.id, eligible, ...(canSelectDetour && eligible ? { detourLandmarkIds: detourLandmarks(target, at) } : {}) };
+        }) : [],
     };
   }
 
@@ -351,6 +367,7 @@ export function createClaimTeamMatch({
   function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd) {
     finishEffect(team, curse, curse.cardType, at, outcome, curse.cardType === "detour" ? curse.landmarkId : undefined);
     curse.endedAt = at;
+    curse.endReason = outcome;
   }
 
   function expireEffects(team: Team, at: number, outcome: "expired" | "game-ended") {
@@ -451,13 +468,19 @@ export function createClaimTeamMatch({
     };
   }
 
-  function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
+  function landmarkEligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
     if (at >= deadline) return "game-ended";
     if (ownership.get(id)?.locked) return "landmark-locked";
     if (team.discoveries.has(id)) return "already-discovered";
     if ((team.cooldowns.get(id)?.until ?? 0) > at) return "cooldown";
     const curse = activeCurse(team);
     if (curse?.cardType === "detour" && curse.landmarkId === id) return "detour-blocked";
+    return "available";
+  }
+
+  function eligibility(team: Team, id: string, at: number): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
+    const landmark = landmarkEligibility(team, id, at);
+    if (landmark !== "available") return landmark;
     if (team.attempt) return "active-attempt";
     if (queue.hasRight(team.id)) return "pending-claim-right";
     return "available";
@@ -681,24 +704,29 @@ export function createClaimTeamMatch({
     if (!target || (attacking && target === team)) return reject("invalid-curse-target");
     if (cardType === "counter" && !curse) return reject("no-active-curse");
     if (cardType !== "counter" && !curseEligible(target, at)) return reject("curse-protected");
-    if (attacking && !hand.some(card =>
-      card.instanceId === input.sacrificeId && card.instanceId !== instanceId && card.cardType !== "sacrifice-master")) {
-      return reject("invalid-payment");
+    const landmarkId = input.cardType === "detour" ? input.landmarkId : undefined;
+    if (input.cardType === "detour" && !detourLandmarks(target, at).includes(input.landmarkId)) {
+      return reject("detour-target-unavailable");
     }
+    const discards = input.cardType === "detour" ? input.sacrificeIds : attacking ? [input.sacrificeId] : [];
+    if (!discards.every(id => hand.some(card =>
+      card.instanceId === id && id !== instanceId && card.cardType !== "sacrifice-master"))) return reject("invalid-payment");
 
     const timed = cardType !== "counter";
     const payment = tacticalDeck.pay(team.id, {
       activationId: actionId, played: instanceId, requiredDiscards: attacking ? curseCards[input.cardType].sacrifices : 0,
-      discards: attacking ? [input.sacrificeId] : [], disposition: timed ? "active" : "discard",
+      discards, disposition: timed ? "active" : "discard",
     });
     if (!payment.ok) return payment;
     if (timed) {
       const effect: TimedCard = { sourceTeamId: team.id, activationId: actionId, instanceId, startedAt: at,
         expiresAt: at + (attacking ? curseCards[input.cardType].durationMs : safePassageMs) };
-      if (attacking) target.curse = { ...effect, cardType: input.cardType };
+      if (input.cardType === "detour") target.curse = { ...effect, cardType: input.cardType, landmarkId: input.landmarkId };
+      else if (attacking) target.curse = { ...effect, cardType: input.cardType };
       else target.safePassage = effect;
       record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at,
-        expiresAt: Math.min(deadline, effect.expiresAt), ...(attacking ? { targetTeamId: target.id } : {}) });
+        expiresAt: Math.min(deadline, effect.expiresAt), ...(attacking ? { targetTeamId: target.id } : {}),
+        ...(landmarkId ? { landmarkId } : {}) });
     } else {
       record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at });
       endCurse(team, curse!, at, "countered");
@@ -797,6 +825,9 @@ export function createClaimTeamMatch({
     const result = { ok: true as const, ownership: resolution } satisfies Completed["result"];
     team.completions.set(attempt.id, { actionId, result });
     issueReward(team, attempt, at);
+    // The triggering draw cannot reshuffle this instance while it is still active (D10.3).
+    const curse = activeCurse(team);
+    if (curse?.cardType === "detour" && curse.landmarkId !== id) endCurse(team, curse, at, "discovered-elsewhere");
     return { ...result };
   }
 

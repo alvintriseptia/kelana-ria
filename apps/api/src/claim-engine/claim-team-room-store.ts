@@ -65,7 +65,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 }
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
-const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId"];
+const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId", "landmarkId", "sacrificeIds"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const actionFields: Record<string, readonly string[]> = {
   "resolve-reward": rewardFields,
@@ -277,8 +277,14 @@ export function createClaimTeamRoomStore({
   }
 
   function curseActivation(match: Match, actor: string, input: Record<string, unknown>) {
-    const { actionId, instanceId, cardType, targetTeamId, sacrificeId } = input;
+    const { actionId, instanceId, cardType, targetTeamId, sacrificeId, landmarkId, sacrificeIds } = input;
     if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    if (cardType === "detour" && typeof targetTeamId === "string" && typeof landmarkId === "string" &&
+        sacrificeId === undefined && Array.isArray(sacrificeIds) && sacrificeIds.length === 2 &&
+        sacrificeIds.every(id => typeof id === "string")) {
+      return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, landmarkId, sacrificeIds });
+    }
+    if (landmarkId !== undefined || sacrificeIds !== undefined) return reject("invalid-request");
     if ((cardType === "fragile-shield" || cardType === "silent-hand") && typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }

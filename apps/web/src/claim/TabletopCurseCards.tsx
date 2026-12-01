@@ -9,7 +9,7 @@ export const curseCardNames = {
 };
 
 export function isCurseInteractionCard(type: ClaimTeamCardInstance["cardType"]): type is CurseInteraction {
-  return type !== "detour" && Object.hasOwn(curseCardNames, type);
+  return Object.hasOwn(curseCardNames, type);
 }
 
 export function CurseStatus({ curse, now, duration, name }: {
@@ -32,51 +32,76 @@ export function CurseStatus({ curse, now, duration, name }: {
   </div>;
 }
 
-export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, enabled, now, onPlay, onCancel }: {
+export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, name, enabled, now, onPlay, onCancel }: {
   cardType: CurseInteraction;
   instanceId: string;
   curse: ClaimTeamCurseView;
   hand: ClaimTeamCardInstance[];
   cardName: (type: ClaimTeamCardInstance["cardType"]) => string;
+  name: (id: string) => string;
   enabled: boolean;
   now: number;
   onPlay: (selection: ClaimTeamCurseSelection) => void;
   onCancel: () => void;
 }) {
   const [targetId, selectTarget] = useState("");
-  const [sacrificeId, selectSacrifice] = useState("");
-  const attacking = cardType === "fragile-shield" || cardType === "silent-hand";
+  const [landmarkId, selectLandmark] = useState("");
+  const [sacrificeIds, selectSacrifices] = useState<string[]>([]);
+  const detour = cardType === "detour";
+  const attacking = detour || cardType === "fragile-shield" || cardType === "silent-hand";
+  const cost = detour ? 2 : 1;
   const silenced = curse.active?.cardType === "silent-hand" && curse.active.expiresAt > now;
   const sacrifices = attacking ? hand.filter(card => card.instanceId !== instanceId && card.cardType !== "sacrifice-master") : [];
   const target = curse.targets.find(team => team.teamId === targetId && team.eligible);
-  const paid = sacrifices.some(card => card.instanceId === sacrificeId);
+  const landmarks = target?.detourLandmarkIds ?? [];
+  const paid = sacrificeIds.filter(id => sacrifices.some(card => card.instanceId === id));
   const counterAllowed = Boolean(curse.active && curse.active.expiresAt > now);
-  const valid = attacking ? Boolean(target && paid && !silenced) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
+  const valid = attacking ? Boolean(target && paid.length === cost && !silenced && (!detour || landmarks.includes(landmarkId))) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
   const title = curseCardNames[cardType];
 
   function confirm() {
     if (!valid) return;
-    if (attacking && target) onPlay({ instanceId, cardType, targetTeamId: target.teamId, sacrificeId });
-    if (!attacking) onPlay({ instanceId, cardType });
+    if (cardType === "counter" || cardType === "safe-passage") onPlay({ instanceId, cardType });
+    else if (target) {
+      const common = { instanceId, targetTeamId: target.teamId };
+      if (cardType === "detour") onPlay({ ...common, cardType, landmarkId, sacrificeIds: paid });
+      else onPlay({ ...common, cardType, sacrificeId: paid[0] });
+    }
   }
 
   return <section class="tabletop-place" aria-label={`Aktivasi ${title}`}>
     <h3>{title}</h3>
     {attacking && <>
-      <p>{cardType === "silent-hand" ? "Cegah tim lawan menggunakan Curse baru selama 5 menit."
-        : "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit."} Gunakan {title} dan buang 1 kartu tambahan.</p>
+      <p>{detour ? "Blokir tantangan baru di satu landmark sampai tim lawan berhasil di landmark lain atau 5 menit berlalu."
+        : cardType === "silent-hand" ? "Cegah tim lawan menggunakan Curse baru selama 5 menit."
+        : "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit."} Gunakan {title} dan buang {cost} kartu tambahan.</p>
       {silenced && <p>Silent Hand memblokir penggunaan Curse baru oleh timmu.</p>}
-      <div class="tabletop-actions" aria-label={`Target ${title}`}>
-        {curse.targets.map(team => <button key={team.teamId} type="button" class="secondary"
-          aria-pressed={target?.teamId === team.teamId} disabled={!enabled || silenced || !team.eligible}
-          onClick={() => selectTarget(team.teamId)}>{teamName(team.teamId)}{!team.eligible && " · Terlindung"}</button>)}
+      <div class="tabletop-actions" role="group" aria-label={`Target ${title}`}>
+        {curse.targets.map(team => {
+          const available = team.eligible && (!detour || Boolean(team.detourLandmarkIds?.length));
+          return <button key={team.teamId} type="button" class="secondary"
+            aria-pressed={target?.teamId === team.teamId} disabled={!enabled || silenced || !available}
+            onClick={() => { selectTarget(team.teamId); selectLandmark(""); }}>
+            {teamName(team.teamId)}{!available && (detour ? " · Tidak tersedia" : " · Terlindung")}
+          </button>;
+        })}
       </div>
-      {sacrifices.length ? <div class="tabletop-actions" aria-label="Kartu tambahan untuk dibuang">
-        {sacrifices.map(card => <button key={card.instanceId} type="button" class="secondary" disabled={!enabled || silenced}
-          aria-pressed={card.instanceId === sacrificeId} onClick={() => selectSacrifice(card.instanceId)}>
-          {cardName(card.cardType)}
-        </button>)}
-      </div> : <p>Tim memerlukan 1 kartu tambahan yang bisa dibuang.</p>}
+      {detour && target && <div class="tabletop-actions" role="group" aria-label="Landmark Detour">
+        {landmarks.map(id => <button key={id} type="button" class="secondary" disabled={!enabled || silenced}
+          aria-pressed={landmarkId === id} onClick={() => selectLandmark(id)}>{name(id)}</button>)}
+      </div>}
+      {sacrifices.length >= cost ? <>
+        {detour && <p>{paid.length} dari {cost} kartu tambahan dipilih.</p>}
+        <div class="tabletop-actions" role="group" aria-label="Kartu tambahan untuk dibuang">
+          {sacrifices.map(card => {
+            const selected = paid.includes(card.instanceId);
+            return <button key={card.instanceId} type="button" class="secondary"
+              disabled={!enabled || silenced || (detour && paid.length === cost && !selected)}
+              aria-pressed={selected} onClick={() => selectSacrifices(selected ? paid.filter(id => id !== card.instanceId)
+                : detour ? [...paid, card.instanceId] : [card.instanceId])}>{cardName(card.cardType)}</button>;
+          })}
+        </div>
+      </> : <p>Tim memerlukan {cost} kartu tambahan yang bisa dibuang.</p>}
     </>}
     {cardType === "counter" && <p>Gunakan 1 Counter untuk mengakhiri Curse aktif. Masa kebal tetap berlaku.
       {!counterAllowed && " Tim tidak sedang terkena Curse."}</p>}

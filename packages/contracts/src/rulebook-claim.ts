@@ -718,6 +718,7 @@ export type ClaimTeamMinorCurse = "fragile-shield" | "silent-hand";
 export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
+  | { instanceId: string; cardType: "detour"; targetTeamId: string; landmarkId: string; sacrificeIds: string[] }
   | { instanceId: string; cardType: "counter" | "safe-passage" };
 export type ClaimTeamCurseAction = ClaimTeamCurseSelection & { actionId: string };
 
@@ -726,7 +727,7 @@ export type ClaimTeamCurseView = {
   safePassageUntil: number | null;
   immunityUntil: number | null;
   canUseSafePassage: boolean;
-  targets: { teamId: string; eligible: boolean }[];
+  targets: { teamId: string; eligible: boolean; detourLandmarkIds?: string[] }[];
 };
 
 export type ClaimTeamHistoryFact = { at: number } & (
@@ -743,7 +744,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"];
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
   | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage";
-      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" }
+      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
 

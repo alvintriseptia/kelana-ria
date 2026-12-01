@@ -523,8 +523,8 @@ async function verifyCurseCards(fixture) {
 }
 
 async function verifyChallengeRestrictions(fixture) {
-  const { results, advance, cards, click, fit } = fixture;
-  const { a, b, observer, garden, hall, start, keep, panel, effect, status } =
+  const { results, advance, cards, click, fit, place, shortSuccess, walkTo } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
     await openCurseTestRoom(fixture, "restrictions", "2dc8");
   await start(a, garden);
   await start(b, hall);
@@ -557,4 +557,63 @@ async function verifyChallengeRestrictions(fixture) {
   await status(b, "Counter digunakan.").waitFor();
   await effect(b).getByText(/Curse baru tidak dapat digunakan/).waitFor({ state: "hidden" });
   await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+
+  await click(a.page, "Peta");
+  await shortSuccess(a, stop);
+  await keep(a, stop, ["Detour", "Shield"]);
+  await click(a.page, "Pilih Detour");
+  const detour = panel(a, "Detour");
+  assert.ok(await detour.getByRole("button", { name: "Tim Barat · Tidak tersedia" }).isDisabled());
+  await click(a.page, "Peta");
+  const waiting = (await b.send("read-claim-team-match")).match;
+  advance(waiting.curse.immunityUntil - waiting.now);
+  const rivalStop = { name: "Pos Hadiah 2" };
+  const alternative = { name: "Pos Hadiah 3" };
+  await shortSuccess(a, rivalStop);
+  await keep(a, rivalStop, ["Double Agent"]);
+  await click(b.page, "Peta");
+  await walkTo(b, rivalStop.name);
+  await start(b, rivalStop);
+  advance(4_000);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await cards(b.page);
+  const queued = (await b.send("read-claim-team-match")).match;
+
+  await click(a.page, "Pilih Detour");
+  await click(detour, "Tim Barat");
+  const eligibleLandmarks = detour.getByRole("group", { name: "Landmark Detour" });
+  assert.equal(await eligibleLandmarks.getByRole("button", { name: rivalStop.name, exact: true }).count(), 0);
+  await click(eligibleLandmarks, stop.name);
+  const confirmDetour = detour.getByRole("button", { name: "Gunakan Detour" });
+  await click(detour, "Shield");
+  assert.ok(await confirmDetour.isDisabled());
+  await click(detour, "Double Agent");
+  await confirmDetour.click();
+  await status(a, "Detour digunakan.").waitFor();
+  await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor();
+  assert.equal(await effect(observer).count(), 0);
+  const affected = (await b.send("read-claim-team-match")).match;
+  assert.deepEqual(affected.claimRight, queued.claimRight);
+  assert.deepEqual(affected.rewardOffers, queued.rewardOffers);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-detour-320.png"), fullPage: true });
+
+  await click(b.page, "Lanjut eksplorasi");
+  await click(b.page, "Peta");
+  await walkTo(b, stop.name);
+  await place(b.page, stop.name);
+  await b.page.getByText(/Detour memblokir tantangan baru di sini/).waitFor();
+  assert.ok(await b.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
+  await shortSuccess(b, alternative);
+  await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor({ state: "hidden" });
+  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+
+  const last = (await b.send("read-claim-team-match")).match;
+  advance(last.deadline - last.now);
+  await a.page.getByRole("heading", { name: "Hasil akhir · Uji virtual" }).waitFor();
+  await click(a.page, "Skor");
+  await click(a.page, "Buka riwayat virtual");
+  await a.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("tactical");
+  await a.page.getByText(/Detour berakhir karena penemuan di landmark lain/).waitFor();
 }

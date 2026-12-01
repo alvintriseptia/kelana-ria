@@ -135,7 +135,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
     </section>}
     {played && isCurseInteractionCard(played.cardType) && team.isCaptain && !team.ended &&
       <CurseCardForm key={played.instanceId} cardType={played.cardType} instanceId={played.instanceId} curse={team.curse}
-        hand={hand} cardName={type => cardNames[type]} enabled={enabled} now={now} onCancel={() => selectCard(undefined)}
+        hand={hand} cardName={type => cardNames[type]} name={name} enabled={enabled} now={now} onCancel={() => selectCard(undefined)}
         onPlay={async selection => {
           if (await onCurseCard(selection)) {
             setCardFeedback(`${cardNames[selection.cardType]} digunakan.`);

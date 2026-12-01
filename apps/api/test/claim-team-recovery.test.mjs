@@ -20,7 +20,7 @@ const challenge = {
 };
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer()).toString("base64");
 
-async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4] } = {}) {
+async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [] } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
   const databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
@@ -61,7 +61,9 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   } : { ...challenge, effortMinutes: efforts[0] } });
   const secondPoint = { ...first, id: "L2", name: "Jembatan Uji", latitude: first.latitude - secondOffset,
     challenge: { ...challenge, effortMinutes: efforts[1] } };
-  bundle.pack.geography.landmarks.push(secondPoint);
+  bundle.pack.geography.landmarks.push(secondPoint, ...extraOffsets.map((offset, i) => ({
+    ...secondPoint, id: `L${i + 3}`, name: `Landmark ${i + 3}`, latitude: first.latitude - offset,
+  })));
   const roster = ["a", "b", "c"].map(actor => ({
     teamId: actor.toUpperCase(), captainId: accounts[actor].id,
     memberIds: [accounts[actor].id, accounts[actor + "2"].id],
@@ -326,13 +328,13 @@ test("C12/C13 technical photo write and discovery commit together, then bytes ar
   assert.equal((await f.view("a2")).body.match.discoveries.length, 1);
 });
 
-async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [], geography } = {}) {
+async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [], geography, links = [["L1", "L2"]] } = {}) {
   const f = await fixture(t, { stageReal: false, ...geography });
   const roomMode = "competitive-tabletop";
   const roster = f.roster.filter(team => teams.includes(team.teamId));
   const manifest = {
     starts: roster.map(({ teamId }) => ({ teamId, landmarkId: startAt(teamId) })),
-    routes: [{ from: "L1", to: "L2", path: [f.fix("L1"), f.fix("L2")] }],
+    routes: links.map(([from, to]) => ({ from, to, path: [f.fix(from), f.fix(to)] })),
     challenges,
   };
   const send = (actor, type, extra) => f.send(actor, type, { roomMode, ...extra });
@@ -803,4 +805,82 @@ test("C17/C19 field transport accepts the same non-location cards without GPS", 
   assert.equal(match.curse.active, null);
   assert.equal(match.curse.immunityUntil, f.time() + 1200 * second);
   assert.equal(match.claimRight.status, "decision");
+});
+
+function seedDetourHand(f) {
+  return f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+    const state = JSON.parse(payload);
+    const deck = createClaimTeamTacticalDeck(["A", "B", "C"], state.match.tacticalDeck);
+    const reservationId = "test-detour";
+    const { cards } = deck.reserve("A", { reservationId, count: 60 });
+    const played = cards.find(card => card.cardType === "detour");
+    const sacrifices = cards.filter(card => card.cardType !== "detour" && card.cardType !== "sacrifice-master").slice(0, 2);
+    assert.equal(deck.resolve("A", { reservationId, keep: [played, ...sacrifices].map(card => card.instanceId), replace: [] }).ok, true);
+    state.match.tacticalDeck = deck.snapshot();
+    db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+    return { actionId: "detour", cardType: "detour", targetTeamId: "B", instanceId: played.instanceId,
+      sacrificeIds: sacrifices.map(card => card.instanceId) };
+  });
+}
+
+test("D10.2 Detour rejects an unreachable target or a reachable target with only unreachable alternatives", async t => {
+  const f = await tabletopFixture(t, {
+    teams: ["A", "B", "C"], geography: { extraOffsets: [0.003] },
+    challenges: [{ landmarkId: "L1", durationMs: 12 * second, successProbability: 1 }],
+  });
+  const request = seedDetourHand(f);
+  const projected = async () => (await f.read("a")).match.curse.targets.find(target => target.teamId === "B").detourLandmarkIds;
+  assert.deepEqual(await projected(), ["L1", "L2"]);
+  const invalidTarget = await f.act("a", "activate-curse-card", { ...request, landmarkId: "L3" });
+  assert.equal(invalidTarget.body.error, "detour-target-unavailable");
+  assert.equal((await f.act("b", "start", { landmarkId: "L1", actionId: "busy" })).status, 200);
+  assert.deepEqual(await projected(), []);
+  const noAlternative = await f.act("a", "activate-curse-card", { ...request, landmarkId: "L2" });
+  assert.equal(noAlternative.body.error, invalidTarget.body.error);
+  assert.equal((await f.read("a")).match.hand.length, 3);
+});
+
+test("D10.1/D10.2 Detour uses frozen routes and restores a preserved active attempt at 1×, 2× and 4×", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], geography: { extraOffsets: [0.003, 0.004] },
+      challenges: [{ landmarkId: "L1", durationMs: 12 * second, successProbability: 1 }],
+      links: [["L1", "L2"], ["L2", "L3"]],
+    });
+    const request = { ...seedDetourHand(f), landmarkId: "L2" };
+    assert.equal((await f.act("b", "start", { landmarkId: "L1", actionId: "busy" })).status, 200);
+    f.gameAt(f.anchor + 4 * second);
+    const before = await f.read("b");
+    assert.deepEqual((await f.read("a")).match.curse.targets.find(target => target.teamId === "B").detourLandmarkIds, ["L2", "L3"]);
+    assert.deepEqual((await f.read("a2")).match.curse.targets, []);
+    assert.equal((await f.act("a", "activate-curse-card", { ...request, landmarkId: "L4" })).body.error, "detour-target-unavailable");
+    assert.equal((await f.act("a", "activate-curse-card", { ...request, sacrificeIds: [request.sacrificeIds[0]] })).body.error,
+      "invalid-request");
+    const replies = await Promise.all([
+      f.act("a", "activate-curse-card", request), f.act("a", "activate-curse-card", request),
+    ]);
+    assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+    await f.restartGameAt(f.anchor + 8 * second);
+    const active = await f.read("b2");
+    assert.equal(active.match.curse.active.expiresAt, f.anchor + 304 * second);
+    assert.equal(active.match.curse.active.landmarkId, "L2");
+    assert.deepEqual(active.match.attempt, before.match.attempt);
+    assert.deepEqual(active.tabletop.movement, before.tabletop.movement);
+    assert.equal((await f.read("c")).match.landmarks.find(point => point.id === "L2").eligibility, "available");
+    assert.ok(!JSON.stringify(active).includes(request.instanceId));
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "B", memberId: f.accounts.b2.id })).status, 200);
+    f.gameAt(f.anchor + 12 * second);
+    const after = await f.read("b2");
+    assert.equal(after.match.curse.active, null);
+    assert.equal(after.match.curse.immunityUntil, f.anchor + 1204 * second);
+    assert.equal(after.match.rewardOffers[0].landmarkId, "L1");
+    assert.equal(after.match.discoveries[0].discoveredAt, f.anchor + 12 * second);
+    f.gameAt(f.deadline);
+    const history = (await f.send("b2", "read-claim-team-history", { activity: "tactical", teamId: "B" })).body.events;
+    assert.deepEqual(history.map(event => [event.kind, event.at, event.landmarkId]), [
+      ["activated", f.anchor + 4 * second, "L2"], ["ended", f.anchor + 12 * second, "L2"],
+    ]);
+    assert.equal(history[1].outcome, "discovered-elsewhere");
+  });
 });
