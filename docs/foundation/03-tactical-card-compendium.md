@@ -37,7 +37,7 @@ Each played card is consumed. Additional discards are paid on top of the played 
 | Power-up — Extra Draw | 3 | Add one offer to next challenge reward, max 4; keep limit unchanged; no stacking. | 0 |
 | Power-up — Recycle | 2 | Recover one of the team's previously played Defense or Espionage instances still in discard. Exclude sacrificed, rejected and reshuffled instances. | 0 |
 | Power-up — Second Chance | 3 | Immediately clear an active 20m retry cooldown on one eligible landmark; once per team per landmark; never bypass Permanent Lock. | 0 |
-| Power-up — Sacrifice Master | 1 | Consumed as payment for up to two additional discards with a Curse. No standalone use. | Special |
+| Power-up — Sacrifice Master | 1 | Pays the whole additional-discard cost of a legal Curse, up to two slots. No standalone use or mixing with ordinary sacrifices. | Special |
 | Espionage — Undercover | 3 | Hide the team's active challenge indicator for 5m. | 0 |
 | Espionage — Decoy | 2 | Create one false challenge activity indicator for 3m; real one remains visible unless Undercover. | 0 |
 | Espionage — Double Agent | 3 | Get an instant yes/no snapshot of whether one opponent holds a named card type. | 0 |
@@ -59,6 +59,10 @@ Fortune and Trade-off together are limited to one filtering activation between s
 - Reserve the reward for the discovery that ends Detour while its played instance is still active. Then end Detour at the recorded success time, moving the instance to played discard in the same transaction. Later eligible reshuffles may draw it. Scheduled expiry and cutoff retain their existing precedence.
 
 [Owner approval in #318](https://github.com/alvintriseptia/kelana-ria/issues/318#issuecomment-7304743667)
+
+### Sacrifice Master payment (D11)
+
+A Minor Curse may use one ordinary held sacrifice or one Sacrifice Master credited as one slot. A Major Curse may use two distinct ordinary held sacrifices or one Sacrifice Master credited as both slots. The selected Master must be held by the caster's team and distinct from the played Curse. It covers the whole additional cost and cannot be combined with other sacrifices. Reject excess, duplicate and standalone use atomically. The Master leaves the hand as sacrificed payment, ineligible for Recycle, with no refund or leftover credit. Show exact selected payment in Kartu. [Owner approval in #325](https://github.com/alvintriseptia/kelana-ria/issues/325)
 
 ## Espionage integrity
 

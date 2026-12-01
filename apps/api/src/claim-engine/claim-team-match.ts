@@ -763,13 +763,11 @@ export function createClaimTeamMatch({
       return reject("detour-target-unavailable");
     }
     const discards = input.cardType === "detour" ? input.sacrificeIds : attacking ? [input.sacrificeId] : [];
-    if (!discards.every(id => hand.some(card =>
-      card.instanceId === id && id !== instanceId && card.cardType !== "sacrifice-master"))) return reject("invalid-payment");
 
     const timed = cardType !== "counter";
     const payment = tacticalDeck.pay(team.id, {
       activationId: actionId, played: instanceId, requiredDiscards: attacking ? curseCards[input.cardType].sacrifices : 0,
-      discards, disposition: timed ? "active" : "discard",
+      discards, allowSacrificeMaster: attacking, disposition: timed ? "active" : "discard",
     });
     if (!payment.ok) return payment;
     if (timed) {

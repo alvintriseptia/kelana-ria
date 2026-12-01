@@ -286,7 +286,7 @@ export function createClaimTeamRoomStore({
     const { actionId, instanceId, cardType, targetTeamId, sacrificeId, landmarkId, sacrificeIds } = input;
     if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
     if (cardType === "detour" && typeof targetTeamId === "string" && typeof landmarkId === "string" &&
-        sacrificeId === undefined && Array.isArray(sacrificeIds) && sacrificeIds.length === 2 &&
+        sacrificeId === undefined && Array.isArray(sacrificeIds) && sacrificeIds.length >= 1 && sacrificeIds.length <= 2 &&
         sacrificeIds.every(id => typeof id === "string")) {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, landmarkId, sacrificeIds });
     }

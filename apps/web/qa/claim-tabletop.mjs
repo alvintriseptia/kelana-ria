@@ -361,6 +361,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyOpenHand(curseFixture);
     await verifySecondChance(curseFixture);
     await verifyEspionage(curseFixture);
+    await verifySacrificeMaster(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -893,4 +894,40 @@ async function verifyEspionage(fixture) {
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
   await a.page.getByText("Broken Signal memblokir penggunaan Espionage baru.", { exact: true }).waitFor({ state: "hidden" });
   await panel(a, "Undercover").locator("button:enabled").filter({ hasText: "Gunakan 1 Undercover" }).waitFor();
+}
+
+async function verifySacrificeMaster(fixture) {
+  const { results, advance, cards, click, fit } = fixture;
+  const { a, b, observer, garden, stop, start, keep, panel, effect, status } =
+    await openTacticalTestRoom(fixture, "sacrifice-master", "202");
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Detour", "Sacrifice Master"]);
+  const inventory = actor => actor.page.getByRole("list", { name: "Inventaris tim" });
+  await cards(observer.page);
+  await inventory(observer).getByText(/Sacrifice Master · Pembayaran Curse/).waitFor();
+  assert.equal(await inventory(observer).getByRole("button").count(), 0);
+  assert.equal(await inventory(a).getByRole("button", { name: "Pilih Sacrifice Master" }).count(), 0);
+
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Detour");
+  const detour = panel(a, "Detour");
+  const confirm = detour.getByRole("button", { name: "Gunakan Detour", exact: true });
+  await click(detour, "Tim Barat");
+  await click(detour.getByRole("group", { name: "Landmark Detour" }), stop.name);
+  assert.ok(await confirm.isDisabled());
+  const master = detour.getByRole("button", { name: "Sacrifice Master · Menutup 2 slot", exact: true });
+  await master.click();
+  await detour.getByText("2 dari 2 slot biaya tambahan dipenuhi.", { exact: true }).waitFor();
+  assert.equal(await master.getAttribute("aria-pressed"), "true");
+  assert.ok((await master.boundingBox()).height >= 44);
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-sacrifice-master-390.png"), fullPage: true });
+  await confirm.press("Enter");
+  await status(a, "Detour digunakan.").waitFor();
+  await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor();
+  await inventory(observer).waitFor({ state: "detached" });
+  assert.equal((await a.send("read-claim-team-match")).match.hand.length, 0);
 }

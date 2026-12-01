@@ -137,9 +137,9 @@ test("C17/C19 validates explicit additional payment, held instance and captain b
     [() => f.attack("a", fragile, payment, "unknown"), "invalid-curse-target"],
     [() => f.attack("a", fragile, fragile), "invalid-payment"],
     [() => f.attack("a", fragile, rival), "invalid-payment"],
-    [() => f.attack("a", fragile, master), "invalid-payment"],
     [() => f.attack("a", fragile, payment, "B", { instanceId: payment.instanceId }), "card-unavailable"],
     [() => f.act("a", payment), "invalid-request"],
+    [() => f.act("a", master), "invalid-request"],
     [() => f.act("a", counter), "no-active-curse"],
   ]) {
     assert.equal(attempt().error, error);
@@ -606,4 +606,41 @@ test("C17/C22 Undercover hides new attempts before cutoff and preserves played p
   assert.deepEqual(f.facts.find(event => event.kind === "ended" && event.cardType === "undercover"), {
     activity: "tactical", kind: "ended", teamId: "A", cardType: "undercover", at: exact(300), outcome: "game-ended",
   });
+});
+
+test("D11 Sacrifice Master covers a Minor Curse and must be a currently held sacrifice", () => {
+  const f = fixture();
+  const [fog] = f.hand("a", ["fog"]);
+  const { cards } = f.match.tactical.reserve("a", { reservationId: "test-master", count: 60 });
+  const master = cards.find(card => card.cardType === "sacrifice-master");
+  assert.ok(master);
+  const before = f.snap();
+  assert.equal(f.attack("a", fog, master).error, "invalid-payment");
+  assert.deepEqual(f.snap(), before);
+  assert.equal(f.match.tactical.resolve("a", { reservationId: "test-master", keep: [], replace: [] }).ok, true);
+  assert.ok(f.match.tactical.reserve("c", { reservationId: "other-offer", count: 60 }).cards.some(card => card.instanceId === master.instanceId));
+  assert.equal(f.match.tactical.resolve("c", { reservationId: "other-offer", keep: [master.instanceId], replace: [] }).ok, true);
+  assert.equal(f.attack("a", fog, master).error, "invalid-payment");
+
+  const owner = fixture();
+  const [minor, unused, heldMaster] = owner.hand("a", ["open-hand", "fog", "sacrifice-master"]);
+  const [safe] = owner.hand("b", ["safe-passage"]);
+  assert.equal(owner.act("b", safe).ok, true);
+  const protectedState = owner.snap();
+  assert.equal(owner.match.tactical.pay("a", {
+    activationId: "standalone", played: heldMaster.instanceId, requiredDiscards: 0, discards: [], disposition: "discard",
+  }).error, "invalid-payment");
+  assert.equal(owner.attack("a", minor, heldMaster).error, "curse-protected");
+  assert.equal(owner.attack("a", minor, heldMaster, "A").error, "invalid-curse-target");
+  assert.equal(owner.attack("a2", minor, heldMaster).error, "captain-only");
+  assert.deepEqual(owner.snap(), protectedState);
+  assert.equal(owner.attack("a", minor, heldMaster, "C").ok, true);
+  assert.deepEqual(owner.loc(heldMaster), { kind: "discard", teamId: "A", reason: "payment" });
+  assert.equal(owner.loc(unused).kind, "hand");
+  assert.equal(owner.loc(minor).kind, "active");
+  owner.restart();
+  assert.equal(owner.attack("a", unused, heldMaster).error, "curse-protected");
+  owner.at(300);
+  assert.equal(owner.attack("a", unused, heldMaster).error, "invalid-payment");
+  assert.equal(owner.loc(heldMaster).reason, "payment");
 });
