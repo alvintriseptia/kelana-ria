@@ -37,6 +37,49 @@ class ContextTests(unittest.TestCase):
         self.assertIn(8, {item.get("issue") for item in first["prd_pointers"]})
         self.assertEqual(cp.build_packet(*args, limit=0)["source_and_test_hints"], [])
 
+    def test_design_skills_are_selective_and_revision_pinned(self):
+        index = cp.Index(ROOT, "HEAD")
+        cases = (
+            ("Studio UI redesign", "Improve visual hierarchy and layout.",
+             {cp.DESIGN, cp.VISUAL}),
+            ("Card reveal animation", "Choreograph gameplay reward feedback.",
+             {cp.DESIGN, cp.INTERACTION, cp.CHOREOGRAPHY}),
+            ("Game UI visual review", "Audit HUD and screenshots.",
+             {cp.DESIGN, cp.VISUAL}),
+            ("Studio sheet animation", "Polish drawer motion.",
+             {cp.DESIGN, cp.INTERACTION}),
+            ("Fix Studio copy", "Correct one button label.", set()),
+            ("API contract validation", "Validate provider response.",
+             set()),
+        )
+        candidates = {cp.DESIGN, cp.VISUAL, cp.INTERACTION, cp.CHOREOGRAPHY}
+        for title, outcome, expected in cases:
+            with self.subTest(title=title):
+                issue = sample(title=title, body=f"## Outcome\n{outcome}\n\n"
+                               "## Dependencies\nNone\n\n## Requirements\n"
+                               "Preserve card animation and visual design regressions.")
+                args = (index, issue, [], [], index.sha, index.sha)
+                packet = cp.build_packet(*args, limit=0)
+                self.assertEqual(packet, cp.build_packet(*args, limit=0))
+                actual = {s for s in candidates if cp.SKILLS + s in packet["required_guidance"]}
+                self.assertEqual(actual, expected)
+                self.assertEqual(packet["issue"]["body"], issue["body"])
+                for skill in expected:
+                    self.assertIn(cp.SKILLS + skill, index.paths)
+                    self.assertTrue(index.lines(cp.SKILLS + skill)[0].startswith("---"))
+                if expected:
+                    self.assertIn(cp.SKILLS + cp.MOBILE[0], packet["required_guidance"])
+                else:
+                    self.assertFalse(any(cp.SKILLS + s in packet["required_guidance"] for s in candidates))
+
+    def test_design_skill_explicit_motion_domain(self):
+        index = cp.Index(ROOT, "HEAD")
+        issue = sample(title="Fix behavior", body="## Outcome\nFix behavior.\n## Dependencies\nNone")
+        packet = cp.build_packet(index, issue, [], [], index.sha, index.sha,
+                                 explicit=("motion",), limit=0)
+        self.assertIn(cp.SKILLS + cp.INTERACTION, packet["required_guidance"])
+        self.assertNotIn(cp.SKILLS + cp.VISUAL, packet["required_guidance"])
+
     def test_claim_packet_points_to_foundation_without_prototype_scenarios(self):
         index = cp.Index(ROOT, "HEAD")
         body = ("See [ownership](docs/foundation/02-claim-the-city-rulebook.md"
