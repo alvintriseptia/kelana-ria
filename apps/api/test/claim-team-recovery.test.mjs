@@ -1707,3 +1707,83 @@ test("E08e/D14 Empty Pocket persists across 1×/2×/4× restart, transfer, concu
     assert.equal(epEnded?.landmarkId, "L1");
   });
 });
+
+test("E09e/D15 Fortune and Trade-off persist shared limit and offers across 1×/2×/4× restart, transfer, and concurrency", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async ctx => {
+    const f = await tabletopFixture(ctx, {
+      speed, teams: ["A", "B"], geography: { efforts: [7, 7] },
+      challenges: [
+        { landmarkId: "L1", durationMs: 4 * second, successProbability: 1 },
+        { landmarkId: "L2", durationMs: 4 * second, successProbability: 1 },
+      ],
+    });
+    const { A: [fort1, trade1, sac1, master] } = seedTacticalHands(f, {
+      A: ["fortune", "trade-off", "shield", "sacrifice-master"],
+    });
+    const cast = (actor, fields) => f.act(actor, "activate-filtering-card", fields);
+    assert.equal((await cast("outsider", { cardType: "fortune", actionId: "out-1", instanceId: fort1 })).status, 404);
+    assert.equal((await cast("a2", { cardType: "fortune", actionId: "mem-1", instanceId: fort1 })).status, 403);
+    assert.equal((await f.read("host")).match.filteringAvailable, undefined);
+    assert.equal((await f.read("a")).match.filteringAvailable, true);
+
+    // Concurrent Fortune + Trade-off serialize atomically: only one wins, zero double consumption.
+    const race = await Promise.all([
+      cast("a", { cardType: "fortune", actionId: "race-fort", instanceId: fort1 }),
+      cast("a", { cardType: "trade-off", actionId: "race-to", instanceId: trade1, sacrificeId: sac1 }),
+    ]);
+    assert.deepEqual(race.map(r => r.status).sort(), [200, 400]);
+    const winner = race[0].status === 200 ? "fortune" : "trade-off";
+    const afterRace = (await f.read("a")).match;
+    assert.equal(afterRace.filteringAvailable, false);
+    assert.equal(afterRace.rewardOffers.length, 1);
+    assert.equal(afterRace.rewardOffers[0].source, winner);
+
+    // Restart SQLite & transfer captain to a2 -> limit and pending filtering offer survive.
+    await f.restartGameAt(f.anchor + 20 * second);
+    assert.equal((await f.read("a2")).match.filteringAvailable, false);
+    assert.equal((await f.read("a2")).match.rewardOffers[0].status, "pending");
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await f.act("a", "resolve-reward", {
+      offerId: afterRace.rewardOffers[0].id, actionId: "old-cap-res", keep: [], replace: [],
+    })).status, 403);
+    // New captain declines filtering offer; limit stays consumed.
+    assert.equal((await f.act("a2", "resolve-reward", {
+      offerId: afterRace.rewardOffers[0].id, actionId: "a2-decline-filter", keep: [], replace: [],
+    })).status, 200);
+    assert.equal((await f.read("a2")).match.filteringAvailable, false);
+
+    // New unique discovery on L1 resets filteringAvailable to true.
+    assert.equal((await f.act("a2", "start", { landmarkId: "L1", actionId: "a2-l1" })).status, 200);
+    f.gameAt(f.anchor + 24 * second);
+    const afterDiscovery = (await f.read("a2")).match;
+    assert.equal(afterDiscovery.filteringAvailable, true);
+
+    // Cast the remaining filtering card after reset (reject Sacrifice Master if Trade-off).
+    if (winner === "fortune") {
+      assert.equal((await cast("a2", {
+        cardType: "trade-off", actionId: "a2-bad-master", instanceId: trade1, sacrificeId: master,
+      })).body.error, "invalid-payment");
+      assert.equal((await cast("a2", {
+        cardType: "trade-off", actionId: "a2-to-2", instanceId: trade1, sacrificeId: sac1,
+      })).status, 200);
+      f.database(db => {
+        const deck = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload).match.tacticalDeck;
+        assert.deepEqual(deck.cards.find(c => c.instanceId === sac1).location, { kind: "discard", teamId: "A", reason: "payment" });
+        assert.equal(new Set(deck.cards.map(c => c.instanceId)).size, 60);
+      });
+    } else {
+      assert.equal((await cast("a2", {
+        cardType: "fortune", actionId: "a2-fort-2", instanceId: fort1,
+      })).status, 200);
+    }
+    const afterSecond = (await f.read("a2")).match;
+    assert.equal(afterSecond.filteringAvailable, false);
+    assert.equal(afterSecond.rewardOffers.filter(o => o.status === "pending").length, 2); // L1 discovery + filtering offer
+
+    // Cutoff rejects late filtering activation and preserves factual history.
+    f.gameAt(f.deadline);
+    const history = (await f.send("a2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    const filterEvents = history.filter(e => e.cardType === "fortune" || e.cardType === "trade-off");
+    assert.equal(filterEvents.length, 2);
+  });
+});

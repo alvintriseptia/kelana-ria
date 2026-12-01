@@ -70,6 +70,8 @@ const errors: Record<string, string> = {
   "invalid-recycle-target": "Pilih kartu Defense atau Espionage yang pernah dimainkan timmu dari buangan.",
   "recycle-target-unavailable": "Kartu pilihan sudah tidak tersedia di buangan tim.",
   "extra-draw-pending": "Extra Draw sudah aktif untuk penemuan berikutnya.",
+  "filtering-limit-reached": "Batas aktivasi filter sudah terpakai sejak penemuan terakhir. Selesaikan penemuan landmark baru terlebih dahulu.",
+  "no-cards-available": "Tidak ada kartu yang tersedia di dek atau buangan untuk ditarik saat ini. Kartu tidak terpakai.",
   "decoy-active": "Tim masih memiliki Decoy aktif.",
   "decoy-target-unavailable": "Landmark ini terkunci atau sedang menjadi lokasi tantangan timmu.",
   "stakeout-active": "Tim masih memiliki Stakeout aktif.",

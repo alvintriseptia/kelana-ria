@@ -367,6 +367,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyDoubleAgent(curseFixture);
     await verifyRecycle(curseFixture);
     await verifyEmptyPocket(curseFixture);
+    await verifyFiltering(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1201,6 +1202,86 @@ async function verifyEmptyPocket(fixture) {
   await fit(b.page);
 
   await observer.page.reload();
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyFiltering(fixture) {
+  const { results, advance, cards, click, fit, offer, walkTo } = fixture;
+  // Seed "1d" first 3 cards: ['fortune', 'extra-draw', 'trade-off']; next 4: ['double-agent', 'double-agent', 'shield', 'broken-signal'].
+  const { a, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "filtering", "1d");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A earns Fortune and Trade-off from garden (effort 7 -> draw 3, keep 2).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Fortune", "Trade-off"]);
+
+  // Cast Fortune at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Fortune");
+  const fortPanel = panel(a, "Fortune");
+  const confirmFort = fortPanel.getByRole("button", { name: "Gunakan 1 Fortune", exact: true });
+  assert.ok((await confirmFort.boundingBox()).height >= 44);
+  await fit(a.page);
+  await confirmFort.press("Enter");
+  await status(a, "Fortune digunakan.").waitFor();
+
+  // Fortune issues a 4-card, keep-1 offer and consumes the shared filtering limit (blocking Trade-off).
+  const fortOffer = offer(a.page, "Fortune");
+  await fortOffer.getByText(/4 kartu tersedia · simpan hingga 1/).waitFor();
+  await click(a.page, "Pilih Trade-off");
+  const blockedTradePanel = panel(a, "Trade-off");
+  await blockedTradePanel.getByText(/Batas aktivasi filter sudah terpakai/).waitFor();
+  assert.equal(await blockedTradePanel.getByRole("button", { name: "Gunakan 1 Trade-off", exact: true }).isDisabled(), true);
+  await click(blockedTradePanel, "Batal");
+
+  // Keep Shield from Fortune offer (ordinary card for Trade-off sacrifice); verify second selection is disabled.
+  await click(fortOffer, "Shield");
+  assert.equal(await fortOffer.getByRole("button", { name: "Broken Signal", exact: true }).isDisabled(), true);
+  await click(fortOffer, "Simpan pilihan");
+  await a.page.getByText("Fortune · Kartu disimpan", { exact: true }).waitFor();
+  await a.page.screenshot({ path: join(results, "claim-tabletop-filtering-390.png"), fullPage: true });
+
+  // Solve a second unique landmark (hall) to reset the shared filtering limit and leave its discovery offer pending.
+  await click(a.page, "Peta");
+  await walkTo(a, hall.name);
+  await start(a, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+
+  // Cast Trade-off paying Shield at 320×640 reduced-motion; verify independent pending discovery + Trade-off offers.
+  await a.page.emulateMedia({ reducedMotion: "reduce" });
+  await a.page.setViewportSize({ width: 320, height: 640 });
+  await cards(a.page);
+  await click(a.page, "Pilih Trade-off");
+  const tradePanel = panel(a, "Trade-off");
+  const sacBtn = tradePanel.getByRole("group", { name: "Kartu tambahan untuk Trade-off" }).getByRole("button", { name: "Shield", exact: true });
+  await sacBtn.click();
+  assert.ok((await sacBtn.boundingBox()).height >= 44);
+  const confirmTrade = tradePanel.getByRole("button", { name: "Gunakan 1 Trade-off", exact: true });
+  assert.ok((await confirmTrade.boundingBox()).height >= 44);
+  await confirmTrade.click();
+  await status(a, "Trade-off digunakan.").waitFor();
+
+  // Both Balai Uji Barat and Trade-off offers are independently pending; select Trade-off and keep 2 cards.
+  await a.page.getByLabel("Pilih penawaran hadiah", { exact: true }).getByRole("button", { name: /Trade-off ·/ }).click();
+  const tradeOffer = offer(a.page, "Trade-off");
+  await tradeOffer.getByText(/3 kartu tersedia · simpan hingga 2/).waitFor();
+  const tradeChoices = tradeOffer.getByLabel("Kartu yang ditawarkan", { exact: true }).getByRole("button");
+  await tradeChoices.nth(0).click();
+  await tradeChoices.nth(1).click();
+  await click(tradeOffer, "Simpan pilihan");
+  await a.page.getByText("Trade-off · Kartu disimpan", { exact: true }).waitFor();
+  await fit(a.page);
+
+  // Observer sees updated hand in read-only mode after reload; MapLibre canvas stays mounted on Peta.
+  await observer.page.reload();
+  await cards(observer.page);
+  assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
+  assert.equal((await a.send("read-claim-team-match")).match.hand.length, 2);
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }

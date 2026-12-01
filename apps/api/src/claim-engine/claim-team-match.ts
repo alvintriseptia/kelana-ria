@@ -16,6 +16,8 @@ import type {
   ClaimTeamDiscovery,
   ClaimTeamEspionageAction,
   ClaimTeamExtraDrawAction,
+  ClaimTeamFilteringAction,
+  ClaimTeamFilteringCard,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
   ClaimTeamLandmarkOwnership,
@@ -59,6 +61,10 @@ const safePassageMs = 5 * 60_000;
 const espionageDurations = {
   undercover: 5 * 60_000, decoy: 3 * 60_000, stakeout: 15 * 60_000,
 } satisfies Record<Exclude<ClaimTeamEspionageAction["cardType"], "double-agent">, number>;
+const filteringCards = {
+  fortune: { draw: 4, keep: 1, sacrifices: 0 },
+  "trade-off": { draw: 3, keep: 2, sacrifices: 1 },
+} satisfies Record<ClaimTeamFilteringCard, { draw: number; keep: number; sacrifices: number }>;
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
@@ -109,6 +115,7 @@ type Team = {
   stakeoutSignal?: NonNullable<ClaimTeamChallengeView["stakeoutSignal"]>;
   doubleAgentResult?: NonNullable<ClaimTeamChallengeView["doubleAgentResult"]>;
   extraDraw?: ActiveCard;
+  filteringUsed?: boolean;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
@@ -274,6 +281,7 @@ export function createClaimTeamMatch({
       ...(previous?.stakeoutSignal ? { stakeoutSignal: previous.stakeoutSignal } : {}),
       ...(previous?.doubleAgentResult ? { doubleAgentResult: previous.doubleAgentResult } : {}),
       ...(previous?.extraDraw ? { extraDraw: previous.extraDraw } : {}),
+      ...(previous?.filteringUsed ? { filteringUsed: true } : {}),
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -617,6 +625,7 @@ export function createClaimTeamMatch({
       activeChallenges: activeChallenges(team),
       undercoverUntil: team.undercover ? Math.min(team.undercover.expiresAt, deadline) : null,
       extraDrawPending: Boolean(team.extraDraw),
+      filteringAvailable: at < deadline && !team.filteringUsed,
       decoy: landmarkEffectView(team.decoy),
       stakeout: landmarkEffectView(team.stakeout),
       stakeoutSignal: team.stakeoutSignal ? { ...team.stakeoutSignal } : null,
@@ -625,8 +634,11 @@ export function createClaimTeamMatch({
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
         if (offer.status === "pending") return { ...offer, cards: tacticalDeck.reserved(team.id, offer.id) };
-        const { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
-        return { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt };
+        const { id, landmarkId, source, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
+        return {
+          id, ...(landmarkId !== undefined ? { landmarkId } : {}), ...(source !== undefined ? { source } : {}),
+          issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt,
+        };
       }),
       permanentLockToken: { ...team.permanentLockToken },
       lastAttemptCancellation: cancellation ? { ...cancellation } : null,
@@ -1009,6 +1021,56 @@ export function createClaimTeamMatch({
     return result;
   }
 
+  function activateFilteringCard(actor: string, input: ClaimTeamFilteringAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { actionId, instanceId, cardType } = input;
+    if (!isActionId(actionId) || !isActionId(instanceId) || !Object.hasOwn(filteringCards, cardType)) {
+      return reject("invalid-request");
+    }
+    if (input.cardType === "trade-off" && !isActionId(input.sacrificeId)) return reject("invalid-request");
+    if (team.filteringUsed) return reject("filtering-limit-reached");
+
+    const hand = tacticalDeck.hand(team.id);
+    if (!hand.some(card => card.instanceId === instanceId && card.cardType === cardType)) return reject("card-unavailable");
+    const spec = filteringCards[cardType];
+    const discards = input.cardType === "trade-off" ? [input.sacrificeId] : [];
+    if (discards.length > 0) {
+      const sacrifice = hand.find(card => card.instanceId === discards[0]);
+      if (!sacrifice || sacrifice.instanceId === instanceId || sacrifice.cardType === "sacrifice-master") {
+        return reject("invalid-payment");
+      }
+    }
+    // D15: Reject atomically when zero eligible cards can be drawn (no payment, consumption, offer, or limit change).
+    const exclude = [instanceId, ...discards];
+    if (!tacticalDeck.hasDrawable(exclude)) return reject("no-cards-available");
+
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: spec.sacrifices,
+      discards, allowSacrificeMaster: false, disposition: "discard",
+    });
+    if (!payment.ok) return payment;
+
+    const offerId = randomUUID();
+    const drawn = tacticalDeck.reserve(team.id, { reservationId: offerId, count: spec.draw, exclude });
+    if (!drawn.ok || !drawn.cards.length) throw new Error("Missing Claim filtering reservation");
+    team.rewardOffers.push({
+      id: offerId,
+      source: cardType,
+      issuedAt: at,
+      expiresAt: Math.min(deadline, at + rewardTimeMs),
+      drawLimit: spec.draw,
+      drawCount: drawn.cards.length,
+      keepLimit: Math.min(spec.keep, drawn.cards.length),
+      status: "pending",
+    });
+    team.filteringUsed = true;
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at });
+    return payment;
+  }
+
   function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -1069,6 +1131,7 @@ export function createClaimTeamMatch({
       answers: answerKey(challenge),
       learningExplanation: challenge.learningExplanation,
     });
+    delete team.filteringUsed;
     team.attempt = undefined;
     const result = { ok: true as const, ownership: resolution } satisfies Completed["result"];
     team.completions.set(attempt.id, { actionId, result });
@@ -1189,7 +1252,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),
