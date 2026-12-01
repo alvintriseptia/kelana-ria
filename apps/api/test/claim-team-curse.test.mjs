@@ -807,3 +807,138 @@ test("C16/C17/C21/C23 Recycle recovers own played Defense/Espionage with exact p
   assert.equal(cast("a", extraRecycle.instanceId, doubleAgent.instanceId, "rec-cutoff").error, "game-ended");
   assert.equal(f.loc(extraRecycle).kind, "hand");
 });
+
+test("E08e/D14 Empty Pocket restricts next unique discovery keep limit, preserves Extra Draw and earlier offers, and clears on issuance/expiry/Counter/cutoff", async () => {
+  // efforts: L1=7 (draw 3, keep 2), L2=7 (draw 3, keep 2), L3=4 (draw 1, keep 1), L4=9 (draw 4, keep 2)
+  const f = fixture(7_200, [7, 7, 4, 9]);
+  const discover = async (fx, actor, landmarkId, tag) => {
+    const started = fx.start(actor, landmarkId, tag);
+    assert.equal(started.ok, true, JSON.stringify(started));
+    const res = await fx.submit(actor, started.attemptId, landmarkId);
+    const right = fx.view(actor).claimRight;
+    if (res.ok && right) {
+      assert.equal(fx.match.decideClaimRight(actor, { type: "abandon", rightId: right.id, actionId: `leave-${tag}` }).ok, true);
+    }
+    return res;
+  };
+  const [ep1, ep2, ep3, master, sac1] = f.hand("a", ["empty-pocket", "empty-pocket", "empty-pocket", "sacrifice-master", "shield"]);
+  const [bExtra, bCounter] = f.hand("b", ["extra-draw", "counter"]);
+  f.hand("c", ["shield"]);
+
+  // 1. Pre-existing pending offer on B (L1, effort 7 -> draw 3, keep 2) must remain completely unaffected by later Empty Pocket.
+  const preOffer = await discover(f, "b", "L1", "b-l1");
+  assert.equal(preOffer.ok, true);
+  assert.equal(f.view("b").rewardOffers[0].keepLimit, 2);
+
+  // 2. Cast Empty Pocket on B using Sacrifice Master (1-slot Minor Curse payment).
+  assert.equal(f.attack("a", ep1, master, "B").ok, true);
+  assert.equal(f.loc(ep1).kind, "active");
+  assert.deepEqual(f.loc(master), { kind: "discard", teamId: "A", reason: "payment" });
+  assert.equal(f.view("b").curse.active.cardType, "empty-pocket");
+  assert.equal(f.view("b").curse.active.expiresAt, exact(600));
+  // Earlier offer is untouched and can still keep 2 cards.
+  assert.equal(f.view("b").rewardOffers[0].keepLimit, 2);
+
+  // 3. Failed challenge does NOT consume Empty Pocket.
+  const failStart = f.start("b", "L2", "b-fail-start");
+  assert.equal(failStart.ok, true);
+  const failed = await f.submit("b", failStart.attemptId, "L2", "wrong");
+  assert.equal(failed.ok, false);
+  assert.equal(f.view("b").discoveries.length, 1);
+  assert.equal(f.view("b").curse.active?.cardType, "empty-pocket");
+  assert.equal(f.loc(ep1).kind, "active");
+
+  // 4. Concurrent Extra Draw + Empty Pocket on L4 (effort 9 -> draw 4, keep 2; Extra Draw keeps draw capped at 4; Empty Pocket caps keep at 1).
+  // Also verify ep1 and bExtra stay excluded from intervening reshuffles and triggering draw!
+  assert.equal(f.match.activateExtraDraw("b", { actionId: "b-ed-1", instanceId: bExtra.instanceId }).ok, true);
+  // Reserve 48 cards for C to force reshuffle on B's triggering draw, verifying neither active instance enters draw!
+  const holdC = f.match.tactical.reserve("c", { reservationId: "c-hold", count: 48 });
+  assert.equal(holdC.ok, true);
+  assert.equal(holdC.cards.some(c => c.instanceId === ep1.instanceId || c.instanceId === bExtra.instanceId), false);
+
+  f.at(60);
+  const bWin = await discover(f, "b", "L4", "b-l4");
+  assert.equal(bWin.ok, true);
+  const bL4Offer = f.view("b").rewardOffers.find(o => o.landmarkId === "L4");
+  assert.equal(bL4Offer.status, "pending");
+  assert.equal(bL4Offer.drawLimit, 4);
+  assert.equal(bL4Offer.keepLimit, 1);
+  assert.equal(bL4Offer.cards.some(c => c.instanceId === ep1.instanceId || c.instanceId === bExtra.instanceId), false);
+  // Both active instances moved to played discard in the same success transaction; Curse is ended and immunity is in effect.
+  assert.deepEqual(f.loc(ep1), { kind: "discard", teamId: "A", reason: "played" });
+  assert.deepEqual(f.loc(bExtra), { kind: "discard", teamId: "B", reason: "played" });
+  assert.equal(f.view("b").curse.active, null);
+  assert.equal(f.view("b").extraDrawPending, false);
+  // Counter after issuance cannot target ended Empty Pocket or modify the issued offer.
+  assert.equal(f.act("b", bCounter).error, "no-active-curse");
+  assert.equal(f.match.resolveReward("b", {
+    offerId: bL4Offer.id, actionId: "b-overkeep", keep: bL4Offer.cards.slice(0, 2).map(c => c.instanceId), replace: [],
+  }).error, "invalid-selection");
+  // Declining the triggering offer does NOT revive Empty Pocket.
+  assert.equal(f.match.resolveReward("b", { offerId: bL4Offer.id, actionId: "b-decline", keep: [], replace: [] }).ok, true);
+  assert.equal(f.view("b").curse.active, null);
+  // Shared Curse immunity (20m from receipt) still protects B immediately after early end.
+  assert.equal(f.attack("a", ep2, sac1, "B").error, "curse-protected");
+
+  // Release C's held cards so deck is healthy again.
+  assert.equal(f.match.tactical.release("c", "c-hold", "released").ok, true);
+
+  // 5. Legal no-benefit keep-1 target (L3, effort 4 -> draw 1, keep 1): Empty Pocket is legal on C, consumed on keep-1 discovery.
+  f.at(120);
+  assert.equal(f.attack("a", ep2, sac1, "C").ok, true);
+  assert.equal(f.view("c").curse.active?.cardType, "empty-pocket");
+  f.at(180);
+  assert.equal((await discover(f, "c", "L3", "c-l3")).ok, true);
+  const cL3Offer = f.view("c").rewardOffers.find(o => o.landmarkId === "L3");
+  assert.equal(cL3Offer.drawLimit, 1);
+  assert.equal(cL3Offer.keepLimit, 1);
+  assert.equal(f.view("c").curse.active, null);
+  assert.deepEqual(f.loc(ep2), { kind: "discard", teamId: "A", reason: "played" });
+
+  // 6. Zero-card empty deck outcome still consumes Empty Pocket (with keepLimit = 0, status = "empty").
+  f.at(1_500); // past B's 20m receipt immunity (0 + 1200s = 1200s)
+  // Give A one more sacrifice card via tactical reserve + resolve.
+  const aExtraRes = f.match.tactical.reserve("a", { reservationId: "a-sac-topup", count: 1 });
+  assert.equal(aExtraRes.ok, true);
+  assert.equal(f.match.tactical.resolve("a", { reservationId: "a-sac-topup", keep: [aExtraRes.cards[0].instanceId], replace: [] }).ok, true);
+  assert.equal(f.attack("a", ep3, aExtraRes.cards[0], "B").ok, true);
+  // Drain entire draw+discard into a C reservation so B draws 0 cards on L3.
+  const drain = f.match.tactical.reserve("c", { reservationId: "drain-all", count: 60 });
+  assert.equal(drain.ok, true);
+  assert.equal((await discover(f, "b", "L3", "b-l3-empty")).ok, true);
+  const emptyOffer = f.view("b").rewardOffers.find(o => o.landmarkId === "L3");
+  assert.equal(emptyOffer.status, "empty");
+  assert.equal(emptyOffer.drawCount, 0);
+  assert.equal(emptyOffer.keepLimit, 0);
+  assert.equal(f.view("b").curse.active, null);
+  assert.deepEqual(f.loc(ep3), { kind: "discard", teamId: "A", reason: "played" });
+  assert.equal(f.match.tactical.release("c", "drain-all", "released").ok, true);
+
+  // 7. Counter before issuance removes restriction (fresh fixture) + exact 10m expiry before issuance + cutoff without reward.
+  const f2 = fixture(7_200, [7, 7, 7, 7]);
+  const [epA1, epA2, sA1, sA2] = f2.hand("a", ["empty-pocket", "empty-pocket", "shield", "fog"]);
+  const [bCnt] = f2.hand("b", ["counter"]);
+  const [epC1, sC1] = f2.hand("c", ["empty-pocket", "shield"]);
+  assert.equal(f2.attack("a", epA1, sA1, "B").ok, true);
+  assert.equal(f2.act("b", bCnt).ok, true);
+  assert.equal(f2.view("b").curse.active, null);
+  assert.equal((await discover(f2, "b", "L1", "b-after-counter")).ok, true);
+  assert.equal(f2.view("b").rewardOffers[0].keepLimit, 2);
+
+  // Exact 10m expiry (600s): scheduled expiry runs before discovery at t=600 -> full keep 2!
+  assert.equal(f2.attack("a", epA2, sA2, "C").ok, true);
+  f2.at(600);
+  assert.equal((await discover(f2, "c", "L1", "c-at-expiry")).ok, true);
+  assert.equal(f2.view("c").rewardOffers[0].keepLimit, 2);
+  assert.deepEqual(f2.loc(epA2), { kind: "discard", teamId: "A", reason: "played" });
+
+  // Cutoff ends pending Empty Pocket on A without new reward.
+  f2.at(7_100);
+  assert.equal(f2.attack("c", epC1, sC1, "A").ok, true);
+  assert.equal(f2.view("a").curse.active?.cardType, "empty-pocket");
+  f2.at(7_200);
+  assert.equal(f2.view("a").curse.active, null);
+  assert.equal(f2.view("a").rewardOffers.length, 0);
+  assert.deepEqual(f2.loc(epC1), { kind: "discard", teamId: "C", reason: "played" });
+  assert.equal(new Set(f2.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
+});

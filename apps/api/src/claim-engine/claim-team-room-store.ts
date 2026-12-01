@@ -299,7 +299,8 @@ export function createClaimTeamRoomStore({
     }
     if (landmarkId !== undefined || sacrificeIds !== undefined) return reject("invalid-request");
     if ((cardType === "fog" || cardType === "memory" || cardType === "fragile-shield" ||
-         cardType === "open-hand" || cardType === "silent-hand" || cardType === "broken-signal") &&
+         cardType === "open-hand" || cardType === "silent-hand" || cardType === "broken-signal" ||
+         cardType === "empty-pocket") &&
         typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }

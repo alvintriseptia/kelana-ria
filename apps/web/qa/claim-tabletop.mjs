@@ -366,6 +366,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyDecoyAndStakeout(curseFixture);
     await verifyDoubleAgent(curseFixture);
     await verifyRecycle(curseFixture);
+    await verifyEmptyPocket(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1146,6 +1147,60 @@ async function verifyRecycle(fixture) {
   await observer.page.reload();
   await cards(observer.page);
   await inventory(observer).getByText("Shield", { exact: true }).waitFor();
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyEmptyPocket(fixture) {
+  const { results, advance, cards, click, fit, offer } = fixture;
+  // Seed "00" first 3 cards: ['empty-pocket', 'recycle', 'fortune'].
+  const { a, b, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "empty-pocket", "00");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A earns Empty Pocket + Recycle (sacrifice) from garden (effort 7 -> draw 3, keep 2).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Empty Pocket", "Recycle"]);
+
+  // Cast Empty Pocket on Tim Barat at phone width (390×844) with 44px controls & zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Empty Pocket");
+  const epPanel = panel(a, "Empty Pocket");
+  const targetBtn = epPanel.getByRole("group", { name: "Target Empty Pocket" }).getByRole("button", { name: "Tim Barat", exact: true });
+  await targetBtn.click();
+  assert.ok((await targetBtn.boundingBox()).height >= 44);
+  const sacBtn = epPanel.getByRole("group", { name: "Kartu tambahan untuk dibuang" }).getByRole("button", { name: "Recycle", exact: true });
+  await sacBtn.click();
+  assert.ok((await sacBtn.boundingBox()).height >= 44);
+  await fit(a.page);
+  const confirm = epPanel.getByRole("button", { name: "Gunakan Empty Pocket", exact: true });
+  assert.ok((await confirm.boundingBox()).height >= 44);
+  await confirm.press("Enter");
+  await status(a, "Empty Pocket digunakan.").waitFor();
+
+  // Team B (320×640 reduced-motion viewport) sees active Empty Pocket restriction in CurseStatus.
+  await b.page.getByText(/Empty Pocket · Hadiah penemuan berikutnya dibatasi maksimal simpan 1 kartu/).waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-empty-pocket-320.png"), fullPage: true });
+
+  // Team B solves hall (effort 7 -> normally draw 3, keep 2) and is capped to simpan hingga 1; Curse clears immediately on issuance.
+  await start(b, hall);
+  advance(4_000);
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await cards(b.page);
+  const hallOffer = offer(b.page, hall.name);
+  await hallOffer.getByText(/3 kartu tersedia · simpan hingga 1/).waitFor();
+  const choices = hallOffer.getByLabel("Kartu yang ditawarkan", { exact: true }).getByRole("button");
+  await choices.nth(0).click();
+  assert.equal(await choices.nth(1).isDisabled(), true, "Second card must be disabled under Empty Pocket keep-1 cap");
+  await click(hallOffer, "Simpan pilihan");
+  await b.page.getByText(`${hall.name} · Kartu disimpan`, { exact: true }).waitFor();
+  assert.equal((await b.send("read-claim-team-match")).match.curse.active, null);
+  await fit(b.page);
+
+  await observer.page.reload();
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }
