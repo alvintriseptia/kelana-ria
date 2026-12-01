@@ -4,7 +4,7 @@ import { teamName } from "./tabletop-api";
 
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
-export const curseCardNames = {
+const curseCardNames = {
   fog: "Fog", memory: "Memory", "open-hand": "Open Hand", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
 };
 

@@ -1150,3 +1150,58 @@ test("C13/C17/C20 Open Hand projects live type counts to both opponents across r
     assert.deepEqual(await read("c2"), []);
   });
 });
+
+test("C05/C13/C17/C21 Second Chance clears only its team's current cooldown once across duplicates and recovery", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"],
+      challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 0 }],
+    });
+    const { A: [instanceId, spare] } = seedTacticalHands(f, { A: ["second-chance", "second-chance"] });
+    const start = (actor, actionId) => f.act(actor, "start", { landmarkId: "L1", actionId });
+    for (const actor of ["a", "b"]) assert.equal((await start(actor, "fail")).status, 200);
+    const failedAt = f.anchor + 4 * second;
+    f.gameAt(failedAt);
+    const { match } = await f.read("a");
+    const point = view => view.match.landmarks.find(item => item.id === "L1");
+    const before = point({ match });
+    assert.equal(before.canRequestSecondChance, true);
+    assert.equal(point(await f.read("a2")).canRequestSecondChance, false);
+    const input = { instanceId, actionId: "use", landmarkId: before.id, expectedCooldownUntil: before.cooldown.until };
+    const activate = (actor, fields = input) => f.act(actor, "activate-second-chance", fields);
+    assert.equal((await activate("outsider")).status, 404);
+    assert.equal((await activate("a2")).status, 403);
+    assert.equal((await activate("b")).body.error, "card-unavailable");
+    assert.equal((await activate("a", { ...input, expectedCooldownUntil: input.expectedCooldownUntil - 1 })).body.error, "cooldown-changed");
+    const both = await Promise.all([activate("a"), activate("a")]);
+    assert.deepEqual(both.map(item => item.status).sort(), [200, 400]);
+    const cleared = await f.read("a");
+    assert.equal(point(cleared).cooldown, undefined);
+    assert.equal(point(cleared).eligibility, "available");
+    assert.deepEqual(point(await f.read("b")).cooldown, before.cooldown);
+    assert.equal(point(await f.read("c")).cooldown, undefined);
+    assert.deepEqual(cleared.match.hand.map(card => card.instanceId), [spare]);
+    assert.deepEqual(cleared.match.rewardOffers, match.rewardOffers);
+    assert.deepEqual(cleared.match.standings, match.standings);
+    assert.equal(cleared.match.deadline, f.deadline);
+    assert.equal(cleared.match.attempt, null);
+
+    await f.restartGameAt(failedAt + 4 * second);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await start("a", "retry")).status, 403);
+    assert.equal((await start("a2", "retry")).status, 200);
+    f.gameAt(failedAt + 8 * second);
+    const failedAgain = await f.read("a2");
+    const cooldown = point(failedAgain).cooldown;
+    assert.ok(cooldown.until > input.expectedCooldownUntil);
+    assert.equal(point(failedAgain).canRequestSecondChance, false);
+    const secondUse = await activate("a2", { ...input, instanceId: spare, actionId: "use-again", expectedCooldownUntil: cooldown.until });
+    assert.equal(secondUse.body.error, "second-chance-already-used");
+    assert.deepEqual((await f.read("a2")).match.hand.map(card => card.instanceId), [spare]);
+    f.gameAt(f.deadline);
+    const history = (await f.send("a2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    assert.deepEqual(history.map(({ sequence, ...event }) => event), [{
+      activity: "tactical", kind: "activated", teamId: "A", cardType: "second-chance", landmarkId: "L1", at: failedAt,
+    }]);
+  });
+});

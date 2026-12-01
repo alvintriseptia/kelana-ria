@@ -525,3 +525,55 @@ test("C20 cutoff wins when an information Curse would naturally expire at the sa
     assert.deepEqual(f.view("a2").revealedOpponentHands, []);
   }
 });
+
+test("C05/C21 Second Chance respects locks, discovery and exclusive team activity", async () => {
+  const f = fixture();
+  const [card, other] = f.hand("a", ["second-chance", "second-chance"]);
+  const action = (landmarkId, instanceId = card.instanceId) => f.match.activateSecondChance("a", {
+    landmarkId, instanceId, actionId: "retry-card", expectedCooldownUntil: exact(1200),
+  });
+  for (const id of ["L2", "L3"]) {
+    const attempt = f.start("a", id);
+    assert.equal(attempt.ok, true);
+    assert.equal(f.match.abandon("a", attempt.attemptId).ok, true);
+  }
+  assert.equal(f.lock().ok, true);
+  assert.equal(action("L2").error, "landmark-locked");
+  const active = f.start("a", "L1");
+  assert.equal(active.ok, true);
+  assert.equal(f.view("a").landmarks.find(point => point.id === "L3").canRequestSecondChance, false);
+  assert.equal(action("L3").error, "active-attempt");
+  assert.equal((await f.submit("a", active.attemptId, "L1")).ok, true);
+  assert.equal(action("L1").error, "already-discovered");
+  assert.equal(action("L3").error, "pending-claim-right");
+  assert.equal(f.loc(card).kind, "hand");
+  const { id: rightId } = f.view("a").claimRight;
+  assert.equal(f.match.decideClaimRight("a", { type: "abandon", rightId, actionId: "forfeit" }).ok, true);
+  assert.equal(action("L3").ok, true);
+  assert.equal(f.loc(card).reason, "played");
+  assert.equal(f.loc(other).kind, "hand");
+  assert.equal(f.view("a").attempt, null);
+});
+
+test("C05/C12/C21 Second Chance preserves timeout outcomes and rejects expired, stale and cutoff requests", async () => {
+  const f = fixture(1_500);
+  const [card, spare] = f.hand("a", ["second-chance", "second-chance"]);
+  const attempt = f.start("a", "L3");
+  f.at(180);
+  assert.equal(f.view("a").landmarks.find(point => point.id === "L3").cooldown.until, exact(1380));
+  const cast = (instanceId, landmarkId, expectedCooldownUntil) => f.match.activateSecondChance("a", {
+    instanceId, landmarkId, expectedCooldownUntil, actionId: `retry-${landmarkId}`,
+  });
+  assert.equal(cast(card.instanceId, "L3", exact(1380)).ok, true);
+  assert.equal((await f.submit("a", attempt.attemptId, "L3")).error, "timeout");
+  const next = f.start("a", "L4");
+  assert.equal(f.match.abandon("a", next.attemptId).ok, true);
+  f.at(1380);
+  assert.equal(cast(spare.instanceId, "L4", exact(1380)).error, "cooldown-unavailable");
+  const retry = f.start("a", "L4", "retry-L4");
+  assert.equal(f.match.abandon("a", retry.attemptId).ok, true);
+  assert.equal(cast(spare.instanceId, "L4", exact(1380)).error, "cooldown-changed");
+  f.at(1500);
+  assert.equal(cast(spare.instanceId, "L4", exact(2580)).error, "game-ended");
+  assert.equal(f.loc(spare).kind, "hand");
+});
