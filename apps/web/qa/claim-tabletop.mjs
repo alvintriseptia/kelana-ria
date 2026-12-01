@@ -184,6 +184,9 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     const queueButton = await west.page.getByRole("button", { name: "Ikut antrean" }).boundingBox();
     const rewardPanel = await westOffer.boundingBox();
     assert.ok(queueButton.height >= 44 && queueButton.y < rewardPanel.y);
+    const decisionBottom = await west.page.getByRole("button", { name: "Ikut antrean" }).evaluate(button =>
+      button.getBoundingClientRect().bottom + window.scrollY);
+    assert.ok(decisionBottom <= west.page.viewportSize().height, "Wait should be reachable in the first phone viewport");
     assert.ok((await westOffer.getByRole("button", { name: "Lewati hadiah" }).boundingBox()).height >= 44);
     const westCards = (await west.send("read-claim-team-match")).match.rewardOffers[0].cards;
     const eastCards = (await east.send("read-claim-team-match")).match.rewardOffers[0].cards;

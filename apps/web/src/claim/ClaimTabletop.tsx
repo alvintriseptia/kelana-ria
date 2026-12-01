@@ -391,21 +391,21 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
     </>}
     {attempt && <p>Hasil dikonfirmasi oleh server dalam {duration(attempt.deadline - now)}.</p>}
     {claimRight && <>
-      {claimPoint?.ownership.status === "protected" && <p>{ownershipLabel(claimPoint)} · {duration(claimPoint.ownership.protectedUntil - now)} perlindungan tersisa</p>}
       <p>{claimRight.status === "decision"
         ? `Perkiraan posisi ${claimRight.prospectivePosition} · ${duration(claimRight.decisionExpiresAt - now)} untuk memilih.`
         : `Posisi antrean ${claimRight.position}. Tetap di landmark. Kepemilikan berpindah otomatis jika giliran dan syarat terpenuhi.`}</p>
-      <p>{claimRight.estimatedWaitMs === null ? "Waktu tunggu belum pasti." : `Perkiraan tunggu ${duration(claimRight.estimatedWaitMs)}.`}
-        {claimRight.presence.status === "unverified" && ` Kehadiran perlu diverifikasi dalam ${duration(claimRight.presence.graceExpiresAt - now)}.`}</p>
       {onRight && <>
-        <p>Keluar melepas hak klaim. Penemuan dan hak hadiah tetap tercatat.</p>
         <div class="tabletop-actions">
           {claimRight.status === "decision" && <button type="button" class="primary" onClick={() => onRight("wait", claimRight.id)}>Ikut antrean</button>}
           <button type="button" class="secondary" onClick={() => onRight("leave-queue", claimRight.id)}>
             {claimRight.status === "decision" ? "Lanjut eksplorasi" : "Keluar dari antrean"}
           </button>
         </div>
+        <p>Keluar melepas hak klaim. Penemuan dan hak hadiah tetap tercatat.</p>
       </>}
+      {claimPoint?.ownership.status === "protected" && <p>{ownershipLabel(claimPoint)} · {duration(claimPoint.ownership.protectedUntil - now)} perlindungan tersisa</p>}
+      <p>{claimRight.estimatedWaitMs === null ? "Waktu tunggu belum pasti." : `Perkiraan tunggu ${duration(claimRight.estimatedWaitMs)}.`}
+        {claimRight.presence.status === "unverified" && ` Kehadiran perlu diverifikasi dalam ${duration(claimRight.presence.graceExpiresAt - now)}.`}</p>
     </>}
     <div role="status">
       {discovery && <p>Penemuan terakhir · {name(discovery.landmarkId)} · {discovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.

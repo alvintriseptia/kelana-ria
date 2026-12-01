@@ -46,7 +46,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve 
   const replace = selection.replace.filter(id => hand.some(card => card.instanceId === id)).slice(0, needed);
   const expired = Boolean(offer && now >= offer.expiresAt);
   const canChoose = enabled && !expired;
-  const closed = rewardOffers.filter(offer => offer.status !== "pending").reverse();
+  const closed = rewardOffers.filter(offer => offer.status !== "pending").sort((a, b) => b.resolvedAt - a.resolvedAt);
 
   function change(id: string, next: Selection) {
     setSelections(previous => ({ ...previous, [id]: next }));
@@ -55,14 +55,12 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve 
   return <>
     <h2>Kartu tim</h2>
     <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu. Kartu belum bisa dimainkan.</p>
-    {hand.length ? <ul class="tabletop-standings" aria-label="Inventaris tim">
-      {hand.map(card => <li key={card.instanceId}>{cardNames[card.cardType]}</li>)}
-    </ul> : <p>Inventaris masih kosong.</p>}
     <h3>Penawaran hadiah</h3>
-    {pending.length > 0 ? <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
+    {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
       {pending.map(item => <button type="button" class="secondary" key={item.id} aria-pressed={offer?.id === item.id}
         onClick={() => select(item.id)}>{name(item.landmarkId)} · {duration(item.expiresAt - now)}</button>)}
-    </div> : <p>Belum ada penawaran aktif.</p>}
+    </div>}
+    {!pending.length && <p>Belum ada penawaran aktif.</p>}
     {offer?.status === "pending" && <section class="tabletop-place" aria-label={`Hadiah ${name(offer.landmarkId)}`}>
       <h3>{name(offer.landmarkId)}</h3>
       <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
@@ -90,8 +88,13 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve 
         <button type="button" class="secondary" disabled={!canChoose} onClick={() => onResolve(offer.id, [], [])}>Lewati hadiah</button>
       </div>}
     </section>}
-    {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
-      {closed.map(item => <li key={item.id}>{name(item.landmarkId)} · {outcomes[item.status]}</li>)}
+    {hand.length > 0 && <ul class="tabletop-standings" aria-label="Inventaris tim">
+      {hand.map(card => <li key={card.instanceId}>{cardNames[card.cardType]}</li>)}
     </ul>}
+    <div aria-live="polite">
+      {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
+        {closed.map(item => <li key={item.id}>{name(item.landmarkId)} · {outcomes[item.status]}</li>)}
+      </ul>}
+    </div>
   </>;
 }
