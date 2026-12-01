@@ -1,4 +1,5 @@
 import { openedZoneRing, renderZoneGeometry, studioZoneShapes, type StudioZoneEdit } from "./studio-zone-editor";
+import { renderBoundaryEditorPanel, type StudioBoundaryEdit } from "./studio-boundary-editor";
 import type {
   ClaimLandmarkDefinition,
   ClaimZoneDefinition,
@@ -68,6 +69,7 @@ export type Step2State = {
   pointPage: number;
   zoneId: string | null;
   zoneEdit?: StudioZoneEdit;
+  boundaryEdit?: StudioBoundaryEdit;
   vertex: number | null;
   editingChallenges: boolean;
   inspectorCollapsed: boolean;
@@ -480,7 +482,7 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
   const mapAction = state.mapMode === "add" ? state.assistantPinName
     ? `Ketuk posisi ${state.assistantPinName} di peta.` : "Ketuk peta untuk menambah titik."
     : state.mapMode === "move" ? "Ketuk lokasi baru untuk titik terpilih."
-    : state.mapMode === "boundary" ? "Ketuk peta untuk menambah sudut batas."
+    : state.mapMode === "boundary" ? "Seret sudut batas di peta, klik + untuk menyisipkan sudut, atau pakai tombol arah."
     : state.mapMode === "zone" ? state.zoneEdit?.tool === "move" ? "Ketuk posisi baru untuk sudut zona."
       : state.zoneEdit?.tool === "append" ? "Ketuk peta untuk menambah sudut zona." : "Pilih sudut zona di peta atau daftar."
     : editable ? "Ketuk pin untuk menyunting, atau seret pin terpilih."
@@ -660,22 +662,7 @@ function renderZoneEditor(record: StudioVersionRecord, state: Step2State, editab
 }
 
 function renderBoundaryEditor(record: StudioVersionRecord, state: Step2State, editable: boolean): string {
-  const vertex = state.vertex === null ? undefined : record.snapshot.boundaryPolygon[state.vertex];
-  const point = vertex ?? record.snapshot.startPoint;
-  const dis = editable ? "" : "disabled";
-  return `<section class="studio-point-inspector" aria-label="Editor batas">
-    <h4 tabindex="-1" data-studio-point-heading>${vertex ? `Sudut ${state.vertex! + 1}` : "Batas area"}</h4>
-    <div class="rb-grid-2">
-      <label class="rb-field"><span>Lintang</span><input id="ed-v-lat" type="number" step="any" value="${point.latitude}" ${dis}></label>
-      <label class="rb-field"><span>Bujur</span><input id="ed-v-lng" type="number" step="any" value="${point.longitude}" ${dis}></label>
-    </div>
-    ${editable ? `<div class="rb-actions">
-      <button type="button" class="primary" data-map-action="${vertex ? "save-vertex" : "add-vertex"}">${vertex ? "Simpan sudut" : "Tambah sudut"}</button>
-      ${vertex ? `<button type="button" class="secondary" data-map-action="remove-vertex" data-vertex-index="${state.vertex}" ${record.snapshot.boundaryPolygon.length <= 3 ? "disabled" : ""}>Hapus sudut</button>
-        <button type="button" class="secondary" data-map-action="new-vertex">Sudut baru</button>` : ""}
-      ${state.mapFailed ? "" : `<button type="button" class="secondary" data-map-mode="boundary" aria-pressed="${state.mapMode === "boundary"}">Tambah di peta</button>`}
-    </div>` : ""}
-  </section>`;
+  return renderBoundaryEditorPanel(record, state.boundaryEdit, state.vertex, editable, state.mapFailed);
 }
 
 export function renderStep2Bottom(

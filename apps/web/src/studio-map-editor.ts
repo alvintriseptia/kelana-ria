@@ -1,4 +1,5 @@
 import { openedZoneRing, studioZoneShapes, type StudioZonePreview } from "./studio-zone-editor";
+import { BOUNDARY_NUDGE_STEP, MAX_BOUNDARY_VERTICES, midpointOf, roundCoord, type StudioBoundaryPreview } from "./studio-boundary-editor";
 import * as maplibregl from "maplibre-gl";
 import { MAX_CLAIM_ZONE_POLYGONS, type GeoCoordinate, type MapConfig, type StudioPoiCandidate } from "@kelana-ria/contracts";
 import { absolutizeMapUrl, absolutizeStyleSpec, circlePolygon } from "./board-map";
@@ -30,8 +31,13 @@ export type StudioMapEditorOptions = {
   transitStations?: StudioTransitPin[];
   zoneSelected?: string | null;
   zonePreview?: StudioZonePreview;
+  boundaryPreview?: StudioBoundaryPreview;
   onSelectZone?: (id: string) => void;
   onSelectZoneVertex?: (index: number) => void;
+  onSelectBoundaryVertex?: (index: number) => void;
+  onMoveBoundaryVertex?: (index: number, coord: GeoCoordinate) => void;
+  onInsertBoundaryVertex?: (afterIndex: number, coord: GeoCoordinate) => void;
+  onRemoveBoundaryVertex?: (index: number) => void;
   onToggleTransitStation?: (stationId: string) => void;
   onMapClick: (coord: GeoCoordinate) => void;
   onSelectTarget: (target: { kind: "start" | "station" | "poi" | "landmark"; id: string }) => void;
@@ -49,8 +55,13 @@ export type StudioMapUpdate = Pick<
   | "transitStations"
   | "zoneSelected"
   | "zonePreview"
+  | "boundaryPreview"
   | "onSelectZone"
   | "onSelectZoneVertex"
+  | "onSelectBoundaryVertex"
+  | "onMoveBoundaryVertex"
+  | "onInsertBoundaryVertex"
+  | "onRemoveBoundaryVertex"
   | "onToggleTransitStation"
   | "onMapClick"
   | "onSelectTarget"
@@ -105,25 +116,39 @@ function buildRadiusFeatures(
     : [];
 }
 
+function buildBoundaryFeatures(points: readonly GeoCoordinate[], editing: boolean, invalid: boolean) {
+  const coords = points.map((p) => [p.longitude, p.latitude]);
+  const props = { editing, invalid };
+  if (coords.length >= 3) {
+    return [
+      {
+        type: "Feature" as const,
+        properties: props,
+        geometry: { type: "Polygon" as const, coordinates: [[...coords, coords[0]]] },
+      },
+    ];
+  }
+  if (coords.length === 2) {
+    return [
+      {
+        type: "Feature" as const,
+        properties: props,
+        geometry: { type: "LineString" as const, coordinates: coords },
+      },
+    ];
+  }
+  return [];
+}
+
 function buildGeoJson(
   record: StudioVersionRecord,
   selectedTarget: StudioMapEditorOptions["selectedTarget"],
   transitStations: StudioTransitPin[] = [],
+  boundaryPreview?: StudioBoundaryPreview,
 ) {
-  const boundaryCoords = record.snapshot.boundaryPolygon.map((p) => [p.longitude, p.latitude]);
-  if (boundaryCoords.length >= 3) {
-    boundaryCoords.push(boundaryCoords[0]);
-  }
-  const boundaryFeatures =
-    boundaryCoords.length >= 4
-      ? [
-          {
-            type: "Feature" as const,
-            properties: {},
-            geometry: { type: "Polygon" as const, coordinates: [boundaryCoords] },
-          },
-        ]
-      : [];
+  const boundaryFeatures = boundaryPreview
+    ? buildBoundaryFeatures(boundaryPreview.points, true, boundaryPreview.invalid)
+    : buildBoundaryFeatures(record.snapshot.boundaryPolygon, false, false);
 
   const radiusFeatures = buildRadiusFeatures(record, selectedTarget);
 
@@ -192,13 +217,21 @@ function ensureOverlayLayers(
       id: "studio-boundary-fill",
       type: "fill",
       source: "studio-boundary",
-      paint: { "fill-color": "#0f766e", "fill-opacity": 0.06 },
+      filter: ["==", ["geometry-type"], "Polygon"],
+      paint: {
+        "fill-color": ["case", ["boolean", ["get", "invalid"], false], "#dc2626", "#0f766e"],
+        "fill-opacity": ["case", ["boolean", ["get", "editing"], false], 0.14, 0.06],
+      },
     });
     map.addLayer({
       id: "studio-boundary-line",
       type: "line",
       source: "studio-boundary",
-      paint: { "line-color": "#153d34", "line-width": 2, "line-dasharray": [4, 2] },
+      paint: {
+        "line-color": ["case", ["boolean", ["get", "invalid"], false], "#dc2626", ["case", ["boolean", ["get", "editing"], false], "#0f766e", "#153d34"]],
+        "line-width": ["case", ["boolean", ["get", "editing"], false], 3, 2],
+        "line-dasharray": [4, 2],
+      },
     });
   }
   if (!map.getSource("studio-radius")) {
@@ -306,8 +339,13 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     transitStations: options.transitStations,
     zoneSelected: options.zoneSelected,
     zonePreview: options.zonePreview,
+    boundaryPreview: options.boundaryPreview,
     onSelectZone: options.onSelectZone,
     onSelectZoneVertex: options.onSelectZoneVertex,
+    onSelectBoundaryVertex: options.onSelectBoundaryVertex,
+    onMoveBoundaryVertex: options.onMoveBoundaryVertex,
+    onInsertBoundaryVertex: options.onInsertBoundaryVertex,
+    onRemoveBoundaryVertex: options.onRemoveBoundaryVertex,
     onToggleTransitStation: options.onToggleTransitStation,
     onMapClick: options.onMapClick,
     onSelectTarget: options.onSelectTarget,
@@ -327,6 +365,219 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
   let destroyed = false;
   let styleLoaded = false;
   const markerMap = new Map<string, MarkerEntry>();
+  type BoundaryVertexEntry = {
+    marker: maplibregl.Marker;
+    el: HTMLButtonElement;
+    index: number;
+    lat: number;
+    lng: number;
+    draggable: boolean;
+    lastDragEnd: number;
+  };
+  type BoundaryMidpointEntry = {
+    marker: maplibregl.Marker;
+    el: HTMLButtonElement;
+    afterIndex: number;
+    lat: number;
+    lng: number;
+  };
+  const boundaryVertexMarkers = new Map<number, BoundaryVertexEntry>();
+  const boundaryMidpointMarkers = new Map<number, BoundaryMidpointEntry>();
+  let draggingBoundary = false;
+
+  function releaseBoundaryDrag() {
+    if (!draggingBoundary) return;
+    draggingBoundary = false;
+    map?.dragPan.enable();
+  }
+
+  const onWindowPointerRelease = () => releaseBoundaryDrag();
+  window.addEventListener("pointercancel", onWindowPointerRelease);
+  window.addEventListener("blur", onWindowPointerRelease);
+
+  function updateLiveBoundaryDrag(dragIndex: number, coord: GeoCoordinate) {
+    if (!map || !styleLoaded || destroyed || !current.boundaryPreview) return;
+    const boundarySrc = map.getSource<maplibregl.GeoJSONSource>("studio-boundary");
+    if (!boundarySrc) return;
+    const points = current.boundaryPreview.points.map((p, i) => (i === dragIndex ? coord : p));
+    const features = buildBoundaryFeatures(points, true, current.boundaryPreview.invalid);
+    boundarySrc.setData({ type: "FeatureCollection", features: features as never });
+  }
+
+  function clearBoundaryHandles() {
+    releaseBoundaryDrag();
+    for (const entry of boundaryVertexMarkers.values()) entry.marker.remove();
+    boundaryVertexMarkers.clear();
+    for (const entry of boundaryMidpointMarkers.values()) entry.marker.remove();
+    boundaryMidpointMarkers.clear();
+  }
+
+  function syncBoundaryHandles() {
+    if (!map || destroyed) return;
+    const preview = current.boundaryPreview;
+    if (!preview) {
+      clearBoundaryHandles();
+      container.dataset.studioBoundaryVertices = "0";
+      return;
+    }
+    const entering = boundaryVertexMarkers.size === 0 && preview.points.length >= 2;
+    const { points, vertex } = preview;
+    const canEdit = Boolean(current.editable);
+    container.dataset.studioBoundaryVertices = String(points.length);
+    if (entering && styleLoaded) {
+      const bounds = new maplibregl.LngLatBounds();
+      for (const pt of points) bounds.extend([pt.longitude, pt.latitude]);
+      map.fitBounds(bounds, { padding: 40, maxZoom: 14.5, duration: 0 });
+    }
+
+    for (let i = 0; i < points.length; i++) {
+      const point = points[i];
+      const isSel = vertex === i;
+      const existing = boundaryVertexMarkers.get(i);
+      if (existing) {
+        existing.index = i;
+        existing.el.dataset.boundaryVertex = String(i);
+        existing.el.textContent = String(i + 1);
+        existing.el.setAttribute("aria-label", `Sudut batas ${i + 1}`);
+        existing.el.setAttribute("aria-pressed", isSel ? "true" : "false");
+        existing.el.classList.toggle("studio-boundary-vertex-selected", isSel);
+        existing.el.classList.toggle("studio-boundary-vertex-invalid", preview.invalid);
+        if (existing.draggable !== canEdit) {
+          existing.draggable = canEdit;
+          existing.marker.setDraggable(canEdit);
+        }
+        if (existing.lat !== point.latitude || existing.lng !== point.longitude) {
+          existing.lat = point.latitude;
+          existing.lng = point.longitude;
+          existing.marker.setLngLat([point.longitude, point.latitude]);
+        }
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `studio-boundary-vertex${isSel ? " studio-boundary-vertex-selected" : ""}${preview.invalid ? " studio-boundary-vertex-invalid" : ""}`;
+        btn.textContent = String(i + 1);
+        btn.dataset.boundaryVertex = String(i);
+        btn.setAttribute("aria-label", `Sudut batas ${i + 1}`);
+        btn.setAttribute("aria-pressed", isSel ? "true" : "false");
+        const marker = new maplibregl.Marker({ element: btn, draggable: canEdit })
+          .setLngLat([point.longitude, point.latitude])
+          .addTo(map);
+        const entry: BoundaryVertexEntry = {
+          marker,
+          el: btn,
+          index: i,
+          lat: point.latitude,
+          lng: point.longitude,
+          draggable: canEdit,
+          lastDragEnd: 0,
+        };
+        marker.on("dragstart", () => {
+          draggingBoundary = true;
+          map?.dragPan.disable();
+        });
+        marker.on("drag", () => {
+          const ll = entry.marker.getLngLat();
+          updateLiveBoundaryDrag(entry.index, { latitude: ll.lat, longitude: ll.lng });
+        });
+        marker.on("dragend", () => {
+          releaseBoundaryDrag();
+          const ll = entry.marker.getLngLat();
+          const coord = roundCoord({ latitude: ll.lat, longitude: ll.lng });
+          entry.lat = coord.latitude;
+          entry.lng = coord.longitude;
+          entry.lastDragEnd = Date.now();
+          entry.marker.setLngLat([coord.longitude, coord.latitude]);
+          current.onMoveBoundaryVertex?.(entry.index, coord);
+        });
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (Date.now() - entry.lastDragEnd < 200) return;
+          current.onSelectBoundaryVertex?.(entry.index);
+        });
+        btn.addEventListener("keydown", (e) => {
+          if (!current.editable || !current.boundaryPreview) return;
+          const step = e.shiftKey ? BOUNDARY_NUDGE_STEP * 4 : BOUNDARY_NUDGE_STEP;
+          const pt = current.boundaryPreview.points[entry.index];
+          if (!pt) return;
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            current.onMoveBoundaryVertex?.(entry.index, roundCoord({ latitude: pt.latitude + step, longitude: pt.longitude }));
+          } else if (e.key === "ArrowDown") {
+            e.preventDefault();
+            current.onMoveBoundaryVertex?.(entry.index, roundCoord({ latitude: pt.latitude - step, longitude: pt.longitude }));
+          } else if (e.key === "ArrowLeft") {
+            e.preventDefault();
+            current.onMoveBoundaryVertex?.(entry.index, roundCoord({ latitude: pt.latitude, longitude: pt.longitude - step }));
+          } else if (e.key === "ArrowRight") {
+            e.preventDefault();
+            current.onMoveBoundaryVertex?.(entry.index, roundCoord({ latitude: pt.latitude, longitude: pt.longitude + step }));
+          } else if (e.key === "Delete" || e.key === "Backspace") {
+            e.preventDefault();
+            current.onRemoveBoundaryVertex?.(entry.index);
+          }
+        });
+        boundaryVertexMarkers.set(i, entry);
+      }
+    }
+    for (const [idx, entry] of boundaryVertexMarkers.entries()) {
+      if (idx >= points.length) {
+        entry.marker.remove();
+        boundaryVertexMarkers.delete(idx);
+      }
+    }
+
+    const showMidpoints = canEdit && points.length >= 2 && points.length < MAX_BOUNDARY_VERTICES;
+    const midCount = showMidpoints ? points.length : 0;
+    for (let i = 0; i < midCount; i++) {
+      const mid = midpointOf(points[i], points[(i + 1) % points.length]);
+      const existing = boundaryMidpointMarkers.get(i);
+      if (existing) {
+        existing.afterIndex = i;
+        existing.el.dataset.boundaryMidpoint = String(i);
+        existing.el.setAttribute("aria-label", `Sisipkan sudut setelah sudut ${i + 1}`);
+        if (existing.lat !== mid.latitude || existing.lng !== mid.longitude) {
+          existing.lat = mid.latitude;
+          existing.lng = mid.longitude;
+          existing.marker.setLngLat([mid.longitude, mid.latitude]);
+        }
+      } else {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "studio-boundary-midpoint";
+        btn.textContent = "+";
+        btn.dataset.boundaryMidpoint = String(i);
+        btn.setAttribute("aria-label", `Sisipkan sudut setelah sudut ${i + 1}`);
+        const marker = new maplibregl.Marker({ element: btn, draggable: false })
+          .setLngLat([mid.longitude, mid.latitude])
+          .addTo(map);
+        const entry: BoundaryMidpointEntry = {
+          marker,
+          el: btn,
+          afterIndex: i,
+          lat: mid.latitude,
+          lng: mid.longitude,
+        };
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const currentMid = current.boundaryPreview?.points[entry.afterIndex] &&
+            current.boundaryPreview.points[(entry.afterIndex + 1) % current.boundaryPreview.points.length]
+            ? midpointOf(
+                current.boundaryPreview.points[entry.afterIndex],
+                current.boundaryPreview.points[(entry.afterIndex + 1) % current.boundaryPreview.points.length],
+              )
+            : { latitude: entry.lat, longitude: entry.lng };
+          current.onInsertBoundaryVertex?.(entry.afterIndex, currentMid);
+        });
+        boundaryMidpointMarkers.set(i, entry);
+      }
+    }
+    for (const [idx, entry] of boundaryMidpointMarkers.entries()) {
+      if (idx >= midCount) {
+        entry.marker.remove();
+        boundaryMidpointMarkers.delete(idx);
+      }
+    }
+  }
 
   function updateLiveRadius(target: StudioTarget, coord: GeoCoordinate) {
     if (!map || !styleLoaded || destroyed) return;
@@ -359,6 +610,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       current.record,
       current.selectedTarget,
       current.transitStations,
+      current.boundaryPreview,
     );
     const zoneSource = map.getSource<maplibregl.GeoJSONSource>("studio-zone-shapes");
     if (zoneSource) {
@@ -536,6 +788,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
           current.record,
           current.selectedTarget,
           current.transitStations,
+          current.boundaryPreview,
         );
         ensureOverlayLayers(map, latestGeo);
         if (isClaimStudioPack(current.record.pack)) mountZoneLayers(map);
@@ -559,6 +812,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
         syncPoiCandidates();
         syncSources();
         syncMarkers();
+        syncBoundaryHandles();
         map.fitBounds(computeStudioBounds(current.record), { padding: 36, maxZoom: 14.5, duration: 0 });
       });
 
@@ -607,6 +861,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       });
 
       syncMarkers();
+      syncBoundaryHandles();
     } catch {
       onError();
     }
@@ -632,6 +887,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       current = next;
       syncSources();
       syncMarkers();
+      syncBoundaryHandles();
     },
     setPoiCandidates(candidates, selectedId) {
       if (poiCandidates === candidates && selectedPoiId === selectedId) return;
@@ -650,6 +906,9 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     },
     destroy() {
       destroyed = true;
+      window.removeEventListener("pointercancel", onWindowPointerRelease);
+      window.removeEventListener("blur", onWindowPointerRelease);
+      clearBoundaryHandles();
       for (const entry of markerMap.values()) entry.marker.remove();
       markerMap.clear();
       map?.remove();
