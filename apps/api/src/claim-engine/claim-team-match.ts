@@ -15,6 +15,7 @@ import type {
   ClaimTeamMinorCurse,
   ClaimTeamDiscovery,
   ClaimTeamEspionageAction,
+  ClaimTeamExtraDrawAction,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
   ClaimTeamLandmarkOwnership,
@@ -80,10 +81,11 @@ type RewardOffer = Omit<ClaimTeamRewardOffer, "status"> & (
   | { status: "expired" | "game-ended" | "empty"; resolvedAt: number }
   | { status: "confirmed" | "declined"; resolvedAt: number; receipt: ClaimTeamRewardSelection }
 );
-type TimedCard = { sourceTeamId: string; instanceId: string; activationId: string; startedAt: number; expiresAt: number };
+type ActiveCard = { sourceTeamId: string; instanceId: string; activationId: string };
+type TimedCard = ActiveCard & { startedAt: number; expiresAt: number };
 type Curse = TimedCard & ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) &
   { endedAt?: number; endReason?: EffectEnd; immunityReleased?: boolean };
-type EffectEnd = "expired" | "countered" | "game-ended" | "discovered-elsewhere";
+type EffectEnd = "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery";
 
 type Team = {
   id: string;
@@ -97,6 +99,7 @@ type Team = {
   curse?: Curse;
   safePassage?: TimedCard;
   undercover?: TimedCard;
+  extraDraw?: ActiveCard;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
@@ -257,6 +260,7 @@ export function createClaimTeamMatch({
       ...(previous?.curse ? { curse: previous.curse } : {}),
       ...(previous?.safePassage ? { safePassage: previous.safePassage } : {}),
       ...(previous?.undercover ? { undercover: previous.undercover } : {}),
+      ...(previous?.extraDraw ? { extraDraw: previous.extraDraw } : {}),
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -367,7 +371,7 @@ export function createClaimTeamMatch({
     };
   }
 
-  function finishEffect(team: Team, effect: TimedCard, cardType: ClaimTeamCurseCard | "safe-passage" | "undercover", at: number, outcome: EffectEnd,
+  function finishEffect(team: Team, effect: ActiveCard, cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "extra-draw", at: number, outcome: EffectEnd,
     landmarkId?: string) {
     if (!tacticalDeck.finishActive(effect.sourceTeamId, effect.instanceId, effect.activationId).ok) {
       throw new Error("Missing active Claim tactical instance");
@@ -383,6 +387,12 @@ export function createClaimTeamMatch({
     finishEffect(team, curse, curse.cardType, at, outcome, curse.cardType === "detour" ? curse.landmarkId : undefined);
     curse.endedAt = at;
     curse.endReason = outcome;
+  }
+
+  function finishExtraDraw(team: Team, at: number, outcome: "next-discovery" | "game-ended", landmarkId?: string) {
+    if (!team.extraDraw) return;
+    finishEffect(team, team.extraDraw, "extra-draw", at, outcome, landmarkId);
+    delete team.extraDraw;
   }
 
   function expireEffects(team: Team, at: number, outcome: "expired" | "game-ended") {
@@ -449,6 +459,7 @@ export function createClaimTeamMatch({
       queue.endGame();
       for (const team of teams.values()) {
         expireEffects(team, deadline, "game-ended");
+        finishExtraDraw(team, deadline, "game-ended");
         expireRewards(team, deadline, "game-ended");
         if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", deadline);
       }
@@ -554,6 +565,7 @@ export function createClaimTeamMatch({
       hand: tacticalDeck.hand(team.id),
       activeChallenges: activeChallenges(team),
       undercoverUntil: team.undercover ? Math.min(team.undercover.expiresAt, deadline) : null,
+      extraDrawPending: Boolean(team.extraDraw),
       revealedOpponentHands: revealedOpponentHands(team),
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
@@ -843,6 +855,27 @@ export function createClaimTeamMatch({
     return payment;
   }
 
+  function activateExtraDraw(actor: string, input: ClaimTeamExtraDrawAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { actionId, instanceId } = input;
+    if (!isActionId(actionId) || !isActionId(instanceId)) return reject("invalid-request");
+    if (team.extraDraw) return reject("extra-draw-pending");
+    if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === "extra-draw")) {
+      return reject("card-unavailable");
+    }
+
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "active",
+    });
+    if (!payment.ok) return payment;
+    team.extraDraw = { sourceTeamId: team.id, instanceId, activationId: actionId };
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "extra-draw", at });
+    return payment;
+  }
+
   function activateSecondChance(actor: string, input: ClaimTeamSecondChanceAction) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -906,13 +939,16 @@ export function createClaimTeamMatch({
   function issueReward(team: Team, attempt: Attempt, at: number) {
     const tier = rewardTiers.find(({ through }) => attempt.landmark.challenge.effortMinutes <= through);
     if (!tier) throw new Error("Missing Claim reward tier");
-    const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: tier.draw });
+    const drawLimit = team.extraDraw ? Math.min(tier.draw + 1, 4) : tier.draw;
+    const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: drawLimit });
     if (!result.ok) throw new Error("Duplicate Claim reward reservation");
     team.rewardOffers.push({
       id: attempt.id, landmarkId: attempt.landmark.id, issuedAt: at, expiresAt: Math.min(deadline, at + rewardTimeMs),
-      drawLimit: tier.draw, drawCount: result.cards.length, keepLimit: tier.keep,
+      drawLimit, drawCount: result.cards.length, keepLimit: tier.keep,
       ...(result.cards.length ? { status: "pending" } : { status: "empty", resolvedAt: at }),
     });
+    // The active instance is excluded until the triggering offer is recorded, even for an empty draw (D12).
+    finishExtraDraw(team, at, "next-discovery", attempt.landmark.id);
   }
 
   function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
@@ -1047,7 +1083,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),

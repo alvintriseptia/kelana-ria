@@ -21,7 +21,7 @@ const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, strin
 };
 
 const isPlayable = (type: ClaimTeamCardType) =>
-  type === "shield" || type === "second-chance" || type === "undercover" || isCurseInteractionCard(type);
+  type === "shield" || type === "second-chance" || type === "extra-draw" || type === "undercover" || isCurseInteractionCard(type);
 
 type Selection = { keep: string[]; replace: string[] };
 const emptySelection: Selection = { keep: [], replace: [] };
@@ -30,7 +30,7 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onUndercover }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onUndercover, onExtraDraw }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
@@ -38,6 +38,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   enabled: boolean;
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
+  onExtraDraw: (instanceId: string) => Promise<boolean | undefined>;
   onUndercover: (instanceId: string) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
@@ -58,6 +59,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
     point.canRequestSecondChance && point.cooldown && point.cooldown.until > now
       ? [{ id: point.id, name: point.name, until: point.cooldown.until }] : []);
   const cooldown = eligibleCooldowns.find(point => cooldownTarget?.id === point.id && cooldownTarget.until === point.until);
+  const extraDraw = played?.cardType === "extra-draw" ? played : undefined;
   const undercover = played?.cardType === "undercover" ? played : undefined;
   const undercoverActive = team.undercoverUntil !== null && team.undercoverUntil > now;
   const signalBlocked = team.curse.active?.cardType === "broken-signal" && team.curse.active.expiresAt > now;
@@ -81,6 +83,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
 
   return <>
     <h2>Kartu tim</h2>
+    {team.extraDrawPending && <p role="status">Extra Draw aktif untuk penemuan berikutnya.</p>}
     <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu.</p>
     <h3>Penawaran hadiah</h3>
     {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
@@ -169,6 +172,21 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         }}>Gunakan 1 Second Chance</button>
         <button type="button" class="secondary" disabled={!enabled}
           onClick={() => { selectCard(undefined); chooseCooldownTarget(undefined); }}>Batal</button>
+      </div>
+    </section>}
+    {extraDraw && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Extra Draw">
+      <h3>Extra Draw</h3>
+      <p>Gunakan 1 Extra Draw untuk menambah 1 kartu pada penawaran dari penemuan berikutnya, hingga 4 kartu.
+        Batas simpan tetap sama.</p>
+      {team.extraDrawPending && <p>Extra Draw sudah aktif.</p>}
+      <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!enabled || team.extraDrawPending} onClick={async () => {
+          if (await onExtraDraw(extraDraw.instanceId)) {
+            setCardFeedback("Extra Draw digunakan.");
+            selectCard(undefined);
+          }
+        }}>Gunakan 1 Extra Draw</button>
+        <button type="button" class="secondary" disabled={!enabled} onClick={() => selectCard(undefined)}>Batal</button>
       </div>
     </section>}
     {undercover && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Undercover">

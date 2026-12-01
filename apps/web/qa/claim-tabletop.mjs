@@ -362,6 +362,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifySecondChance(curseFixture);
     await verifyEspionage(curseFixture);
     await verifySacrificeMaster(curseFixture);
+    await verifyExtraDraw(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -930,4 +931,49 @@ async function verifySacrificeMaster(fixture) {
   await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor();
   await inventory(observer).waitFor({ state: "detached" });
   assert.equal((await a.send("read-claim-team-match")).match.hand.length, 0);
+}
+
+async function verifyExtraDraw(fixture) {
+  const { results, advance, cards, click, fit, shortSuccess, offer } = fixture;
+  const { a, b, observer, garden, stop, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "extra-draw", "3");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Extra Draw"]);
+  await click(a.page, "Peta");
+  await shortSuccess(a, stop);
+  const [earlier] = (await a.send("read-claim-team-match")).match.rewardOffers.filter(item => item.status === "pending");
+  assert.equal(earlier.landmarkId, stop.id);
+  await cards(a.page);
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Extra Draw");
+  const confirm = panel(a, "Extra Draw").getByRole("button", { name: "Gunakan 1 Extra Draw", exact: true });
+  assert.ok((await confirm.boundingBox()).height >= 44);
+  await confirm.press("Enter");
+  await status(a, "Extra Draw digunakan.").waitFor();
+  const pending = actor => status(actor, "Extra Draw aktif untuk penemuan berikutnya.");
+  await pending(a).waitFor();
+  await observer.page.reload();
+  await cards(observer.page);
+  await pending(observer).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: "Pilih Extra Draw" }).count(), 0);
+  await cards(b.page);
+  assert.equal(await pending(b).count(), 0);
+
+  const next = { name: "Pos Hadiah 2" };
+  await click(a.page, "Peta");
+  await shortSuccess(a, next);
+  await cards(a.page);
+  await click(a.page, /^Pos Hadiah 2 ·/);
+  await offer(a.page, next.name).getByText(/4 kartu tersedia · simpan hingga 2/).waitFor();
+  assert.deepEqual((await a.send("read-claim-team-match")).match.rewardOffers.find(item => item.id === earlier.id), earlier);
+  await pending(a).waitFor({ state: "detached" });
+  await pending(observer).waitFor({ state: "detached" });
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-extra-draw-390.png"), fullPage: true });
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }

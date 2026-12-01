@@ -317,6 +317,7 @@ function Board({ room, board, act, busy, events }: {
           action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })}
         onSecondChance={(instanceId, landmarkId, expectedCooldownUntil) =>
           action("activate-second-chance", { instanceId, landmarkId, expectedCooldownUntil })}
+        onExtraDraw={instanceId => action("activate-extra-draw", { instanceId })}
         onUndercover={instanceId => action("activate-espionage-card", { instanceId, cardType: "undercover" })}
         onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}
@@ -532,7 +533,7 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
   const teams = [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
   const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team) ||
     ("targetTeamId" in event && event.targetTeamId === team)) && (!activity || event.activity === activity));
-  const effectEnd = { "discovered-elsewhere": "berakhir karena penemuan di landmark lain", expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
+  const effectEnd = { "next-discovery": "terpakai pada penemuan berikutnya", "discovered-elsewhere": "berakhir karena penemuan di landmark lain", expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
   return <section aria-labelledby="tabletop-history">
     <h3 id="tabletop-history">Riwayat virtual</h3>
     <div class="tabletop-actions">
