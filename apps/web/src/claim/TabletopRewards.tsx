@@ -1,5 +1,6 @@
 import { useState } from "preact/hooks";
 import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
+import { teamName } from "./tabletop-api";
 import { CurseCardForm, isCurseInteractionCard } from "./TabletopCurseCards";
 
 const cardNames: Record<ClaimTeamCardType, string> = {
@@ -142,6 +143,13 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
             selectCard(undefined);
           }
         }} />}
+    {team.revealedOpponentHands.map(({ teamId, cards }) => <section class="tabletop-place" key={teamId}
+      aria-label={`Open Hand · ${teamName(teamId)}`}>
+      <h3>Open Hand · {teamName(teamId)}</h3>
+      {cards.length > 0 ? <ul class="tabletop-standings">
+        {cards.map(({ cardType, count }) => <li key={cardType}>{cardNames[cardType]} × {count}</li>)}
+      </ul> : <p>Tim ini sedang tidak memegang kartu.</p>}
+    </section>)}
     <div role="status">{cardFeedback}</div>
     <div aria-live="polite">
       {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
