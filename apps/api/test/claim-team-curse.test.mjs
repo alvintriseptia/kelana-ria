@@ -727,7 +727,7 @@ test("C16/C17/C21/C23 Recycle recovers own played Defense/Espionage with exact p
   assert.deepEqual(f.view("a").recyclableCards, []);
 
   // Fill A's hand to 5 cards (keeping recycle1, doubleAgent, extraRecycle + 2 fillers) and decline the rest ("released").
-  const res1 = f.match.tactical.reserve("a", { reservationId: "res-declined", count: 50 });
+  const res1 = f.match.tactical.reserve("a", { reservationId: "res-declined", count: 60 });
   const extraShield = res1.cards.find(c => c.cardType === "shield");
   const extraRecycle = res1.cards.find(c => c.cardType === "recycle");
   const fillerCards = res1.cards.filter(c => c.instanceId !== extraShield.instanceId && c.instanceId !== extraRecycle.instanceId).slice(0, 2);
