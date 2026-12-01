@@ -682,7 +682,29 @@ export type ClaimTeamCardType =
   | "fortune" | "trade-off" | "extra-draw" | "recycle" | "second-chance" | "sacrifice-master"
   | "undercover" | "decoy" | "double-agent" | "wiretap" | "stakeout";
 
+export const CLAIM_TEAM_HAND_CAP = 5;
+
 export type ClaimTeamCardInstance = { instanceId: string; cardType: ClaimTeamCardType };
+
+export type ClaimTeamRewardOffer = {
+  id: string;
+  landmarkId: string;
+  issuedAt: number;
+  expiresAt: number;
+  drawLimit: number;
+  drawCount: number;
+  keepLimit: number;
+} & (
+  | { status: "pending"; cards: ClaimTeamCardInstance[] }
+  | { status: "confirmed" | "declined" | "expired" | "game-ended" | "empty"; resolvedAt: number }
+);
+
+export type ClaimTeamRewardSelection = {
+  offerId: string;
+  actionId: string;
+  keep: string[];
+  replace: string[];
+};
 
 export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "match"; kind: "started" | "ended" }
@@ -708,6 +730,7 @@ export type ClaimTeamChallengeView = {
   standings: ClaimTeamStanding[];
   result: ClaimTeamMatchResult | null;
   hand: ClaimTeamCardInstance[];
+  rewardOffers: ClaimTeamRewardOffer[];
   permanentLockToken: ClaimTeamPermanentLockToken;
   lastAttemptCancellation: ClaimTeamAttemptCancellation | null;
   claimRight: ClaimTeamClaimRightView | null;

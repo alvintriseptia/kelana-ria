@@ -64,7 +64,9 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
     : { mode: "real-gps", speed: 1 };
 }
 
+const rewardFields = ["offerId", "actionId", "keep", "replace"];
 const actionFields: Record<string, readonly string[]> = {
+  "resolve-reward": rewardFields,
   start: ["landmarkId", "actionId", "fix"],
   submit: ["attemptId", "actionId", "fix", "responses"],
   abandon: ["attemptId"],
@@ -76,6 +78,7 @@ const actionFields: Record<string, readonly string[]> = {
 };
 
 const tabletopActionFields: Record<string, readonly string[]> = {
+  "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
   "cancel-travel": ["actionId"],
   start: ["landmarkId", "actionId"],
@@ -257,6 +260,16 @@ export function createClaimTeamRoomStore({
     };
   }
 
+  function rewardDecision(match: Match, actor: string, input: Record<string, unknown>) {
+    const { offerId, actionId, keep, replace } = input;
+    if (typeof offerId !== "string" || typeof actionId !== "string" ||
+        !Array.isArray(keep) || !Array.isArray(replace) ||
+        !keep.every(id => typeof id === "string") || !replace.every(id => typeof id === "string")) {
+      return reject("invalid-request");
+    }
+    return match.resolveReward(actor, { offerId, actionId, keep, replace });
+  }
+
   function actionInTabletop(match: Match, room: OpenRoom, actor: string, input: unknown) {
     if (!isRecord(input)) return reject("invalid-request");
     const { type, actionId, landmarkId, rightId, attemptId } = input;
@@ -264,6 +277,7 @@ export function createClaimTeamRoomStore({
     if (!fields || Object.keys(input).some(field => field !== "type" && !fields.includes(field))) return reject("invalid-request");
     const team = match.view(actor);
     if (!team?.isCaptain) return reject("captain-only", 403);
+    if (type === "resolve-reward") return mutationReply(rewardDecision(match, actor, input));
     if (type === "travel" || type === "cancel-travel") {
       if (team.ended) return reject("game-ended");
       if (typeof actionId !== "string" || (type === "travel" && typeof landmarkId !== "string") || !room.travel) {
@@ -296,6 +310,8 @@ export function createClaimTeamRoomStore({
     }
     const fix = input.fix as LocationFix;
     switch (type) {
+      case "resolve-reward":
+        return rewardDecision(match, actor, input);
       case "start":
         if (typeof landmarkId !== "string" || typeof actionId !== "string") break;
         return match.start(actor, { landmarkId, actionId, fix });

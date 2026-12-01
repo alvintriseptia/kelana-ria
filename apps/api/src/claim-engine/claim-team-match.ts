@@ -17,6 +17,8 @@ import type {
   ClaimTeamPermanentLockAction,
   ClaimTeamPermanentLockToken,
   ClaimTeamRulebookPack,
+  ClaimTeamRewardOffer,
+  ClaimTeamRewardSelection,
   ClaimTeamStanding,
   GeoSnapshot,
   LocationFix,
@@ -30,6 +32,13 @@ import { createClaimTeamTacticalDeck, type ClaimTeamTacticalDeckState } from "./
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
+const rewardTimeMs = 60_000;
+const rewardTiers = [
+  { through: 4, draw: 1, keep: 1 },
+  { through: 6, draw: 2, keep: 1 },
+  { through: 8, draw: 3, keep: 2 },
+  { through: 10, draw: 4, keep: 2 },
+];
 
 type Landmark = ClaimTeamLandmarkDefinition & { challenge: ClaimTeamChallenge };
 type Attempt = {
@@ -42,6 +51,11 @@ type Attempt = {
 };
 type Cooldown = { reason: ClaimTeamChallengeFailure; until: number; attemptId: string };
 type Completed = { actionId: string; result: { ok: true; ownership: ClaimTeamOwnershipResolution } };
+type RewardOffer = Omit<ClaimTeamRewardOffer, "status"> & (
+  | { status: "pending" }
+  | { status: "expired" | "game-ended" | "empty"; resolvedAt: number }
+  | { status: "confirmed" | "declined"; resolvedAt: number; receipt: ClaimTeamRewardSelection }
+);
 type Team = {
   id: string;
   attempt?: Attempt;
@@ -49,12 +63,14 @@ type Team = {
   starts: Map<string, { id: string; landmarkId: string }>;
   discoveries: Map<string, ClaimTeamDiscovery>;
   completions: Map<string, Completed>;
+  rewardOffers: RewardOffer[];
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
 
 type SavedAttempt = Omit<Attempt, "landmark"> & { landmarkId: string };
-type SavedTeam = Omit<Team, "attempt" | "cooldowns" | "starts" | "discoveries" | "completions"> & {
+type SavedTeam = Omit<Team, "attempt" | "cooldowns" | "starts" | "discoveries" | "completions" | "rewardOffers"> & {
+  rewardOffers?: RewardOffer[];
   attempt?: SavedAttempt;
   cooldowns: [string, Cooldown][];
   starts: [string, { id: string; landmarkId: string }][];
@@ -201,6 +217,7 @@ export function createClaimTeamMatch({
       discoveries: new Map(previous?.discoveries), completions: new Map(previous?.completions),
       permanentLockToken: previous?.permanentLockToken ?? { status: "available" },
       attemptCancellations: previous?.attemptCancellations ?? [],
+      rewardOffers: previous?.rewardOffers ?? [],
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -269,10 +286,21 @@ export function createClaimTeamMatch({
 
   function nextScheduledAt() {
     let due = Math.min(queue.nextEventAt(), virtual?.nextArrivalAt() ?? Infinity);
-    for (const { attempt } of teams.values()) {
+    for (const { attempt, rewardOffers } of teams.values()) {
       if (attempt) due = Math.min(due, attempt.deadline);
+      for (const offer of rewardOffers) {
+        if (offer.status === "pending") due = Math.min(due, offer.expiresAt);
+      }
     }
     return due;
+  }
+
+  function expireRewards(team: Team, at: number, status: "expired" | "game-ended") {
+    for (const [index, offer] of team.rewardOffers.entries()) {
+      if (offer.status !== "pending" || offer.expiresAt > at) continue;
+      if (!tacticalDeck.release(team.id, offer.id, "expired").ok) throw new Error("Missing Claim reward reservation");
+      team.rewardOffers[index] = { ...offer, status, resolvedAt: at };
+    }
   }
 
   function reconcile() {
@@ -283,6 +311,7 @@ export function createClaimTeamMatch({
       queue.applyScheduled(due);
       const dueAttempts: { team: Team; attempt: Attempt }[] = [];
       for (const team of teams.values()) {
+        expireRewards(team, due, "expired");
         const attempt = team.attempt;
         if (attempt?.deadline === due) dueAttempts.push({ team, attempt });
       }
@@ -297,6 +326,7 @@ export function createClaimTeamMatch({
       virtual?.finish(deadline);
       queue.endGame();
       for (const team of teams.values()) {
+        expireRewards(team, deadline, "game-ended");
         if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", deadline);
       }
       const finalStandings = standings();
@@ -362,6 +392,11 @@ export function createClaimTeamMatch({
       standings: result?.standings ?? standings(),
       result,
       hand: tacticalDeck.hand(team.id),
+      rewardOffers: team.rewardOffers.map(offer => {
+        if (offer.status === "pending") return { ...offer, cards: tacticalDeck.reserved(team.id, offer.id) };
+        const { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
+        return { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt };
+      }),
       permanentLockToken: { ...team.permanentLockToken },
       lastAttemptCancellation: cancellation ? { ...cancellation } : null,
       claimRight: queue.view(team.id, at),
@@ -535,6 +570,47 @@ export function createClaimTeamMatch({
     return { ok: true as const };
   }
 
+  function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { offerId, actionId, keep, replace } = input;
+    if (!isActionId(offerId) || !isActionId(actionId) || replace.length > keep.length ||
+        !keep.every(isActionId) || !replace.every(isActionId)) return reject("invalid-selection");
+
+    const { team, at } = captain;
+    const receipt = { offerId, actionId, keep: [...keep].sort(), replace: [...replace].sort() };
+    const previous = team.rewardOffers.find(offer => "receipt" in offer && offer.receipt.actionId === actionId);
+    if (previous && "receipt" in previous) {
+      return JSON.stringify(previous.receipt) === JSON.stringify(receipt) ? { ok: true as const } : reject("action-id-used");
+    }
+
+    const index = team.rewardOffers.findIndex(offer => offer.id === offerId);
+    const offer = team.rewardOffers[index];
+    if (!offer) return reject("reward-unavailable");
+    if (offer.status === "expired") return reject("reward-expired");
+    if (at >= deadline) return reject("game-ended");
+    if (offer.status !== "pending") return reject("reward-unavailable");
+    if (keep.length > Math.min(offer.keepLimit, offer.drawCount)) return reject("invalid-selection");
+
+    const result = tacticalDeck.resolve(team.id, { reservationId: offerId, keep, replace });
+    if (result.ok) {
+      team.rewardOffers[index] = { ...offer, status: keep.length ? "confirmed" : "declined", resolvedAt: at, receipt };
+    }
+    return result;
+  }
+
+  function issueReward(team: Team, attempt: Attempt, at: number) {
+    const tier = rewardTiers.find(({ through }) => attempt.landmark.challenge.effortMinutes <= through);
+    if (!tier) throw new Error("Missing Claim reward tier");
+    const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: tier.draw });
+    if (!result.ok) throw new Error("Duplicate Claim reward reservation");
+    team.rewardOffers.push({
+      id: attempt.id, landmarkId: attempt.landmark.id, issuedAt: at, expiresAt: Math.min(deadline, at + rewardTimeMs),
+      drawLimit: tier.draw, drawCount: result.cards.length, keepLimit: tier.keep,
+      ...(result.cards.length ? { status: "pending" } : { status: "empty", resolvedAt: at }),
+    });
+  }
+
   function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
     const { id, challenge } = attempt.landmark;
     record({ activity: "challenge", kind: "succeeded", teamId: team.id, landmarkId: id, photoCount, at });
@@ -550,6 +626,7 @@ export function createClaimTeamMatch({
     team.attempt = undefined;
     const result = { ok: true as const, ownership: resolution } satisfies Completed["result"];
     team.completions.set(attempt.id, { actionId, result });
+    issueReward(team, attempt, at);
     return { ...result };
   }
 
@@ -663,7 +740,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),

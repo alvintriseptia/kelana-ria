@@ -1,0 +1,170 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { computeGeoSnapshotHash, createClaimTeamMatch } from "../dist/index.js";
+import { createClaimTeamLobby } from "../dist/claim-engine/claim-team-lobby.js";
+import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
+
+const epoch = 1_800_000_000_000;
+const ids = cards => cards.map(card => card.instanceId);
+const roster = [
+  { teamId: "A", captainId: "a", memberIds: ["a", "a2"] },
+  { teamId: "B", captainId: "b", memberIds: ["b", "b2"] },
+];
+
+function fixture(restored) {
+  const { pack, snapshot } = claimTeamDraft();
+  const first = pack.geography.landmarks[0];
+  pack.geography.landmarks = [["A", 7], ["B", 6], ["C", 9], ["D", 3]].map(([id, effortMinutes], i) => ({
+    ...first, id, name: `Landmark ${id}`, latitude: first.latitude + i * 0.001,
+    challenge: {
+      timeLimitMs: 60_000, effortMinutes,
+      steps: [{ primitive: "observation_input", prompt: "Read the sign", inputMode: "text", acceptedAnswers: ["bridge"] }],
+    },
+  }));
+  snapshot.hash = computeGeoSnapshotHash(snapshot);
+  pack.geography.geoSnapshotHash = snapshot.hash;
+  let clock = epoch;
+  const lobby = createClaimTeamLobby(pack.session, roster, () => true);
+  const match = createClaimTeamMatch({ pack, snapshot, lobby, restored, now: () => clock, storePhotos: () => undefined });
+  const fix = id => {
+    const { latitude, longitude } = pack.geography.landmarks.find(point => point.id === id);
+    return { latitude, longitude, accuracy: 10, timestamp: clock };
+  };
+  async function discover(actor, id) {
+    const { attemptId } = match.start(actor, { landmarkId: id, actionId: `start-${id}`, fix: fix(id) });
+    assert.ok(attemptId);
+    const payload = { attemptId, actionId: `submit-${id}`, fix: fix(id), responses: [{ inputValue: "bridge" }] };
+    assert.equal((await match.submit(actor, payload)).ok, true);
+    const state = match.snapshotState();
+    assert.equal((await match.submit(actor, payload)).ok, true);
+    assert.deepEqual(match.snapshotState(), state);
+    return match.view(actor).rewardOffers.find(offer => offer.id === attemptId);
+  }
+  const offers = (actor = "a") => match.view(actor).rewardOffers;
+  const select = (actor, offer, keep, replace = [], actionId = `resolve-${offer.id}`) =>
+    match.resolveReward(actor, { offerId: offer.id, actionId, keep, replace });
+  const giveHand = count => {
+    const hand = ids(match.tactical.reserve("a", { reservationId: "test-hand", count }).cards);
+    assert.equal(match.tactical.resolve("a", { reservationId: "test-hand", keep: hand, replace: [] }).ok, true);
+    return hand;
+  };
+  return { match, lobby, fix, discover, offers, select, giveHand, at: ms => { clock = epoch + ms; } };
+}
+
+async function overlapping(f) {
+  const a = await f.discover("a", "A");
+  f.at(36_000);
+  const b = await f.discover("a", "B");
+  assert.deepEqual(f.offers(), [a, b]);
+  assert.deepEqual([a.drawLimit, a.keepLimit, a.issuedAt, a.expiresAt], [3, 2, epoch, epoch + 60_000]);
+  assert.deepEqual([b.drawLimit, b.keepLimit, b.issuedAt, b.expiresAt], [2, 1, epoch + 36_000, epoch + 96_000]);
+  assert.equal(new Set([...ids(a.cards), ...ids(b.cards)]).size, 5);
+  return [a, b];
+}
+
+test("C16 overlapping offers expire at 60 and 96 seconds with private, conserved instances", async () => {
+  const f = fixture();
+  const [a, b] = await overlapping(f);
+  const rival = await f.discover("b", "A");
+  const all = [...a.cards, ...b.cards, ...rival.cards];
+  assert.equal(new Set(ids(all)).size, 8);
+  assert.deepEqual(f.offers("a2"), [a, b]);
+  assert.deepEqual(f.offers("b"), [rival]);
+  assert.ok(!Object.hasOwn(f.match.overview(), "rewardOffers"));
+  assert.equal(f.match.view("outsider"), undefined);
+  assert.equal(f.select("b", a, ids(a.cards).slice(0, 1)).error, "reward-unavailable");
+  assert.equal(f.select("a2", a, ids(a.cards).slice(0, 1)).error, "captain-only");
+
+  f.at(59_999);
+  assert.deepEqual(f.offers(), [a, b]);
+  f.at(60_000);
+  assert.equal(f.select("a", a, ids(a.cards).slice(0, 1)).error, "reward-expired");
+  assert.equal(f.offers()[0].resolvedAt, epoch + 60_000);
+  assert.equal(f.offers()[0].cards, undefined);
+  assert.deepEqual(f.offers()[1], b);
+  f.at(96_000);
+  assert.equal(f.select("a", b, [], []).error, "reward-expired");
+  assert.equal(f.offers()[1].resolvedAt, epoch + 96_000);
+  assert.deepEqual(f.match.view("a").hand, []);
+  assert.equal(f.match.view("a").discoveries.length, 2);
+  assert.equal(f.match.view("a").landmarks[0].ownership.ownerTeamId, "A");
+  const deck = f.match.snapshotState().tacticalDeck;
+  assert.equal(deck.cards.length, 60);
+  for (const id of ids(all)) {
+    assert.equal(deck.cards.find(card => card.instanceId === id).location.reason, "expired");
+  }
+});
+
+test("C16 supports both confirmation orders and atomically rejects changed requests and stale replacements", async () => {
+  for (const laterFirst of [false, true]) {
+    const f = fixture();
+    const hand = f.giveHand(4);
+    const [a, b] = await overlapping(f);
+    const ordered = laterFirst ? [b, a] : [a, b];
+    const [first, second] = ordered;
+    const pick = offer => ids(offer.cards).slice(0, 1);
+    assert.equal(f.select("a", first, pick(first)).ok, true);
+    const full = f.match.snapshotState();
+    assert.equal(f.select("a", first, pick(first)).ok, true);
+    assert.equal(f.select("a", first, [], []).error, "action-id-used");
+    assert.equal(f.select("a", second, pick(second)).error, "hand-full");
+    assert.equal(f.select("a", second, [ids(first.cards)[0]], [hand[0]]).error, "invalid-selection");
+    assert.equal(f.select("a", second, [...pick(second), ...pick(second)], [hand[0]]).error, "invalid-selection");
+    assert.deepEqual(f.match.snapshotState(), full);
+    assert.equal(f.select("a", second, pick(second), [hand[0]]).ok, true);
+    const c = await f.discover("a", "C");
+    assert.equal(c.drawLimit, 4);
+    const beforeStale = f.match.snapshotState();
+    assert.equal(f.select("a", c, pick(c), [hand[0]]).error, "invalid-selection");
+    assert.deepEqual(f.match.snapshotState(), beforeStale);
+    assert.equal(f.select("a", c, []).ok, true);
+    assert.equal(f.offers().find(offer => offer.id === c.id).status, "declined");
+    assert.equal(f.match.view("a").hand.length, 5);
+    assert.equal(f.match.snapshotState().tacticalDeck.cards.find(card => card.instanceId === hand[0]).location.reason, "replaced");
+  }
+});
+
+test("C16 short and empty draws persist and only discarded instances may re-enter the draw", async () => {
+  const f = fixture();
+  const blocked = f.match.tactical.reserve("b", { reservationId: "hold", count: 59 }).cards;
+  const a = await f.discover("a", "A");
+  assert.deepEqual([a.drawLimit, a.keepLimit, a.drawCount, a.cards.length], [3, 2, 1, 1]);
+  const b = await f.discover("a", "B");
+  assert.equal(b.status, "empty");
+  assert.equal(b.drawCount, 0);
+  assert.equal(f.select("a", b, []).error, "reward-unavailable");
+  assert.equal(f.select("a", a, []).ok, true);
+  const c = await f.discover("a", "C");
+  assert.deepEqual(c.cards, a.cards);
+  assert.ok(!ids(blocked).includes(c.cards[0].instanceId));
+  const restored = fixture(JSON.parse(JSON.stringify(f.match.snapshotState())));
+  assert.deepEqual(restored.offers(), f.offers());
+  assert.equal(restored.match.snapshotState().tacticalDeck.shuffleIndex, 2);
+  assert.equal(restored.match.view("a").discoveries.length, 3);
+});
+
+test("C16 lock and queue choice preserve offers and exact cutoff closes them", async () => {
+  const f = fixture();
+  const cutoff = f.match.view("a").deadline - epoch;
+  f.at(cutoff - 60_000);
+  const a = await f.discover("a", "A");
+  const b = await f.discover("b", "A");
+  const { id } = f.match.view("b").claimRight;
+  assert.equal(f.match.decideClaimRight("b", { type: "wait", rightId: id, actionId: "wait", fix: f.fix("A") }).ok, true);
+  assert.equal(f.match.permanentLock("a", { landmarkId: "A", fix: f.fix("A"), actionId: "lock" }).ok, true);
+  assert.equal(f.match.view("b").lastClaimRightOutcome.reason, "landmark-locked");
+  assert.deepEqual(f.offers("b"), [b]);
+  assert.deepEqual(f.offers(), [a]);
+  assert.equal(f.lobby.transfer("a", false, "A", "a2"), undefined);
+  assert.equal(f.select("a", a, []).error, "captain-only");
+  assert.deepEqual(f.offers("a2"), [a]);
+  f.at(cutoff - 20_000);
+  const late = await f.discover("a2", "B");
+  assert.equal(late.expiresAt, epoch + cutoff);
+  f.at(cutoff);
+  assert.equal(f.select("a2", a, ids(a.cards).slice(0, 1)).error, "game-ended");
+  assert.deepEqual(f.offers("a2").map(offer => offer.status), ["game-ended", "game-ended"]);
+  assert.equal(f.offers("b")[0].status, "game-ended");
+  assert.deepEqual(f.match.view("b").hand, []);
+  assert.equal(f.match.view("a2").result.winnerTeamIds[0], "A");
+});

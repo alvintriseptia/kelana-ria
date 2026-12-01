@@ -25,6 +25,7 @@
 | O04 | Exclusive challenge/queue, 30s decision, Wait acceptance FIFO, presence-aware auto-transfer and retained earned outcomes | [Queue](02-claim-the-city-rulebook.md#4-ownership-and-claim-right) |
 | O05 | Technical photo acceptance, strict cutoff and event ordering, idempotent restart and private factual history | [Challenges](02-claim-the-city-rulebook.md#3-challenge-lifecycle-d04d05), [deadline](02-claim-the-city-rulebook.md#6-deadline-and-scoring-d06), [history](02-claim-the-city-rulebook.md#7-engineering-invariants-and-history) |
 | O06 | Shared deck, team capacity, authored tiers, reward expiry and eligible reshuffle | [Deck and rewards](03-tactical-card-compendium.md#deck-and-rewards) |
+| O06a | Independent concurrent offers, each with its own reserved cards and game-clock expiry. Approved 1 December 2026 in [#312](https://github.com/alvintriseptia/kelana-ria/issues/312). | [Deck and rewards](03-tactical-card-compendium.md#deck-and-rewards) |
 | O07 | Approved effects and costs for 22 card types, Curse windows, filtering, provenance and tactical visibility | [Card compendium](03-tactical-card-compendium.md) |
 | O08 | Frozen route distances, configured outcomes, clock scaling, Sandbox isolation and repeatability | [Playtest Lab](04-playtest-lab-spec.md) |
 | O09 | Remove obsolete Claim artifacts as replaced, with meaningful replacement checks and no compatibility solely for prototypes | [Transition](07-engineering-roadmap.md#clean-transition-d09), [inventory](../qa/claim-foundation-transition.md) |
@@ -37,7 +38,7 @@
 | Captain recovery and presence | Verify recovery credentials, persisted authority, queue reconciliation after transfer/reconnect and usable GPS thresholds in the field | E01a/E03a/E04b/E13 |
 | Technical failure and evidence | Define infrastructure failures using trusted evidence and tests. Verify successful storage and retry race handling. Scope access and retention for private evidence. | E02a/E04b |
 | FIFO and event ties | Test simultaneous Wait/expiry and other same-time transitions not settled by the deadline and scheduled-before-action rules. Resolve remaining ties in the affected slice. | E03a/E04a/E04b |
-| Card implementation | Resolve overlapping offers, filtering before first success, exact Wiretap payload, target/no-op edges and privacy. Test timed instance lifecycle and interactions. Card counts are a working balance baseline. | E06–E10/E12 |
+| Card implementation | Resolve filtering before first success, exact Wiretap payload, target/no-op edges and privacy. Test timed instance lifecycle and interactions. Card counts are a working balance baseline. | E07–E10/E12 |
 | Lab implementation | Verify routing provider/license, RNG implementation and test-data retention. Route estimates, speeds and success probabilities require calibration. | E05a–c/E14 |
 | Prototype cleanup | Inspect actual data dependencies and safeguards before deleting disposable records in the slice replacing them. | E01a–E11 |
 | Field and community validation | Choose final landmarks and starts. Verify routes, access, safety, answers and permissions. Collect human engagement evidence and owner sign-off for release. Track community validation in [#243](https://github.com/alvintriseptia/kelana-ria/issues/243). | E12–E13 |
