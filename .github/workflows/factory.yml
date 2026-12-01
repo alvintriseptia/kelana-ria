@@ -21,31 +21,38 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: npm test --workspace @kelana-ria/api
-      - name: Rehearse redacted provider capture and outage fallback
-        run: npm run capture:integration --workspace @kelana-ria/api
-      - name: Install pinned Playwright Chromium and system libraries
-        run: npx --no-install playwright install --with-deps --no-shell chromium
-      - name: Check mobile browser and cold-load budgets
-        run: npm run qa --workspace @kelana-ria/web
-      - name: Play rulebook-driven Hide & Seek and Creator Studio
-        run: npm run qa:rulebook-seek --workspace @kelana-ria/web
-      - name: Exercise the Hide & Seek QA room controls
-        run: npm run qa:seek-mode --workspace @kelana-ria/web
-      - name: Verify unavailable Claim checkout in the catalog
-        run: npm run qa:rulebook-claim --workspace @kelana-ria/web
-      - name: Verify actionable player errors, game toasts, and reconnect recovery
-        run: npm run qa:player-errors --workspace @kelana-ria/web
-      - name: Verify full visual Studio Kreator lifecycle and dry-run simulator
-        run: npm run qa:rulebook-studio --workspace @kelana-ria/web
-      - name: Verify both Hide & Seek boards and unavailable Claim starts
-        run: npm run qa:release --workspace @kelana-ria/web
+      - name: Run exact-revision required workspace suites
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          FACTORY_REDUCED_CI: ${{ vars.FACTORY_REDUCED_CI }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          policy="$RUNNER_TEMP/factory-ci-impact.py"
+          mode=shadow
+          trust=()
+          if git cat-file -e "$PR_BASE:factory/ci_impact.py" 2>/dev/null; then
+            git show "$PR_BASE:factory/ci_impact.py" > "$policy"
+            trust=(--trusted-base-policy)
+            if [[ "$FACTORY_REDUCED_CI" == "1" ]]; then mode=reduced; fi
+          else
+            # No trusted base policy on the first rollout: keep every suite.
+            cp factory/ci_impact.py "$policy"
+          fi
+          python3 "$policy" --base "$PR_BASE" --head "$PR_HEAD" --mode "$mode" "${trust[@]}" --output "$RUNNER_TEMP/factory-ci-ledger.json"
+      - name: Upload required-suite ledger
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: factory-ci-ledger
+          path: ${{ runner.temp }}/factory-ci-ledger.json
+          retention-days: 14
       - name: Upload mobile QA evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -1,6 +1,6 @@
 # Kelana Ria
 
-One Codex session owns one GitHub issue at a time. [Foundation v1.1](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers shared platform, Hide & Seek and marketplace requirements. Use the [acceptance ownership index](docs/acceptance.md) to find the applicable scenarios and issues. Label trial rules, simulated evidence, and field observations.
+One Codex session owns one GitHub issue at a time by default. The opt-in [Factory V3 pilot](docs/qa/factory-v3.md) permits one coherent reserved batch and only the bounded independent overlap described there; existing single-issue claims remain authoritative. [Foundation v1.1](docs/foundation/README.md) defines the product direction and Claim the City. The [PRD](docs/Exploration_Game_MVP_PRD.md) covers shared platform, Hide & Seek and marketplace requirements. Use the [acceptance ownership index](docs/acceptance.md) to find the applicable scenarios and issues. Label trial rules, simulated evidence, and field observations.
 
 ## Delivery
 
