@@ -9,6 +9,7 @@ import { createFieldFeedbackStore } from "../dist/field-feedback-store.js";
 import { createFieldMetricsStore } from "../dist/field-metrics-store.js";
 import { createSoloServer } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const api = "/api/rulebooks";
 const field = api + "/field-tests";
@@ -38,9 +39,11 @@ async function reportingFixture(t) {
   assert.equal((await owner.post(api + "/communities", {
     type: "create", slug: communitySlug, name: "Kelana", isPublic: false,
   })).status, 200);
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId: "arsip-klaim", title: "Rute awal", byline: "Kelana", priceIdr: 0,
+  });
   const cloned = await owner.post(api, {
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId: "arsip-klaim",
-    title: "Rute awal", byline: "Kelana", priceIdr: 0, communitySlug,
+    type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot, communitySlug,
   });
   assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
   const { pack, snapshot, packId, version } = cloned.body.record;

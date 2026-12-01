@@ -41,7 +41,40 @@ type RulebookRequestHandler = ((request: IncomingMessage, response: ServerRespon
   closeStreams: () => void;
 };
 
+function sanitizeOfficialTeamPack(pack: ClaimTeamRulebookPack): ClaimTeamRulebookPack {
+  return {
+    ...pack,
+    geography: {
+      ...pack.geography,
+      landmarks: pack.geography.landmarks.map((landmark) => {
+        if (!landmark.challenge) return landmark;
+        return {
+          ...landmark,
+          challenge: {
+            ...landmark.challenge,
+            learningExplanation: undefined,
+            steps: landmark.challenge.steps.map((step) => {
+              if (step.primitive === "observation_mcq") {
+                const { correctChoiceId: _secret, ...rest } = step;
+                return rest as unknown as typeof step;
+              }
+              if (step.primitive === "observation_input") {
+                const { acceptedAnswers: _answers, numericRange: _range, ...rest } = step;
+                return rest as unknown as typeof step;
+              }
+              return step;
+            }),
+          },
+        };
+      }),
+    },
+  };
+}
+
 function studioRecord({ ownerHash: _ownerHash, ...record }: StoredRulebookRecord) {
+  if (record.isOfficial && record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta && record.pack.meta.schemaVersion === "claim-city-rulebook-v2") {
+    return { ...record, pack: sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack) };
+  }
   return record;
 }
 
@@ -935,12 +968,14 @@ export function rulebookHandler(
       if (type === "save-draft") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
+        const communitySlug = body.communitySlug;
+        if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
         const res = store.saveDraft(
           signedIn.cred,
           body.pack as HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack,
           body.snapshot as GeoSnapshot,
           ts,
-          { rehashSnapshot: Boolean(body.rehashSnapshot) },
+          { rehashSnapshot: Boolean(body.rehashSnapshot), communitySlug },
         );
         json(response, res.ok ? 200 : 400, res.ok ? { ...res, record: studioRecord(res.record) } : res);
         return;

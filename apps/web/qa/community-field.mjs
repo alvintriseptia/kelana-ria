@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { mkdir, readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -43,12 +44,22 @@ try {
   const ownerPage = await owner.newPage();
 
   for (const [format, slug] of [["claim-the-city", "claim"], ["hide-and-seek", "seek"]]) {
-    const clone = await post("", {
-      type: "clone-official", communitySlug: "uji-kelana", packId: `field-browser-${slug}`,
-      templatePackId: `official-jakarta-compact-${slug}`, title: "Rute Uji", byline: "Tim Uji Kelana", priceIdr: 0,
-    });
-    assert.equal(clone.status(), 200, await clone.text());
-    const { record } = await clone.json();
+    const clone = slug === "claim"
+      ? (() => {
+          const fixture = buildSyntheticLegacyClaimFixture({
+            packId: `field-browser-${slug}`, title: "Rute Uji", byline: "Tim Uji Kelana", priceIdr: 0,
+          });
+          return post("", {
+            type: "save-draft", communitySlug: "uji-kelana", pack: fixture.pack, snapshot: fixture.snapshot,
+          });
+        })()
+      : post("", {
+          type: "clone-official", communitySlug: "uji-kelana", packId: `field-browser-${slug}`,
+          templatePackId: `official-jakarta-compact-${slug}`, title: "Rute Uji", byline: "Tim Uji Kelana", priceIdr: 0,
+        });
+    const cloneRes = await clone;
+    assert.equal(cloneRes.status(), 200, await cloneRes.text());
+    const { record } = await cloneRes.json();
     const query = new URLSearchParams({
       play: "rulebook-studio", studio: "editor", format, draft: record.packId, version: String(record.version),
     });

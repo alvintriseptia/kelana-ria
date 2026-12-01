@@ -6,6 +6,7 @@ import { test } from "node:test";
 import * as api from "../dist/index.js";
 import { claimMatchRecap } from "../dist/rulebook-recaps.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const T0 = 1_800_100_000_000;
 const compactSeek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
@@ -357,7 +358,7 @@ test("Host canceling paid-pack lobby via leave notifies guests over SSE and free
 });
 
 test("Claim engine assigns teams, resets readiness, and preserves participation and claims after departures", () => {
-  const { pack, snapshot } = api.loadOfficialClaimPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-claim");
+  const { pack, snapshot } = buildSyntheticLegacyClaimFixture({ packId: "qa-lobby-teams-claim" });
   const seats = ["seat-1", "seat-2", "seat-3", "seat-4"];
   const [host, player2, player3, player4] = seats;
   const match = api.createClaimEngineMatch({

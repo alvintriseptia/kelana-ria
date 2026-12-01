@@ -9,11 +9,11 @@ import * as api from "../dist/index.js";
 import { createRoomActivity } from "../dist/rulebook-activity.js";
 import { serializeLiveSession } from "../dist/rulebook-session-codec.js";
 import { makeClient } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const T0 = 1_800_000_000_000;
 const route = "/api/rulebooks";
-const compactClaim = api.loadOfficialClaimPacks().find(({ pack }) =>
-  pack.meta.packId === "official-jakarta-compact-claim" && pack.meta.version === 1);
+const compactClaim = buildSyntheticLegacyClaimFixture({ packId: "qa-presence-claim" });
 const fixAt = ({ latitude, longitude }, timestamp = T0) => ({ latitude, longitude, accuracy: 12, timestamp });
 const hash = credential => createHash("sha256").update(credential).digest("hex");
 
@@ -115,9 +115,7 @@ test("Claim GPS fix validation rejects invalid coordinates, stale timestamps, an
 });
 
 test("Claim rulebook validator accepts valid opponentTracking config and rejects invalid modes or intervals", () => {
-  const loaded = api.loadOfficialClaimPacks();
-  assert.ok(loaded.length > 0);
-  const { pack, snapshot } = loaded[0];
+  const { pack, snapshot } = buildSyntheticLegacyClaimFixture({ packId: "qa-tracking-claim" });
 
   const validPack = structuredClone(pack);
   validPack.session.opponentTracking = { mode: "periodic_gps", intervalMs: 12_000 };

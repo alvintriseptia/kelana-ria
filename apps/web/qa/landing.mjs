@@ -253,10 +253,10 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
         await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
         assert.equal(new URL(page.url()).pathname, "/catalog");
         assert.equal(await page.locator(".pin-spacer").count(), 0, "Navigating / -> /catalog must leave zero orphaned pin spacers");
-        assert.match(
-          await page.getByTestId("catalog-subtitle-claim-the-city").innerText(),
-          /Rebut & kunci landmark nyata untuk kuasai zona kota\./,
-        );
+        assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').count(), 0,
+          "Obsolete dummy compact Claim pack must not appear in catalog");
+        assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-wide-claim"]').count(), 0,
+          "Obsolete dummy wide Claim pack must not appear in catalog");
         assert.match(
           await page.getByTestId("catalog-subtitle-hide-and-seek").innerText(),
           /Sembunyi di stasiun transit; pencari melacak lewat radar & petunjuk\./,

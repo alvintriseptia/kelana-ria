@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import {
   adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, placeQaLandmarkInZone, signInQaContext, startDraft,
@@ -368,14 +369,22 @@ async function exerciseAiStudio(page, adminStorageState) {
   const note = "Penanda terlihat jelas dari trotoar dan pintu masuk publik.";
   const setup = async (suffix, format) => {
     const packId = `pack-field-ai-${suffix}`;
-    const clone = await page.request.post(endpoint, { data: {
-      type: "clone-official", templatePackId: `official-jakarta-compact-${suffix}`,
-      packId, title: `Racik Ide ${suffix}`, byline: "Kreator Uji",
-    } });
-    assert.ok(clone.ok(), await clone.text());
+    const clone = suffix === "claim"
+      ? (() => {
+          const fixture = buildSyntheticLegacyClaimFixture({
+            packId, title: `Racik Ide ${suffix}`, byline: "Kreator Uji", priceIdr: 0, withZonePolygons: true,
+          });
+          return page.request.post(endpoint, { data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot } });
+        })()
+      : page.request.post(endpoint, { data: {
+          type: "clone-official", templatePackId: `official-jakarta-compact-${suffix}`,
+          packId, title: `Racik Ide ${suffix}`, byline: "Kreator Uji",
+        } });
+    const cloneRes = await clone;
+    assert.ok(cloneRes.ok(), await cloneRes.text());
     await page.goto(`${baseUrl}${studioUrl}&studio=editor&format=${format}&draft=${packId}&version=1`);
     await page.locator("#ed-meta-title").waitFor();
-    return { packId, record: (await clone.json()).record };
+    return { packId, record: (await cloneRes.json()).record };
   };
   const phoneChecks = async (surface, label, testPage = page) => {
     for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
@@ -1252,17 +1261,25 @@ try {
   await page.getByTestId("back-to-studio-btn").click();
   await page.locator("#ed-meta-title").waitFor();
 
-  // 2. Claim the City draft authoring, validation, and interactive previews.
+  // 2. Claim the City empty official template guard + synthetic draft authoring, validation, and interactive previews.
   await page.click('button[data-studio-view="home"]');
   await startDraft(page, "claim-the-city");
-  await page.waitForSelector('button[data-action="clone"]');
-  await checkCompactForm(page, '[data-testid="clone-template-card"]', "Claim template");
-  assert.equal(await page.inputValue("#st-byline"), "Kreator Studio", "Claim template byline must prefill signed-in displayName");
-  await page.locator('[data-testid="pack-id-advanced"] summary').click();
-  await page.fill("#st-pack-id", claimId);
-  await page.fill("#st-title", "Studio QA Claim Pack");
-  await page.fill("#st-price", "0");
-  await clickAndWaitPost(page, 'button[data-action="clone"]');
+  await page.getByRole("heading", { name: "Mulai Draf Tim Claim the City", exact: true }).waitFor();
+  assert.equal(await page.locator("#st-template").count(), 0, "Obsolete official Claim templates must not appear in Studio");
+  const claimFixture = buildSyntheticLegacyClaimFixture({
+    packId: claimId, title: "Studio QA Claim Pack", byline: "Kreator Studio", priceIdr: 0, withZonePolygons: true,
+  });
+  claimFixture.pack.challenges.landmarkChallenges["m-bloc"][0].payload = {
+    primitive: "observation_input",
+    prompt: "Berapa jumlah pintu utama di M Bloc Space QA?",
+    inputMode: "number",
+    acceptedAnswers: ["2"],
+  };
+  const savedClaimDraft = await page.request.post(`${baseUrl}/api/rulebooks`, {
+    data: { type: "save-draft", pack: claimFixture.pack, snapshot: claimFixture.snapshot },
+  });
+  assert.equal(savedClaimDraft.status(), 200, await savedClaimDraft.text());
+  await page.goto(`${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=${claimId}&version=1`, { waitUntil: "networkidle" });
   await page.locator("#ed-meta-title").waitFor();
   await page.reload();
   await page.locator("#ed-meta-title").waitFor();
@@ -1415,8 +1432,7 @@ try {
   await page.setViewportSize({ width: 320, height: 640 });
   await assertNoHorizontalOverflow(page, "Boundary edit mode at 320x640");
   await page.setViewportSize({ width: 390, height: 844 });
-
-  // Drag vertex 0 on map -> single undo operation + live inspector sync
+  await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
   const origVertexLat = await page.locator("#ed-v-lat").inputValue();
   const origVertexLng = await page.locator("#ed-v-lng").inputValue();
   const v0 = page.locator('button[data-boundary-vertex="0"]');

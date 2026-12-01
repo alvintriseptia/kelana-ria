@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSoloServer } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const chat = "/api/rulebooks/studio/ai-chat";
 const knowledge = "/api/rulebooks/studio/knowledge";
@@ -42,8 +43,10 @@ async function clients(t, studioAi) {
   const other = makeClient(base);
   await signInWithSandboxOtp(creator, email);
   await signInWithSandboxOtp(other, reviewerEmail);
-  const created = await creator.post("/api/rulebooks", { type: "clone-official", templatePackId: "official-jakarta-compact-claim",
-    packId: draft.packId, title: "Uji Panduan", byline: "Kreator Uji", priceIdr: 0 });
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId: draft.packId, title: "Uji Panduan", byline: "Kreator Uji", priceIdr: 0,
+  });
+  const created = await creator.post("/api/rulebooks", { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   return { creator, other, guest: makeClient(base), record: created.body.record };
 }

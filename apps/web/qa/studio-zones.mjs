@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { addQaZoneVertex, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
@@ -26,14 +27,18 @@ try {
   const context = await browser.newContext({ viewport: viewports[0], reducedMotion: "reduce" });
   const page = await context.newPage();
   await signInQaContext(context, origin, "zones-creator@kelana.test");
-  await page.goto(`${origin}/?play=rulebook-studio`, { waitUntil: "networkidle" });
-  await startDraft(page, "claim-the-city");
-  await page.selectOption("#st-template", "official-jakarta-compact-claim");
-  await page.fill("#st-title", "Uji batas zona");
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId: "uji-batas-zona", title: "Uji batas zona", byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
+  });
+  const seeded = await context.request.post(`${origin}/api/rulebooks`, {
+    data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot },
+  });
+  assert.equal(seeded.status(), 200, await seeded.text());
+  const initial = (await seeded.json()).record;
   const waitPost = type => page.waitForResponse(response => response.url().endsWith("/api/rulebooks") &&
     response.request().method() === "POST" && response.request().postDataJSON().type === type);
-  const [cloned] = await Promise.all([waitPost("clone-official"), page.locator('[data-action="clone"]').click()]);
-  const initial = (await cloned.json()).record;
+  await page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${initial.packId}&version=${initial.version}`, { waitUntil: "networkidle" });
+  await page.locator("#ed-meta-title").waitFor();
   const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
   await step(2).press("Enter");
   const map = page.locator("#st-map-host");

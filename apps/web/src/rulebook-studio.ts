@@ -1366,7 +1366,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
 
   function renderCloneCard(officialTemplates: StudioTemplate[]): string {
     if (officialTemplates.length === 0) {
-      return `<div class="rb-card" data-testid="clone-template-card"><h3>Mulai dari Templat Resmi</h3><p role="status">Memuat templat resmi…</p></div>`;
+      if (loading) {
+        return `<div class="rb-card" data-testid="clone-template-card"><h3>Mulai dari Templat Resmi</h3><p role="status">Memuat templat resmi…</p></div>`;
+      }
+      if (format === "claim-the-city") {
+        return `<div class="rb-card" data-testid="clone-template-card">
+          <h3>Mulai Draf Tim Claim the City</h3>
+          <p>Belum ada templat resmi Claim the City yang diterbitkan. Impor bundel JSON tim untuk membuat atau memeriksa draf privat.</p>
+          <div class="rb-actions">
+            <button type="button" class="primary" data-studio-view="import">Impor Bundel JSON</button>
+          </div>
+        </div>`;
+      }
+      return `<div class="rb-card" data-testid="clone-template-card"><h3>Mulai dari Templat Resmi</h3><p role="status">Belum ada templat resmi untuk format ini.</p></div>`;
     }
     const defaultTitle =
       format === "claim-the-city" ? "Senopati Claim" : "Senopati Seek";
@@ -2543,7 +2555,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
         ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
           <summary aria-label="Alat Lanjutan">⋯</summary>
           <div class="studio-more-popover" role="menu">
-            ${view === "editor" && selected ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
+            ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
             <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
           </div>
         </details>` : ""}
@@ -2583,15 +2595,18 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     if (teamDraft) {
       const { minTeams, maxTeams, minTeamSize, maxTeamSize } = teamDraft.pack.session;
       const landmarkCount = teamDraft.pack.geography.landmarks.length;
+      const officialPreview = Boolean(teamDraft.isOfficial);
       bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
-        <h3>Draf tim</h3>
+        <h3>${officialPreview ? "Pratinjau Edisi Resmi (Privat)" : "Draf tim"}</h3>
         <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${landmarkCount} landmark</p>
         <p>Kapten mewakili tim.</p>
-        <p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark.</p>
+        ${officialPreview
+          ? "<p>Bundel pratinjau resmi bersifat privat bagi koordinator; kunci jawaban tetap tersimpan di server.</p>"
+          : `<p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark.</p>
         <div class="rb-actions">
           <button type="button" class="secondary" data-action="export-json">Ekspor bundel</button>
           <button type="button" class="primary" data-studio-view="import">Impor bundel</button>
-        </div>
+        </div>`}
         ${isEditable(teamDraft) ? '<div data-studio-tabletop></div>' : ""}
       </section>`;
       return;

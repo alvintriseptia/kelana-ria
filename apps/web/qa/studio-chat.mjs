@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext, startDraft } from "./studio-navigation.mjs";
 
@@ -61,14 +62,27 @@ try {
         }
       }
       await signInQaContext(context, base, `assistant-${tag}@kelana.test`);
-      await page.goto(`${base}/?play=rulebook-studio`, { waitUntil: "networkidle" });
-      await startDraft(page, format);
-      await page.locator("#st-template").waitFor();
-      await page.selectOption("#st-template", `official-jakarta-compact-${tag}`);
-      await page.fill("#st-title", `Assistant ${tag}`);
-      const [cloned] = await Promise.all([submitted(page, "clone-official"),
-        page.getByRole("button", { name: "Buat draf", exact: true }).click()]);
-      const initial = (await cloned.json()).record;
+      let initial;
+      if (tag === "claim") {
+        const fixture = buildSyntheticLegacyClaimFixture({
+          packId: `assistant-${tag}-pack`, title: `Assistant ${tag}`, byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
+        });
+        const saved = await context.request.post(`${base}/api/rulebooks`, {
+          data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot },
+        });
+        assert.equal(saved.status(), 200, await saved.text());
+        initial = (await saved.json()).record;
+        await page.goto(`${base}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${initial.packId}&version=${initial.version}`, { waitUntil: "networkidle" });
+      } else {
+        await page.goto(`${base}/?play=rulebook-studio`, { waitUntil: "networkidle" });
+        await startDraft(page, format);
+        await page.locator("#st-template").waitFor();
+        await page.selectOption("#st-template", `official-jakarta-compact-${tag}`);
+        await page.fill("#st-title", `Assistant ${tag}`);
+        const [cloned] = await Promise.all([submitted(page, "clone-official"),
+          page.getByRole("button", { name: "Buat draf", exact: true }).click()]);
+        initial = (await cloned.json()).record;
+      }
       await page.locator("#ed-meta-title").waitFor();
       const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
       const trigger = page.getByRole("button", { name: "Asisten AI", exact: true });

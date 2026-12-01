@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createSoloServer, createStudioAiCoCreator, studioAiOptionsFromEnv } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const time = Date.parse("2026-11-28T12:00:00Z");
 const provider = {
@@ -331,12 +332,18 @@ test("fallback health and actual Studio submission keep generated Claim and phot
   const studio = "/api/rulebooks";
   for (const board of ["claim", "seek"]) {
     const packId = `pack-ai-draft-${board}`;
-    const cloned = await creator.post(studio, {
-      type: "clone-official", templatePackId: `official-jakarta-compact-${board}`,
-      packId, title: `Edisi Uji ${board}`, byline: "Kreator Uji",
-    });
-    assert.equal(cloned.status, 200, JSON.stringify(cloned.body));
-    const { pack, snapshot } = cloned.body.record;
+    const cloned = board === "claim"
+      ? (() => {
+          const fixture = buildSyntheticLegacyClaimFixture({ packId, title: `Edisi Uji ${board}`, byline: "Kreator Uji", priceIdr: 0 });
+          return creator.post(studio, { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot });
+        })()
+      : creator.post(studio, {
+          type: "clone-official", templatePackId: `official-jakarta-compact-${board}`,
+          packId, title: `Edisi Uji ${board}`, byline: "Kreator Uji",
+        });
+    const res = await cloned;
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const { pack, snapshot } = res.body.record;
     let issueCode;
     if (board === "claim") {
       const point = pack.geography.landmarks[0];

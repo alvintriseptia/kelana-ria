@@ -106,25 +106,24 @@ Set `NOMINATIM_API_URL` to use a configured Nominatim instance. When place
 lookup is unavailable, the API returns names for manual placement. Draft
 proposals require creator selection and field review before publication.
 
+### Official edition seeder and dummy Claim cleanup
+
+Official Hide & Seek packs (`official-jakarta-compact-seek`, `official-jakarta-wide-seek`) remain loaded and seeded on startup through `apps/api/src/official-packs.ts` and `apps/api/src/rulebook-store.ts`. Startup never auto-publishes Claim the City candidates. The obsolete dummy prototype Claim packs (`official-jakarta-compact-claim` and `official-jakarta-wide-claim`, v1/v2 and their `*.zones-v2.json` files) have been removed from canonical seed inputs, public catalog projections, and Studio templates.
+
+Versioned official Claim bundles live under `apps/api/packs/official/<edition>/v<version>/{pack.json,geo.json,manifest.json}` with a validated `claim-city-rulebook-v2` pack (`meta.isOfficial: true`), pinned `GeoSnapshot`, canonical SHA-256 `contentHash`, `provenance`, and `stage` (`synthetic-fixture`, `private-candidate`, or `approved-release`). Manage official Claim bundles and legacy cleanup explicitly via:
+
+```sh
+npm run build
+npm run seed:official -- --mode <preview|release|cleanup|pause|withdraw> [options]
+```
+
+- **Database target (`--db`)**: Pass `--db <path>` or set `KELANA_DATABASE_PATH` / `RULEBOOK_DB_PATH` / `SOLO_DATABASE_PATH` (default `:memory:` only with `--dry-run`). Use a separate disposable SQLite DB for local preview/test runs; the CLI never implicitly resets a database.
+- **Preview mode (`--mode preview --organizer <userId> [--edition <id>] [--version <n>] [--packs-dir <path>] [--dry-run]`)**: Opt-in local/test only; refuses `NODE_ENV=production` or `KELANA_ENV=production` and unsafe production preview/sandbox flags. Validates all selected bundles atomically before writing private `draft` records owned by the verified organizer account (`users` table). Official answer keys stay server-side (`correctChoiceId`, `acceptedAnswers`, `numericRange`, and `learningExplanation` are stripped from Studio HTTP projections). Identical repeated seeds are `noop`; changing content when a frozen Competitive Tabletop room exists fails with `frozen-room-exists` (bump the version or close the frozen room first). Preview drafts never appear in `/catalog`, templates, or checkout.
+- **Release mode (`--mode release [--edition <id>] [--version <n>] [--packs-dir <path>] [--dry-run]`)**: Registration and public activation are fail-closed. Fails with `release-approval-missing` unless `manifest.stage === "approved-release"` with `releaseApproval` bound to exact `(packId, version, contentHash, approvedAt, evidenceRef)`, and fails with `claim-public-admission-not-approved` while public Claim admission remains closed (#278). Client flags and broad env toggles are never trusted as release approval. Identical released versions are `noop`; differing content on the same released `(packId, version)` fails with `immutable-version-conflict`.
+- **Per-edition pause / withdraw (`--mode pause|withdraw --pack-id <id> --version <n> --reason <text>`)**: Independently marks one official `(packId, version)` as `paused` to remove it from public listings and block new admission without destroying active supported rooms, passes, recaps, orders, earnings, or entitlements.
+- **Allowlisted dummy Claim cleanup (`--mode cleanup [--dry-run]`)**: Operates strictly on `official-jakarta-compact-claim` and `official-jakarta-wide-claim`. Reports `beforeCount`, `afterCount`, `deleted`, and `withdrawn` as JSON. Disposable dummy rows with zero references across orders, earnings, entitlements, passes, live rooms, pending orders, review audit, recaps, field tests, studio guide docs, and frozen team rooms are deleted; any dummy row with protected references is retained in `paused` (`obsolete-dummy-claim-withdrawn`) status with exact `protectedRefs` counts for owner review. Unrelated Hide & Seek editions, community content, accounts, payments, entitlements, and history are never touched.
+- **Recovery**: Re-run with `--dry-run` first to inspect preflight validation errors or reference counts; failed multi-bundle seeds roll back atomically without partial writes, and repeated `cleanup` or identical `preview` seeds are idempotent.
+
 ### Prototype Claim zone geometry
 
-A Claim edition can carry `GeoSnapshot.claimZonePolygons`. Each entry names a
-zone ID from the pack and holds a closed coordinate ring. The first coordinate
-is repeated once at the end. The validator requires 3–48 corners per zone,
-supports up to 32 zones, rejects self-intersections and overlapping interiors,
-and checks that assigned landmarks are covered. Shared edges and uncovered
-parts of the play area are permitted. The shapes are game-defined territory
-and do not represent municipal boundaries or a GPS eligibility rule.
-
-The optional field is part of the canonical snapshot hash when present. An
-active Claim room exposes only the validated zone IDs and coordinates. Existing
-editions without polygons continue to play and show their zone list. New
-submissions and publications require complete valid geometry. A draft can
-still be saved with findings so a creator can fix the shape in Studio.
-
-Jakarta Compact and Wide version 2 add authored game boundaries based on their
-existing landmark coordinates. The `*.zones-v2.json` files pin the Pack and
-GeoSnapshot from version 1. The loader seeds version 2 with a new snapshot ID
-and hash and keeps version 1 available for existing links and rooms. Changes to
-a released shape require a new edition version. The boundary evidence is
-computed from authored coordinates and local browser fixtures.
+A legacy Claim edition (`claim-city-rulebook-v1`) can carry `GeoSnapshot.claimZonePolygons` (closed coordinate rings of 3–48 corners, up to 32 non-overlapping zones covering assigned landmarks). The optional field hashes with the snapshot and remains exercised via isolated synthetic fixtures in `apps/api/test/fixtures/legacy-claim-fixture.mjs`.

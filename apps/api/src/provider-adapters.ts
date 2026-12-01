@@ -1,5 +1,5 @@
 import type { GameBoard, GeoCoordinate } from "@kelana-ria/contracts";
-import { loadOfficialClaimPacks, type LoadedOfficialClaimPack } from "./official-packs.js";
+import { loadOfficialSeekPacks, type LoadedOfficialClaimPack, type LoadedOfficialSeekPack } from "./official-packs.js";
 import { haversineMeters } from "./seek-engine/rulebook-validator.js";
 
 export const DEFAULT_CLOUDFLARE_AI_MODEL = "@cf/zai-org/glm-4.7-flash";
@@ -227,15 +227,72 @@ export function buildProviderCatalogFromClaimPack(loaded: LoadedOfficialClaimPac
 
 let cachedDefault: { catalog: ProviderBoardCatalog; snapshot: WalkingRouteSnapshot } | null = null;
 
+function buildProviderCatalogFromSeekPack(loaded: LoadedOfficialSeekPack): {
+  catalog: ProviderBoardCatalog;
+  snapshot: WalkingRouteSnapshot;
+} {
+  const { pack, snapshot: geo } = loaded;
+  const board: GameBoard = pack.meta.packId.includes("wide") ? "jakarta-wide" : "compact";
+  const boardVersion = `${pack.meta.packId}@v${pack.meta.version}-${geo.hash.slice(0, 8)}`;
+  const start: ProviderCatalogPoint = {
+    id: geo.startPoint.id,
+    name: geo.startPoint.name,
+    zone: "start",
+    latitude: geo.startPoint.latitude,
+    longitude: geo.startPoint.longitude,
+  };
+  const checkpoints: Record<string, ProviderCatalogPoint> = {};
+  geo.stations.forEach((station, idx) => {
+    checkpoints[station.id] = {
+      id: station.id,
+      name: station.name,
+      zone: idx % 2 === 0 ? "transit-corridor-a" : "transit-corridor-b",
+      latitude: station.latitude,
+      longitude: station.longitude,
+    };
+  });
+  const catalog: ProviderBoardCatalog = {
+    packId: pack.meta.packId,
+    board,
+    boardVersion,
+    format: "claim-the-city",
+    players: 1,
+    durationMs: 7_200_000,
+    targets: { landmarks: 4, zones: 2 },
+    start,
+    checkpoints,
+  };
+  const legs: RouteLeg[] = [];
+  const points = Object.values(checkpoints);
+  const addWalkLeg = (a: ProviderCatalogPoint, b: ProviderCatalogPoint) => {
+    const meters = Math.max(80, Math.round(haversineMeters(a, b) * 1.25));
+    const travelMs = Math.round((meters / 1.25) * 1000);
+    legs.push({ fromId: a.id, toId: b.id, mode: "walk", distanceMeters: meters, travelMs });
+  };
+  for (const pt of points) addWalkLeg(start, pt);
+  for (let i = 0; i + 1 < points.length; i++) addWalkLeg(points[i], points[i + 1]);
+  return {
+    catalog,
+    snapshot: {
+      board,
+      boardVersion,
+      provider: "Geoapify Snapshot",
+      retrievedAt: geo.attributions[0]?.retrievedAt ?? "2026-01-01T00:00:00.000Z",
+      attribution: GEOAPIFY_WALKING_ATTRIBUTION,
+      legs,
+    },
+  };
+}
+
 export function getDefaultProviderAssets(): {
   catalog: ProviderBoardCatalog;
   snapshot: WalkingRouteSnapshot;
 } {
   if (!cachedDefault) {
-    const packs = loadOfficialClaimPacks();
+    const packs = loadOfficialSeekPacks();
     const compact = packs.find((item) => item.pack.meta.packId.includes("compact")) ?? packs[0];
-    if (!compact) throw new Error("No official Claim rulebook pack available for provider rehearsal");
-    cachedDefault = buildProviderCatalogFromClaimPack(compact);
+    if (!compact) throw new Error("No official rulebook pack available for provider rehearsal");
+    cachedDefault = buildProviderCatalogFromSeekPack(compact);
   }
   return cachedDefault;
 }

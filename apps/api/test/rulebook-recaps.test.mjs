@@ -9,6 +9,7 @@ import {
 } from "../dist/index.js";
 import { claimMatchRecap } from "../dist/rulebook-recaps.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const start = 1_800_000_000_000;
 const seekEditions = loadOfficialSeekPacks().map(({ pack }) => pack.meta);
@@ -74,8 +75,7 @@ function finishTwoSeekTurns(store, roomCode, at, answer = false) {
 }
 
 test("legacy Claim recap projection preserves solo progress and recorded group highlights", () => {
-  const { pack, snapshot } = loadOfficialClaimPacks().find(({ pack }) =>
-    pack.meta.packId === "official-jakarta-compact-claim" && pack.meta.version === 1);
+  const { pack, snapshot } = buildSyntheticLegacyClaimFixture({ packId: "qa-recap-claim" });
   const landmarks = new Map(pack.geography.landmarks.map(landmark => [landmark.id, landmark.name]));
   for (const mode of ["solo", "group"]) {
     const match = createClaimEngineMatch({
@@ -99,7 +99,7 @@ test("legacy Claim recap projection preserves solo progress and recorded group h
     if (mode === "group") {
       const landmark = pack.geography.landmarks.find(({ id }) => id === "m-bloc");
       claimAct("seat-1", { type: "check-in-landmark", landmarkId: landmark.id, fix: fix(landmark, start + 1000) }, start + 1000);
-      claimAct("seat-1", { type: "submit-challenge", landmarkId: landmark.id, inputValue: "2" }, start + 2000);
+      claimAct("seat-1", { type: "submit-challenge", landmarkId: landmark.id, choiceId: "a" }, start + 2000);
     }
     assert.ok(expireClaimEngineMatch(match, active.deadline).changed);
     const finished = viewClaimEngineMatch(match, "seat-1", active.deadline);
@@ -114,7 +114,7 @@ test("legacy Claim recap projection preserves solo progress and recorded group h
       assert.equal(recap.outcome.winnerTeamId, finished.outcome.winnerTeamId);
       assert.equal(recap.standings[0].zonesControlled, 1);
       assert.equal(recap.standings[0].lockedLandmarks, 1);
-      assert.deepEqual(recap.highlights, [{ kind: "locked", landmark: "M Bloc Space", seatId: "seat-1" }]);
+      assert.deepEqual(recap.highlights, [{ kind: "locked", landmark: "M Bloc Space QA", seatId: "seat-1" }]);
     }
   }
 });

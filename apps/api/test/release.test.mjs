@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as api from "../dist/index.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const initialTime = 1_800_000_000_000;
 
@@ -72,25 +73,14 @@ function fixAt(point, at) {
   return { latitude: point.latitude, longitude: point.longitude, accuracy: 5, timestamp: at };
 }
 
-test("official Compact and Jakarta-wide Rulebook packs validate cleanly and retired legacy endpoints return 404 (A01, A22, §2)", async (context) => {
+test("official Compact and Jakarta-wide Hide & Seek packs validate cleanly, obsolete Claim packs are absent, and retired legacy endpoints return 404 (A01, A22, §2)", async (context) => {
   const officialClaims = api.loadOfficialClaimPacks();
   const officialSeeks = api.loadOfficialSeekPacks();
 
-  const compactClaim = officialClaims.find((p) => p.pack.meta.packId === "official-jakarta-compact-claim");
-  const wideClaim = officialClaims.find((p) => p.pack.meta.packId === "official-jakarta-wide-claim");
+  assert.deepEqual(officialClaims, [], "Obsolete dummy official Claim packs must be absent");
   const compactSeek = officialSeeks.find((p) => p.pack.meta.packId === "official-jakarta-compact-seek");
   const wideSeek = officialSeeks.find((p) => p.pack.meta.packId === "official-jakarta-wide-seek");
-
-  assert.ok(compactClaim && wideClaim, "Official Compact and Wide Claim packs must exist");
   assert.ok(compactSeek && wideSeek, "Official Compact and Wide Hide & Seek packs must exist");
-
-  const compactIds = new Set(compactClaim.pack.geography.landmarks.map((l) => l.id));
-  const wideOutsideCompact = wideClaim.pack.geography.landmarks.filter((l) => !compactIds.has(l.id));
-  assert.ok(wideOutsideCompact.length >= 2, "Wide Claim pack must activate >=2 landmarks outside Compact");
-  assert.ok(
-    wideClaim.pack.session.durationMs > compactClaim.pack.session.durationMs,
-    "Wide Claim duration must exceed Compact duration",
-  );
   assert.ok(
     wideSeek.snapshot.stations.length > compactSeek.snapshot.stations.length,
     "Wide Hide & Seek must have more stations than Compact Hide & Seek",
@@ -105,9 +95,13 @@ test("official Compact and Jakarta-wide Rulebook packs validate cleanly and reti
   }
 });
 
-test("official Claim prototype fixtures still reach active and terminal states at the engine boundary", () => {
+test("synthetic legacy Claim fixtures still reach active and terminal states at the engine boundary", () => {
   const modes = ["solo", "group"];
-  for (const { pack, snapshot } of api.loadOfficialClaimPacks()) {
+  const syntheticFixtures = [
+    buildSyntheticLegacyClaimFixture({ packId: "qa-release-compact-claim" }),
+    buildSyntheticLegacyClaimFixture({ packId: "qa-release-wide-claim", withZonePolygons: true, withCurse: true }),
+  ];
+  for (const { pack, snapshot } of syntheticFixtures) {
     for (const mode of modes) {
       const match = api.createClaimEngineMatch({
         code: `CLAIM-ENGINE-${mode}`, mode, pack, snapshot,

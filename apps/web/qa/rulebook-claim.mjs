@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { catalogUrl } from "./catalog.mjs";
 import { verifyClaimTabletop } from "./claim-tabletop.mjs";
 import { verifyClaimTeamReconnect } from "./claim-team-reconnect.mjs";
@@ -58,13 +59,13 @@ try {
   try {
     await signInQaContext(creator, origin, "claim-creator@kelana.test", "Kreator QA");
     await signInQaContext(admin, origin, "claim-admin@kelana.test", "Admin QA");
+    const fixture = buildSyntheticLegacyClaimFixture({
+      packId, title, byline: "Kelana QA", priceIdr: 30_000,
+    });
     await writeVersion(creator, {
-      type: "clone-official",
-      templatePackId: "official-jakarta-compact-claim",
-      packId,
-      title,
-      byline: "Kelana QA",
-      priceIdr: 30_000,
+      type: "save-draft",
+      pack: fixture.pack,
+      snapshot: fixture.snapshot,
     });
     await writeVersion(creator, { type: "submit-draft", packId, version: 1 });
     await writeVersion(admin, { type: "publish-version", packId, version: 1 });
