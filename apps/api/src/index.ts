@@ -220,10 +220,18 @@ export {
   type GeoSeedRequest,
 } from "./seek-engine/geo-seeder.js";
 export {
+  OBSOLETE_OFFICIAL_CLAIM_IDS,
+  OBSOLETE_OFFICIAL_CLAIM_ID_SET,
+  computeOfficialBundleHash,
   loadOfficialClaimPacks,
   loadOfficialSeekPacks,
+  loadVersionedOfficialClaimBundles,
+  type LoadedOfficialClaimBundle,
   type LoadedOfficialClaimPack,
   type LoadedOfficialSeekPack,
+  type OfficialClaimBundleManifest,
+  type OfficialClaimReleaseApproval,
+  type OfficialClaimReleaseStage,
 } from "./official-packs.js";
 export {
   classifyOverpassElement,

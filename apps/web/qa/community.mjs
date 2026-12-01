@@ -76,12 +76,12 @@ try {
   await checkLayout(ownerPage, "studio-community");
 
   await ownerPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
-  await startDraft(ownerPage, "claim-the-city");
+  await startDraft(ownerPage, "hide-and-seek");
   await ownerPage.locator("#st-title").fill("Jelajah Landmark Bersama");
   await ownerPage.getByLabel("Pemilik draf").selectOption("jelajah-kota");
   assert.equal(await ownerPage.locator("#st-price").inputValue(), "0");
   await ownerPage.getByRole("button", { name: "Buat draf", exact: true }).click();
-  await ownerPage.getByText("Claim the City · v1 · Jelajah Kota", { exact: true }).waitFor();
+  await ownerPage.getByText("Hide & Seek · v1 · Jelajah Kota", { exact: true }).waitFor();
   const draftUrl = new URL(ownerPage.url());
   const packId = draftUrl.searchParams.get("draft");
   const version = Number(draftUrl.searchParams.get("version"));

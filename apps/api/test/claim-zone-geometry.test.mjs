@@ -6,6 +6,7 @@ import {
 } from "../dist/index.js";
 import { validateClaimZoneGeometry } from "../dist/claim-engine/claim-zone-geometry.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const coord = (longitude, latitude) => ({ longitude, latitude });
 const rectangle = (left, bottom, right, top) =>
@@ -57,12 +58,14 @@ test("zone polygons validate shape, cardinality, assignment and containment incl
   assert.equal(report(undefined).filter(issue => issue.code === "missing-zone-polygon").length, 2);
 });
 
-const editions = loadOfficialClaimPacks();
-const compact = version => editions.find(item => item.pack.meta.packId === "official-jakarta-compact-claim" && item.pack.meta.version === version);
+const syntheticV1 = buildSyntheticLegacyClaimFixture({ packId: "qa-zone-geometry-fixture", version: 1, withZonePolygons: false });
+const syntheticV2 = buildSyntheticLegacyClaimFixture({ packId: "qa-zone-geometry-fixture", version: 2, withZonePolygons: true });
+const editions = [syntheticV1, syntheticV2];
+const compact = version => editions.find(item => item.pack.meta.version === version);
 const now = 1_800_000_000_000;
 
-test("official v1 and v2 remain immutable and shapes hash with the snapshot, including a synthetic city", () => {
-  assert.equal(editions.length, 4);
+test("synthetic v1 and v2 remain immutable and shapes hash with the snapshot, including a shifted city", () => {
+  assert.deepEqual(loadOfficialClaimPacks(), []);
   for (const { pack, snapshot } of editions) {
     assert.equal(validateClaimRulebook(pack, snapshot, { requireZonePolygons: pack.meta.version === 2 }).ok, true);
     assert.equal(snapshot.hash, computeGeoSnapshotHash(snapshot));
@@ -103,7 +106,7 @@ test("v2 territory leaves check-in, challenge scoring and outcomes identical to 
     playAction({ type: "ready", ready: true });
     playAction({ type: "start" });
     playAction({ type: "check-in-landmark", landmarkId: landmark.id, fix: fix(landmark, now + 1_000) }, now + 1_000);
-    const result = playAction({ type: "submit-challenge", landmarkId: landmark.id, inputValue: "2" }, now + 2_000);
+    const result = playAction({ type: "submit-challenge", landmarkId: landmark.id, choiceId: "a" }, now + 2_000);
     const completed = applyClaimEngineAction(match, "creator", { type: "ready", ready: true, actionId: "late" }, result.deadline).room;
     return { zones: result.zones, standings: result.standings, progress: result.soloProgress, outcome: completed.outcome };
   }
@@ -131,9 +134,9 @@ test("Hide & Seek room payloads expose public geometry and Studio keeps missing-
     assert.ok(publicBoard.stations.every(station => Object.keys(station).sort().join() === "id,latitude,longitude,name,transitLines"));
     assert.doesNotMatch(JSON.stringify(publicBoard), /verificationNotes|acceptedAnswers|credentialHash|eligibleHidingAnchor/);
   }
-  const packId = "official-jakarta-compact-claim";
   const draftId = "zone-polygon-draft";
-  const cloned = await creator.post(route, { type: "clone-official", templatePackId: packId, packId: draftId, title: "Zone Tester", byline: "Creator", priceIdr: 0 });
+  const draftFixture = buildSyntheticLegacyClaimFixture({ packId: draftId, title: "Zone Tester", byline: "Creator", priceIdr: 0, withZonePolygons: true });
+  const cloned = await creator.post(route, { type: "save-draft", pack: draftFixture.pack, snapshot: draftFixture.snapshot });
   assert.equal(cloned.status, 200);
   const original = cloned.body.record;
   const missing = { ...original.snapshot };

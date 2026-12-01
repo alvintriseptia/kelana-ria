@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext, startDraft } from "./studio-navigation.mjs";
 
@@ -58,12 +59,29 @@ try {
     try {
       const email = `workspace-${tag}@kelana.test`;
       await signInQaContext(context, origin, email, "Kreator QA");
-      await page.goto(`${origin}/?play=rulebook-studio`, { waitUntil: "networkidle" });
-      await startDraft(page, format);
-      await page.locator("#st-template").waitFor();
-      await page.selectOption("#st-template", `official-jakarta-wide-${tag}`);
-      await page.fill("#st-title", tag === "claim" ? "Jelajah Landmark Jakarta" : "Jejak Transit Jakarta");
-      await page.getByRole("button", { name: "Buat draf", exact: true }).click();
+      if (tag === "claim") {
+        const fixture = buildSyntheticLegacyClaimFixture({
+          packId: "workspace-qa-claim", title: "Jelajah Landmark Jakarta", byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
+        });
+        fixture.snapshot.boundaryPolygon = [
+          { latitude: -6.32, longitude: 106.75 },
+          { latitude: -6.32, longitude: 106.90 },
+          { latitude: -6.16, longitude: 106.90 },
+          { latitude: -6.16, longitude: 106.75 },
+        ];
+        const saved = await context.request.post(`${origin}/api/rulebooks`, {
+          data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot, rehashSnapshot: true },
+        });
+        assert.equal(saved.status(), 200, await saved.text());
+        await page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=workspace-qa-claim&version=1`, { waitUntil: "networkidle" });
+      } else {
+        await page.goto(`${origin}/?play=rulebook-studio`, { waitUntil: "networkidle" });
+        await startDraft(page, format);
+        await page.locator("#st-template").waitFor();
+        await page.selectOption("#st-template", `official-jakarta-wide-${tag}`);
+        await page.fill("#st-title", "Jejak Transit Jakarta");
+        await page.getByRole("button", { name: "Buat draf", exact: true }).click();
+      }
       await page.locator("#ed-meta-title").waitFor();
       await page.evaluate(() => document.fonts.ready);
       const entryBytes = await transfer(page);

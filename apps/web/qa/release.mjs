@@ -90,33 +90,28 @@ try {
     await creditCheck.context.close();
   }
 
-  // Both official Claim boards stay unavailable through the public catalog.
-  for (const board of ["compact", "jakarta-wide"]) {
+  // Obsolete official Claim boards are absent from the public catalog and direct admission stays denied.
+  {
     const { context, page } = await openDevice();
     try {
-      await selectEdition(page, "claim-the-city", board);
-      const detail = page.getByRole("article", { name: "Detail edisi" });
-      for (const mode of ["solo", "group"]) {
-        if (mode === "group") await detail.getByRole("button", { name: "Grup", exact: true }).click();
-        const editionUrl = page.url();
-        const [response] = await Promise.all([
-          page.waitForResponse((reply) =>
-            new URL(reply.url()).pathname === "/api/rulebooks/catalog" && reply.request().method() === "POST"),
-          detail.getByRole("button", { name: mode === "solo" ? "Main Solo" : "Main Grup", exact: true }).click(),
-        ]);
-        const request = response.request().postDataJSON();
-        assert.equal(request.type, "play");
-        assert.equal(request.mode, mode);
-        assert.equal(request.edition, new URL(editionUrl).searchParams.get("edition"));
-        assert.equal(response.status(), 400);
-        assert.deepEqual(await response.json(), { ok: false, error: "pack-unavailable" });
-        await detail.getByRole("alert").filter({ hasText: "Edisi ini sudah tidak tersedia" }).waitFor();
-        assert.equal(page.url(), editionUrl, "Denied admission preserves the edition URL");
-        assert.equal(await page.getByTestId("lobby-invite-card").count(), 0);
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        deniedAdmission.push({ board, format: "claim-the-city", mode, error: "pack-unavailable" });
+      await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
+      await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+      for (const [board, packId] of [
+        ["compact", "official-jakarta-compact-claim"],
+        ["jakarta-wide", "official-jakarta-wide-claim"],
+      ]) {
+        assert.equal(await page.locator(`.cat-card[data-pack-id="${packId}"]`).count(), 0, `${packId} must not appear in catalog`);
+        for (const mode of ["solo", "group"]) {
+          const response = await context.request.post(`${origin}/api/rulebooks/catalog`, {
+            data: { type: "play", edition: packId, version: 1, mode, requestId: `release-claim-${board}-${mode}-0001`, hostName: "QA Host" },
+          });
+          assert.equal(response.status(), 400);
+          assert.deepEqual(await response.json(), { ok: false, error: "pack-unavailable" });
+          deniedAdmission.push({ board, format: "claim-the-city", mode, error: "pack-unavailable" });
+        }
       }
-      await page.screenshot({ path: join(results, `release-${board}-claim-unavailable.png`) });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: join(results, "release-claim-absent-catalog.png") });
     } finally {
       await context.close();
     }

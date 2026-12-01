@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as api from "../dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const MINUTE = 60_000;
 
@@ -358,8 +359,8 @@ test("accepts Claim session maxPlayers up to 12 and rejects > 12 or minPlayers >
 
 
 test("Claim verifies imported landmarks and POIs and requires edited AI challenge field notes", () => {
-  for (const { pack, snapshot } of api.loadOfficialClaimPacks()) assert.equal(api.validateClaimRulebook(pack, snapshot).ok, true);
-  const { pack, snapshot } = structuredClone(api.loadOfficialClaimPacks()[0]);
+  const { pack, snapshot } = buildSyntheticLegacyClaimFixture();
+  assert.equal(api.validateClaimRulebook(pack, snapshot).ok, true);
   const landmark = pack.geography.landmarks[0];
   const poi = snapshot.pois[0];
   const challenge = pack.challenges.landmarkChallenges[landmark.id][0];

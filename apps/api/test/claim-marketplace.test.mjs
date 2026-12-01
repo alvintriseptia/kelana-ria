@@ -2,32 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as api from "../dist/index.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const T0 = 1_800_000_000_000;
 const verifiedPayment = { transaction_status: "settlement", status_code: "200", gross_amount: "25000.00", currency: "IDR" };
 
-test("Official Jakarta Compact and Wide Claim the City RulebookPacks load from JSON and pass validator with 0 errors", () => {
+test("Obsolete dummy Claim packs are absent from canonical official packs while synthetic fixtures validate", () => {
   const loaded = api.loadOfficialClaimPacks();
-  const ids = loaded.map(({ pack }) => pack.meta.packId);
-  assert.ok(ids.includes("official-jakarta-compact-claim"));
-  assert.ok(ids.includes("official-jakarta-wide-claim"));
+  assert.deepEqual(loaded, []);
 
-  const compact = loaded.find(({ pack }) => pack.meta.packId === "official-jakarta-compact-claim");
-  const wide = loaded.find(({ pack }) => pack.meta.packId === "official-jakarta-wide-claim");
-  assert.ok(compact && wide);
-
+  const compact = buildSyntheticLegacyClaimFixture();
+  const wide = buildSyntheticLegacyClaimFixture({ packId: "qa-legacy-wide", withZonePolygons: true, withCurse: true });
   const vCompact = api.validateClaimRulebook(compact.pack, compact.snapshot);
   assert.equal(vCompact.ok, true);
   assert.equal(vCompact.summary.zoneCount, 4);
-  assert.equal(vCompact.summary.landmarkCount, 10);
+  assert.equal(vCompact.summary.landmarkCount, 8);
   assert.equal(vCompact.summary.totalDeckCards, 12);
   assert.equal(compact.pack.tacticalDeck.cards.some((c) => c.effect.primitive === "sabotage_curse"), false);
 
-  const vWide = api.validateClaimRulebook(wide.pack, wide.snapshot);
+  const vWide = api.validateClaimRulebook(wide.pack, wide.snapshot, { requireZonePolygons: true });
   assert.equal(vWide.ok, true);
-  assert.equal(vWide.summary.zoneCount, 6);
-  assert.equal(vWide.summary.landmarkCount, 17);
-  assert.equal(vWide.summary.totalDeckCards, 20);
+  assert.equal(vWide.summary.zoneCount, 4);
+  assert.equal(vWide.summary.landmarkCount, 8);
+  assert.equal(vWide.summary.totalDeckCards, 16);
   assert.equal(wide.pack.tacticalDeck.cards.some((c) => c.effect.primitive === "sabotage_curse"), true);
 });
 
@@ -35,24 +32,22 @@ test("Claim marketplace validates a custom photo challenge before publication an
   const store = api.rulebookStore(":memory:");
 
   try {
-    // Public Claim listings expose zones & primitive types, NEVER private answer keys
-    const claimListings = store.listPublicListings("claim-the-city");
-    assert.ok(claimListings.length >= 2);
-    assert.equal(JSON.stringify(claimListings).includes("correctChoiceId"), false);
-    assert.equal(JSON.stringify(claimListings).includes("acceptedAnswers"), false);
-
-    // Clone official Jakarta Compact Claim into a paid creator pack
-    const cloned = store.cloneOfficialTemplate(
-      "official-jakarta-compact-claim",
-      "claim-creator-1",
-      {
-        packId: "comm-blok-m-kuliner-claim",
-        title: "Blok M & Senayan Culinary Claim",
-        byline: "Jejak Rasa Jakarta",
-        priceIdr: 25_000,
-      },
-      T0 + 1000,
+    // Obsolete dummy official Claim editions are absent from the public catalog and template cloner.
+    assert.deepEqual(store.listPublicListings("claim-the-city"), []);
+    assert.deepEqual(
+      store.cloneOfficialTemplate("official-jakarta-compact-claim", "claim-creator-1", {
+        packId: "should-fail", title: "Should Fail", byline: "Kelana QA", priceIdr: 0,
+      }, T0),
+      { ok: false, error: "template-not-found" },
     );
+
+    const fixture = buildSyntheticLegacyClaimFixture({
+      packId: "comm-blok-m-kuliner-claim",
+      title: "Blok M & Senayan Culinary Claim",
+      byline: "Jejak Rasa Jakarta",
+      priceIdr: 25_000,
+    });
+    const cloned = store.saveDraft("claim-creator-1", fixture.pack, fixture.snapshot, T0 + 1000);
     assert.equal(cloned.ok, true);
     assert.equal(cloned.record.format, "claim-the-city");
 
@@ -150,9 +145,10 @@ test("Published custom variants keep review notes and solutions private and reve
     const creator = "variant-creator";
     const packId = "variant-review-claim";
     const landmarkId = "taman-literasi";
-    const draft = store.cloneOfficialTemplate("official-jakarta-compact-claim", creator, {
+    const fixture = buildSyntheticLegacyClaimFixture({
       packId, title: "Uji varian Taman Literasi", byline: "Uji Studio", priceIdr: 0,
-    }, T0);
+    });
+    const draft = store.saveDraft(creator, fixture.pack, fixture.snapshot, T0);
     assert.ok(draft.ok, draft.error);
     assert.ok(store.submitDraft(creator, packId, 1, T0).ok);
     assert.ok(store.reviewVersion(packId, 1, { action: "publish" }, TEST_ADMIN, T0).ok);

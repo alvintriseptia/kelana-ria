@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const adminEmail = "studio-admin@kelana.test";
 
@@ -46,7 +47,7 @@ test("rulebook Studio scopes draft ownership and independently authorizes editor
   const owner = await signIn("studio-owner@kelana.test");
   const outsider = await signIn("studio-outsider@kelana.test");
   const clone = {
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim",
+    type: "clone-official", templatePackId: "official-jakarta-compact-seek",
     packId: "test-creator-owned", title: "Studio private draft", byline: "Test Creator", priceIdr: 0,
   };
   const creation = await post(clone, owner);
@@ -183,7 +184,7 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
   // Draft #3: published and paused -> reject delete (400 invalid-status)
   assert.equal((await post({
     type: "clone-official",
-    templatePackId: "official-jakarta-compact-claim",
+    templatePackId: "official-jakarta-compact-seek",
     packId: "pack-delete-draft-3",
     title: "Draft Published Three",
     byline: "Owner",
@@ -303,9 +304,11 @@ test("valid Claim drafts stay editable while creator playtest admission is unava
   const { get, post, signIn } = await studioServer(t);
   const owner = await signIn("claim-playtest-owner@kelana.test");
   const packId = "park-claim-playtest";
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId, title: "Claim Authoring Fixture", byline: "Creator", priceIdr: 25000,
+  });
   const clone = await post({
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
-    title: "Claim Authoring Fixture", byline: "Creator", priceIdr: 25000,
+    type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   }, owner);
   assert.equal(clone.status, 200);
   const { record } = await clone.json();
@@ -332,9 +335,11 @@ test("Studio saves unverified content and gates submission and publication on cu
   const owner = await signIn("field-verification@kelana.test");
   const reviewer = await signIn(adminEmail);
   const packId = "field-verification-claim";
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId, title: "Field Verification Demo", byline: "Test creator", priceIdr: 0,
+  });
   const clone = await post({
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
-    title: "Field Verification Demo", byline: "Test creator", priceIdr: 0,
+    type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   }, owner);
   assert.equal(clone.status, 200);
   const { record: { pack, snapshot } } = await clone.json();

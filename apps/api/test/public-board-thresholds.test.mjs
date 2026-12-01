@@ -40,13 +40,13 @@ test("Hide & Seek public boards expose the published pack thresholds while Claim
 
     const claimEdition = catalog.body.editions.find((e) => e.format === "claim-the-city" && e.isOfficial && e.priceIdr === 0);
     const seekEdition = catalog.body.editions.find((e) => e.format === "hide-and-seek" && e.isOfficial && e.priceIdr === 0);
-    assert.ok(claimEdition, "Expected official free Claim edition");
+    assert.equal(claimEdition, undefined, "Obsolete official Claim editions must be absent from public catalog");
     assert.ok(seekEdition, "Expected official free Hide & Seek edition");
 
     const claimCreated = await host.post("/api/rulebooks", {
       type: "create-free-room",
-      packId: claimEdition.packId,
-      version: claimEdition.version,
+      packId: "official-jakarta-compact-claim",
+      version: 1,
       mode: "solo",
       hostName: "Alvin",
     });

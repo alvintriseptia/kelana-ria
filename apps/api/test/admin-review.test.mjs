@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const adminEmail = "admin-review@kelana.test";
 const creatorEmail = "creator-review@kelana.test";
@@ -179,9 +180,11 @@ test("submitted Claim drafts remain reviewable while admin playtest admission is
 
   const packId = "qa-admin-claim-review";
   const target = { packId, version: 1 };
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId, title: "Claim Authoring Review", byline: "Kreator QA", priceIdr: 0,
+  });
   const draft = await creator.post(rulebooks, {
-    type: "clone-official", templatePackId: "official-jakarta-compact-claim", packId,
-    title: "Claim Authoring Review", byline: "Kreator QA", priceIdr: 0,
+    type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   });
   assert.equal(draft.status, 200);
   assert.equal((await creator.post(rulebooks, { type: "submit-draft", ...target })).status, 200);

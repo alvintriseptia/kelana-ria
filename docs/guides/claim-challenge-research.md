@@ -6,7 +6,7 @@ The pack and route references below describe the earlier Claim prototype. Treat 
 
 ## Content in the prototype packs
 
-Both v1 packs assign one authored challenge per landmark in `per_landmark` mode. Compact has 10 landmarks and uses 4 multiple-choice questions, 3 typed or numeric answers, and 3 photo proofs. Wide has 17 landmarks and uses 5 multiple-choice questions, 5 typed answers, 3 photo proofs, 2 Standard/Bold choices, 1 timed task, and 1 two-step task. The 7 shared landmarks reuse identical challenges. Each pack also has the same three backup templates, two generic photo proofs and one transit-operator input. Each Standard/Bold pair offers a choice inside one authored challenge. [Compact pack](../../apps/api/packs/official/official-jakarta-compact-claim.pack.json) · [Wide pack](../../apps/api/packs/official/official-jakarta-wide-claim.pack.json)
+Both retired v1 prototype packs (`official-jakarta-compact-claim` and `official-jakarta-wide-claim`, removed from canonical official packs in E15a / #358; see [transition inventory](../qa/claim-foundation-transition.md)) assigned one authored challenge per landmark in `per_landmark` mode. Compact had 10 landmarks and used 4 multiple-choice questions, 3 typed or numeric answers, and 3 photo proofs. Wide had 17 landmarks and used 5 multiple-choice questions, 5 typed answers, 3 photo proofs, 2 Standard/Bold choices, 1 timed task, and 1 two-step task. The 7 shared landmarks reused identical challenges. Each pack also had the same three backup templates, two generic photo proofs and one transit-operator input. Each Standard/Bold pair offered a choice inside one authored challenge.
 
 | Landmark ID | Compact / Wide variants | Current task and likely evidence |
 | --- | --- | --- |

@@ -10,6 +10,7 @@ import { createCommunityFieldStore } from "../dist/community-field-store.js";
 import { createRoomActivity } from "../dist/rulebook-activity.js";
 import { serializeLiveSession } from "../dist/rulebook-session-codec.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 test("a published legacy Claim pack cannot create a checkout", async () => {
   const now = 1_800_000_000_000;
@@ -28,9 +29,10 @@ test("a published legacy Claim pack cannot create a checkout", async () => {
   try {
     const packId = "legacy-claim-admission-fixture";
     const creator = "admission-test-creator";
-    const cloned = store.cloneOfficialTemplate("official-jakarta-compact-claim", creator, {
+    const fixture = buildSyntheticLegacyClaimFixture({
       packId, title: "Legacy checkout fixture", byline: "Kelana QA", priceIdr: 30_000,
-    }, now);
+    });
+    const cloned = store.saveDraft(creator, fixture.pack, fixture.snapshot, now);
     assert.ok(cloned.ok);
     assert.ok(store.submitDraft(creator, packId, 1, now).ok);
     assert.ok(store.reviewVersion(packId, 1, { action: "publish" }, TEST_ADMIN, now).ok);
@@ -59,9 +61,10 @@ const readiness = {
 
 function cloneClaimDraft(store) {
   assert.equal(store.communities.change(author, { type: "create", slug, name: "Claim fixture", isPublic: false }, now).status, 200);
-  const result = store.cloneOfficialTemplate(official, principal, {
-    packId, title: "Claim draft fixture", byline: "Kelana QA", priceIdr: 0, communitySlug: slug,
-  }, now);
+  const fixture = buildSyntheticLegacyClaimFixture({
+    packId, title: "Claim draft fixture", byline: "Kelana QA", priceIdr: 0,
+  });
+  const result = store.saveDraft(principal, fixture.pack, fixture.snapshot, now, { communitySlug: slug });
   assert.ok(result.ok);
   return result.record;
 }
@@ -95,9 +98,10 @@ test("archived Claim orders replay without reviving their room or allowing new f
   const initial = rulebookStore(dbPath, { now: () => now });
   const draft = cloneClaimDraft(initial);
   const paidPackId = "legacy-claim-paid";
-  const published = initial.cloneOfficialTemplate(official, principal, {
+  const paidFixture = buildSyntheticLegacyClaimFixture({
     packId: paidPackId, title: "Paid Claim fixture", byline: "Kelana QA", priceIdr: 30_000,
-  }, now);
+  });
+  const published = initial.saveDraft(principal, paidFixture.pack, paidFixture.snapshot, now);
   assert.ok(published.ok);
   assert.ok(initial.submitDraft(principal, paidPackId, 1, now).ok);
   assert.ok(initial.reviewVersion(paidPackId, 1, { action: "publish" }, TEST_ADMIN, now).ok);

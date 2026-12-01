@@ -71,7 +71,13 @@ import { createCommunityStore } from "./community-store.js";
 import { compareFieldIterations, type FieldComparisonInput } from "./field-comparison.js";
 import { plainFieldNote } from "./field-note-text.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
-import { loadOfficialClaimPacks, loadOfficialSeekPacks } from "./official-packs.js";
+import {
+  OBSOLETE_OFFICIAL_CLAIM_IDS,
+  OBSOLETE_OFFICIAL_CLAIM_ID_SET,
+  computeOfficialBundleHash,
+  loadOfficialSeekPacks,
+  type LoadedOfficialClaimBundle,
+} from "./official-packs.js";
 import { createRoomActivity } from "./rulebook-activity.js";
 import { createStudioRagStore } from "./studio-rag-store.js";
 import { claimMatchRecap, rulebookRecapStore, seekMatchRecap, type ShareRecapOptions } from "./rulebook-recaps.js";
@@ -594,7 +600,6 @@ export function rulebookStore(
   }
 
   const officialSeekLoaded = loadOfficialSeekPacks(options.officialPacksDir);
-  const officialClaimLoaded = loadOfficialClaimPacks(options.officialPacksDir);
   const upsertVersionStmt = db.prepare(`
     INSERT INTO rulebook_versions (pack_id, version, format, is_official, status, owner_hash, payload)
     VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -760,7 +765,13 @@ export function rulebookStore(
       const record = getRecord(packId, version);
       if (!record || !isClaimTeamRulebook(record.pack) ||
           (record.status !== "draft" && record.status !== "changes-requested")) return;
-      return { pack: record.pack, snapshot: record.snapshot, organizer: canAuthor(record, credential, true) };
+      const isOfficialPreviewOwner = record.isOfficial && record.status === "draft" &&
+        record.ownerHash !== "official" && record.ownerHash === digest(credential);
+      return {
+        pack: record.pack,
+        snapshot: record.snapshot,
+        organizer: canAuthor(record, credential, true) || isOfficialPreviewOwner,
+      };
     },
   });
   const seedOfficial = (pack: AnyRulebookPack, snapshot: GeoSnapshot) => {
@@ -785,7 +796,6 @@ export function rulebookStore(
   };
   transact(() => {
     for (const { pack, snapshot } of officialSeekLoaded) seedOfficial(pack, snapshot);
-    for (const { pack, snapshot } of officialClaimLoaded) seedOfficial(pack, snapshot);
   });
 
   function getRecord(packId: string, version: number): StoredRulebookRecord | undefined {
@@ -992,9 +1002,12 @@ export function rulebookStore(
     const ownerHash = digest(creatorCredential);
     const memberships = credentialCommunities(creatorCredential);
     const communitySlugs = new Set(memberships.map(community => community.slug));
-    const versions = allRecords().filter(record => !record.isOfficial &&
-      (record.communitySlug ? communitySlugs.has(record.communitySlug) : record.ownerHash === ownerHash));
-    const owned = new Set(versions.filter(record => !record.communitySlug).map(record => `${record.packId}@${record.version}`));
+    const versions = allRecords().filter(record =>
+      (!record.isOfficial &&
+        (record.communitySlug ? communitySlugs.has(record.communitySlug) : record.ownerHash === ownerHash)) ||
+      (record.isOfficial && record.status === "draft" && record.ownerHash !== "official" && record.ownerHash === ownerHash),
+    );
+    const owned = new Set(versions.filter(record => !record.isOfficial && !record.communitySlug).map(record => `${record.packId}@${record.version}`));
     const earnings = listEarnings().filter(entry => owned.has(`${entry.packId}@${entry.version}`));
     return { versions, earnings, communities: memberships };
   }
@@ -1011,6 +1024,7 @@ export function rulebookStore(
     const officialSeekIds = new Set<string>();
     const brands = new Map<string, CommunityBrand | undefined>();
     const published = allRecords().filter(r => r.status === "published" &&
+      !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId) &&
       (!format || r.format === format) && (!communitySlug || r.communitySlug === communitySlug));
     if (everyVersion) published.sort((a, b) => (b.publishedAt ?? b.updatedAt) - (a.publishedAt ?? a.updatedAt)
       || a.packId.localeCompare(b.packId) || b.version - a.version);
@@ -1038,7 +1052,8 @@ export function rulebookStore(
     },
     now: number,
   ): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string } {
-    const template = allRecords().find((r) => r.packId === templatePackId && r.isOfficial && r.status === "published");
+    const template = allRecords().find((r) =>
+      r.packId === templatePackId && r.isOfficial && r.status === "published" && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId));
     if (!template) return { ok: false, error: "template-not-found" };
     if (!overrides.packId.trim() || !overrides.title.trim() || !overrides.byline.trim()) {
       return { ok: false, error: "invalid-metadata" };
@@ -1099,7 +1114,7 @@ export function rulebookStore(
     pack: AnyRulebookPack,
     snapshot: GeoSnapshot,
     now: number,
-    options?: { rehashSnapshot?: boolean },
+    options?: { rehashSnapshot?: boolean; communitySlug?: string },
   ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string; validation?: AnyRulebookValidationResult } {
     if (!pack?.meta?.packId) return { ok: false, error: "invalid-metadata" };
     if (pack.meta.isOfficial) return { ok: false, error: "cannot-author-official-pack" };
@@ -1123,9 +1138,13 @@ export function rulebookStore(
       if (previous && isClaimTeamRulebook(previous.pack) && !isClaimTeamRulebook(pack)) {
         return { ok: false, error: "invalid-schema-change" };
       }
-      const communitySlug = previous?.communitySlug;
+      const requestedCommunity = !previous ? options?.communitySlug : undefined;
+      if (requestedCommunity && communityRole(creatorCredential, requestedCommunity) !== "owner") {
+        return { ok: false, error: "community-owner-only" };
+      }
+      const communitySlug = previous?.communitySlug ?? requestedCommunity;
       if (communitySlug && pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-      const ownerHash = previous?.ownerHash ?? digest(creatorCredential);
+      const ownerHash = previous?.ownerHash ?? digest(communitySlug ? `community:${communitySlug}` : creatorCredential);
       const version = existing?.version ?? nextVersionFor(pack.meta.packId, previous);
       const normalizedSnapshot: GeoSnapshot = options?.rehashSnapshot
         ? { ...snapshot, hash: computeGeoSnapshotHash(snapshot) }
@@ -3292,7 +3311,266 @@ export function rulebookStore(
     return seedAndFreezeGeoSnapshot(request, provider);
   }
 
+  const PUBLIC_CLAIM_ADMISSION_SUPPORTED = false;
+
+  function hasFrozenClaimTeamRoom(packId: string, version: number): boolean {
+    const rows = db.prepare("SELECT room_key FROM claim_team_rooms").all() as { room_key: string }[];
+    return rows.some(row => {
+      try {
+        const parsed = JSON.parse(row.room_key) as unknown[];
+        return Array.isArray(parsed) && parsed[0] === packId && parsed[1] === version;
+      } catch {
+        return false;
+      }
+    });
+  }
+
+  function seedOfficialClaimBundle(input: {
+    mode: "preview" | "release";
+    bundle: LoadedOfficialClaimBundle;
+    organizerUserId?: string;
+    dryRun?: boolean;
+    env?: Record<string, string | undefined>;
+  }):
+    | { ok: true; status: "seeded" | "noop" | "dry-run"; packId: string; version: number; contentHash: string; targetStatus: "draft" | "published" }
+    | { ok: false; error: string } {
+    const { mode, bundle, organizerUserId, dryRun = false, env = process.env } = input;
+    const { pack, snapshot, manifest } = bundle;
+    const packId = pack.meta.packId;
+    const version = pack.meta.version;
+    if (OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(packId)) return { ok: false, error: "obsolete-dummy-claim-prohibited" };
+    const validation = validateClaimTeamRulebook(pack, snapshot);
+    if (!validation.ok) return { ok: false, error: "invalid-bundle" };
+    const contentHash = computeOfficialBundleHash(pack, snapshot);
+    if (manifest.contentHash !== contentHash || manifest.packId !== packId || manifest.version !== version) {
+      return { ok: false, error: "bundle-hash-mismatch" };
+    }
+
+    const nowTs = (options.now ?? Date.now)();
+    const existing = getRecord(packId, version);
+    const existingHash = existing && isClaimTeamRulebook(existing.pack)
+      ? computeOfficialBundleHash(existing.pack, existing.snapshot)
+      : null;
+
+    if (mode === "preview") {
+      const nodeEnv = (env.NODE_ENV ?? "").toLowerCase();
+      const kelanaEnv = (env.KELANA_ENV ?? "").toLowerCase();
+      if (nodeEnv === "production" || kelanaEnv === "production") {
+        return { ok: false, error: "production-preview-prohibited" };
+      }
+      const organizer = organizerUserId?.trim();
+      if (!organizer) return { ok: false, error: "organizer-required" };
+      if (options.hasAccount && !options.hasAccount(organizer)) return { ok: false, error: "organizer-not-found" };
+      const ownerHash = digest(`user:${organizer}`);
+      if (existing?.status === "published") return { ok: false, error: "immutable-release-exists" };
+      if (existing && existingHash !== contentHash && hasFrozenClaimTeamRoom(packId, version)) {
+        return { ok: false, error: "frozen-room-exists" };
+      }
+      if (existing && existing.isOfficial && existing.status === "draft" && existing.ownerHash === ownerHash && existingHash === contentHash) {
+        return { ok: true, status: "noop", packId, version, contentHash, targetStatus: "draft" };
+      }
+      if (dryRun) {
+        return { ok: true, status: "dry-run", packId, version, contentHash, targetStatus: "draft" };
+      }
+      const rec: StoredRulebookRecord = {
+        packId,
+        version,
+        format: "claim-the-city",
+        isOfficial: true,
+        status: "draft",
+        ownerHash,
+        pack: structuredClone(pack),
+        snapshot: structuredClone(snapshot),
+        updatedAt: nowTs,
+        publishedAt: null,
+        reviewNote: `official-preview:${manifest.stage}:${contentHash}`,
+        pausedReason: null,
+      };
+      transact(() => {
+        upsertVersionStmt.run(rec.packId, rec.version, rec.format, 1, rec.status, rec.ownerHash, JSON.stringify(rec));
+      });
+      return { ok: true, status: "seeded", packId, version, contentHash, targetStatus: "draft" };
+    }
+
+    if (existing?.status === "published") {
+      if (existingHash === contentHash) {
+        return { ok: true, status: "noop", packId, version, contentHash, targetStatus: "published" };
+      }
+      return { ok: false, error: "immutable-version-conflict" };
+    }
+    const approval = manifest.releaseApproval;
+    if (
+      manifest.stage !== "approved-release" ||
+      !approval ||
+      approval.ownerApproved !== true ||
+      approval.packId !== packId ||
+      approval.version !== version ||
+      approval.contentHash !== contentHash ||
+      !approval.approvedAt?.trim() ||
+      !approval.evidenceRef?.trim()
+    ) {
+      return { ok: false, error: "release-approval-missing" };
+    }
+    if (!PUBLIC_CLAIM_ADMISSION_SUPPORTED) {
+      return { ok: false, error: "claim-public-admission-not-approved" };
+    }
+    return { ok: false, error: "claim-public-admission-not-approved" };
+  }
+
+  function seedOfficialClaimBundles(input: {
+    mode: "preview" | "release";
+    bundles: LoadedOfficialClaimBundle[];
+    organizerUserId?: string;
+    dryRun?: boolean;
+    env?: Record<string, string | undefined>;
+  }): {
+    ok: boolean;
+    error?: string;
+    results: ReturnType<typeof seedOfficialClaimBundle>[];
+  } {
+    if (input.bundles.length === 0) {
+      return { ok: false, error: "no-matching-bundles", results: [] };
+    }
+    return transact(() => {
+      const preflight = input.bundles.map((bundle) =>
+        seedOfficialClaimBundle({
+          mode: input.mode,
+          bundle,
+          organizerUserId: input.organizerUserId,
+          dryRun: true,
+          env: input.env,
+        }),
+      );
+      const firstError = preflight.find((r) => !r.ok);
+      if (firstError && !firstError.ok) {
+        return { ok: false, error: firstError.error, results: preflight };
+      }
+      if (input.dryRun) {
+        return { ok: true, results: preflight };
+      }
+      const results = input.bundles.map((bundle) =>
+        seedOfficialClaimBundle({
+          mode: input.mode,
+          bundle,
+          organizerUserId: input.organizerUserId,
+          dryRun: false,
+          env: input.env,
+        }),
+      );
+      const writeError = results.find((r) => !r.ok);
+      if (writeError && !writeError.ok) {
+        throw new Error(writeError.error);
+      }
+      return { ok: true, results };
+    });
+  }
+
+  function setOfficialEditionAvailability(input: {
+    packId: string;
+    version: number;
+    action: "pause" | "withdraw";
+    reason: string;
+  }): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string } {
+    const reason = input.reason.trim();
+    if (!reason) return { ok: false, error: "reason-required" };
+    const existing = getRecord(input.packId, input.version);
+    if (!existing || !existing.isOfficial) return { ok: false, error: "not-found" };
+    const updated: StoredRulebookRecord = {
+      ...existing,
+      status: "paused",
+      pausedReason: `${input.action}:${reason}`,
+      updatedAt: (options.now ?? Date.now)(),
+    };
+    transact(() => {
+      upsertVersionStmt.run(updated.packId, updated.version, updated.format, 1, updated.status, updated.ownerHash, JSON.stringify(updated));
+    });
+    return { ok: true, record: updated };
+  }
+
+  function countProtectedReferences(packId: string, version: number): Record<string, number> {
+    const counts: Record<string, number> = {};
+    const add = (table: string, count: number) => { if (count > 0) counts[table] = count; };
+    add("rulebook_review_audit", (db.prepare("SELECT COUNT(*) as c FROM rulebook_review_audit WHERE pack_id = ? AND version = ?").get(packId, version) as { c: number }).c);
+    add("rulebook_orders", (db.prepare("SELECT COUNT(*) as c FROM rulebook_orders WHERE pack_id = ? AND version = ?").get(packId, version) as { c: number }).c);
+    add("rulebook_earnings", (db.prepare("SELECT COUNT(*) as c FROM rulebook_earnings WHERE pack_id = ? AND version = ?").get(packId, version) as { c: number }).c);
+    add("rulebook_entitlements", (db.prepare("SELECT COUNT(*) as c FROM rulebook_entitlements WHERE pack_id = ?").get(packId) as { c: number }).c);
+    add("community_field_tests", (db.prepare("SELECT COUNT(*) as c FROM community_field_tests WHERE pack_id = ?").get(packId) as { c: number }).c);
+    add("studio_guide_docs", (db.prepare("SELECT COUNT(*) as c FROM studio_guide_docs WHERE pack_id = ? AND version = ?").get(packId, version) as { c: number }).c);
+    const passes = (db.prepare("SELECT payload FROM rulebook_passes").all() as { payload: string }[]).filter(r => {
+      try { const p = JSON.parse(r.payload); return p.packId === packId && p.version === version; } catch { return false; }
+    }).length;
+    add("rulebook_passes", passes);
+    const live = (db.prepare("SELECT payload FROM rulebook_live_rooms").all() as { payload: string }[]).filter(r => {
+      try { const p = JSON.parse(r.payload); return p.pass?.packId === packId && p.pass?.version === version; } catch { return false; }
+    }).length;
+    add("rulebook_live_rooms", live);
+    const pending = (db.prepare("SELECT payload FROM rulebook_pending_orders").all() as { payload: string }[]).filter(r => {
+      try { const p = JSON.parse(r.payload); return p.packId === packId && p.version === version; } catch { return false; }
+    }).length;
+    add("rulebook_pending_orders", pending);
+    const recapCount = (db.prepare("SELECT payload FROM rulebook_recaps").all() as { payload: string }[]).filter(r => {
+      try { const p = JSON.parse(r.payload); return p.packId === packId && (p.editionVersion === version || p.version === version); } catch { return false; }
+    }).length;
+    add("rulebook_recaps", recapCount);
+    if (hasFrozenClaimTeamRoom(packId, version)) add("claim_team_rooms", 1);
+    return counts;
+  }
+
+  function cleanupObsoleteOfficialClaim(input: { dryRun?: boolean } = {}) {
+    const dryRun = Boolean(input.dryRun);
+    const placeholders = OBSOLETE_OFFICIAL_CLAIM_IDS.map(() => "?").join(", ");
+    const matching = db
+      .prepare(`SELECT pack_id, version, status, payload FROM rulebook_versions WHERE pack_id IN (${placeholders}) ORDER BY pack_id ASC, version ASC`)
+      .all(...OBSOLETE_OFFICIAL_CLAIM_IDS) as { pack_id: string; version: number; status: string; payload: string }[];
+    const beforeCount = matching.length;
+    const deleted: { packId: string; version: number }[] = [];
+    const withdrawn: { packId: string; version: number; protectedRefs: Record<string, number> }[] = [];
+
+    transact(() => {
+      const nowTs = (options.now ?? Date.now)();
+      for (const row of matching) {
+        const refs = countProtectedReferences(row.pack_id, row.version);
+        if (Object.keys(refs).length === 0) {
+          deleted.push({ packId: row.pack_id, version: row.version });
+          if (!dryRun) {
+            db.prepare("DELETE FROM rulebook_versions WHERE pack_id = ? AND version = ?").run(row.pack_id, row.version);
+          }
+        } else {
+          withdrawn.push({ packId: row.pack_id, version: row.version, protectedRefs: refs });
+          if (!dryRun && row.status !== "paused") {
+            const parsed = JSON.parse(row.payload) as StoredRulebookRecord;
+            const updated: StoredRulebookRecord = {
+              ...parsed,
+              status: "paused",
+              pausedReason: "obsolete-dummy-claim-withdrawn",
+              updatedAt: nowTs,
+            };
+            upsertVersionStmt.run(updated.packId, updated.version, updated.format, updated.isOfficial ? 1 : 0, updated.status, updated.ownerHash, JSON.stringify(updated));
+          }
+        }
+      }
+    });
+
+    const afterCount = (db
+      .prepare(`SELECT COUNT(*) as c FROM rulebook_versions WHERE pack_id IN (${placeholders})`)
+      .get(...OBSOLETE_OFFICIAL_CLAIM_IDS) as { c: number }).c;
+
+    return {
+      ok: true as const,
+      dryRun,
+      allowlistedIds: [...OBSOLETE_OFFICIAL_CLAIM_IDS],
+      beforeCount,
+      afterCount,
+      deleted,
+      withdrawn,
+    };
+  }
+
   return {
+    seedOfficialClaimBundle,
+    seedOfficialClaimBundles,
+    setOfficialEditionAvailability,
+    cleanupObsoleteOfficialClaim,
     listPublicListings,
     listActiveRooms,
     listEntitlements,

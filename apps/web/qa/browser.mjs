@@ -162,14 +162,14 @@ export async function exerciseChooser(context, origin, dist, results) {
     assert.equal(await page.locator('html').getAttribute('lang'), 'id');
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
     assert.ok(await noOverflow(), 'Horizontal overflow');
-    const claimEdition = page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').first();
+    const compactSeekEdition = page.locator('.cat-card[data-pack-id="official-jakarta-compact-seek"]').first();
     const seekEdition = page.locator('.cat-card[data-pack-id="official-jakarta-wide-seek"]').first();
-    await claimEdition.waitFor();
+    await compactSeekEdition.waitFor();
     await seekEdition.waitFor();
-    assert.match(
-      await page.getByTestId('catalog-subtitle-claim-the-city').innerText(),
-      /Rebut & kunci landmark nyata untuk kuasai zona kota\./,
-    );
+    assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').count(), 0,
+      'Obsolete dummy compact Claim pack must not appear in public catalog');
+    assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-wide-claim"]').count(), 0,
+      'Obsolete dummy wide Claim pack must not appear in public catalog');
     assert.match(
       await page.getByTestId('catalog-subtitle-hide-and-seek').innerText(),
       /Sembunyi di stasiun transit; pencari melacak lewat radar & petunjuk\./,
