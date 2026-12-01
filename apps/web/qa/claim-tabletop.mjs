@@ -138,15 +138,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await click(east.page, "Mulai pertandingan");
     await east.page.getByTestId("tabletop-map").locator("canvas").waitFor();
     const canvas = await east.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
-    // Seed only the shuffled draw pile in the synthetic room. Captains still earn and keep every card.
-    const db = new DatabaseSync(databasePath);
-    try {
-      const state = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload);
-      state.match.tacticalDeck = createClaimTeamTacticalDeck(["east", "west"], undefined, "a".padStart(64, "0")).snapshot();
-      db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
-    } finally {
-      db.close();
-    }
+    seedDeck(databasePath, packId, "a");
     await click(east.page, "Skor");
     await click(east.page, "Peta");
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
@@ -359,10 +351,165 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await east.page.getByText(/Hasil tantangan virtual gagal/).waitFor();
     await fit(east.page);
     await east.page.screenshot({ path: join(results, "claim-tabletop-results-390.png"), fullPage: true });
+    await verifyCurseCards({
+      origin, version, draft, routes, challenges, databasePath, results, east, west, member,
+      click, fit, place, advance, cards, offer, walkTo, shortSuccess,
+    });
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
     await stopServer();
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+function seedDeck(databasePath, packId, seed) {
+  // Fix only the shuffled draw in the synthetic room. Teams still earn and keep every card.
+  const db = new DatabaseSync(databasePath);
+  try {
+    const row = db.prepare("SELECT room_key, payload FROM claim_team_rooms").all()
+      .find(candidate => JSON.parse(candidate.payload).pack.meta.packId === packId);
+    const state = JSON.parse(row.payload);
+    state.match.tacticalDeck = createClaimTeamTacticalDeck(["east", "west"], undefined, seed.padStart(64, "0")).snapshot();
+    db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1 WHERE room_key = ?")
+      .run(JSON.stringify(state), row.room_key);
+  } finally {
+    db.close();
+  }
+}
+
+async function verifyCurseCards({
+  origin, version, draft, routes, challenges, databasePath, results, east, west, member, click, fit, place,
+  advance, cards, offer, walkTo, shortSuccess,
+}) {
+  const bundle = structuredClone(draft);
+  const packId = bundle.pack.meta.packId + "-curse";
+  bundle.pack.meta.packId = packId;
+  const [garden, hall] = bundle.pack.geography.landmarks;
+  hall.challenge.effortMinutes = 7;
+  const stop = bundle.pack.geography.landmarks.find(point => point.id === "reward-0");
+  const inRoom = actor => ({
+    ...actor, send: (type, fields, expected) => actor.send(type, { ...fields, packId }, expected),
+  });
+  const [a, b, observer] = [east, west, member].map(inRoom);
+  await a.send("save-draft", { ...bundle, rehashSnapshot: true });
+  await a.send("create-claim-team-lobby", {
+    speed: 4,
+    roster: [
+      { teamId: "east", captainId: east.user.userId, memberIds: [east.user.userId, member.user.userId] },
+      { teamId: "west", captainId: west.user.userId, memberIds: [west.user.userId] },
+    ],
+    manifest: {
+      starts: [{ teamId: "east", landmarkId: garden.id }, { teamId: "west", landmarkId: hall.id }],
+      routes, challenges: challenges.map(challenge => ({ ...challenge, durationMs: 4_000, successProbability: 1 })),
+    },
+  });
+  const url = `${origin}/?play=claim-tabletop&pack=${packId}&version=${version}`;
+  await a.page.setViewportSize({ width: 1280, height: 900 });
+  await Promise.all([a, b, observer].map(actor => actor.page.goto(url)));
+  for (const actor of [a, b]) await actor.send("set-claim-team-ready", { ready: true });
+  await a.send("start-claim-team-match");
+  seedDeck(databasePath, packId, "12c4");
+
+  async function start(actor, checkpoint) {
+    await place(actor.page, checkpoint.name);
+    await click(actor.page, "Mulai tantangan");
+    await actor.page.getByText(`Tantangan virtual di ${checkpoint.name} sedang berlangsung.`, { exact: true }).waitFor();
+  }
+  async function keep(actor, checkpoint, types) {
+    await cards(actor.page);
+    const panel = offer(actor.page, checkpoint.name);
+    for (const name of types) await click(panel, name);
+    await click(panel, "Simpan pilihan");
+    await panel.waitFor({ state: "hidden" });
+  }
+  const panel = (actor, name) => actor.page.getByRole("region", { name: `Aktivasi ${name}` });
+  const effect = actor => actor.page.getByRole("region", { name: "Efek kartu tim" });
+  const status = (actor, text) => actor.page.getByRole("status").getByText(text);
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Fragile Shield", "Silent Hand"]);
+  await keep(b, hall, ["Counter", "Safe Passage"]);
+  await cards(observer.page);
+  await observer.page.getByRole("list", { name: "Inventaris tim" }).getByText("Fragile Shield", { exact: true }).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: "Pilih Fragile Shield" }).count(), 0);
+
+  await click(b.page, "Pilih Counter");
+  assert.ok(await panel(b, "Counter").getByRole("button", { name: "Gunakan Counter" }).isDisabled());
+  await click(panel(b, "Counter"), "Batal");
+  await click(a.page, "Pilih Fragile Shield");
+  const attack = panel(a, "Fragile Shield");
+  const confirmAttack = attack.getByRole("button", { name: "Gunakan Fragile Shield" });
+  await click(attack, "Tim Barat");
+  assert.ok(await confirmAttack.isDisabled());
+  await click(attack, "Silent Hand");
+  await confirmAttack.click();
+  await status(a, "Fragile Shield digunakan.").waitFor();
+  await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor();
+  const started = (await b.send("read-claim-team-match")).match.curse.active;
+  await click(b.page, "Pilih Safe Passage");
+  assert.ok(await panel(b, "Safe Passage").getByRole("button", { name: "Gunakan Safe Passage" }).isDisabled());
+  await click(panel(b, "Safe Passage"), "Batal");
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-curse-active-320.png"), fullPage: true });
+
+  await click(a.page, "Peta");
+  await shortSuccess(a, stop);
+  await keep(a, stop, ["Fragile Shield", "Detour"]);
+  await click(a.page, "Pilih Fragile Shield");
+  assert.ok(await attack.getByRole("button", { name: "Tim Barat · Terlindung" }).isDisabled());
+  await click(attack, "Batal");
+
+  await click(b.page, "Peta");
+  await walkTo(b, garden.name);
+  await start(b, garden);
+  advance(4_000);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await cards(b.page);
+  const before = (await b.send("read-claim-team-match")).match;
+  await click(b.page, "Pilih Counter");
+  const defense = panel(b, "Counter");
+  assert.ok((await defense.getByRole("button", { name: "Gunakan Counter" }).boundingBox()).height >= 44);
+  await click(defense, "Gunakan Counter");
+  await status(b, "Counter digunakan.").waitFor();
+  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor({ state: "hidden" });
+  const after = (await b.send("read-claim-team-match")).match;
+  assert.equal(after.claimRight.id, before.claimRight.id);
+  assert.equal(after.claimRight.decisionExpiresAt, before.claimRight.decisionExpiresAt);
+  assert.deepEqual(after.rewardOffers, before.rewardOffers);
+
+  const immunityAt = after.curse.immunityUntil;
+  assert.equal(immunityAt, started.expiresAt + 900_000);
+  advance(immunityAt - after.now);
+  await click(b.page, "Pilih Safe Passage");
+  await click(panel(b, "Safe Passage"), "Gunakan Safe Passage");
+  await status(b, "Safe Passage digunakan.").waitFor();
+  await effect(b).getByText(/Safe Passage · Terlindung dari Curse/).waitFor();
+  await b.page.reload();
+  await effect(b).getByText(/Safe Passage · Terlindung dari Curse/).waitFor();
+  await click(a.page, "Pilih Fragile Shield");
+  assert.ok(await attack.getByRole("button", { name: "Tim Barat · Terlindung" }).isDisabled());
+
+  advance(300_000);
+  await effect(b).getByText(/Safe Passage · Terlindung dari Curse/).waitFor({ state: "hidden" });
+  await click(attack, "Tim Barat");
+  await click(attack, "Detour");
+  await confirmAttack.click();
+  await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor();
+  advance(300_000);
+  await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor({ state: "hidden" });
+  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  const last = (await b.send("read-claim-team-match")).match;
+  advance(last.deadline - last.now);
+  await a.page.getByRole("heading", { name: "Hasil akhir · Uji virtual" }).waitFor();
+  await click(a.page, "Skor");
+  await click(a.page, "Buka riwayat virtual");
+  await a.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("tactical");
+  await a.page.getByText(/Fragile Shield diakhiri oleh Counter/).waitFor();
+  await a.page.getByText(/Safe Passage berakhir/).waitFor();
+  await a.page.getByText(/Fragile Shield berakhir · Target Tim Barat/).waitFor();
 }

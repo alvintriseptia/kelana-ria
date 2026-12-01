@@ -611,12 +611,12 @@ test("C16/C25 overlapping virtual reward reservations survive scaled time, resta
   }
 });
 
-function seedShieldRewards(f, teamIds) {
+function seedRewards(f, teamIds, seed = "a") {
   f.database(db => {
     const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
     const state = JSON.parse(payload);
-    // This deterministic shuffled deck starts with two Shields. The hand still starts empty.
-    state.match.tacticalDeck = createClaimTeamTacticalDeck(teamIds, undefined, "a".padStart(64, "0")).snapshot();
+    // Fix the draw order for synthetic rewards. Hands still start empty.
+    state.match.tacticalDeck = createClaimTeamTacticalDeck(teamIds, undefined, seed.padStart(64, "0")).snapshot();
     db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
   });
 }
@@ -627,7 +627,7 @@ test("C03 Shield uses real captain GPS through the private field transport", asy
   await f.ready("b");
   await f.ready("c");
   assert.equal((await f.begin()).status, 200);
-  seedShieldRewards(f, ["A", "B", "C"]);
+  seedRewards(f, ["A", "B", "C"]);
   await f.discover("a");
   const { match } = (await f.view("a")).body;
   const [offer] = match.rewardOffers;
@@ -653,7 +653,7 @@ test("C13/C17/C18 Shield serializes simultaneous activations and restores identi
       speed, geography: { efforts: [7, 4], secondOffset: 0.0001 },
       challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 1 }],
     });
-    seedShieldRewards(f, ["A", "B"]);
+    seedRewards(f, ["A", "B"]);
     for (const actor of ["a", "b"]) {
       assert.equal((await f.act(actor, "start", { landmarkId: "L1", actionId: "discovery" })).status, 200);
     }
@@ -707,4 +707,100 @@ test("C13/C17/C18 Shield serializes simultaneous activations and restores identi
     assert.equal(event.protectedUntil, extended);
     assert.ok(!JSON.stringify(history).includes(used));
   });
+});
+
+test("C13/C17/C19 Curse and Defense settle atomically across attackers, restart and all virtual speeds", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], geography: { efforts: [7, 4] },
+      challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 1 }],
+    });
+    seedRewards(f, ["A", "B", "C"], "12c4");
+    for (const actor of ["a", "b", "c"]) {
+      assert.equal((await f.act(actor, "start", { landmarkId: "L1", actionId: "discover" })).status, 200);
+    }
+    const receivedAt = f.anchor + 4 * second;
+    f.gameAt(receivedAt);
+    async function keep(actor, types) {
+      const [{ cards, id }] = (await f.read(actor)).match.rewardOffers;
+      const instances = types.map(type => cards.find(card => card.cardType === type).instanceId);
+      assert.equal((await f.act(actor, "resolve-reward", { offerId: id, actionId: "keep", keep: instances, replace: [] })).status, 200);
+      return instances;
+    }
+    const [fragileA, sacrificeA] = await keep("a", ["fragile-shield", "silent-hand"]);
+    const [counter, safe] = await keep("b", ["counter", "safe-passage"]);
+    const [fragileC, sacrificeC] = await keep("c", ["fragile-shield", "detour"]);
+    const cast = (actor, fields) => f.act(actor, "activate-curse-card", fields);
+    const attack = (instanceId, sacrificeId) => ({ actionId: "attack", instanceId, cardType: "fragile-shield", targetTeamId: "B", sacrificeId });
+    const requestA = attack(fragileA, sacrificeA);
+    const requestC = attack(fragileC, sacrificeC);
+    assert.equal((await cast("a2", requestA)).status, 403);
+    assert.equal((await cast("a", { ...requestA, cardType: "silent-hand" })).body.error, "invalid-request");
+    const concurrent = await Promise.all([cast("a", requestA), cast("c", requestC), cast("a", requestA)]);
+    assert.deepEqual(concurrent.map(reply => reply.status).sort(), [200, 400, 400]);
+    const loser = concurrent[1].status === 200 ? ["a", requestA] : ["c", requestC];
+
+    const before = (await f.read("b")).match;
+    assert.equal(before.curse.active.expiresAt, receivedAt + 300 * second);
+    const ownRight = before.claimRight;
+    assert.equal((await f.read("a2")).match.curse.targets.length, 0);
+    assert.ok(!Object.hasOwn((await f.read("host")).match, "curse"));
+    assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+    assert.ok(!JSON.stringify(await f.read("b")).includes(fragileA));
+    f.gameAt(receivedAt + 10 * second);
+    assert.equal((await f.act("b", "wait", { rightId: ownRight.id, actionId: "wait" })).status, 200);
+    await f.restartGameAt(receivedAt + 120 * second);
+    assert.equal((await f.read("b2")).match.curse.active.expiresAt, receivedAt + 300 * second);
+    assert.equal((await f.read("b2")).match.claimRight.position, 1);
+    const defense = { actionId: "counter", cardType: "counter", instanceId: counter };
+    assert.equal((await cast("b2", defense)).status, 403);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "B", memberId: f.accounts.b2.id })).status, 200);
+    assert.equal((await cast("b", defense)).status, 403);
+    assert.equal((await cast("b2", defense)).status, 200);
+    assert.equal((await f.read("b2")).match.curse.immunityUntil, receivedAt + 1200 * second);
+
+    const passage = { actionId: "safe", cardType: "safe-passage", instanceId: safe };
+    f.gameAt(receivedAt + 1199 * second);
+    assert.equal((await cast("b2", passage)).body.error, "curse-protected");
+    f.gameAt(receivedAt + 1200 * second);
+    assert.equal((await cast("b2", passage)).status, 200);
+    assert.equal((await cast(...loser)).body.error, "curse-protected");
+    await f.restartGameAt(receivedAt + 1300 * second);
+    assert.equal((await f.read("b2")).match.curse.safePassageUntil, receivedAt + 1500 * second);
+    f.gameAt(receivedAt + 1500 * second);
+    assert.equal((await cast(...loser)).status, 200);
+    f.gameAt(f.deadline);
+    const history = (await f.send("b2", "read-claim-team-history", { activity: "tactical", teamId: "B" })).body.events;
+    assert.deepEqual(history.filter(event => event.kind === "ended").map(event => [event.cardType, event.outcome, event.at]), [
+      ["fragile-shield", "countered", receivedAt + 120 * second],
+      ["safe-passage", "expired", receivedAt + 1500 * second],
+      ["fragile-shield", "expired", receivedAt + 1800 * second],
+    ]);
+    for (const id of [fragileA, fragileC, sacrificeA, sacrificeC, counter, safe]) assert.ok(!JSON.stringify(history).includes(id));
+  });
+});
+
+test("C17/C19 field transport accepts the same non-location cards without GPS", async t => {
+  const f = await fixture(t, { efforts: [7, 4] });
+  for (const actor of ["a", "b", "c"]) await f.ready(actor);
+  assert.equal((await f.begin()).status, 200);
+  seedRewards(f, ["A", "B", "C"], "12c4");
+  await f.discover("a");
+  await f.discover("b");
+  async function keep(actor, types) {
+    const [offer] = (await f.view(actor)).body.match.rewardOffers;
+    const ids = types.map(type => offer.cards.find(card => card.cardType === type).instanceId);
+    assert.equal((await f.action(actor, "resolve-reward", { offerId: offer.id, actionId: "keep", keep: ids, replace: [] })).status, 200);
+    return ids;
+  }
+  const [fragile, payment] = await keep("a", ["fragile-shield", "silent-hand"]);
+  const [counter] = await keep("b", ["counter"]);
+  const request = { actionId: "curse", instanceId: fragile, sacrificeId: payment, cardType: "fragile-shield", targetTeamId: "B" };
+  assert.equal((await f.action("a", "activate-curse-card", { ...request, fix: f.fix() })).body.error, "invalid-request");
+  assert.equal((await f.action("a", "activate-curse-card", request)).status, 200);
+  assert.equal((await f.action("b", "activate-curse-card", { actionId: "counter", cardType: "counter", instanceId: counter })).status, 200);
+  const { match } = (await f.view("b")).body;
+  assert.equal(match.curse.active, null);
+  assert.equal(match.curse.immunityUntil, f.time() + 1200 * second);
+  assert.equal(match.claimRight.status, "decision");
 });

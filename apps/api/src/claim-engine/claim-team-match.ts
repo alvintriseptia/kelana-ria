@@ -8,6 +8,9 @@ import type {
   ClaimTeamChallengeResponse,
   ClaimTeamChallengeView,
   ClaimTeamClaimRightDecision,
+  ClaimTeamCurseAction,
+  ClaimTeamCurseCard,
+  ClaimTeamCurseView,
   ClaimTeamDiscovery,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
@@ -34,6 +37,10 @@ import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
 const shieldExtensionMs = 120_000;
+const fragileShieldMs = 5 * 60_000;
+const safePassageMs = 5 * 60_000;
+const curseReceiptImmunityMs = 20 * 60_000;
+const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
 const rewardTiers = [
   { through: 4, draw: 1, keep: 1 },
@@ -58,6 +65,10 @@ type RewardOffer = Omit<ClaimTeamRewardOffer, "status"> & (
   | { status: "expired" | "game-ended" | "empty"; resolvedAt: number }
   | { status: "confirmed" | "declined"; resolvedAt: number; receipt: ClaimTeamRewardSelection }
 );
+type TimedCard = { sourceTeamId: string; instanceId: string; activationId: string; startedAt: number; expiresAt: number };
+type Curse = TimedCard & { cardType: ClaimTeamCurseCard; endedAt?: number; immunityReleased?: boolean };
+type EffectEnd = "expired" | "countered" | "game-ended";
+
 type Team = {
   id: string;
   attempt?: Attempt;
@@ -66,6 +77,8 @@ type Team = {
   discoveries: Map<string, ClaimTeamDiscovery>;
   completions: Map<string, Completed>;
   rewardOffers: RewardOffer[];
+  curse?: Curse;
+  safePassage?: TimedCard;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
@@ -220,6 +233,8 @@ export function createClaimTeamMatch({
       permanentLockToken: previous?.permanentLockToken ?? { status: "available" },
       attemptCancellations: previous?.attemptCancellations ?? [],
       rewardOffers: previous?.rewardOffers ?? [],
+      ...(previous?.curse ? { curse: previous.curse } : {}),
+      ...(previous?.safePassage ? { safePassage: previous.safePassage } : {}),
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -286,9 +301,66 @@ export function createClaimTeamMatch({
     });
   }
 
+  function activeCurse(team: Team) {
+    return team.curse?.endedAt === undefined ? team.curse : undefined;
+  }
+
+  function curseImmunityUntil(team: Team) {
+    const curse = team.curse;
+    return curse ? Math.max(curse.startedAt + curseReceiptImmunityMs,
+      (curse.endedAt ?? curse.expiresAt) + curseEndImmunityMs) : -Infinity;
+  }
+
+  function curseEligible(team: Team, at: number) {
+    return at < deadline && !activeCurse(team) && !team.safePassage && at >= curseImmunityUntil(team);
+  }
+
+  function curseView(team: Team, at: number, captain: boolean): ClaimTeamCurseView {
+    const active = activeCurse(team);
+    const immunityUntil = curseImmunityUntil(team);
+    return {
+      active: active ? { cardType: active.cardType, expiresAt: Math.min(deadline, active.expiresAt) } : null,
+      safePassageUntil: team.safePassage ? Math.min(deadline, team.safePassage.expiresAt) : null,
+      immunityUntil: at < deadline && immunityUntil > at ? Math.min(immunityUntil, deadline) : null,
+      canUseSafePassage: captain && curseEligible(team, at),
+      targets: captain && at < deadline ? [...teams.values()].filter(target => target !== team)
+        .map(target => ({ teamId: target.id, eligible: curseEligible(target, at) })) : [],
+    };
+  }
+
+  function finishEffect(team: Team, effect: TimedCard, cardType: ClaimTeamCurseCard | "safe-passage", at: number, outcome: EffectEnd) {
+    if (!tacticalDeck.finishActive(effect.sourceTeamId, effect.instanceId, effect.activationId).ok) {
+      throw new Error("Missing active Claim tactical instance");
+    }
+    record({
+      activity: "tactical", kind: "ended", teamId: effect.sourceTeamId, cardType, at, outcome,
+      ...(team.id !== effect.sourceTeamId ? { targetTeamId: team.id } : {}),
+    });
+  }
+
+  function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd) {
+    finishEffect(team, curse, curse.cardType, at, outcome);
+    curse.endedAt = at;
+  }
+
+  function expireEffects(team: Team, at: number, outcome: "expired" | "game-ended") {
+    const curse = activeCurse(team);
+    if (curse && (outcome === "game-ended" || curse.expiresAt <= at)) endCurse(team, curse, at, outcome);
+    // Persist the boundary so room revisions refresh target eligibility even without a player action.
+    if (team.curse && at >= curseImmunityUntil(team)) team.curse.immunityReleased = true;
+    const protection = team.safePassage;
+    if (protection && (outcome === "game-ended" || protection.expiresAt <= at)) {
+      finishEffect(team, protection, "safe-passage", at, outcome);
+      delete team.safePassage;
+    }
+  }
+
   function nextScheduledAt() {
     let due = Math.min(queue.nextEventAt(), virtual?.nextArrivalAt() ?? Infinity);
-    for (const { attempt, rewardOffers } of teams.values()) {
+    for (const team of teams.values()) {
+      const { attempt, rewardOffers, safePassage } = team;
+      const immunityEndsAt = team.curse && !team.curse.immunityReleased ? curseImmunityUntil(team) : Infinity;
+      due = Math.min(due, activeCurse(team)?.expiresAt ?? Infinity, safePassage?.expiresAt ?? Infinity, immunityEndsAt);
       if (attempt) due = Math.min(due, attempt.deadline);
       for (const offer of rewardOffers) {
         if (offer.status === "pending") due = Math.min(due, offer.expiresAt);
@@ -313,6 +385,7 @@ export function createClaimTeamMatch({
       queue.applyScheduled(due);
       const dueAttempts: { team: Team; attempt: Attempt }[] = [];
       for (const team of teams.values()) {
+        expireEffects(team, due, "expired");
         expireRewards(team, due, "expired");
         const attempt = team.attempt;
         if (attempt?.deadline === due) dueAttempts.push({ team, attempt });
@@ -328,6 +401,7 @@ export function createClaimTeamMatch({
       virtual?.finish(deadline);
       queue.endGame();
       for (const team of teams.values()) {
+        expireEffects(team, deadline, "game-ended");
         expireRewards(team, deadline, "game-ended");
         if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", deadline);
       }
@@ -394,6 +468,7 @@ export function createClaimTeamMatch({
       standings: result?.standings ?? standings(),
       result,
       hand: tacticalDeck.hand(team.id),
+      curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
         if (offer.status === "pending") return { ...offer, cards: tacticalDeck.reserved(team.id, offer.id) };
         const { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
@@ -415,7 +490,7 @@ export function createClaimTeamMatch({
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
             (owner.status === "claimed" || owner.status === "protected") && owner.ownerTeamId === team.id &&
             (!virtual || virtual.availableAt(team.id, id)),
-          canRequestShield: authority.isCaptain && owner.status === "protected" && owner.ownerTeamId === team.id &&
+          canRequestShield: authority.isCaptain && activeCurse(team)?.cardType !== "fragile-shield" && owner.status === "protected" && owner.ownerTeamId === team.id &&
             !ownership.get(id)?.shieldUsed && (!virtual || virtual.availableAt(team.id, id)),
           effortMinutes: challenge.effortMinutes,
           narrativeHook: challenge.narrativeHook,
@@ -574,6 +649,48 @@ export function createClaimTeamMatch({
     return { ok: true as const };
   }
 
+  function activateCurseCard(actor: string, input: ClaimTeamCurseAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { instanceId, actionId, cardType } = input;
+    if (!isActionId(instanceId) || !isActionId(actionId) ||
+        (cardType !== "fragile-shield" && cardType !== "counter" && cardType !== "safe-passage")) return reject("invalid-request");
+
+    const hand = tacticalDeck.hand(team.id);
+    if (!hand.some(card => card.instanceId === instanceId && card.cardType === cardType)) return reject("card-unavailable");
+    const target = cardType === "fragile-shield" ? teams.get(input.targetTeamId) : team;
+    if (!target || (cardType === "fragile-shield" && target === team)) return reject("invalid-curse-target");
+    const curse = activeCurse(team);
+    if (cardType === "counter" && !curse) return reject("no-active-curse");
+    if (cardType !== "counter" && !curseEligible(target, at)) return reject("curse-protected");
+    if (cardType === "fragile-shield" && !hand.some(card =>
+      card.instanceId === input.sacrificeId && card.instanceId !== instanceId && card.cardType !== "sacrifice-master")) {
+      return reject("invalid-payment");
+    }
+
+    const timed = cardType !== "counter";
+    const fragile = cardType === "fragile-shield";
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: fragile ? 1 : 0,
+      discards: fragile ? [input.sacrificeId] : [], disposition: timed ? "active" : "discard",
+    });
+    if (!payment.ok) return payment;
+    if (timed) {
+      const effect: TimedCard = { sourceTeamId: team.id, activationId: actionId, instanceId, startedAt: at,
+        expiresAt: at + (fragile ? fragileShieldMs : safePassageMs) };
+      if (fragile) target.curse = { ...effect, cardType };
+      else target.safePassage = effect;
+      record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at,
+        expiresAt: Math.min(deadline, effect.expiresAt), ...(fragile ? { targetTeamId: target.id } : {}) });
+    } else {
+      record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at });
+      endCurse(team, curse!, at, "countered");
+    }
+    return payment;
+  }
+
   function activateShield(actor: string, input: ClaimTeamShieldAction) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -589,6 +706,7 @@ export function createClaimTeamMatch({
     if (owner.locked) return reject("landmark-locked");
     if (at >= owner.protectedUntil) return reject("protection-ended");
     if (owner.shieldUsed) return reject("shield-already-used");
+    if (activeCurse(team)?.cardType === "fragile-shield") return reject("fragile-shield-active");
     if (expectedProtectedUntil !== owner.protectedUntil) return reject("protection-changed");
     const check = verify(team.id, landmark, fix, at);
     if (!check.ok) return reject(check.error);
@@ -777,7 +895,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),
