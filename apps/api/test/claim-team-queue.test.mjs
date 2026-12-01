@@ -25,11 +25,19 @@ function fixture(durationMs = 120 * minute, teamCount = 3) {
   snapshot.hash = computeGeoSnapshotHash(snapshot);
   pack.geography.geoSnapshotHash = snapshot.hash;
   let clock = 0;
-  const lobby = createClaimTeamLobby(pack.session, roster.slice(0, teamCount), () => true);
-  const match = createClaimTeamMatch({
-    pack, snapshot, lobby, now: () => epoch + clock,
+  let lobby = createClaimTeamLobby(pack.session, roster.slice(0, teamCount), () => true);
+  const facts = [];
+  const makeMatch = restored => createClaimTeamMatch({
+    pack, snapshot, lobby, restored, now: () => epoch + clock, record: fact => facts.push(fact),
     storePhotos: () => assert.fail("This fixture does not submit photos"),
   });
+  let match = makeMatch();
+  function restart() {
+    const savedLobby = JSON.parse(JSON.stringify(lobby.snapshot()));
+    const savedMatch = JSON.parse(JSON.stringify(match.snapshotState()));
+    lobby = createClaimTeamLobby(pack.session, savedLobby, () => true, savedLobby);
+    match = makeMatch(savedMatch);
+  }
   const at = offset => {
     assert.ok(offset >= clock, "the server clock only advances");
     clock = offset;
@@ -69,7 +77,10 @@ function fixture(durationMs = 120 * minute, teamCount = 3) {
       for (const [actor, id] of participants) assert.equal(ping(actor, id).ok, true);
     }
   }
-  return { match, lobby, at, fix, view, right, owner, start, discover, wait, abandon, ping, lock, keepPresent };
+  return {
+    get match() { return match; }, get lobby() { return lobby; },
+    at, fix, view, right, owner, start, discover, wait, abandon, ping, lock, keepPresent, facts, restart,
+  };
 }
 
 async function queued(f) {
@@ -548,4 +559,139 @@ test("C12 delayed cutoff reconciles earlier FIFO and presence events, then freez
   assert.equal(f.lobby.transfer("b", false, "B", "b2"), "game-ended");
   assert.equal(f.view("b").isCaptain, true);
   assert.deepEqual(f.view("a2").result, ended.result);
+});
+
+function shieldHand(f, actor, count = 1, includeOther = false) {
+  const reservationId = "test-shield-hand";
+  const { cards } = f.match.tactical.reserve(actor, { reservationId, count: 60 });
+  const shields = cards.filter(card => card.cardType === "shield").slice(0, count);
+  const other = includeOther ? [cards.find(card => card.cardType !== "shield")] : [];
+  assert.equal(shields.length, count);
+  const keep = [...shields, ...other].map(card => card.instanceId);
+  assert.equal(f.match.tactical.resolve(actor, { reservationId, keep, replace: [] }).ok, true);
+  return keep;
+}
+
+function shieldRequest(f, instanceId, expectedProtectedUntil = epoch + 300 * second, fields = {}) {
+  return { actionId: "shield-" + instanceId, instanceId, landmarkId: "L1", expectedProtectedUntil, fix: f.fix(), ...fields };
+}
+
+test("C09/C17/C18/C23 Shield extends the stored deadline, preserves FIFO and renews only at acquisition", async () => {
+  const f = fixture();
+  const [first, extra] = shieldHand(f, "a", 2);
+  const [next] = shieldHand(f, "b");
+  const [b, c] = await queued(f);
+  f.keepPresent(240 * second, ["b", b], ["c", c]);
+  const expectedAt = epoch + 420 * second;
+  const before = f.view("a");
+  const beforeB = f.right("b");
+  const beforeC = f.right("c");
+  const request = shieldRequest(f, first);
+  assert.equal(f.match.activateShield("a", request).ok, true);
+  assert.deepEqual(f.owner(), { status: "protected", ownerTeamId: "A", protectedUntil: expectedAt });
+  assert.deepEqual(f.right("b"), { ...beforeB, estimatedWaitMs: beforeB.estimatedWaitMs + 120 * second });
+  assert.deepEqual(f.right("c"), { ...beforeC, estimatedWaitMs: beforeC.estimatedWaitMs + 120 * second });
+  const after = f.view("a");
+  assert.deepEqual(after.discoveries, before.discoveries);
+  assert.deepEqual(after.rewardOffers, before.rewardOffers);
+  assert.deepEqual(after.standings, before.standings);
+  assert.deepEqual(after.permanentLockToken, before.permanentLockToken);
+  assert.deepEqual(after.hand.map(card => card.instanceId), [extra]);
+  const persisted = f.match.snapshotState();
+  assert.deepEqual(persisted.tacticalDeck.cards.find(card => card.instanceId === first).location,
+    { kind: "discard", teamId: "A", reason: "played" });
+  assert.ok(!JSON.stringify(f.view("b")).includes(extra));
+  assert.ok(!JSON.stringify(f.match.overview()).includes(persisted.tacticalDeck.seed));
+  assert.deepEqual(f.facts.filter(fact => fact.kind === "protection-extended"), [
+    { activity: "ownership", kind: "protection-extended", teamId: "A", landmarkId: "L1", at: epoch + 240 * second, protectedUntil: expectedAt },
+  ]);
+
+  f.restart();
+  assert.deepEqual(f.match.snapshotState(), persisted);
+  assert.equal(f.match.activateShield("a", request).error, "shield-already-used");
+  assert.equal(f.lobby.transfer("a", false, "A", "a2"), undefined);
+  assert.equal(f.match.activateShield("a", shieldRequest(f, extra, expectedAt)).error, "captain-only");
+  assert.equal(f.match.activateShield("a2", shieldRequest(f, extra, expectedAt)).error, "shield-already-used");
+  assert.deepEqual(f.match.snapshotState(), persisted);
+  f.keepPresent(420 * second - 1, ["b", b], ["c", c]);
+  assert.equal(f.owner().ownerTeamId, "A");
+  f.at(420 * second);
+  assert.equal(f.match.activateShield("a2", shieldRequest(f, extra, expectedAt)).error, "not-landmark-owner");
+  assert.equal(f.owner().ownerTeamId, "B");
+  assert.equal(f.right("c").position, 1);
+  assert.equal(f.match.activateShield("b", shieldRequest(f, next, epoch + 720 * second)).ok, true);
+  assert.equal(f.owner().protectedUntil, epoch + 840 * second);
+  assert.equal(f.facts.filter(fact => fact.kind === "protection-extended").length, 2);
+});
+
+test("C03/C17/C18 Shield rejects invalid authority, payment, stale targets and untrusted GPS without mutation", async () => {
+  const f = fixture();
+  const [held, other] = shieldHand(f, "a", 1, true);
+  const [rival] = shieldHand(f, "b");
+  await f.discover("a");
+  f.at(240 * second);
+  const state = () => { f.match.advance(); return f.match.snapshotState(); };
+  const before = state();
+  for (const [actor, input, error] of [
+    ["a2", shieldRequest(f, held), "captain-only"],
+    ["b", shieldRequest(f, rival), "not-landmark-owner"],
+    ["a", shieldRequest(f, rival), "shield-unavailable"],
+    ["a", shieldRequest(f, other), "shield-unavailable"],
+    ["a", shieldRequest(f, held, epoch + 299 * second), "protection-changed"],
+    ["a", shieldRequest(f, held, undefined, { fix: undefined }), "invalid-fix"],
+    ["a", shieldRequest(f, held, undefined, { fix: f.fix("L1", { timestamp: epoch }) }), "stale-fix"],
+    ["a", shieldRequest(f, held, undefined, { fix: f.fix("L1", { accuracy: 51 }) }), "inaccurate-fix"],
+    ["a", shieldRequest(f, held, undefined, { fix: f.fix("L2") }), "outside-radius"],
+  ]) {
+    assert.equal(f.match.activateShield(actor, input).error, error);
+    assert.deepEqual(state(), before);
+  }
+  f.at(300 * second);
+  assert.equal(f.match.activateShield("a", shieldRequest(f, held)).error, "protection-ended");
+  assert.equal(f.lock("a").ok, true);
+  assert.equal(f.match.activateShield("a", shieldRequest(f, held)).error, "landmark-locked");
+  assert.deepEqual(f.view("a").hand.map(card => card.instanceId).sort(), [held, other].sort());
+  assert.equal(f.facts.filter(fact => fact.kind === "protection-extended").length, 0);
+});
+
+test("C09/C24 Shield preserves an unverified head and cannot move ownership across cutoff", async () => {
+  const f = fixture(6 * minute);
+  const [held] = shieldHand(f, "a");
+  const [b, c] = await queued(f);
+  f.keepPresent(240 * second, ["b", b], ["c", c]);
+  assert.equal(f.match.claimRightConnectionLost("b", b).ok, true);
+  const lost = f.right("b");
+  assert.equal(f.match.activateShield("a", shieldRequest(f, held)).ok, true);
+  assert.deepEqual(f.right("b"), lost);
+  assert.equal(f.right("c").estimatedWaitMs, null);
+  f.keepPresent(360 * second - 1, ["c", c]);
+  assert.equal(f.right("c").position, 1);
+  assert.equal(f.owner().ownerTeamId, "A");
+  f.at(360 * second);
+  assert.equal(f.match.activateShield("a", shieldRequest(f, held, epoch + 420 * second)).error, "game-ended");
+  assert.deepEqual(f.owner(), { status: "claimed", ownerTeamId: "A" });
+  assert.equal(f.view("c").lastClaimRightOutcome.reason, "game-ended");
+});
+
+test("C09/C18 Shield leaves a rival attempt and a pending decision intact until normal play resolves them", async () => {
+  const f = fixture();
+  const [held] = shieldHand(f, "a");
+  await f.discover("a");
+  f.at(220 * second);
+  assert.equal(f.start("b").ok, true);
+  f.at(230 * second);
+  await f.discover("c");
+  f.at(240 * second);
+  const attempt = f.view("b").attempt;
+  const decision = f.right("c");
+  const rewards = f.view("c").rewardOffers;
+  assert.equal(f.match.activateShield("a", shieldRequest(f, held)).ok, true);
+  assert.deepEqual(f.view("b").attempt, attempt);
+  assert.deepEqual(f.right("c"), { ...decision, estimatedWaitMs: decision.estimatedWaitMs + 120 * second });
+  assert.deepEqual(f.view("c").rewardOffers, rewards);
+  assert.equal(f.wait("c", decision.id).ok, true);
+  assert.equal(f.lock("a").ok, true);
+  assert.equal(f.view("b").lastAttemptCancellation.reason, "landmark-locked");
+  assert.equal(f.view("c").lastClaimRightOutcome.reason, "landmark-locked");
+  assert.deepEqual(f.view("c").rewardOffers, rewards);
 });

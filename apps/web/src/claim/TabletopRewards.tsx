@@ -25,15 +25,24 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
   duration: (ms: number) => string;
   enabled: boolean;
+  onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
 }) {
   const { rewardOffers, hand } = team;
+  const [shieldId, selectShield] = useState<string>();
+  const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
+  const [shieldFeedback, setShieldFeedback] = useState("");
+  const shield = hand.find(card => card.instanceId === shieldId && card.cardType === "shield");
+  const eligibleTargets = team.landmarks.flatMap(point =>
+    point.canRequestShield && point.ownership.status === "protected" && point.ownership.protectedUntil > now
+      ? [{ id: point.id, name: point.name, protectedUntil: point.ownership.protectedUntil }] : []);
+  const target = eligibleTargets.find(point => shieldTarget?.id === point.id && shieldTarget.protectedUntil === point.protectedUntil);
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const pending = rewardOffers.filter(offer => offer.status === "pending");
@@ -54,7 +63,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve 
 
   return <>
     <h2>Kartu tim</h2>
-    <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu. Kartu belum bisa dimainkan.</p>
+    <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu.</p>
     <h3>Penawaran hadiah</h3>
     {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
       {pending.map(item => <button type="button" class="secondary" key={item.id} aria-pressed={offer?.id === item.id}
@@ -89,8 +98,39 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve 
       </div>}
     </section>}
     {hand.length > 0 && <ul class="tabletop-standings" aria-label="Inventaris tim">
-      {hand.map(card => <li key={card.instanceId}>{cardNames[card.cardType]}</li>)}
+      {hand.map(card => <li key={card.instanceId}>
+        {card.cardType === "shield" && team.isCaptain && !team.ended
+          ? <button type="button" class="secondary" aria-pressed={shieldId === card.instanceId} disabled={!enabled}
+            onClick={() => {
+              selectShield(card.instanceId);
+              chooseShieldTarget(undefined);
+              setShieldFeedback("");
+            }}>Pilih Shield</button>
+          : `${cardNames[card.cardType]}${card.cardType === "shield" ? "" : " · Belum bisa dimainkan"}`}
+      </li>)}
     </ul>}
+    {shield && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Shield">
+      <h3>Shield</h3>
+      <p>Gunakan 1 Shield untuk menambah 2 menit pada perlindungan yang aktif, sekali per siklus kepemilikan. Tim harus berada di landmark.</p>
+      {eligibleTargets.length > 0 ? <div class="tabletop-actions" aria-label="Target Shield">
+        {eligibleTargets.map(point => <button type="button" class="secondary" key={point.id} disabled={!enabled}
+          aria-pressed={target?.id === point.id} onClick={() => chooseShieldTarget(point)}>
+          {point.name} · {duration(point.protectedUntil - now)} tersisa
+        </button>)}
+      </div> : <p>Tidak ada landmark yang memenuhi syarat saat ini.</p>}
+      <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!enabled || !target} onClick={async () => {
+          if (target && await onShield(shield.instanceId, target.id, target.protectedUntil)) {
+            setShieldFeedback(`Shield digunakan di ${target.name}. Perlindungan bertambah 2 menit.`);
+            selectShield(undefined);
+            chooseShieldTarget(undefined);
+          }
+        }}>Gunakan 1 Shield</button>
+        <button type="button" class="secondary" disabled={!enabled}
+          onClick={() => { selectShield(undefined); chooseShieldTarget(undefined); }}>Batal</button>
+      </div>
+    </section>}
+    <div role="status">{shieldFeedback}</div>
     <div aria-live="polite">
       {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
         {closed.map(item => <li key={item.id}>{name(item.landmarkId)} · {outcomes[item.status]}</li>)}

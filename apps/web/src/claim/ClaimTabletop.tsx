@@ -14,7 +14,7 @@ import { TabletopRewards } from "./TabletopRewards";
 import "./claim-tabletop.css";
 
 type Room = { lobby: ClaimTeamLobbyView; speed: ClaimTeamRoomInfo["speed"]; board: TabletopMatch | null; received: number };
-type Act = (type: string, fields?: Record<string, unknown>) => Promise<void>;
+type Act = (type: string, fields?: Record<string, unknown>) => Promise<boolean | undefined>;
 
 const duration = (ms: number) => {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -142,6 +142,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (!result.ok) error.value = tabletopError(result.data.error);
       if (type === "read-claim-team-history" && result.ok) history.value = result.data.events ?? [];
+      return result.ok;
     } catch {
       if (!lifetime.aborted && epoch === accountEpoch) error.value = tabletopError();
     } finally {
@@ -278,7 +279,7 @@ function Board({ room, board, act, busy, events }: {
   const travel = movement?.travel;
   const own = team && match.standings.find(item => item.teamId === team.teamId);
   const name = (id: string) => match.landmarks.find(landmark => landmark.id === id)?.name ?? id;
-  const action = (type: string, fields: Record<string, unknown> = {}) => void act("claim-team-match-action", {
+  const action = (type: string, fields: Record<string, unknown> = {}) => act("claim-team-match-action", {
     action: { type, actionId: crypto.randomUUID(), ...fields },
   });
   const canPlay = team?.isCaptain && !match.ended;
@@ -305,7 +306,9 @@ function Board({ room, board, act, busy, events }: {
       onRight={playing ? (type, rightId) => action(type, { rightId }) : undefined} />}
     {team && <section hidden={tab !== "cards"} aria-label="Kartu tim">
       <TabletopRewards team={team} name={name} now={now} duration={duration} enabled={Boolean(playing)}
-        onResolve={(offerId, keep, replace) => action("resolve-reward", { offerId, keep, replace })} />
+        onResolve={(offerId, keep, replace) => void action("resolve-reward", { offerId, keep, replace })}
+        onShield={(instanceId, landmarkId, expectedProtectedUntil) =>
+          action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })} />
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
       <TabletopMapView board={board} selected={selected} select={select} />
@@ -485,6 +488,7 @@ const facts: Record<string, string> = {
   "challenge/started": "Tantangan dimulai",
   "challenge/succeeded": "Tantangan berhasil",
   "ownership/acquired": "Klaim diperoleh",
+  "ownership/protection-extended": "Perlindungan diperpanjang 2 menit",
   "ownership/locked": "Kunci permanen digunakan",
   "ownership/right-offered": "Hak klaim ditawarkan",
   "ownership/queued": "Tim masuk antrean",

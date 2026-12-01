@@ -56,6 +56,13 @@ const errors: Record<string, string> = {
   "action-id-used": "Aksi ini sudah dipakai. Periksa keadaan kartu tim sebelum mencoba lagi.",
   "team-busy": "Selesaikan aktivitas tim yang sedang berlangsung terlebih dahulu.",
   "game-ended": "Waktu permainan sudah habis. Lihat hasil akhir.",
+  "outside-radius": "Tim harus sudah tiba di landmark untuk melakukan aksi ini.",
+  "not-landmark-owner": "Tim sudah tidak menguasai landmark ini.",
+  "protection-ended": "Perlindungan landmark sudah berakhir. Kartu tetap di inventaris.",
+  "protection-changed": "Perlindungan berubah. Periksa target dan pilih lagi.",
+  "shield-already-used": "Shield sudah digunakan dalam siklus kepemilikan ini.",
+  "shield-unavailable": "Shield ini sudah tidak ada di inventaris tim.",
+  "activation-used": "Aksi ini sudah diproses. Periksa perlindungan dan inventaris tim.",
   "landmark-locked": "Landmark dikunci permanen. Pilih tujuan lain.",
   "claim-team-match-started": "Permainan sudah dimulai. Perbarui tampilan.",
 };

@@ -19,6 +19,7 @@ import type {
   ClaimTeamRulebookPack,
   ClaimTeamRewardOffer,
   ClaimTeamRewardSelection,
+  ClaimTeamShieldAction,
   ClaimTeamStanding,
   GeoSnapshot,
   LocationFix,
@@ -32,6 +33,7 @@ import { createClaimTeamTacticalDeck, type ClaimTeamTacticalDeckState } from "./
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
+const shieldExtensionMs = 120_000;
 const rewardTimeMs = 60_000;
 const rewardTiers = [
   { through: 4, draw: 1, keep: 1 },
@@ -413,6 +415,8 @@ export function createClaimTeamMatch({
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
             (owner.status === "claimed" || owner.status === "protected") && owner.ownerTeamId === team.id &&
             (!virtual || virtual.availableAt(team.id, id)),
+          canRequestShield: authority.isCaptain && owner.status === "protected" && owner.ownerTeamId === team.id &&
+            !ownership.get(id)?.shieldUsed && (!virtual || virtual.availableAt(team.id, id)),
           effortMinutes: challenge.effortMinutes,
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
@@ -568,6 +572,39 @@ export function createClaimTeamMatch({
       cancelAttempt(participant, attempt, "landmark-locked", at);
     }
     return { ok: true as const };
+  }
+
+  function activateShield(actor: string, input: ClaimTeamShieldAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { landmarkId, instanceId, actionId, expectedProtectedUntil, fix } = input;
+    const landmark = landmarks.get(landmarkId);
+    if (!landmark || !isActionId(instanceId) || !isActionId(actionId) || !Number.isFinite(expectedProtectedUntil)) {
+      return reject("invalid-request");
+    }
+    const owner = ownership.get(landmarkId);
+    if (!owner || owner.ownerTeamId !== team.id) return reject("not-landmark-owner");
+    if (owner.locked) return reject("landmark-locked");
+    if (at >= owner.protectedUntil) return reject("protection-ended");
+    if (owner.shieldUsed) return reject("shield-already-used");
+    if (expectedProtectedUntil !== owner.protectedUntil) return reject("protection-changed");
+    const check = verify(team.id, landmark, fix, at);
+    if (!check.ok) return reject(check.error);
+    if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === "shield")) {
+      return reject("shield-unavailable");
+    }
+
+    // The room stores consumption, ownership and history in the same transaction.
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "discard",
+    });
+    if (!payment.ok) return payment;
+    owner.shieldUsed = true;
+    owner.protectedUntil += shieldExtensionMs;
+    record({ activity: "ownership", kind: "protection-extended", teamId: team.id, landmarkId, at, protectedUntil: owner.protectedUntil });
+    return payment;
   }
 
   function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
@@ -740,7 +777,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),
