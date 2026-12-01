@@ -23,6 +23,13 @@ Use the full issue and the relevant guidance. Follow the packet's specification,
 | Editions, session state, clocks, claims, clues, hidden information, scores | [Game rules](.agents/skills/game-rules/SKILL.md) |
 | AI, routing, content providers, payments | [Integration evidence](.agents/skills/integration-evidence/SKILL.md) |
 
+For substantial visual design, interaction motion, or visual UI review, use the
+[local design system](.agents/skills/kelana-ria-design-system/SKILL.md) and only
+the relevant design or motion skill selected by the issue context packet.
+If the actual scope expands beyond the packet, follow its linked guidance.
+Keep existing mobile-PWA constraints authoritative. Do not automatically load
+third-party reference bodies or install external plugins.
+
 ## Product and evidence rules
 
 - Use [the work issue template](.github/ISSUE_TEMPLATE/work.yml) for approved plans. List dependencies alone under `## Dependencies` as `None` or comma-separated issue references. Set ready or blocked status through the delivery skill.

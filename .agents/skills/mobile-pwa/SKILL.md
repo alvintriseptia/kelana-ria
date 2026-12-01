@@ -7,6 +7,11 @@ description: Use for designing mobile game flows, card and map interactions, ins
 
 Use the [game UI workflow](game-ui.md) to design and prototype player and Creator Studio interactions. It includes the card draw sequence, a 2D motion default, and checks for city-independent layouts.
 
+For substantial visual redesign, animation or visual review, follow the
+[local design system](../kelana-ria-design-system/SKILL.md) and the relevant
+adapted design/motion skill. A small copy or CSS correction does not require
+all design skills. Existing mobile and game UI requirements take precedence.
+
 Start with the decision a player must make on this screen. Show the objective before requesting location. Use the initial Jakarta copy conventions from PRD section 8. Give each active screen a clear primary action and name the checkpoint for check-in. Keep a text action for each map action and distinguish ownership and ties with words or shapes.
 
 Design player screens, including `Panduan`, for a tactile phone experience. Give Studio Kreator room for authoring on desktop and tablet, with every core action reachable on a phone. Follow the [Studio workspace concept](../../../docs/qa/studio-concept/README.md) for responsive navigation, inspector placement, and action hierarchy.
