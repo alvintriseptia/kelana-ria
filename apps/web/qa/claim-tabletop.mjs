@@ -368,6 +368,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyRecycle(curseFixture);
     await verifyEmptyPocket(curseFixture);
     await verifyFiltering(curseFixture);
+    await verifyWiretap(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1282,6 +1283,74 @@ async function verifyFiltering(fixture) {
   await cards(observer.page);
   assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
   assert.equal((await a.send("read-claim-team-match")).match.hand.length, 2);
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyWiretap(fixture) {
+  const { results, advance, cards, click, fit } = fixture;
+  // Seed "21" first 3 cards: ['wiretap', 'silent-hand', 'double-agent']; next 3: ['undercover', 'memory', 'double-agent'].
+  const { a, b, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "wiretap", "21");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A solves garden first (gets Wiretap), then Team B solves hall (gets Undercover + Double Agent).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Wiretap"]);
+
+  await start(b, hall);
+  advance(4_000);
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(b, hall, ["Undercover", "Double Agent"]);
+
+  // Team A activates Wiretap on Tim Barat at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Wiretap");
+  const wtPanel = panel(a, "Wiretap");
+  const targetBtn = wtPanel.getByRole("group", { name: "Target Wiretap" }).getByRole("button", { name: "Tim Barat", exact: true });
+  await targetBtn.click();
+  assert.ok((await targetBtn.boundingBox()).height >= 44);
+  const confirmWt = wtPanel.getByRole("button", { name: "Gunakan 1 Wiretap", exact: true });
+  assert.ok((await confirmWt.boundingBox()).height >= 44);
+  await fit(a.page);
+  await confirmWt.press("Enter");
+  await status(a, "Wiretap digunakan.").waitFor();
+  await a.page.getByRole("status").filter({ hasText: /Wiretap aktif · Tim Barat/ }).waitFor();
+
+  // Team B casts Double Agent querying Shield on Tim Timur, then Undercover.
+  await click(b.page, "Pilih Double Agent");
+  const daPanel = panel(b, "Double Agent");
+  await daPanel.getByRole("group", { name: "Target Double Agent" }).getByRole("button", { name: "Tim Timur", exact: true }).click();
+  await daPanel.getByLabel("Jenis kartu").selectOption("shield");
+  await click(daPanel, "Gunakan 1 Double Agent");
+  await status(b, "Double Agent digunakan.").waitFor();
+
+  await click(b.page, "Pilih Undercover");
+  const ucPanel = panel(b, "Undercover");
+  await click(ucPanel, "Gunakan 1 Undercover");
+  await status(b, "Undercover digunakan.").waitFor();
+
+  // Team A sees strictly allowlisted Intel Wiretap (no queried card name, no yes/no result, no target for Undercover).
+  const intel = actor => actor.page.getByRole("region", { name: "Intel Wiretap" });
+  await intel(a).getByText("Tim Barat menggunakan Double Agent pada Tim Timur", { exact: true }).waitFor();
+  await intel(a).getByText("Tim Barat menggunakan Undercover", { exact: true }).waitFor();
+  const intelText = await intel(a).textContent();
+  assert.equal(intelText.includes("Shield"), false, `Wiretap leaked queried card: ${intelText}`);
+  assert.equal(await intel(b).count(), 0);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-wiretap-390.png"), fullPage: true });
+
+  // Reduced-motion 320×640 check + observer reload deduplication.
+  await a.page.emulateMedia({ reducedMotion: "reduce" });
+  await a.page.setViewportSize({ width: 320, height: 640 });
+  await fit(a.page);
+  await observer.page.reload();
+  await cards(observer.page);
+  assert.equal(await intel(observer).getByRole("listitem").count(), 2);
+  await intel(observer).getByText("Tim Barat menggunakan Double Agent pada Tim Timur", { exact: true }).waitFor();
+  await intel(observer).getByText("Tim Barat menggunakan Undercover", { exact: true }).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }

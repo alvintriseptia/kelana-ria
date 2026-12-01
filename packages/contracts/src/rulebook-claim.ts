@@ -738,7 +738,18 @@ export type ClaimTeamEspionageSelection = { instanceId: string } & (
   | { cardType: "undercover" }
   | { cardType: "decoy" | "stakeout"; landmarkId: string }
   | { cardType: "double-agent"; targetTeamId: string; queriedCardType: ClaimTeamCardType }
+  | { cardType: "wiretap"; targetTeamId: string }
 );
+
+export type ClaimTeamWiretapCardType = Exclude<ClaimTeamCardType, "sacrifice-master">;
+
+export type ClaimTeamWiretapEvent = {
+  sequence: number;
+  cardType: ClaimTeamWiretapCardType;
+  activatingTeamId: string;
+  at: number;
+  targetTeamId?: string;
+};
 
 export type ClaimTeamEspionageAction = ClaimTeamEspionageSelection & { actionId: string };
 
@@ -781,7 +792,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
   | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | ClaimTeamFilteringCard | "second-chance" | "extra-draw" | "recycle";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
-  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "extra-draw";
+  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "wiretap" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
@@ -805,6 +816,8 @@ export type ClaimTeamChallengeView = {
   stakeout: { landmarkId: string; expiresAt: number } | null;
   stakeoutSignal: { teamId: string; landmarkId: string } | null;
   doubleAgentResult: { targetTeamId: string; cardType: ClaimTeamCardType; held: boolean } | null;
+  wiretap: { targetTeamId: string; expiresAt: number } | null;
+  wiretapEvents: ClaimTeamWiretapEvent[];
   activeChallenges: { teamId: string; landmarkId: string }[];
   revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;

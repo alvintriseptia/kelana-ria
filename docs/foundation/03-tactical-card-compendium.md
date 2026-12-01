@@ -86,6 +86,21 @@ Decoy may select an existing landmark that is unlocked and is distinct from the 
 
 Stakeout watches a selected existing landmark for one newly visible opponent indicator after activation, for up to fifteen game minutes. Existing visible activity at activation does not trigger. A newly visible Decoy or a still-running challenge revealed when Undercover expires qualifies. Hidden activity and refresh or reconnect do not trigger. Settle once in authoritative event order. Send the team and landmark identifiers privately to the watching team. Preserve real challenge, navigation, ownership, score, queue and factual history. [Owner approval in #328](https://github.com/alvintriseptia/kelana-ria/issues/328)
 
+### Wiretap authorized tactical intelligence (D16)
+
+Wiretap requires no additional discard and observes one opponent team's successful tactical card activations forward-only for ten game minutes (or until cutoff, whichever comes first). Broken Signal blocks new Wiretap activations while leaving an already active Wiretap intact per O07. Wiretap does not stack with an already active Wiretap by the same observing team.
+
+Every Wiretap notification is constructed through an explicit server-side allowlist keyed by card type and delivered privately only to the observing team in authoritative sequence order with deduplicated reconnect:
+
+| Card group / type | Allowed Wiretap fields | Explicitly omitted |
+|---|---|---|
+| All 8 Curses (`fog`, `detour`, `empty-pocket`, `silent-hand`, `fragile-shield`, `memory`, `broken-signal`, `open-hand`) | `sequence`, `cardType`, `activatingTeamId`, `at`, `targetTeamId` | Landmark IDs (including Detour), sacrifice/payment details, instance IDs, player identity, GPS |
+| `double-agent`, `wiretap` | `sequence`, `cardType`, `activatingTeamId`, `at`, `targetTeamId` | Queried card type, yes/no result, instance IDs, recursive intel |
+| `shield`, `counter`, `safe-passage`, `fortune`, `trade-off`, `extra-draw`, `recycle`, `second-chance`, `undercover`, `decoy`, `stakeout` | `sequence`, `cardType`, `activatingTeamId`, `at` | Any target team or landmark, hidden/fake activity location, Recycle recovered card, offer contents, sacrifices, cancellation/expiry/result notifications |
+| `sacrifice-master` | Never emitted (payment only, not an activation) | All fields |
+
+Counter emits only its own card-use notification; failed attempts, effect cancellations, expiries, sacrifices, and outcome notifications are never emitted. No retrospective events are sent, no new events are emitted at or after expiry or cutoff, and Wiretap adds no new private history retention beyond existing factual match history. [Owner approval in #333](https://github.com/alvintriseptia/kelana-ria/issues/333)
+
 ## Remaining questions
 
-Resolve exact Wiretap payload in the relevant [delivery slices](05-decision-log.md#remaining-technical-and-field-questions). Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
+Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
