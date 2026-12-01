@@ -14,7 +14,7 @@ all design skills. Existing mobile and game UI requirements take precedence.
 
 Start with the decision a player must make on this screen. Show the objective before requesting location. Use the initial Jakarta copy conventions from PRD section 8. Give each active screen a clear primary action and name the checkpoint for check-in. Keep a text action for each map action and distinguish ownership and ties with words or shapes.
 
-Design player screens, including `Panduan`, for a tactile phone experience. Give Studio Kreator room for authoring on desktop and tablet, with every core action reachable on a phone. Follow the [Studio workspace concept](../../../docs/qa/studio-concept/README.md) for responsive navigation, inspector placement, and action hierarchy.
+Apply the [portrait mobile acceptance contract](../../../docs/design-system/README.md#mobile-acceptance) throughout gameplay, centering the same phone surface on larger screens. Design player screens, including `Panduan`, for a tactile phone experience. Give Studio Kreator room for authoring on desktop and tablet, with every core action reachable on a phone. Follow the [Studio workspace concept](../../../docs/qa/studio-concept/README.md) for responsive navigation, inspector placement, and action hierarchy.
 
 - In Studio, prioritize scanning and content editing. Keep map and object details together, show one authoritative save status, and give each decision region a clear primary action. Keep the selected item and staged input across viewport changes.
 - Prefer illustrated SVG/WebP visual assets, card previews, compact icon chips, and visual state indicators over long explanatory paragraphs.

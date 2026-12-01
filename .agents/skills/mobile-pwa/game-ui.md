@@ -1,6 +1,6 @@
 # Design a Kelana Ria game flow
 
-Kelana Ria is an illustrated city exploration game. Keep the map and the consequences of each move easy to read on a phone outdoors. Use Stormbound as a reference for how the board, card hand, targeting, and feedback work together. Use Kelana Ria’s own card frames, icons, artwork, and map treatment. [Stormbound screenshots](https://apps.apple.com/us/app/stormbound/id1234446615)
+Kelana Ria is an illustrated city exploration game. Keep the map and the consequences of each move easy to read on a phone outdoors. Use the [gameplay contract](../../../docs/design-system/README.md#gameplay) for board, hand, targeting and feedback hierarchy. Use Kelana Ria’s own card frames, icons, artwork, and map treatment.
 
 Jakarta is the proof-of-concept edition. Shared UI owns the typography, controls, card frames, and interaction patterns. Use the selected version of the `RulebookPack` and its `GeoSnapshot` for geography, names, rules, timers, and card availability. Associate local illustrations with their edition. Exercise shared layouts with another city or a clearly labeled synthetic edition so they can accommodate different names, map extents, and rules. Use the [game rules skill](../game-rules/SKILL.md) when the flow changes a game rule or session state.
 
@@ -13,7 +13,7 @@ event timing table below, or current authoritative game rules.
 
 1. **Name the player’s goal.** Start from the issue, the selected edition, and the viewer’s role. Identify what they can see, what decision they’re making, and what confirms that the action succeeded. For Studio, start from the creator’s immediate task, such as defining a boundary or editing one landmark.
 2. **Storyboard the sequence.** For each step, identify what triggers it, what the screen shows, what the player can do, and what the server confirms. Include waiting, dismissal, failure, timeout, and reconnect where applicable. Use the same vocabulary as the live controls and the selected edition.
-3. **Make a small clickable prototype for a new or substantially changed flow.** Start with one complete path and an important recovery state at 390 × 844. Use labeled practice data and separate it from live sessions. Review the interaction on a phone and record design decisions in the delivery issue. For a localized UI change, a short before-and-after sequence can establish the behavior.
+3. **Preview significant new patterns with shared production components in the internal Design Lab.** Start with one complete path and an important recovery state at 390 × 844. Use labeled practice data and separate it from live sessions. Review the interaction on a phone and record design decisions in the delivery issue. For a localized UI change, a short before-and-after sequence can establish the behavior.
 4. **Connect it to the real game.** Reuse the current map, controls, and server actions where they fit. Keep local preview and selection responsive. Show committed map, card, and score changes when the authoritative state arrives. A sequence must remain usable if the motion is interrupted or disabled.
 5. **Verify the feeling as well as the rules.** Capture the complete phone-size interaction, including its final state. Check that a player can describe the next action, understand what happened, and resume after a failure. Record simulated and field evidence separately.
 
@@ -36,7 +36,7 @@ Use the server’s deadline throughout. On reconnect, restore the current offer 
 
 ## Apply the same approach across the app
 
-- **Cards on the map.** Keep the board visible while the player inspects a targeted card. Show its effect, highlight legal targets with a shape or outline, and show the selected target before confirmation. Resolve with a visible change where the player acted. For example, **Perisai Klaim** adds a shield to the confirmed landmark.
+- **Cards on the map.** Enter focused inspection and activate from Kartu. Show the board for supported target selection. Show its effect, highlight legal targets with a shape or outline, and show the selected target before confirmation. Resolve with a visible change where the player acted. For example, **Perisai Klaim** adds a shield to the confirmed landmark.
 - **Map questions.** Preview the proposed geometry before sending a supported question. A Radar preview uses a clearly labeled pending circle. The hider confirms the answer manually and the seeker sees the deduction change when the game receives it. Keep the map camera and the persistent MapLibre instance across drawer changes, game updates, and target selection.
 - **Landmarks and menus.** Let the map carry the landmarks and their states. Open details for the selected pin, and show the landmark directory as a fallback if the map is unavailable. Keep Refresh and Exit under top-right **More**.
 - **Catalog and tutorial.** Present each playable edition as an illustrated card. Put its actual rules and playable story on the detail screen. Give each tutorial step one action and show its consequence, such as a pin locking or a confirmed clue narrowing the search area.
@@ -57,9 +57,9 @@ Honor `prefers-reduced-motion: reduce` (`motionAllowed()`) with immediate reveal
 
 For changed flows, verify the normal path, reduced motion, and keyboard use. Exercise rapid taps, rejected or expired choices, reconnect after confirmation, and duplicate game updates where relevant. Play feedback once per new committed event (`data-game-motion="${kind}:${sequence}"`). Confirm the UI remains readable at 390 × 844 and 320 × 640, the map stays mounted, the final visible state matches the server, and the player can still act if motion is disabled. Follow the [mobile PWA verification steps](SKILL.md) for tests and evidence.
 
-## Active gameplay concept
+## Earlier gameplay concept and regression fixtures
 
-Open the [clickable Claim the City and Hide & Seek prototype](../../../docs/qa/gameplay-concept/README.md) for the screen hierarchy, existing role controls, and phone-size reference frames. The practice edition tests long place names, a collapsed board, card targeting, and retry. Use live room data for rules, scores and eligibility during production implementation. Preserve the current tab names and use the same place actions in the map and its list fallback.
+Open the [clickable Claim the City and Hide & Seek prototype](../../../docs/qa/gameplay-concept/README.md) for existing role controls and regression fixtures. The practice edition tests long place names, a collapsed board, card targeting, and retry. Use live room data for rules, scores and eligibility during production implementation. Preserve the current tab names and use the same place actions in the map and its list fallback.
 
 Use the [player basemap and token evidence](../../../docs/qa/gameplay-concept/map-evidence.md) alongside the prototype when designing Claim territories, Seek deductions, or in-game controls. Reuse the player's pastel style and token family and check the overlays against MapLibre at both phone sizes.
 
