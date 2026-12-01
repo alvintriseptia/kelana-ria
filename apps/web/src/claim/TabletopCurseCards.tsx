@@ -5,7 +5,22 @@ import { teamName } from "./tabletop-api";
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
 export const curseCardNames = {
-  "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
+  fog: "Fog", memory: "Memory", "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
+};
+
+const restrictions = {
+  fog: "Identitas pemilik landmark disembunyikan",
+  memory: "Upaya dan hadiah landmark yang belum ditemukan disembunyikan",
+  "fragile-shield": "Shield tidak dapat digunakan",
+  "silent-hand": "Curse baru tidak dapat digunakan",
+};
+
+const attackDescriptions = {
+  fog: "Sembunyikan identitas pemilik landmark dari tim lawan selama 8 menit.",
+  memory: "Sembunyikan upaya dan hadiah untuk landmark yang belum ditemukan tim lawan selama 6 menit.",
+  "fragile-shield": "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit.",
+  "silent-hand": "Cegah tim lawan menggunakan Curse baru selama 5 menit.",
+  detour: "Blokir tantangan baru di satu landmark sampai tim lawan berhasil di landmark lain atau 5 menit berlalu.",
 };
 
 export function isCurseInteractionCard(type: ClaimTeamCardInstance["cardType"]): type is CurseInteraction {
@@ -20,7 +35,7 @@ export function CurseStatus({ curse, now, duration, name }: {
 }) {
   const active = curse.active && curse.active.expiresAt > now ? curse.active : null;
   const restriction = active?.cardType === "detour" ? `Tantangan baru di ${name(active.landmarkId)} diblokir`
-    : active?.cardType === "silent-hand" ? "Curse baru tidak dapat digunakan" : "Shield tidak dapat digunakan";
+    : active && restrictions[active.cardType];
   const safe = curse.safePassageUntil !== null && curse.safePassageUntil > now ? curse.safePassageUntil : null;
   const immunity = curse.immunityUntil !== null && curse.immunityUntil > now ? curse.immunityUntil : null;
   return <div aria-live="polite" aria-relevant="additions">
@@ -48,7 +63,7 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   const [landmarkId, selectLandmark] = useState("");
   const [sacrificeIds, selectSacrifices] = useState<string[]>([]);
   const detour = cardType === "detour";
-  const attacking = detour || cardType === "fragile-shield" || cardType === "silent-hand";
+  const attacking = cardType !== "counter" && cardType !== "safe-passage";
   const cost = detour ? 2 : 1;
   const silenced = curse.active?.cardType === "silent-hand" && curse.active.expiresAt > now;
   const sacrifices = attacking ? hand.filter(card => card.instanceId !== instanceId && card.cardType !== "sacrifice-master") : [];
@@ -72,9 +87,7 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   return <section class="tabletop-place" aria-label={`Aktivasi ${title}`}>
     <h3>{title}</h3>
     {attacking && <>
-      <p>{detour ? "Blokir tantangan baru di satu landmark sampai tim lawan berhasil di landmark lain atau 5 menit berlalu."
-        : cardType === "silent-hand" ? "Cegah tim lawan menggunakan Curse baru selama 5 menit."
-        : "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit."} Gunakan {title} dan buang {cost} kartu tambahan.</p>
+      <p>{attackDescriptions[cardType]} Gunakan {title} dan buang {cost} kartu tambahan.</p>
       {silenced && <p>Silent Hand memblokir penggunaan Curse baru oleh timmu.</p>}
       <div class="tabletop-actions" role="group" aria-label={`Target ${title}`}>
         {curse.targets.map(team => {

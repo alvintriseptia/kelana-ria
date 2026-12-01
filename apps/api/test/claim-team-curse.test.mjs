@@ -9,13 +9,13 @@ const s = 1_000;
 const exact = seconds => epoch + seconds * s;
 const roster = ["a", "b", "c"].map(id => ({ teamId: id.toUpperCase(), captainId: id, memberIds: [id, id + "2"] }));
 
-function fixture(duration = 7_200) {
+function fixture(duration = 7_200, efforts = [4, 4, 4, 4]) {
   const { pack, snapshot } = claimTeamDraft();
   pack.session.durationMs = duration * s;
   const first = pack.geography.landmarks[0];
   pack.geography.landmarks = ["L1", "L2", "L3", "L4"].map((id, i) => ({
     ...first, id, latitude: first.latitude + i * 0.001, challenge: {
-      effortMinutes: 4, timeLimitMs: 180 * s,
+      effortMinutes: efforts[i], narrativeHook: `Explore ${id}`, timeLimitMs: 180 * s,
       steps: [{ primitive: "observation_input", prompt: "Read the sign", inputMode: "text", acceptedAnswers: ["bridge"] }],
     },
   }));
@@ -55,7 +55,7 @@ function fixture(duration = 7_200) {
     return selected;
   }
   return {
-    view: actor => match.view(actor), at: time => { assert.ok(exact(time) >= now); now = exact(time); },
+    view: (actor, id) => match.view(actor, id ? fix(id) : undefined), at: time => { assert.ok(exact(time) >= now); now = exact(time); },
     snap: () => match.snapshotState(),
     loc: card => match.snapshotState().tacticalDeck.cards.find(item => item.instanceId === card.instanceId).location,
     shield: (actor, card, id) => match.activateShield(actor, {
@@ -391,4 +391,133 @@ test("Detour honors shared immunity and Silent Hand even when a valid landmark p
   assert.equal(f.loc(second).kind, "hand");
   f.at(600);
   assert.equal(f.detour("a", detour, [first, second]).ok, true);
+});
+
+test("C20 Fog projects status without any owner identities and leaves genuine ownership and actions intact", async () => {
+  const f = fixture();
+  const [fog, payment] = f.hand("a", ["fog", "memory"]);
+  const [shield] = f.hand("b", ["shield"]);
+  const claim = f.start("c", "L2");
+  assert.equal(claim.ok, true);
+  const before = f.match.overview();
+  assert.equal(f.attack("a", fog, payment).ok, true);
+
+  const hidden = (actor, id) => f.view(actor).landmarks.find(point => point.id === id);
+  assert.equal(hidden("b", "L2").canRequestPermanentLock, true);
+  assert.equal(hidden("b", "L1").canRequestShield, true);
+  assert.deepEqual(hidden("b", "L1").ownership, { status: "protected", protectedUntil: exact(300), ownerIdentity: "hidden" });
+  assert.deepEqual(hidden("b2", "L3").ownership, { status: "unclaimed" });
+  assert.deepEqual(f.match.overview(), before);
+  assert.doesNotMatch(JSON.stringify(f.view("b2").landmarks), /ownerTeamId/);
+  assert.equal(f.shield("b", shield, "L1").ok, true);
+  assert.equal(f.lock().ok, true);
+  assert.deepEqual(hidden("b", "L2").ownership, { status: "locked", ownerIdentity: "hidden" });
+  assert.deepEqual(hidden("c", "L2").ownership, { status: "locked", ownerTeamId: "B" });
+  assert.equal(f.view("c").lastAttemptCancellation.reason, "landmark-locked");
+  assert.equal(f.loc(payment).reason, "payment");
+  assert.equal(f.loc(fog).kind, "active");
+
+  f.at(301);
+  const attempt = f.start("c", "L4");
+  assert.equal((await f.submit("c", attempt.attemptId, "L4")).ok, true);
+  assert.equal(f.match.overview().landmarks.find(point => point.id === "L4").ownership.ownerTeamId, "C");
+  assert.deepEqual(hidden("b", "L4").ownership, { status: "protected", protectedUntil: exact(601), ownerIdentity: "hidden" });
+  assert.deepEqual(f.view("b").standings, f.match.overview().standings);
+  f.restart();
+  assert.deepEqual(hidden("b2", "L1").ownership, { status: "protected", protectedUntil: exact(420), ownerIdentity: "hidden" });
+  f.at(479.999);
+  assert.doesNotMatch(JSON.stringify(f.view("b2").landmarks), /ownerTeamId/);
+  f.at(480);
+  assert.equal(hidden("b2", "L4").ownership.ownerTeamId, "C");
+  assert.deepEqual(hidden("b", "L1").ownership, { status: "claimed", ownerTeamId: "B" });
+  assert.equal(f.loc(fog).reason, "played");
+});
+
+test("C20 Memory hides only unearned landmark effort while instructions, earned offers and actual tiers continue", async () => {
+  const f = fixture(7200, [7, 5, 4, 9]);
+  const [memory, payment] = f.hand("a", ["memory", "fog"]);
+  const [counter] = f.hand("b", ["counter"]);
+  const first = f.start("b", "L3");
+  assert.equal((await f.submit("b", first.attemptId, "L3")).ok, true);
+  const next = f.start("b", "L4");
+  const before = f.view("b", "L4");
+  f.at(1);
+  assert.equal(f.attack("a", memory, payment, "B", { actionId: "memory" }).ok, true);
+  const hidden = f.view("b2", "L4");
+  const point = hidden.landmarks.find(landmark => landmark.id === "L4");
+  assert.deepEqual(hidden.attempt, before.attempt);
+  assert.deepEqual(hidden.rewardOffers, before.rewardOffers);
+  assert.equal(hidden.landmarks.find(landmark => landmark.id === "L3").effortMinutes, 4);
+  assert.equal(Object.hasOwn(point, "effortMinutes"), false);
+  assert.equal(point.narrativeHook, "Explore L4");
+  assert.equal(point.distanceMeters, 0);
+  assert.equal(f.view("c").landmarks.find(landmark => landmark.id === "L4").effortMinutes, 9);
+  assert.equal((await f.submit("b", next.attemptId, "L4")).ok, true);
+  const after = f.view("b");
+  assert.equal(after.landmarks.find(landmark => landmark.id === "L4").effortMinutes, 9);
+  assert.deepEqual(after.rewardOffers[0], before.rewardOffers[0]);
+  assert.deepEqual(after.rewardOffers.slice(1).map(offer => [offer.drawLimit, offer.keepLimit, offer.drawCount]), [[4, 2, 4]]);
+  assert.equal(f.lobby.transfer("b", false, "B", "b2"), undefined);
+  f.restart();
+  assert.equal(f.act("b", counter).error, "captain-only");
+  assert.equal(f.act("b2", counter).ok, true);
+  const restored = f.view("b2");
+  assert.equal(restored.landmarks.find(landmark => landmark.id === "L1").effortMinutes, 7);
+  assert.equal(restored.curse.immunityUntil, exact(1201));
+  assert.equal(f.loc(memory).reason, "played");
+});
+
+test("C19/C20 both information Curses share activation gates, expiry and cutoff without changing authoritative state", () => {
+  for (const cardType of ["fog", "memory"]) {
+    const f = fixture(360);
+    const [card, cost] = f.hand("a", [cardType, "detour"]);
+    const [safe] = f.hand("b", ["safe-passage"]);
+    const [silence, extra] = f.hand("c", ["silent-hand", "undercover"]);
+    assert.equal(f.attack("a2", card, cost).error, "captain-only");
+    assert.equal(f.attack("a", card, card).error, "invalid-payment");
+    assert.equal(f.act("b", safe).ok, true);
+    assert.equal(f.attack("a", card, cost).error, "curse-protected");
+    assert.equal(f.attack("c", silence, extra, "A").ok, true);
+    assert.equal(f.attack("a", card, cost).error, "silent-hand-active");
+    assert.equal(f.loc(card).kind, "hand");
+    f.at(300);
+    assert.equal(f.attack("a", card, cost).ok, true);
+    assert.equal(f.attack("a", card, cost).error, "card-unavailable");
+    f.at(360);
+    assert.equal(f.view("b").curse.active, null);
+    assert.ok(f.view("b").landmarks.every(point => Object.hasOwn(point, "effortMinutes")));
+    assert.doesNotMatch(JSON.stringify(f.view("b").landmarks), /ownerIdentity/);
+    assert.equal(f.loc(card).reason, "played");
+    assert.equal(f.facts.find(event => event.cardType === cardType && event.kind === "ended").outcome, "game-ended");
+  }
+});
+
+test("C20 Counter restores Fog ownership for the whole team without removing immunity", () => {
+  const f = fixture();
+  const [fog, cost] = f.hand("a", ["fog", "detour"]);
+  const [counter] = f.hand("b", ["counter"]);
+  assert.equal(f.attack("a", fog, cost).ok, true);
+  assert.doesNotMatch(JSON.stringify(f.view("b2").landmarks), /ownerTeamId/);
+  f.at(90);
+  assert.equal(f.act("b", counter).ok, true);
+  assert.equal(f.view("b2").landmarks[0].ownership.ownerTeamId, "B");
+  assert.equal(f.view("b2").curse.immunityUntil, exact(1200));
+  assert.equal(f.facts.find(event => event.cardType === "fog" && event.kind === "ended").outcome, "countered");
+});
+
+test("C20 cutoff wins when Fog or Memory would naturally expire at the same timestamp", () => {
+  for (const [type, duration] of [["fog", 480], ["memory", 360]]) {
+    const f = fixture(duration);
+    const [card, cost] = f.hand("a", [type, "detour"]);
+    const [counter] = f.hand("b", ["counter"]);
+    assert.equal(f.attack("a", card, cost).ok, true);
+    f.at(duration);
+    assert.equal(f.act("b", counter).error, "game-ended");
+    assert.equal(f.loc(counter).kind, "hand");
+    const ended = f.facts.find(event => event.cardType === type && event.kind === "ended");
+    assert.equal(ended.at, exact(duration));
+    assert.equal(ended.outcome, "game-ended");
+    assert.equal(f.view("b2").landmarks[0].ownership.ownerTeamId, "B");
+    assert.equal(f.view("b2").landmarks[0].effortMinutes, 4);
+  }
 });

@@ -625,6 +625,10 @@ export type ClaimTeamLandmarkOwnership =
   | { status: "claimed" | "locked"; ownerTeamId: string }
   | { status: "protected"; ownerTeamId: string; protectedUntil: number };
 
+export type ClaimTeamLandmarkOwnershipView = ClaimTeamLandmarkOwnership
+  | { status: "claimed" | "locked"; ownerIdentity: "hidden" }
+  | { status: "protected"; ownerIdentity: "hidden"; protectedUntil: number };
+
 export type ClaimTeamClaimRightDecision =
   | { type: "wait"; rightId: string; actionId: string; fix: LocationFix }
   | { type: "abandon"; rightId: string; actionId: string };
@@ -681,7 +685,7 @@ export type ClaimTeamMatchResult = {
 };
 
 export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result"> & {
-  landmarks: Pick<ClaimTeamChallengeView["landmarks"][number], "id" | "name" | "ownership">[];
+  landmarks: { id: string; name: string; ownership: ClaimTeamLandmarkOwnership }[];
 };
 
 export type ClaimTeamCardType =
@@ -714,7 +718,7 @@ export type ClaimTeamRewardSelection = {
   replace: string[];
 };
 
-export type ClaimTeamMinorCurse = "fragile-shield" | "silent-hand";
+export type ClaimTeamMinorCurse = "fog" | "fragile-shield" | "memory" | "silent-hand";
 export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
@@ -778,11 +782,11 @@ export type ClaimTeamChallengeView = {
   landmarks: {
     id: string;
     name: string;
-    ownership: ClaimTeamLandmarkOwnership;
+    ownership: ClaimTeamLandmarkOwnershipView;
     canRequestPermanentLock: boolean;
     canRequestShield: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
-    effortMinutes: number;
+    effortMinutes?: number;
     narrativeHook?: string;
     imageUrl?: string;
     distanceMeters?: number;

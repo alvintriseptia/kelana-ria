@@ -357,6 +357,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     };
     await verifyCurseCards(curseFixture);
     await verifyChallengeRestrictions(curseFixture);
+    await verifyInformationCurses(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -616,4 +617,106 @@ async function verifyChallengeRestrictions(fixture) {
   await click(a.page, "Buka riwayat virtual");
   await a.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("tactical");
   await a.page.getByText(/Detour berakhir karena penemuan di landmark lain/).waitFor();
+}
+
+async function verifyInformationCurses(fixture) {
+  const { results, advance, cards, click, fit, offer, place, walkTo } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
+    await openCurseTestRoom(fixture, "information", "2b");
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Memory", "Trade-off"]);
+  await keep(b, hall, ["Fog", "Fragile Shield"]);
+  await click(a.page, "Peta");
+
+  const map = a.page.getByTestId("tabletop-map");
+  const canvas = await map.locator("canvas").elementHandle();
+  const list = actor => actor.page.getByLabel("Daftar landmark");
+  const point = (actor, landmark) => actor.page.getByRole("region", { name: landmark.name, exact: true });
+  const ownershipPin = map.getByRole("button", { name: /Taman Uji Pusat.*Dilindungi/ });
+  await ownershipPin.waitFor({ state: "attached" });
+  assert.match(await ownershipPin.getAttribute("class"), /board-map-pin-mine/);
+  await place(a.page, garden.name);
+  await point(a, garden).getByText(/Dilindungi · Tim Timur/).waitFor();
+
+  await click(b.page, "Pilih Fog");
+  const fog = panel(b, "Fog");
+  await click(fog, "Tim Timur");
+  assert.ok(await fog.getByRole("button", { name: "Gunakan Fog" }).isDisabled());
+  await click(fog, "Fragile Shield");
+  await click(fog, "Gunakan Fog");
+  await status(b, "Fog digunakan.").waitFor();
+  await effect(a).getByText(/Identitas pemilik landmark disembunyikan/).waitFor();
+  await list(a).getByRole("button", { name: /Taman Uji Pusat.*Pemilik disembunyikan/ }).waitFor();
+  await list(a).getByRole("button", { name: /Balai Uji Barat.*Pemilik disembunyikan/ }).waitFor();
+  await point(a, garden).getByText(/Dilindungi · Pemilik disembunyikan.*perlindungan tersisa/).waitFor();
+  assert.equal(await point(a, garden).getByRole("button", { name: "Kunci permanen" }).isEnabled(), true);
+  const foggedPin = map.getByRole("button", { name: /Taman Uji Pusat.*Pemilik disembunyikan/ });
+  await foggedPin.waitFor({ state: "attached" });
+  assert.match(await foggedPin.getAttribute("class"), /board-map-pin-shielded/);
+  assert.doesNotMatch(await foggedPin.getAttribute("class"), /board-map-pin-(mine|rival)/);
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await fit(a.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-fog-390.png"), fullPage: true });
+  await observer.page.reload();
+  await list(observer).getByRole("button", { name: /Taman Uji Pusat.*Pemilik disembunyikan/ }).waitFor();
+  assert.equal(await list(observer).getByRole("button", { name: /Taman Uji Pusat.*Tim Timur/ }).count(), 0);
+
+  await cards(a.page);
+  await click(a.page, "Pilih Memory");
+  const memory = panel(a, "Memory");
+  await click(memory, "Tim Barat");
+  assert.ok(await memory.getByRole("button", { name: "Gunakan Memory" }).isDisabled());
+  await click(memory, "Trade-off");
+  await click(memory, "Gunakan Memory");
+  await status(a, "Memory digunakan.").waitFor();
+  await effect(b).getByText(/Upaya dan hadiah landmark yang belum ditemukan disembunyikan/).waitFor();
+  await click(b.page, "Peta");
+  await place(b.page, hall.name);
+  await point(b, hall).getByText(/Upaya tantangan · 7 menit/).waitFor();
+  await place(b.page, garden.name);
+  await point(b, garden).getByText(/Upaya tantangan · Disembunyikan/).waitFor();
+  await point(b, garden).getByText(/Dilindungi · Tim Timur/).waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-memory-320.png"), fullPage: true });
+  await b.page.reload();
+  await place(b.page, garden.name);
+  await point(b, garden).getByText(/Upaya tantangan · Disembunyikan/).waitFor();
+
+  await walkTo(b, garden.name);
+  await start(b, garden);
+  await point(b, garden).getByText(/Upaya tantangan · Disembunyikan/).waitFor();
+  await b.page.getByText(/Hasil dikonfirmasi oleh server dalam/).waitFor();
+  advance(4_000);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await point(b, garden).getByText(/Upaya tantangan · 7 menit/).waitFor();
+  await cards(b.page);
+  await offer(b.page, garden.name).getByText(/3 kartu tersedia · simpan hingga 2/).waitFor();
+  await click(b.page, "Ikut antrean");
+  await b.page.getByText(/Posisi antrean 1/).waitFor();
+  const first = (await b.send("read-claim-team-match")).match;
+  const protection = first.landmarks.find(point => point.id === garden.id).ownership.protectedUntil;
+  const memoryEnd = first.curse.active.expiresAt;
+  const fogEnd = (await a.send("read-claim-team-match")).match.curse.active.expiresAt;
+
+  await click(a.page, "Peta");
+  advance(protection - first.now);
+  await list(a).getByRole("button", { name: /Taman Uji Pusat.*Pemilik disembunyikan/ }).waitFor();
+  await click(b.page, "Peta");
+  await place(b.page, garden.name);
+  await point(b, garden).getByText(/Dilindungi · Tim Barat/).waitFor();
+
+  await place(b.page, stop.name);
+  await point(b, stop).getByText(/Upaya tantangan · Disembunyikan/).waitFor();
+  advance(memoryEnd - protection);
+  await point(b, stop).getByText(/Upaya tantangan · 7 menit/).waitFor();
+  advance(fogEnd - memoryEnd);
+  await list(a).getByRole("button", { name: /Taman Uji Pusat.*Tim Barat/ }).waitFor();
+  const restoredPin = map.getByRole("button", { name: /Taman Uji Pusat.*Tim Barat/ });
+  await restoredPin.waitFor({ state: "attached" });
+  assert.match(await restoredPin.getAttribute("class"), /board-map-pin-rival/);
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }
