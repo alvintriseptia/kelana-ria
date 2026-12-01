@@ -735,7 +735,7 @@ test("C13/C17/C19 Curse and Defense settle atomically across attackers, restart 
     const requestA = attack(fragileA, sacrificeA);
     const requestC = attack(fragileC, sacrificeC);
     assert.equal((await cast("a2", requestA)).status, 403);
-    assert.equal((await cast("a", { ...requestA, cardType: "silent-hand" })).body.error, "invalid-request");
+    assert.equal((await cast("a", { ...requestA, cardType: "fog" })).body.error, "invalid-request");
     const concurrent = await Promise.all([cast("a", requestA), cast("c", requestC), cast("a", requestA)]);
     assert.deepEqual(concurrent.map(reply => reply.status).sort(), [200, 400, 400]);
     const loser = concurrent[1].status === 200 ? ["a", requestA] : ["c", requestC];

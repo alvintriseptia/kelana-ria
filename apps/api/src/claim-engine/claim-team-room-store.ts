@@ -279,7 +279,7 @@ export function createClaimTeamRoomStore({
   function curseActivation(match: Match, actor: string, input: Record<string, unknown>) {
     const { actionId, instanceId, cardType, targetTeamId, sacrificeId } = input;
     if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
-    if (cardType === "fragile-shield" && typeof targetTeamId === "string" && typeof sacrificeId === "string") {
+    if ((cardType === "fragile-shield" || cardType === "silent-hand") && typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }
     if ((cardType === "counter" || cardType === "safe-passage") && targetTeamId === undefined && sacrificeId === undefined) {

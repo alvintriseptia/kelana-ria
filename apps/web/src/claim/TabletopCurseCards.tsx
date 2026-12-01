@@ -4,25 +4,28 @@ import { teamName } from "./tabletop-api";
 
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
-export const curseCardNames: Record<CurseInteraction, string> = {
-  "fragile-shield": "Fragile Shield", counter: "Counter", "safe-passage": "Safe Passage",
+export const curseCardNames = {
+  "fragile-shield": "Fragile Shield", "silent-hand": "Silent Hand", detour: "Detour", counter: "Counter", "safe-passage": "Safe Passage",
 };
 
 export function isCurseInteractionCard(type: ClaimTeamCardInstance["cardType"]): type is CurseInteraction {
-  return Object.hasOwn(curseCardNames, type);
+  return type !== "detour" && Object.hasOwn(curseCardNames, type);
 }
 
-export function CurseStatus({ curse, now, duration }: {
+export function CurseStatus({ curse, now, duration, name }: {
   curse: ClaimTeamCurseView;
   now: number;
   duration: (ms: number) => string;
+  name: (id: string) => string;
 }) {
   const active = curse.active && curse.active.expiresAt > now ? curse.active : null;
+  const restriction = active?.cardType === "detour" ? `Tantangan baru di ${name(active.landmarkId)} diblokir`
+    : active?.cardType === "silent-hand" ? "Curse baru tidak dapat digunakan" : "Shield tidak dapat digunakan";
   const safe = curse.safePassageUntil !== null && curse.safePassageUntil > now ? curse.safePassageUntil : null;
   const immunity = curse.immunityUntil !== null && curse.immunityUntil > now ? curse.immunityUntil : null;
   return <div aria-live="polite" aria-relevant="additions">
     {(active || safe || immunity) && <section aria-label="Efek kartu tim">
-      {active && <p>Fragile Shield · Shield tidak dapat digunakan · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
+      {active && <p>{curseCardNames[active.cardType]} · {restriction} · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
       {safe && <p>Safe Passage · Terlindung dari Curse · <span aria-live="off">{duration(safe - now)}</span> tersisa.</p>}
       {immunity && <p>Kebal terhadap Curse baru · <span aria-live="off">{duration(immunity - now)}</span> tersisa.</p>}
     </section>}
@@ -42,31 +45,34 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, ena
 }) {
   const [targetId, selectTarget] = useState("");
   const [sacrificeId, selectSacrifice] = useState("");
-  const fragile = cardType === "fragile-shield";
-  const sacrifices = fragile ? hand.filter(card => card.instanceId !== instanceId && card.cardType !== "sacrifice-master") : [];
+  const attacking = cardType === "fragile-shield" || cardType === "silent-hand";
+  const silenced = curse.active?.cardType === "silent-hand" && curse.active.expiresAt > now;
+  const sacrifices = attacking ? hand.filter(card => card.instanceId !== instanceId && card.cardType !== "sacrifice-master") : [];
   const target = curse.targets.find(team => team.teamId === targetId && team.eligible);
   const paid = sacrifices.some(card => card.instanceId === sacrificeId);
   const counterAllowed = Boolean(curse.active && curse.active.expiresAt > now);
-  const valid = fragile ? Boolean(target && paid) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
+  const valid = attacking ? Boolean(target && paid && !silenced) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
   const title = curseCardNames[cardType];
 
   function confirm() {
     if (!valid) return;
-    if (cardType === "fragile-shield" && target) onPlay({ instanceId, cardType, targetTeamId: target.teamId, sacrificeId });
-    if (cardType !== "fragile-shield") onPlay({ instanceId, cardType });
+    if (attacking && target) onPlay({ instanceId, cardType, targetTeamId: target.teamId, sacrificeId });
+    if (!attacking) onPlay({ instanceId, cardType });
   }
 
   return <section class="tabletop-place" aria-label={`Aktivasi ${title}`}>
     <h3>{title}</h3>
-    {fragile && <>
-      <p>Blokir penggunaan Shield baru oleh tim lawan selama 5 menit. Gunakan Fragile Shield dan buang 1 kartu tambahan.</p>
-      <div class="tabletop-actions" aria-label="Target Fragile Shield">
+    {attacking && <>
+      <p>{cardType === "silent-hand" ? "Cegah tim lawan menggunakan Curse baru selama 5 menit."
+        : "Blokir penggunaan Shield baru oleh tim lawan selama 5 menit."} Gunakan {title} dan buang 1 kartu tambahan.</p>
+      {silenced && <p>Silent Hand memblokir penggunaan Curse baru oleh timmu.</p>}
+      <div class="tabletop-actions" aria-label={`Target ${title}`}>
         {curse.targets.map(team => <button key={team.teamId} type="button" class="secondary"
-          aria-pressed={target?.teamId === team.teamId} disabled={!enabled || !team.eligible}
+          aria-pressed={target?.teamId === team.teamId} disabled={!enabled || silenced || !team.eligible}
           onClick={() => selectTarget(team.teamId)}>{teamName(team.teamId)}{!team.eligible && " · Terlindung"}</button>)}
       </div>
       {sacrifices.length ? <div class="tabletop-actions" aria-label="Kartu tambahan untuk dibuang">
-        {sacrifices.map(card => <button key={card.instanceId} type="button" class="secondary" disabled={!enabled}
+        {sacrifices.map(card => <button key={card.instanceId} type="button" class="secondary" disabled={!enabled || silenced}
           aria-pressed={card.instanceId === sacrificeId} onClick={() => selectSacrifice(card.instanceId)}>
           {cardName(card.cardType)}
         </button>)}

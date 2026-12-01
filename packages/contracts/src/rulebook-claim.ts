@@ -714,14 +714,15 @@ export type ClaimTeamRewardSelection = {
   replace: string[];
 };
 
-export type ClaimTeamCurseCard = "fragile-shield";
+export type ClaimTeamMinorCurse = "fragile-shield" | "silent-hand";
+export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
-  | { instanceId: string; cardType: ClaimTeamCurseCard; targetTeamId: string; sacrificeId: string }
+  | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
   | { instanceId: string; cardType: "counter" | "safe-passage" };
 export type ClaimTeamCurseAction = ClaimTeamCurseSelection & { actionId: string };
 
 export type ClaimTeamCurseView = {
-  active: { cardType: ClaimTeamCurseCard; expiresAt: number } | null;
+  active: ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) & { expiresAt: number } | null;
   safePassageUntil: number | null;
   immunityUntil: number | null;
   canUseSafePassage: boolean;
@@ -740,9 +741,9 @@ export type ClaimTeamHistoryFact = { at: number } & (
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
   | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"];
-      targetTeamId?: string; expiresAt?: number }
+      targetTeamId?: string; landmarkId?: string; expiresAt?: number }
   | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage";
-      targetTeamId?: string; outcome: "expired" | "countered" | "game-ended" }
+      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
 
@@ -779,7 +780,7 @@ export type ClaimTeamChallengeView = {
     ownership: ClaimTeamLandmarkOwnership;
     canRequestPermanentLock: boolean;
     canRequestShield: boolean;
-    eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "active-attempt" | "pending-claim-right";
+    eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes: number;
     narrativeHook?: string;
     imageUrl?: string;

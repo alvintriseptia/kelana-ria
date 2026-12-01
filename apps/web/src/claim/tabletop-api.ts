@@ -60,6 +60,8 @@ const errors: Record<string, string> = {
   "not-landmark-owner": "Tim sudah tidak menguasai landmark ini.",
   "protection-ended": "Perlindungan landmark sudah berakhir. Kartu tetap di inventaris.",
   "protection-changed": "Perlindungan berubah. Periksa target dan pilih lagi.",
+  "detour-blocked": "Detour memblokir tantangan baru di landmark ini untuk sementara.",
+  "silent-hand-active": "Silent Hand memblokir penggunaan Curse baru.",
   "fragile-shield-active": "Fragile Shield memblokir penggunaan Shield.",
   "card-unavailable": "Kartu yang dipilih sudah tidak tersedia di inventaris tim.",
   "invalid-curse-target": "Pilih tim lawan sebagai target.",

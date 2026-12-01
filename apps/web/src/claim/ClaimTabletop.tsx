@@ -248,6 +248,7 @@ const eligibilityCopy = {
   "landmark-locked": "Terkunci permanen",
   "already-discovered": "Sudah ditemukan",
   "cooldown": "Menunggu kesempatan ulang",
+  "detour-blocked": "Detour memblokir tantangan baru di sini. Rute tetap tersedia.",
   "active-attempt": "Tantangan sedang berjalan",
   "pending-claim-right": "Hak klaim sedang aktif",
 };
@@ -316,7 +317,9 @@ function Board({ room, board, act, busy, events }: {
       <TabletopMapView board={board} selected={selected} select={select} />
       <div class="tabletop-landmarks" aria-label="Daftar landmark">
         {match.landmarks.map(landmark => <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
-          onClick={() => select(landmark.id)}><strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span></button>)}
+          onClick={() => select(landmark.id)}><strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span>
+          {team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === landmark.id &&
+            <span>Detour · Tantangan diblokir</span>}</button>)}
       </div>
       {point && <section class="tabletop-place" aria-labelledby="tabletop-place-title">
         <h2 id="tabletop-place-title">{point.name}</h2>
@@ -420,7 +423,7 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
-    <CurseStatus curse={team.curse} now={now} duration={duration} />
+    <CurseStatus curse={team.curse} now={now} duration={duration} name={name} />
   </aside>;
 }
 
@@ -429,6 +432,8 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
   const [unavailable, setUnavailable] = useState(false);
   const { map, match, movement } = board;
   const owner = board.scope === "team" ? board.match.teamId : null;
+  const curse = board.scope === "team" ? board.match.curse.active : null;
+  const detourLandmarkId = curse?.cardType === "detour" ? curse.landmarkId : undefined;
   const options: BoardMapUpdateOptions = {
     start: { ...map.start, name: "Titik awal draf", id: "start", x: 0, y: 0 },
     startSelectable: false,
@@ -436,9 +441,10 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
     selectedId: selected,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
+      const label = ownershipLabel({ id: point.id, name: point.name, ownership: ownership ?? { status: "unclaimed" } });
       return {
         ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
-        label: ownershipLabel({ id: point.id, name: point.name, ownership: ownership ?? { status: "unclaimed" } }),
+        label: point.id === detourLandmarkId ? `${label} · Detour` : label,
         statusTag: ownership?.status === "protected" ? "shielded" : ownership?.status,
         ownerStyle: ownership && ownership.status !== "unclaimed" ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
       };
@@ -522,7 +528,7 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
     </div>
     {filtered.length ? <ol class="tabletop-history">{filtered.map(event => <li key={event.sequence}>
       <time>{duration(event.at - startedAt)}</time> · {"teamId" in event && `${teamName(event.teamId)} · `}
-      {"landmarkId" in event && `${name(event.landmarkId)} · `}
+      {"landmarkId" in event && event.landmarkId && `${name(event.landmarkId)} · `}
       {event.activity === "tactical" ? <>
         {curseCardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
         {event.targetTeamId && ` · Target ${teamName(event.targetTeamId)}`}
