@@ -30,6 +30,15 @@ If the actual scope expands beyond the packet, follow its linked guidance.
 Keep existing mobile-PWA constraints authoritative. Do not automatically load
 third-party reference bodies or install external plugins.
 
+For substantial user journeys, onboarding, navigation or usability changes,
+define observable task and recovery behavior before visual design with
+[product design and UX](.agents/skills/product-design-and-ux/SKILL.md) and
+[usability foundations](.agents/skills/ux-usability-foundations/SKILL.md).
+For UX audits and critical journey verification, use the
+[UX journey audit](.agents/skills/ux-journey-audit/SKILL.md) with existing
+acceptance IDs and browser QA. Load selectively; widen with `--domain ux` if needed.
+Do not equate static inspection or synthetic QA with real participant evidence.
+
 ## Product and evidence rules
 
 - Use [the work issue template](.github/ISSUE_TEMPLATE/work.yml) for approved plans. List dependencies alone under `## Dependencies` as `None` or comma-separated issue references. Set ready or blocked status through the delivery skill.
