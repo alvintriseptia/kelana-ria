@@ -1,7 +1,7 @@
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
-  AuthMeReply, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLobbyView, ClaimTeamRoomInfo,
+  AuthMeReply, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
@@ -253,11 +253,10 @@ const eligibilityCopy = {
   "pending-claim-right": "Hak klaim sedang aktif",
 };
 
-function ownershipLabel(landmark: TabletopMatch["match"]["landmarks"][number]) {
-  const owner = landmark.ownership;
+function ownershipLabel({ ownership: owner }: { ownership: ClaimTeamLandmarkOwnershipView }) {
   if (owner.status === "unclaimed") return "Belum dikuasai";
   const state = owner.status === "locked" ? "Dikunci permanen" : owner.status === "protected" ? "Dilindungi" : "Dikuasai";
-  return `${state} · ${teamName(owner.ownerTeamId)}`;
+  return `${state} · ${"ownerTeamId" in owner ? teamName(owner.ownerTeamId) : "Pemilik disembunyikan"}`;
 }
 
 function Board({ room, board, act, busy, events }: {
@@ -325,7 +324,8 @@ function Board({ room, board, act, busy, events }: {
         <h2 id="tabletop-place-title">{point.name}</h2>
         <p>{ownershipLabel(point)}{point.ownership.status === "protected" && ` · ${duration(point.ownership.protectedUntil - now)} perlindungan tersisa`}</p>
         {teamPoint?.narrativeHook && <p>{teamPoint.narrativeHook}</p>}
-        {teamPoint && <p>Upaya tantangan · {teamPoint.effortMinutes} menit</p>}
+        {teamPoint && <p>Upaya tantangan · {teamPoint.effortMinutes === undefined
+          ? "Disembunyikan" : `${teamPoint.effortMinutes} menit`}</p>}
         {teamPoint?.imageUrl && <img class="tabletop-place-image" src={teamPoint.imageUrl} alt="" loading="lazy" />}
         {teamPoint?.cooldown && <p>Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
         {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
@@ -441,12 +441,12 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
     selectedId: selected,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
-      const label = ownershipLabel({ id: point.id, name: point.name, ownership: ownership ?? { status: "unclaimed" } });
+      const label = ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } });
       return {
         ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
         label: point.id === detourLandmarkId ? `${label} · Detour` : label,
         statusTag: ownership?.status === "protected" ? "shielded" : ownership?.status,
-        ownerStyle: ownership && ownership.status !== "unclaimed" ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
+        ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
       };
     }),
     labels: movement ? [{

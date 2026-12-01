@@ -15,6 +15,8 @@ import type {
   ClaimTeamDiscovery,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
+  ClaimTeamLandmarkOwnership,
+  ClaimTeamLandmarkOwnershipView,
   ClaimTeamMatchOverview,
   ClaimTeamMatchResult,
   ClaimTeamOwnershipResolution,
@@ -39,6 +41,8 @@ import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 const cooldownMs = 20 * 60_000;
 const shieldExtensionMs = 120_000;
 const curseCards = {
+  fog: { durationMs: 8 * 60_000, sacrifices: 1 },
+  memory: { durationMs: 6 * 60_000, sacrifices: 1 },
   "fragile-shield": { durationMs: 5 * 60_000, sacrifices: 1 },
   "silent-hand": { durationMs: 5 * 60_000, sacrifices: 1 },
   detour: { durationMs: 5 * 60_000, sacrifices: 2 },
@@ -486,6 +490,13 @@ export function createClaimTeamMatch({
     return "available";
   }
 
+  function ownershipView(owner: ClaimTeamLandmarkOwnership, fog: boolean): ClaimTeamLandmarkOwnershipView {
+    if (!fog || owner.status === "unclaimed") return owner;
+    return owner.status === "protected"
+      ? { status: "protected", ownerIdentity: "hidden", protectedUntil: owner.protectedUntil }
+      : { status: owner.status, ownerIdentity: "hidden" };
+  }
+
   function view(actor: string, fix?: LocationFix): ClaimTeamChallengeView | undefined {
     const authority = lobby.memberAuthority(actor);
     const team = authority && teams.get(authority.teamId);
@@ -493,6 +504,7 @@ export function createClaimTeamMatch({
     const at = reconcile();
     const attempt = team.attempt;
     const cancellation = team.attemptCancellations.at(-1);
+    const curse = activeCurse(team)?.cardType;
     const result = finalResult ? structuredClone(finalResult) : null;
     return {
       teamId: authority.teamId,
@@ -521,13 +533,13 @@ export function createClaimTeamMatch({
         const cooldown = team.cooldowns.get(id);
         const owner = queue.currentOwnership(id, at);
         return {
-          id, name, ownership: owner, eligibility: eligibility(team, id, at),
+          id, name, ownership: ownershipView(owner, curse === "fog"), eligibility: eligibility(team, id, at),
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
             (owner.status === "claimed" || owner.status === "protected") && owner.ownerTeamId === team.id &&
             (!virtual || virtual.availableAt(team.id, id)),
-          canRequestShield: authority.isCaptain && activeCurse(team)?.cardType !== "fragile-shield" && owner.status === "protected" && owner.ownerTeamId === team.id &&
+          canRequestShield: authority.isCaptain && curse !== "fragile-shield" && owner.status === "protected" && owner.ownerTeamId === team.id &&
             !ownership.get(id)?.shieldUsed && (!virtual || virtual.availableAt(team.id, id)),
-          effortMinutes: challenge.effortMinutes,
+          ...(curse !== "memory" || team.discoveries.has(id) ? { effortMinutes: challenge.effortMinutes } : {}),
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
           ...(fix && isValidCoordinate(fix) ? { distanceMeters: Math.round(haversineMeters(point, fix)) } : {}),

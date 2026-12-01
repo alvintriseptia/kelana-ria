@@ -737,7 +737,7 @@ test("C13/C17/C19 Curse and Defense settle atomically across attackers, restart 
     const requestA = attack(fragileA, sacrificeA);
     const requestC = attack(fragileC, sacrificeC);
     assert.equal((await cast("a2", requestA)).status, 403);
-    assert.equal((await cast("a", { ...requestA, cardType: "fog" })).body.error, "invalid-request");
+    assert.equal((await cast("a", { ...requestA, cardType: "open-hand" })).body.error, "invalid-request");
     const concurrent = await Promise.all([cast("a", requestA), cast("c", requestC), cast("a", requestA)]);
     assert.deepEqual(concurrent.map(reply => reply.status).sort(), [200, 400, 400]);
     const loser = concurrent[1].status === 200 ? ["a", requestA] : ["c", requestC];
@@ -882,5 +882,146 @@ test("D10.1/D10.2 Detour uses frozen routes and restores a preserved active atte
       ["activated", f.anchor + 4 * second, "L2"], ["ended", f.anchor + 12 * second, "L2"],
     ]);
     assert.equal(history[1].outcome, "discovered-elsewhere");
+  });
+});
+
+function seedInformationCards(f) {
+  return f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+    const state = JSON.parse(payload);
+    const deck = createClaimTeamTacticalDeck(["A", "B", "C"], state.match.tacticalDeck);
+    const reservationId = "test-information-casts";
+    const { cards } = deck.reserve("A", { reservationId, count: 60 });
+    const kept = ["fog", "memory", "shield", "counter"].map(type => cards.find(card => card.cardType === type).instanceId);
+    assert.equal(deck.resolve("A", { reservationId, keep: kept, replace: [] }).ok, true);
+    state.match.tacticalDeck = deck.snapshot();
+    db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+    return kept;
+  });
+}
+
+async function watchTeamRevisions(f, actor, signal) {
+  const cookie = [...f.accounts[actor].client.cookies].map(([key, value]) => `${key}=${value}`).join("; ");
+  const url = `${f.origin}/api/rulebooks/claim-team/tabletop/${f.packId}/1/events`;
+  const reply = await fetch(url, { headers: { cookie }, signal });
+  assert.equal(reply.status, 200);
+  assert.match(reply.headers.get("cache-control"), /no-store/);
+  const reader = reply.body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  return async revision => {
+    while (true) {
+      const separator = pending.indexOf("\n\n");
+      if (separator < 0) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        pending += decoder.decode(chunk.value, { stream: true });
+        continue;
+      }
+      const event = pending.slice(0, separator);
+      pending = pending.slice(separator + 2);
+      const data = event.split("\n").find(line => line.startsWith("data: "));
+      if (!data) continue;
+      const payload = JSON.parse(data.slice(6));
+      assert.deepEqual(Object.keys(payload), ["revision"]);
+      if (revision === undefined || payload.revision >= revision) return payload;
+    }
+  };
+}
+
+test("C13/C20 Fog and Memory protect API, SSE-derived reads and reconnect at 1×, 2× and 4×", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], startAt: team => team === "C" ? "L2" : "L1",
+      geography: { efforts: [7, 5], secondOffset: 0.0001, extraOffsets: [0.0002] },
+      links: [["L1", "L2"], ["L2", "L3"]],
+      challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 4 * second, successProbability: 1 })),
+    });
+    const [fog, memory, first, secondPayment] = seedInformationCards(f);
+    const start = (actor, landmarkId) => f.act(actor, "start", { landmarkId, actionId: "start-" + landmarkId });
+    assert.equal((await start("a", "L1")).status, 200);
+    assert.equal((await start("c", "L2")).status, 200);
+    const receivedAt = f.anchor + 4 * second;
+    f.gameAt(receivedAt);
+    const startedB = await start("b", "L1");
+    assert.equal(startedB.status, 200);
+    assert.equal((await f.act("c", "travel", { landmarkId: "L1", actionId: "walk" })).status, 200);
+    const prior = await f.read("c2");
+    const cast = (cardType, targetTeamId, instanceId, sacrificeId) => f.act("a", "activate-curse-card", {
+      cardType, targetTeamId, instanceId, sacrificeId, actionId: cardType,
+    });
+    const controller = new AbortController();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      const [bRevision, cRevision] = await Promise.all(["b2", "c2"].map(actor => watchTeamRevisions(f, actor, signal)));
+      await Promise.all([bRevision(), cRevision()]);
+      const fogged = await cast("fog", "B", fog, first);
+      const forgotten = await cast("memory", "C", memory, secondPayment);
+      assert.equal(fogged.status, 200);
+      assert.equal(forgotten.status, 200);
+      for (const action of [fogged.body, forgotten.body]) assert.doesNotMatch(JSON.stringify(action), /ownerTeamId|effortMinutes|manifest|drawLimit/);
+      await bRevision(fogged.body.revision);
+      await cRevision(forgotten.body.revision);
+    } finally {
+      controller.abort();
+    }
+    const point = (state, id) => state.match.landmarks.find(landmark => landmark.id === id);
+    const restrictedB = await f.read("b2");
+    const restrictedC = await f.read("c2");
+    const organizer = await f.read("host");
+    assert.deepEqual(restrictedB.match.attempt.id, startedB.body.attemptId);
+    assert.deepEqual(restrictedB.match.standings, organizer.match.standings);
+    assert.doesNotMatch(JSON.stringify(restrictedB), /ownerTeamId/);
+    assert.deepEqual(point(restrictedB, "L1").ownership, { status: "protected", protectedUntil: f.anchor + 304 * second, ownerIdentity: "hidden" });
+    assert.equal(point(restrictedC, "L1").ownership.ownerTeamId, "A");
+    assert.equal(point(restrictedC, "L2").effortMinutes, 5);
+    for (const id of ["L1", "L3"]) {
+      assert.ok(!Object.hasOwn(point(restrictedC, id), "effortMinutes"));
+      assert.ok(!Object.hasOwn(point(restrictedC, id), "drawLimit"));
+    }
+    assert.deepEqual(restrictedC.tabletop, prior.tabletop);
+    assert.deepEqual(restrictedC.match.rewardOffers, prior.match.rewardOffers);
+    assert.equal(point(await f.read("a"), "L1").effortMinutes, 7);
+    assert.equal(point(organizer, "L1").ownership.ownerTeamId, "A");
+    assert.deepEqual(Object.keys(restrictedC.tabletop.map.landmarks[0]).sort(), ["id", "latitude", "longitude", "name"]);
+    assert.doesNotMatch(JSON.stringify(restrictedC.tabletop), /manifest|seed|effortMinutes|successProbability/);
+    assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+    const writer = await f.accounts.c2.client.get("/api/rulebooks?role=writer");
+    assert.ok(!writer.body.versions.some(version => version.packId === f.packId));
+    assert.match((await f.send("c2", "read-claim-team-match")).headers.get("cache-control"), /no-store/);
+
+    f.gameAt(f.anchor + 8 * second);
+    const { id: rightId } = (await f.read("b")).match.claimRight;
+    const wait = await f.act("b", "wait", { rightId, actionId: "wait" });
+    assert.equal(wait.status, 200);
+    assert.doesNotMatch(JSON.stringify(wait.body), /ownerTeamId/);
+    await f.restartGameAt(f.anchor + 20 * second);
+    assert.equal((await f.read("b")).match.curse.active.expiresAt, receivedAt + 480 * second);
+    assert.equal((await f.read("c2")).match.curse.active.expiresAt, receivedAt + 360 * second);
+    assert.equal((await start("c", "L1")).status, 200);
+    const activeC = await f.read("c");
+    assert.equal(activeC.match.attempt.deadline, f.anchor + 24 * second);
+    assert.ok(!Object.hasOwn(point(activeC, "L1"), "effortMinutes"));
+    f.gameAt(f.anchor + 24 * second);
+    const discovery = await f.read("c");
+    assert.equal(point(discovery, "L1").effortMinutes, 7);
+    assert.deepEqual(discovery.match.rewardOffers.find(offer => offer.landmarkId === "L1").drawLimit, 3);
+
+    f.gameAt(f.anchor + 304 * second);
+    assert.equal(point(await f.read("c"), "L1").ownership.ownerTeamId, "B");
+    assert.equal(point(await f.read("b2"), "L1").ownership.ownerIdentity, "hidden");
+    f.gameAt(receivedAt + 360 * second - speed);
+    assert.ok(!Object.hasOwn(point(await f.read("c2"), "L3"), "effortMinutes"));
+    f.gameAt(receivedAt + 360 * second);
+    assert.equal(point(await f.read("c2"), "L3").effortMinutes, 5);
+    f.gameAt(receivedAt + 480 * second - speed);
+    assert.equal(point(await f.read("b2"), "L1").ownership.ownerIdentity, "hidden");
+    f.gameAt(receivedAt + 480 * second);
+    assert.deepEqual(point(await f.read("b2"), "L1").ownership, point(await f.read("host"), "L1").ownership);
+    f.gameAt(f.deadline);
+    const history = (await f.send("b2", "read-claim-team-history")).body.events;
+    assert.ok(history.some(event => event.kind === "acquired" && event.teamId === "B" && event.landmarkId === "L1"));
+    assert.ok(history.some(event => event.cardType === "fog" && event.outcome === "expired" && event.at === receivedAt + 480 * second));
+    assert.doesNotMatch(JSON.stringify(history), new RegExp(fog + "|" + memory));
   });
 });
