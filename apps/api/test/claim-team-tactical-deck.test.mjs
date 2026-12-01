@@ -159,7 +159,7 @@ test("C06/C16/C17 match inventory belongs to the team and authority changes acro
   const offer = match.tactical.reserve("a", reservation);
   assert.equal(offer.ok, true);
   assert.deepEqual(match.view("a2").hand, []);
-  const hand = [offer.cards[0]];
+  const hand = [offer.cards.find(card => card.cardType !== "sacrifice-master")];
   assert.equal(match.tactical.resolve("a", { reservationId: "inventory", keep: ids(hand), replace: [] }).ok, true);
   assert.deepEqual(match.view("a"), { ...before, hand });
   assert.equal(match.view("a").discoveries.length, 1);

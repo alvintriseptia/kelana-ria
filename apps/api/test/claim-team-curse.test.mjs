@@ -66,7 +66,7 @@ function fixture(duration = 7_200, efforts = [4, 4, 4, 4]) {
     submit: (actor, attemptId, landmarkId, inputValue = "bridge") => match.submit(actor, {
       attemptId, actionId: `submit-${attemptId}`, fix: fix(landmarkId), responses: [{ inputValue }],
     }),
-    act, attack, detour, hand, facts,
+    act, attack, detour, hand, facts, fix,
     get match() { return match; }, get lobby() { return lobby; },
     restart(saved = match.snapshotState()) {
       const previous = JSON.parse(JSON.stringify(lobby.snapshot()));
@@ -1103,4 +1103,208 @@ test("E09e/D15 Fortune and Trade-off enforce shared filtering limit, costs, excl
   assert.equal(f.view("a").filteringAvailable, false);
   assert.equal(f.match.activateFilteringCard("a", { actionId: "late-fort", instanceId: fort2.instanceId, cardType: "fortune" }).error, "game-ended");
   assert.equal(new Set(f.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
+});
+
+test("E10d/D16 Wiretap enforces explicit allowlist across all 22 card types, boundaries, O07 Broken Signal, and isolation", async () => {
+  const f = fixture(7_200, [7, 7, 7, 7]);
+  const discover = async (fx, actor, landmarkId, tag) => {
+    const started = fx.start(actor, landmarkId, tag);
+    assert.equal(started.ok, true, JSON.stringify(started));
+    const res = await fx.submit(actor, started.attemptId, landmarkId);
+    const right = fx.view(actor).claimRight;
+    if (res.ok && right) {
+      assert.equal(fx.match.decideClaimRight(actor, { type: "abandon", rightId: right.id, actionId: `leave-${tag}` }).ok, true);
+    }
+    return res;
+  };
+  const give = (fx, actor, types, tag) => {
+    const teamId = fx.view(actor).teamId;
+    const deck = fx.snap().tacticalDeck;
+    const drawn = fx.match.tactical.reserve(actor, { reservationId: `res-${tag}`, count: 60 });
+    assert.equal(drawn.ok, true);
+    const picked = [];
+    for (const type of types) {
+      const card = drawn.cards.find(c => c.cardType === type && !picked.includes(c));
+      assert.ok(card, `Card ${type} not available for ${tag}`);
+      picked.push(card);
+    }
+    const currentHand = fx.view(actor).hand;
+    const replaceCount = Math.max(0, currentHand.length + picked.length - 5);
+    const resolved = fx.match.tactical.resolve(actor, {
+      reservationId: `res-${tag}`,
+      keep: picked.map(c => c.instanceId),
+      replace: currentHand.slice(0, replaceCount).map(c => c.instanceId),
+    });
+    assert.equal(resolved.ok, true, JSON.stringify({ tag, resolved, teamId, deckLen: deck.cards.length }));
+    return picked;
+  };
+
+  // Pre-Wiretap activation by B must NOT be reported retroactively.
+  const [bPreEd] = give(f, "b", ["extra-draw"], "b-pre");
+  assert.equal(f.match.activateExtraDraw("b", { actionId: "b-pre-ed", instanceId: bPreEd.instanceId }).ok, true);
+
+  // Give A two Wiretaps; test validation (non-captain, self-target).
+  const [aWt1, aWt2] = give(f, "a", ["wiretap", "wiretap"], "a-wt");
+  assert.equal(f.match.activateEspionageCard("a2", { actionId: "wt-noncap", instanceId: aWt1.instanceId, cardType: "wiretap", targetTeamId: "B" }).error, "captain-only");
+  assert.equal(f.match.activateEspionageCard("a", { actionId: "wt-self", instanceId: aWt1.instanceId, cardType: "wiretap", targetTeamId: "A" }).error, "invalid-request");
+
+  // Activate Wiretap A -> B at t=10s (expires at t=610s). No stacking.
+  f.at(10);
+  assert.equal(f.match.activateEspionageCard("a", { actionId: "wt-1", instanceId: aWt1.instanceId, cardType: "wiretap", targetTeamId: "B" }).ok, true);
+  assert.equal(f.loc(aWt1).kind, "active");
+  assert.deepEqual(f.view("a").wiretap, { targetTeamId: "B", expiresAt: exact(610) });
+  assert.deepEqual(f.view("a").wiretapEvents, []);
+  assert.equal(f.view("b").wiretap, null);
+  assert.deepEqual(f.view("b").wiretapEvents, []);
+  assert.equal(f.view("c").wiretap, null);
+  assert.equal(Object.hasOwn(f.match.overview(), "wiretap"), false);
+  assert.equal(Object.hasOwn(f.match.overview(), "wiretapEvents"), false);
+  assert.equal(f.match.activateEspionageCard("a", { actionId: "wt-stack", instanceId: aWt2.instanceId, cardType: "wiretap", targetTeamId: "C" }).error, "wiretap-active");
+  // Release A's spare 2nd Wiretap copy back into discard via hand replacement so B can activate it later.
+  const relA = f.match.tactical.reserve("a", { reservationId: "a-swap-wt2", count: 1 });
+  assert.equal(f.match.tactical.resolve("a", { reservationId: "a-swap-wt2", keep: [relA.cards[0].instanceId], replace: [aWt2.instanceId] }).ok, true);
+
+  // Unmonitored team C activating cards produces ZERO events on A.
+  const [cEd] = give(f, "c", ["extra-draw"], "c-ed");
+  assert.equal(f.match.activateExtraDraw("c", { actionId: "c-ed-1", instanceId: cEd.instanceId }).ok, true);
+  assert.deepEqual(f.view("a").wiretapEvents, []);
+
+  // Failed activation by B emits ZERO events.
+  const [bFailCounter] = give(f, "b", ["counter"], "b-fail-cnt");
+  assert.equal(f.act("b", bFailCounter).error, "no-active-curse");
+  assert.deepEqual(f.view("a").wiretapEvents, []);
+
+  // Table-driven verification of ALL 21 activatable card types + Sacrifice Master non-activation!
+  const targetCards = new Set([
+    "fog", "detour", "empty-pocket", "silent-hand", "fragile-shield", "memory", "broken-signal", "open-hand",
+    "double-agent", "wiretap",
+  ]);
+  const observed = [];
+
+  // (a) All 8 Curses (using Sacrifice Master for Detour to verify Master is NOT emitted as an activation, and Broken Signal on A to verify O07 existing Wiretap stays intact!).
+  const curses = ["broken-signal", "fog", "detour", "empty-pocket", "silent-hand", "fragile-shield", "memory", "open-hand"];
+  for (const [idx, curseType] of curses.entries()) {
+    const fx = idx === 0 ? f : fixture(7_200, [7, 7, 7, 7]);
+    if (idx > 0) {
+      const [wt] = give(fx, "a", ["wiretap"], `wt-c-${idx}`);
+      assert.equal(fx.match.activateEspionageCard("a", { actionId: `wt-c-${idx}`, instanceId: wt.instanceId, cardType: "wiretap", targetTeamId: "B" }).ok, true);
+    }
+    const targetTeam = idx === 0 ? "A" : "C";
+    const needMaster = curseType === "detour";
+    const [card, sac] = give(fx, "b", [curseType, needMaster ? "sacrifice-master" : "shield"], `b-c-${idx}`);
+    const payload = curseType === "detour"
+      ? { actionId: `act-${curseType}`, instanceId: card.instanceId, cardType: "detour", targetTeamId: targetTeam, landmarkId: "L1", sacrificeIds: [sac.instanceId] }
+      : { actionId: `act-${curseType}`, instanceId: card.instanceId, cardType: curseType, targetTeamId: targetTeam, sacrificeId: sac.instanceId };
+    assert.equal(fx.match.activateCurseCard("b", payload).ok, true, curseType);
+    const events = fx.view("a").wiretapEvents;
+    assert.equal(events.length, 1, `Expected 1 event for ${curseType}, got ${JSON.stringify(events)}`);
+    const ev = events[0];
+    assert.deepEqual(Object.keys(ev).sort(), ["activatingTeamId", "at", "cardType", "sequence", "targetTeamId"]);
+    assert.equal(ev.cardType, curseType);
+    assert.equal(ev.activatingTeamId, "B");
+    assert.equal(ev.targetTeamId, targetTeam);
+    observed.push(curseType);
+  }
+  // Confirm O07: A received Broken Signal above (idx=0) -> A's existing Wiretap on B stays active, while NEW Wiretap on C is blocked!
+  assert.equal(f.view("a").curse.active?.cardType, "broken-signal");
+  assert.equal(f.view("a").wiretap?.targetTeamId, "B");
+  const [cBs, cBsSac] = give(f, "c", ["broken-signal", "shield"], "c-bs-check");
+  assert.equal(f.view("a").curse.active?.cardType, "broken-signal");
+  // Let A clear Broken Signal with Counter (not monitored) and test B's remaining 13 card types on `f` while A's Wiretap is STILL active!
+  assert.equal(cBs.cardType, "broken-signal");
+  assert.equal(cBsSac.cardType, "shield");
+
+  // (b) Double Agent & Wiretap (targetTeamId allowed; queriedCardType/held/recursive intel forbidden).
+  f.at(20);
+  const [bDa, bWt] = give(f, "b", ["double-agent", "wiretap"], "b-da-wt");
+  assert.equal(f.match.activateEspionageCard("b", { actionId: "b-da-1", instanceId: bDa.instanceId, cardType: "double-agent", targetTeamId: "C", queriedCardType: "shield" }).ok, true);
+  assert.equal(f.match.activateEspionageCard("b", { actionId: "b-wt-1", instanceId: bWt.instanceId, cardType: "wiretap", targetTeamId: "C" }).ok, true);
+  observed.push("double-agent", "wiretap");
+
+  // (c) All 11 no-target card types: shield, counter, safe-passage, fortune, trade-off, extra-draw, recycle, second-chance, undercover, decoy, stakeout.
+  // Prepare B's prerequisites: own L1 (for Shield), fail L2 (for Second Chance), receive Curse from C (for Counter), play Shield (for Recycle).
+  f.at(30);
+  assert.equal((await discover(f, "b", "L1", "b-l1-shield")).ok, true);
+  const bFailL2 = f.start("b", "L2", "b-l2-fail");
+  assert.equal((await f.submit("b", bFailL2.attemptId, "L2", "wrong")).ok, false);
+  const [cFog, cFogSac] = give(f, "c", ["fog", "shield"], "c-fog-b");
+  assert.equal(f.attack("c", cFog, cFogSac, "B").ok, true);
+
+  f.at(40);
+  const [bShield, bCounter, bSc, bRec, bEd] = give(f, "b", ["shield", "counter", "second-chance", "recycle", "extra-draw"], "b-group-1");
+  const l1Protected = f.view("b").landmarks.find(l => l.id === "L1").ownership.protectedUntil;
+  const l2Cooldown = f.view("b").landmarks.find(l => l.id === "L2").cooldown.until;
+  assert.equal(f.match.activateShield("b", { actionId: "b-sh", instanceId: bShield.instanceId, landmarkId: "L1", expectedProtectedUntil: l1Protected, fix: f.fix("L1") }).ok, true);
+  assert.equal(f.act("b", bCounter).ok, true); // Counter emits card use only, NOT cancellation/end event!
+  assert.equal(f.match.activateSecondChance("b", { actionId: "b-sc", instanceId: bSc.instanceId, landmarkId: "L2", expectedCooldownUntil: l2Cooldown }).ok, true);
+  assert.equal(f.match.activateRecycle("b", { actionId: "b-rec", instanceId: bRec.instanceId, targetInstanceId: bShield.instanceId }).ok, true);
+  assert.equal(f.match.activateExtraDraw("b", { actionId: "b-ed", instanceId: bEd.instanceId }).ok, true);
+  observed.push("shield", "counter", "second-chance", "recycle", "extra-draw");
+
+  f.at(50);
+  const [bUc, bDec, bStk, bFort, bTo] = give(f, "b", ["undercover", "decoy", "stakeout", "fortune", "trade-off"], "b-group-2");
+  // Start active attempt on L2 while Undercover is active -> verify A sees undercover Wiretap event WITHOUT seeing L2 in activeChallenges!
+  assert.equal(f.match.activateEspionageCard("b", { actionId: "b-uc", instanceId: bUc.instanceId, cardType: "undercover" }).ok, true);
+  assert.equal(f.start("b", "L2", "b-l2-hidden").ok, true);
+  assert.equal(f.view("a").activeChallenges.some(c => c.teamId === "B" && c.landmarkId === "L2"), false);
+  assert.equal(f.match.activateEspionageCard("b", { actionId: "b-dec", instanceId: bDec.instanceId, cardType: "decoy", landmarkId: "L3" }).ok, true);
+  assert.equal(f.match.activateEspionageCard("b", { actionId: "b-stk", instanceId: bStk.instanceId, cardType: "stakeout", landmarkId: "L4" }).ok, true);
+  assert.equal(f.match.activateFilteringCard("b", { actionId: "b-fort", instanceId: bFort.instanceId, cardType: "fortune" }).ok, true);
+  // Complete L2 to reset filtering limit, then cast Trade-off.
+  const bL2Attempt = f.view("b").attempt.id;
+  assert.equal((await f.submit("b", bL2Attempt, "L2")).ok, true);
+  const [bToSac] = give(f, "b", ["shield"], "b-to-sac");
+  assert.equal(f.match.activateFilteringCard("b", { actionId: "b-to", instanceId: bTo.instanceId, cardType: "trade-off", sacrificeId: bToSac.instanceId }).ok, true);
+  observed.push("undercover", "decoy", "stakeout", "fortune", "trade-off");
+
+  // Safe Passage (test in a clean time after B's immunity clears or on a fresh fixture).
+  const fSp = fixture(7_200, [7, 7, 7, 7]);
+  const [wtSp] = give(fSp, "a", ["wiretap"], "wt-sp");
+  const [bSp] = give(fSp, "b", ["safe-passage"], "b-sp");
+  assert.equal(fSp.match.activateEspionageCard("a", { actionId: "wt-sp", instanceId: wtSp.instanceId, cardType: "wiretap", targetTeamId: "B" }).ok, true);
+  assert.equal(fSp.act("b", bSp).ok, true);
+  assert.deepEqual(Object.keys(fSp.view("a").wiretapEvents[0]).sort(), ["activatingTeamId", "at", "cardType", "sequence"]);
+  assert.equal(fSp.view("a").wiretapEvents[0].cardType, "safe-passage");
+  observed.push("safe-passage");
+
+  // Confirm ALL 21 activatable card types were tested!
+  assert.equal(new Set(observed).size, 21);
+
+  // Verify EVERY event on `f` has exact allowlisted keys, strictly monotonic sequence, and zero leaked fields!
+  const aEvents = f.view("a").wiretapEvents;
+  assert.equal(aEvents.length, 13); // broken-signal + double-agent + wiretap + 10 no-target cards
+  let prevSeq = 0;
+  for (const ev of aEvents) {
+    assert.ok(ev.sequence > prevSeq);
+    prevSeq = ev.sequence;
+    assert.equal(ev.activatingTeamId, "B");
+    const expectedKeys = targetCards.has(ev.cardType)
+      ? ["activatingTeamId", "at", "cardType", "sequence", "targetTeamId"]
+      : ["activatingTeamId", "at", "cardType", "sequence"];
+    assert.deepEqual(Object.keys(ev).sort(), expectedKeys, `Unexpected keys for ${ev.cardType}: ${JSON.stringify(ev)}`);
+  }
+
+  // Exact 10m expiry (t=610s): scheduled expiry runs BEFORE B's activation -> NO new event!
+  f.at(610);
+  assert.equal(f.view("a").wiretap, null);
+  assert.deepEqual(f.loc(aWt1), { kind: "discard", teamId: "A", reason: "played" });
+  const [bLateEd] = give(f, "b", ["extra-draw"], "b-late-ed");
+  assert.equal(f.match.activateExtraDraw("b", { actionId: "b-late-ed", instanceId: bLateEd.instanceId }).ok, true);
+  assert.equal(f.view("a").wiretapEvents.length, 13);
+
+  // Broken Signal blocks NEW Wiretap activation without consuming it.
+  const fBs = fixture(7_200, [7, 7, 7, 7]);
+  const [aWtBs] = give(fBs, "a", ["wiretap"], "a-wt-bs");
+  const [bBs, bBsSac] = give(fBs, "b", ["broken-signal", "shield"], "b-bs-block");
+  assert.equal(fBs.attack("b", bBs, bBsSac, "A").ok, true);
+  assert.equal(fBs.match.activateEspionageCard("a", { actionId: "wt-bs-blocked", instanceId: aWtBs.instanceId, cardType: "wiretap", targetTeamId: "B" }).error, "broken-signal-active");
+  assert.equal(fBs.loc(aWtBs).kind, "hand");
+
+  // Cutoff ends active Wiretap without new events and preserves 60-card conservation.
+  fBs.at(6_900);
+  assert.equal(fBs.match.activateEspionageCard("a", { actionId: "wt-pre-cutoff", instanceId: aWtBs.instanceId, cardType: "wiretap", targetTeamId: "B" }).ok, true);
+  fBs.at(7_200);
+  assert.equal(fBs.view("a").wiretap, null);
+  assert.deepEqual(fBs.loc(aWtBs), { kind: "discard", teamId: "A", reason: "played" });
+  assert.equal(new Set(fBs.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
 });

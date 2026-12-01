@@ -325,6 +325,9 @@ export function createClaimTeamRoomStore({
     if (cardType === "double-agent" && landmarkId === undefined && typeof targetTeamId === "string" && isClaimTeamCardType(queriedCardType)) {
       return match.activateEspionageCard(actor, { actionId, instanceId, cardType, targetTeamId, queriedCardType });
     }
+    if (cardType === "wiretap" && landmarkId === undefined && queriedCardType === undefined && typeof targetTeamId === "string") {
+      return match.activateEspionageCard(actor, { actionId, instanceId, cardType, targetTeamId });
+    }
     if (targetTeamId !== undefined || queriedCardType !== undefined) return reject("invalid-request");
     if (cardType === "undercover" && landmarkId === undefined) return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
     if ((cardType === "decoy" || cardType === "stakeout") && typeof landmarkId === "string") {

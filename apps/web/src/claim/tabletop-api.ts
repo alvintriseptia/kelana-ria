@@ -75,6 +75,7 @@ const errors: Record<string, string> = {
   "decoy-active": "Tim masih memiliki Decoy aktif.",
   "decoy-target-unavailable": "Landmark ini terkunci atau sedang menjadi lokasi tantangan timmu.",
   "stakeout-active": "Tim masih memiliki Stakeout aktif.",
+  "wiretap-active": "Tim masih memiliki Wiretap aktif.",
   "undercover-active": "Undercover masih aktif untuk timmu.",
   "broken-signal-active": "Broken Signal memblokir penggunaan Espionage baru.",
   "card-unavailable": "Kartu yang dipilih sudah tidak tersedia di inventaris tim.",
