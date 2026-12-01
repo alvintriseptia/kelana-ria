@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 import batch_plan
+import batch_delivery
+import overlap
 import context_packet
 import delivery
 import workflow
@@ -142,6 +144,8 @@ def eligible_copy(root, base, head, path):
 
 
 def routine_scope(root, base, head):
+    if any(line.startswith(batch_delivery.PREFIX) for line in git(root, "log", "--format=%s", f"{base}..{head}").decode().splitlines()):
+        return False
     entries = git(root, "diff", "--raw", "--no-renames", "-z", base, head).split(b"\0")[:-1]
     kinds = set()
     for index in range(0, len(entries), 2):
@@ -182,7 +186,7 @@ def closing_issues(number):
     query($number: Int!) {
       repository(owner: "alvintriseptia", name: "kelana-ria") {
         pullRequest(number: $number) {
-          closingIssuesReferences(first: 2) {
+          closingIssuesReferences(first: 5) {
             totalCount nodes { number repository { nameWithOwner } }
           }
         }
@@ -270,12 +274,16 @@ def main():
     delivery.register(commands)
     workflow.register(commands)
     batch_plan.register(commands)
+    batch_delivery.register(commands)
+    overlap.register(commands)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     if (context_packet.dispatch(args, root, api, dependencies)
             or delivery.dispatch(args, root, sys.modules[__name__])
             or workflow.dispatch(args, root, api, dependencies)
-            or batch_plan.dispatch(args, root, sys.modules[__name__])):
+            or batch_plan.dispatch(args, root, sys.modules[__name__])
+            or batch_delivery.dispatch(args, root, sys.modules[__name__])
+            or overlap.dispatch(args, root, sys.modules[__name__])):
         return
     base = current_main(root)
     if args.command == "pickup":

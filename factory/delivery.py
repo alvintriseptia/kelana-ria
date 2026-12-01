@@ -127,6 +127,8 @@ def prepare(root, number, base, request, parse_dependencies, repo, remote):
     git(root, "fetch", "--no-tags", remote, remote_ref)
     if git_text(root, "rev-parse", "FETCH_HEAD") != head or claim_head(request, number) != head:
         raise ValueError("The remote issue branch changed while preparing it. Refresh and retry.")
+    from batch_delivery import assert_single
+    assert_single(root, head)
     if request("git/ref/heads/main")["object"]["sha"] != base:
         raise ValueError("Main changed while preparing the issue. Refresh and retry.")
     local_ref = f"refs/heads/{branch}"
@@ -243,6 +245,9 @@ def publish(root, number, title, body, request, parse_dependencies, repo):
     base = request("git/ref/heads/main")["object"]["sha"]
     if not ancestry(root, base, current):
         raise ValueError("Update the branch from current main before publishing")
+    from batch_delivery import PREFIX
+    if any(line.startswith(PREFIX) for line in git_text(root, "log", "--format=%s", f"{base}..{current}").splitlines()):
+        raise ValueError("This claim is reserved by a batch; use batch-publish")
     pull = open_pull(request, repo, number)
     if pull and pull["head"]["sha"] != current:
         raise ValueError("The PR head changed. Refresh its GitHub state before publishing.")

@@ -5,6 +5,8 @@ description: Use when taking a Kelana Ria issue from the ready queue, resuming i
 
 # Deliver one issue
 
+The default is still one issue. Use the [Factory V3 opt-in pilot](../../../docs/qa/factory-v3.md) only after reviewing its claim, batch, CI and recovery rules. Do not use single-issue prepare/publish on batch reservations. Full CI remains the default; every required check and exact-head/base review must pass.
+
 1. Run the pickup command in AGENTS.md. Ready issues use the issue form with a Dependencies heading containing `None` or comma-separated issue numbers such as `#2, #5`. A dependency closes as completed. Priority 1 precedes 2, and older issues go first within a priority. GitHub creates the numbered remote branch atomically. If another session has claimed it, pickup continues.
 2. From the clean control checkout on current main, run `python3 factory/agent.py prepare ISSUE_NUMBER` for the exact claim. When resuming an interrupted issue, confirm its previous session has stopped first. The command reuses the existing worktree and open PR and reports its GitHub and local SHAs. A clean, empty legacy claim fast-forwards locally to main. Existing issue commits stay in place and the output flags a stale base for explicit reconciliation. Keep uncommitted work in its current worktree. Inspect the issue, branch commits, and PR before continuing.
 3. Read the issue and referenced specification sections and acceptance scenarios. Run `npm ci` and `npm run build` for workspace changes with the Node version in `.nvmrc`. Run `python3 -m unittest discover -s factory -v` and the applicable issue-specific checks. Record commands, device or profile, and results. Keep credentials and private game data out of evidence.
