@@ -698,9 +698,17 @@ export const CLAIM_TEAM_HAND_CAP = 5;
 
 export type ClaimTeamCardInstance = { instanceId: string; cardType: ClaimTeamCardType };
 
+export type ClaimTeamFilteringCard = "fortune" | "trade-off";
+
+export type ClaimTeamFilteringSelection =
+  | { instanceId: string; cardType: "fortune" }
+  | { instanceId: string; cardType: "trade-off"; sacrificeId: string };
+export type ClaimTeamFilteringAction = ClaimTeamFilteringSelection & { actionId: string };
+
 export type ClaimTeamRewardOffer = {
   id: string;
-  landmarkId: string;
+  landmarkId?: string;
+  source?: "discovery" | ClaimTeamFilteringCard;
   issuedAt: number;
   expiresAt: number;
   drawLimit: number;
@@ -771,7 +779,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw" | "recycle";
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | ClaimTeamFilteringCard | "second-chance" | "extra-draw" | "recycle";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
   | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen" }
@@ -792,6 +800,7 @@ export type ClaimTeamChallengeView = {
   recyclableCards: ClaimTeamCardInstance[];
   undercoverUntil: number | null;
   extraDrawPending: boolean;
+  filteringAvailable: boolean;
   decoy: { landmarkId: string; expiresAt: number } | null;
   stakeout: { landmarkId: string; expiresAt: number } | null;
   stakeoutSignal: { teamId: string; landmarkId: string } | null;

@@ -942,3 +942,165 @@ test("E08e/D14 Empty Pocket restricts next unique discovery keep limit, preserve
   assert.deepEqual(f2.loc(epC1), { kind: "discard", teamId: "C", reason: "played" });
   assert.equal(new Set(f2.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
 });
+
+test("E09e/D15 Fortune and Trade-off enforce shared filtering limit, costs, exclusions, short/empty deck, and independent offers", async () => {
+  const f = fixture(7_200, [7, 7, 7, 7]);
+  const discover = async (fx, actor, landmarkId, tag) => {
+    const started = fx.start(actor, landmarkId, tag);
+    assert.equal(started.ok, true, JSON.stringify(started));
+    const res = await fx.submit(actor, started.attemptId, landmarkId);
+    const right = fx.view(actor).claimRight;
+    if (res.ok && right) {
+      assert.equal(fx.match.decideClaimRight(actor, { type: "abandon", rightId: right.id, actionId: `leave-${tag}` }).ok, true);
+    }
+    return res;
+  };
+  const [fort1, trade1, master, sacShield, fort2] = f.hand("a", ["fortune", "trade-off", "sacrifice-master", "shield", "fortune"]);
+  const [bTrade, bSac, bExtra] = f.hand("b", ["trade-off", "fog", "extra-draw"]);
+  const [cEp, cSac] = f.hand("c", ["empty-pocket", "shield"]);
+
+  // 1. Pre-first-discovery eligibility: Team A holds Fortune & Trade-off legitimately before any discovery.
+  assert.equal(f.view("a").discoveries.length, 0);
+  assert.equal(f.view("a").filteringAvailable, true);
+  assert.equal(f.match.activateFilteringCard("a2", { actionId: "non-cap", instanceId: fort1.instanceId, cardType: "fortune" }).error, "captain-only");
+
+  // Trade-off rejects Sacrifice Master and self-sacrifice atomically without touching shared limit.
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "to-master", instanceId: trade1.instanceId, cardType: "trade-off", sacrificeId: master.instanceId,
+  }).error, "invalid-payment");
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "to-self", instanceId: trade1.instanceId, cardType: "trade-off", sacrificeId: trade1.instanceId,
+  }).error, "invalid-payment");
+  assert.equal(f.view("a").filteringAvailable, true);
+  assert.equal(f.view("a").hand.length, 5);
+
+  // Fortune draws up to 4, keeps at most 1, consumes shared limit immediately.
+  assert.equal(f.match.activateFilteringCard("a", { actionId: "a-fort-1", instanceId: fort1.instanceId, cardType: "fortune" }).ok, true);
+  assert.equal(f.view("a").filteringAvailable, false);
+  assert.deepEqual(f.loc(fort1), { kind: "discard", teamId: "A", reason: "played" });
+  const fortOffer = f.view("a").rewardOffers[0];
+  assert.equal(fortOffer.source, "fortune");
+  assert.equal(fortOffer.landmarkId, undefined);
+  assert.equal(fortOffer.drawLimit, 4);
+  assert.equal(fortOffer.drawCount, 4);
+  assert.equal(fortOffer.keepLimit, 1);
+  assert.equal(fortOffer.expiresAt, exact(60));
+  assert.equal(fortOffer.cards.some(c => c.instanceId === fort1.instanceId), false);
+  // Reject keeping 2 on Fortune offer.
+  assert.equal(f.match.resolveReward("a", {
+    offerId: fortOffer.id, actionId: "fort-overkeep", keep: fortOffer.cards.slice(0, 2).map(c => c.instanceId), replace: [],
+  }).error, "invalid-selection");
+
+  // Trade-off blocked in same interval without consuming cards.
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "a-to-blocked", instanceId: trade1.instanceId, cardType: "trade-off", sacrificeId: sacShield.instanceId,
+  }).error, "filtering-limit-reached");
+  assert.equal(f.loc(trade1).kind, "hand");
+  assert.equal(f.loc(sacShield).kind, "hand");
+
+  // Declining Fortune offer does NOT restore filteringAvailable; failing a challenge does NOT reset it either.
+  assert.equal(f.match.resolveReward("a", { offerId: fortOffer.id, actionId: "fort-decline", keep: [], replace: [] }).ok, true);
+  assert.equal(f.view("a").filteringAvailable, false);
+  const aFail = f.start("a", "L2", "a-fail-l2");
+  assert.equal((await f.submit("a", aFail.attemptId, "L2", "wrong")).ok, false);
+  assert.equal(f.view("a").filteringAvailable, false);
+
+  // 2. Empty Pocket and Extra Draw do NOT affect filtering offers (B has both active/pending and casts Trade-off).
+  assert.equal(f.attack("c", cEp, cSac, "B").ok, true);
+  assert.equal(f.match.activateExtraDraw("b", { actionId: "b-ed", instanceId: bExtra.instanceId }).ok, true);
+  assert.equal(f.match.activateFilteringCard("b", {
+    actionId: "b-to-1", instanceId: bTrade.instanceId, cardType: "trade-off", sacrificeId: bSac.instanceId,
+  }).ok, true);
+  const bOffer = f.view("b").rewardOffers[0];
+  assert.equal(bOffer.source, "trade-off");
+  assert.equal(bOffer.drawLimit, 3);
+  assert.equal(bOffer.drawCount, 3);
+  assert.equal(bOffer.keepLimit, 2);
+  assert.equal(f.view("b").curse.active?.cardType, "empty-pocket");
+  assert.equal(f.view("b").extraDrawPending, true);
+  // Let B's filtering offer expire at exact 60s -> filteringAvailable remains false.
+  f.at(60);
+  assert.equal(f.view("b").rewardOffers[0].status, "expired");
+  assert.equal(f.view("b").filteringAvailable, false);
+
+  // 3. Unique discovery on L1 resets A's filtering limit while leaving discovery offer independent.
+  assert.equal((await discover(f, "a", "L1", "a-l1")).ok, true);
+  assert.equal(f.view("a").filteringAvailable, true);
+  const discOffer = f.view("a").rewardOffers.find(o => o.landmarkId === "L1");
+  assert.equal(discOffer.status, "pending");
+  assert.equal(discOffer.expiresAt, exact(120));
+
+  // Force reshuffle & short deck: leave only 1 eligible card in draw+discard while A casts Trade-off.
+  // First drain all draw/discard into C's reservation, then release 1 card to discard.
+  const holdC = f.match.tactical.reserve("c", { reservationId: "c-drain-1", count: 60 });
+  assert.equal(holdC.ok, true);
+  // Zero eligible cards -> Trade-off rejected atomically without payment, consumption, or limit change.
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "a-to-empty", instanceId: trade1.instanceId, cardType: "trade-off", sacrificeId: sacShield.instanceId,
+  }).error, "no-cards-available");
+  assert.equal(f.view("a").filteringAvailable, true);
+  assert.equal(f.loc(trade1).kind, "hand");
+  assert.equal(f.loc(sacShield).kind, "hand");
+  // Same zero-card atomic rejection for Fortune.
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "a-fort-empty", instanceId: fort2.instanceId, cardType: "fortune",
+  }).error, "no-cards-available");
+  assert.equal(f.view("a").filteringAvailable, true);
+  assert.equal(f.loc(fort2).kind, "hand");
+
+  // Release 1 card to discard by keeping 0 from a 1-card sub-reservation (release holdC then reserve all minus 1).
+  assert.equal(f.match.tactical.release("c", "c-drain-1", "released").ok, true);
+  const availBefore = f.snap().tacticalDeck.cards.filter(c => c.location.kind === "draw" || c.location.kind === "discard").length;
+  const holdAlmostAll = f.match.tactical.reserve("c", { reservationId: "c-drain-2", count: availBefore - 1 });
+  assert.equal(holdAlmostAll.ok, true);
+
+  // Now exactly 1 eligible card remains in discard/draw; Trade-off reshuffles ONLY that 1 card (excluding trade1 and sacShield!).
+  f.at(75);
+  assert.equal(f.match.activateFilteringCard("a", {
+    actionId: "a-to-short", instanceId: trade1.instanceId, cardType: "trade-off", sacrificeId: sacShield.instanceId,
+  }).ok, true);
+  assert.equal(f.view("a").filteringAvailable, false);
+  assert.deepEqual(f.loc(trade1), { kind: "discard", teamId: "A", reason: "played" });
+  assert.deepEqual(f.loc(sacShield), { kind: "discard", teamId: "A", reason: "payment" });
+  // Sacrificed Shield must NOT be recyclable!
+  assert.equal(f.view("a").recyclableCards.some(c => c.instanceId === sacShield.instanceId), false);
+  const shortOffer = f.view("a").rewardOffers.find(o => o.source === "trade-off");
+  assert.equal(shortOffer.drawLimit, 3);
+  assert.equal(shortOffer.drawCount, 1);
+  assert.equal(shortOffer.keepLimit, 1);
+  assert.equal(shortOffer.expiresAt, exact(135));
+  assert.equal(shortOffer.cards.some(c => c.instanceId === trade1.instanceId || c.instanceId === sacShield.instanceId), false);
+  // Earlier discovery offer is untouched and keeps its independent deadline (120s vs 135s).
+  assert.equal(f.view("a").rewardOffers.find(o => o.id === discOffer.id).expiresAt, exact(120));
+
+  // Hand cap + explicit replacement on filtering offer: fill A's hand to 5 first via discOffer (A currently has 2 cards: master, fort2).
+  assert.equal(f.match.tactical.release("c", "c-drain-2", "released").ok, true);
+  assert.equal(f.match.resolveReward("a", {
+    offerId: discOffer.id, actionId: "a-keep-disc", keep: discOffer.cards.slice(0, 2).map(c => c.instanceId), replace: [],
+  }).ok, true);
+  // Give A 1 more card so A is at 5/5 hand cap.
+  const topUp = f.match.tactical.reserve("a", { reservationId: "a-topup", count: 1 });
+  assert.equal(f.match.tactical.resolve("a", { reservationId: "a-topup", keep: [topUp.cards[0].instanceId], replace: [] }).ok, true);
+  assert.equal(f.view("a").hand.length, 5);
+  // Resolving shortOffer without replacement fails "hand-full"; replacing fort2 succeeds.
+  assert.equal(f.match.resolveReward("a", {
+    offerId: shortOffer.id, actionId: "a-short-full", keep: [shortOffer.cards[0].instanceId], replace: [],
+  }).error, "hand-full");
+  assert.equal(f.match.resolveReward("a", {
+    offerId: shortOffer.id, actionId: "a-short-replace", keep: [shortOffer.cards[0].instanceId], replace: [master.instanceId],
+  }).ok, true);
+  assert.deepEqual(f.loc(master), { kind: "discard", teamId: "A", reason: "replaced" });
+  assert.equal(f.view("a").hand.length, 5);
+
+  // Ordinary ownership change (B acquires L1 after protection expires) does NOT reset A's filteringAvailable.
+  f.at(500);
+  assert.equal((await discover(f, "b", "L1", "b-steal-l1")).ok, true);
+  assert.equal(f.view("a").filteringAvailable, false);
+  assert.equal(f.view("b").filteringAvailable, true); // B's unique discovery reset B's limit!
+
+  // Cutoff rejects late filtering activation.
+  f.at(7_200);
+  assert.equal(f.view("a").filteringAvailable, false);
+  assert.equal(f.match.activateFilteringCard("a", { actionId: "late-fort", instanceId: fort2.instanceId, cardType: "fortune" }).error, "game-ended");
+  assert.equal(new Set(f.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
+});
