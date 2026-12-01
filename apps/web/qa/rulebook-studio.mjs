@@ -1074,6 +1074,14 @@ try {
     await page.click(`button[data-map-tab="${mapTab}"]`);
     await assertNoHorizontalOverflow(page, `Hide & Seek Step 2 tab=${mapTab}`);
   }
+  // Hide & Seek boundary edit + cancel smoke check on same mounted MapLibre instance
+  await page.click('[data-testid="studio-boundary-begin"]');
+  await page.locator('button[data-boundary-vertex="0"]').waitFor({ state: "visible" });
+  const seekVertexCount = await page.locator("button[data-boundary-vertex]").count();
+  await page.click('button[data-boundary-midpoint="0"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), seekVertexCount + 1);
+  await page.click('[data-testid="studio-boundary-cancel"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), 0);
   await assertCleanUiCopy(page, "Hide & Seek Step 2 map");
   await exercisePoiCurator(page, "seek");
   assert.equal(styleFetchCount, 1, "Hide & Seek Step 2 transit toggles & tabs must not re-fetch style.json");
@@ -1392,14 +1400,85 @@ try {
     { lat: origLat, lng: origLng },
   );
 
-  // Boundary vertex add + Urungkan revert
+  // Direct map boundary editing: drag, undo/redo, midpoint insert, remove, keyboard fallback, invalid geometry, cancel, apply/reload
   await page.click('button[data-map-tab="boundary"]');
   await page.click('button[data-map-drawer="points"]');
   const vertexCountBefore = await page.locator(".studio-point-list button[data-select-kind='vertex']").count();
   await page.click('button[data-map-drawer="points"]');
-  await page.fill("#ed-v-lat", "-6.24501");
-  await page.fill("#ed-v-lng", "106.79901");
-  await clickAndWaitStudioSave(page, 'button[data-map-action="add-vertex"]');
+  await page.click('[data-testid="studio-boundary-begin"]');
+  await page.locator('button[data-boundary-vertex="0"]').waitFor({ state: "visible" });
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), vertexCountBefore);
+  assert.equal(await page.locator("button[data-boundary-midpoint]").count(), vertexCountBefore);
+
+  // Check overflow in boundary edit mode at 390x844 and 320x640
+  await assertNoHorizontalOverflow(page, "Boundary edit mode at 390x844");
+  await page.setViewportSize({ width: 320, height: 640 });
+  await assertNoHorizontalOverflow(page, "Boundary edit mode at 320x640");
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  // Drag vertex 0 on map -> single undo operation + live inspector sync
+  const origVertexLat = await page.locator("#ed-v-lat").inputValue();
+  const origVertexLng = await page.locator("#ed-v-lng").inputValue();
+  const v0 = page.locator('button[data-boundary-vertex="0"]');
+  await v0.scrollIntoViewIfNeeded();
+  const v0Box = await v0.boundingBox();
+  assert.ok(v0Box && v0Box.width >= 20, "Boundary vertex handle must be visible on map");
+  await page.mouse.move(v0Box.x + v0Box.width / 2, v0Box.y + v0Box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(v0Box.x + v0Box.width / 2 + 24, v0Box.y + v0Box.height / 2 - 18, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(
+    ({ lat, lng }) =>
+      document.querySelector("#ed-v-lat")?.value !== lat || document.querySelector("#ed-v-lng")?.value !== lng,
+    { lat: origVertexLat, lng: origVertexLng },
+  );
+  const draggedLat = await page.locator("#ed-v-lat").inputValue();
+  const draggedLng = await page.locator("#ed-v-lng").inputValue();
+  assert.match(await page.getByTestId("studio-boundary-undo").textContent(), /\(1\)/, "One drag must equal one undo entry");
+
+  // Undo & Redo
+  await page.click('[data-testid="studio-boundary-undo"]');
+  assert.equal(await page.locator("#ed-v-lat").inputValue(), origVertexLat);
+  assert.equal(await page.locator("#ed-v-lng").inputValue(), origVertexLng);
+  await page.click('[data-testid="studio-boundary-redo"]');
+  assert.equal(await page.locator("#ed-v-lat").inputValue(), draggedLat);
+  assert.equal(await page.locator("#ed-v-lng").inputValue(), draggedLng);
+
+  // Keyboard fallback (nudge button)
+  await page.click('[data-boundary-nudge="north"]');
+  const nudgedLat = Number(await page.locator("#ed-v-lat").inputValue());
+  assert.ok(Math.abs(nudgedLat - (Number(draggedLat) + 0.0005)) < 1e-4, "Keyboard nudge must move selected vertex north");
+
+  // Insert vertex via midpoint "+" handle & remove vertex
+  await page.click('button[data-boundary-midpoint="0"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), vertexCountBefore + 1);
+  await page.click('[data-testid="studio-boundary-remove"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), vertexCountBefore);
+
+  // Invalid geometry (push vertex far away so points are outside or polygon collapses) blocks Apply
+  await page.fill("#ed-v-lat", "-6.24");
+  await page.fill("#ed-v-lng", "106.80");
+  await page.click('[data-boundary-action="apply-coord"]');
+  await page.getByTestId("studio-boundary-issues").waitFor({ state: "visible" });
+  assert.equal(await page.getByTestId("studio-boundary-finish").isDisabled(), true, "Invalid boundary must block commit");
+
+  // Cancel restores prior geometry and exits edit mode
+  await page.click('[data-testid="studio-boundary-cancel"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), 0);
+  await page.getByTestId("studio-boundary-begin").waitFor({ state: "visible" });
+
+  // Valid edit -> Apply -> persists & reverts cleanly with main undo
+  await page.click('[data-testid="studio-boundary-begin"]');
+  await page.click('button[data-boundary-midpoint="0"]');
+  assert.equal(await page.locator("button[data-boundary-vertex]").count(), vertexCountBefore + 1);
+  assert.equal(await page.getByTestId("studio-boundary-finish").isDisabled(), false);
+  await clickAndWaitStudioSave(page, '[data-testid="studio-boundary-finish"]');
+  await page.click('button[data-map-drawer="points"]');
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll(".studio-point-list button[data-select-kind='vertex']").length === expected,
+    vertexCountBefore + 1,
+  );
+  await page.click('button[data-map-drawer="points"]');
   await clickAndWaitStudioSave(page, '[data-testid="studio-map-undo"]');
   await page.click('button[data-map-drawer="points"]');
   await page.waitForFunction(

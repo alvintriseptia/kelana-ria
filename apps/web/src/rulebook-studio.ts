@@ -1,5 +1,17 @@
 import { MAX_CLAIM_ZONE_VERTICES } from "@kelana-ria/contracts";
 import { effect, signal as preactSignal } from "@preact/signals";
+import {
+  BOUNDARY_NUDGE_STEP,
+  createBoundaryEdit,
+  insertBoundaryVertexAfter,
+  moveBoundaryVertex,
+  redoBoundaryEdit,
+  removeBoundaryVertex,
+  roundCoord,
+  undoBoundaryEdit,
+  validateBoundaryPolygon,
+  validBoundaryCoord,
+} from "./studio-boundary-editor";
 import type {
   StudioChatProposal,
   StudioChatResponse,
@@ -408,6 +420,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     step2.zoneId = null;
     zoneStorageKey = "";
     step2.zoneEdit = undefined;
+    step2.boundaryEdit = undefined;
     step2.vertex = null;
     step2.editingChallenges = false;
     step2.saved = mapEdits.size === 0;
@@ -466,7 +479,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function editorSaveStatusInfo(): { state: "saving" | "dirty" | "saved" | "failed"; text: string } {
     if (savingForm || savingMap) return { state: "saving", text: "Menyimpan…" };
     if (saveFailed) return { state: "failed", text: "Penyimpanan gagal" };
-    if (formDirty || !step2.saved || step2.zoneEdit) return { state: "dirty", text: "Belum disimpan" };
+    if (formDirty || !step2.saved || step2.zoneEdit || step2.boundaryEdit) return { state: "dirty", text: "Belum disimpan" };
     return { state: "saved", text: "Tersimpan ✓" };
   }
 
@@ -1089,6 +1102,16 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const pack = structuredClone(latest.pack);
     const snap = structuredClone(latest.snapshot);
     if (step2.mapMode === "boundary") {
+      if (step2.boundaryEdit) {
+        const afterIndex = step2.boundaryEdit.vertex ?? Math.max(0, step2.boundaryEdit.points.length - 1);
+        if (insertBoundaryVertexAfter(step2.boundaryEdit, afterIndex, coord)) {
+          step2.vertex = step2.boundaryEdit.vertex;
+          step2.gpsFeedback = `Sudut batas ditambahkan (${coord.latitude}, ${coord.longitude}).`;
+          step2.gpsError = "";
+          renderBoundaryEdit();
+        }
+        return;
+      }
       const undoEntry = snapshotStep2Undo(latest, "Tambah sudut batas");
       snap.boundaryPolygon.push(coord);
       syncBoundaryTransitStationsInDraft(pack, snap, step2);
@@ -1167,6 +1190,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
         selectedTarget: selected,
         transitStations: buildTransitOverlayPins(latest, step2),
         ...zoneMapOptions(),
+        ...boundaryMapOptions(),
         onToggleTransitStation: (stationId) => {
           void handleToggleTransitStation(stationId);
         },
@@ -1201,6 +1225,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     if (account) clearZoneEdits(zoneDraftAccountPrefix(account));
     zoneStorageKey = "";
     step2.zoneEdit = undefined;
+    step2.boundaryEdit = undefined;
     destroyAssistant();
     mapEdits.clear();
     mapEditsByDraft.clear();
@@ -1815,7 +1840,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
     }
     const editable = isEditable(active);
-    const pendingLocation = !step2.saved || !!step2.zoneEdit;
+    const pendingLocation = !step2.saved || !!step2.zoneEdit || !!step2.boundaryEdit;
     const validating = savingForm || busy || validationFeedback?.state === "pending";
     return `<div class="studio-release-workspace" data-studio-slot="dry-run-panel">
       <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
@@ -1934,6 +1959,168 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     };
   }
 
+  function clearBoundaryMapEdits() {
+    for (const key of mapEdits.keys()) if (key.startsWith("vertex:")) mapEdits.delete(key);
+    step2.saved = mapEdits.size === 0;
+  }
+
+  function renderBoundaryEdit(focusSelector?: string) {
+    clearBoundaryMapEdits();
+    render();
+    if (focusSelector) focusField(focusSelector, "[data-studio-point-heading]");
+  }
+
+  function boundaryMapOptions() {
+    const active = currentDraft();
+    const edit = step2.boundaryEdit;
+    const visible = Boolean(active && edit && step2.subTab === "boundary" && step2.mapMode === "boundary");
+    const invalid = visible && active && edit ? validateBoundaryPolygon(edit.points, active).length > 0 : false;
+    return {
+      boundaryPreview: visible && edit ? { points: edit.points, vertex: edit.vertex, invalid } : undefined,
+      onSelectBoundaryVertex: (index: number) => {
+        if (!step2.boundaryEdit || index < 0 || index >= step2.boundaryEdit.points.length) return;
+        step2.boundaryEdit.vertex = index;
+        step2.vertex = index;
+        renderBoundaryEdit();
+      },
+      onMoveBoundaryVertex: (index: number, coord: GeoCoordinate) => {
+        if (!step2.boundaryEdit) return;
+        if (moveBoundaryVertex(step2.boundaryEdit, index, coord)) {
+          step2.vertex = step2.boundaryEdit.vertex;
+          step2.gpsFeedback = `Sudut ${index + 1} dipindahkan ke (${coord.latitude}, ${coord.longitude}).`;
+          step2.gpsError = "";
+          renderBoundaryEdit();
+        }
+      },
+      onInsertBoundaryVertex: (afterIndex: number, coord: GeoCoordinate) => {
+        if (!step2.boundaryEdit) return;
+        if (insertBoundaryVertexAfter(step2.boundaryEdit, afterIndex, coord)) {
+          step2.vertex = step2.boundaryEdit.vertex;
+          step2.gpsFeedback = `Sudut baru disisipkan (${step2.boundaryEdit.points.length} sudut).`;
+          step2.gpsError = "";
+          renderBoundaryEdit();
+        }
+      },
+      onRemoveBoundaryVertex: (index: number) => {
+        if (!step2.boundaryEdit) return;
+        if (removeBoundaryVertex(step2.boundaryEdit, index)) {
+          step2.vertex = step2.boundaryEdit.vertex;
+          step2.gpsFeedback = `Sudut ${index + 1} dihapus (${step2.boundaryEdit.points.length} sudut).`;
+          step2.gpsError = "";
+          renderBoundaryEdit();
+        }
+      },
+    };
+  }
+
+  async function handleBoundaryAction(action: string) {
+    const active = currentDraft();
+    if (!active || step !== 2 || !isEditable(active)) return;
+    if (action === "begin") {
+      step2.zoneEdit = undefined;
+      step2.subTab = "boundary";
+      step2.boundaryEdit = createBoundaryEdit(active.snapshot.boundaryPolygon, step2.vertex);
+      step2.vertex = step2.boundaryEdit.vertex;
+      step2.mapMode = "boundary";
+      step2.gpsFeedback = "Mode sunting batas aktif. Seret sudut di peta atau gunakan kontrol koordinat.";
+      step2.gpsError = "";
+      renderBoundaryEdit("[data-boundary-select]");
+      return;
+    }
+    const edit = step2.boundaryEdit;
+    if (!edit) return;
+    if (action === "cancel") {
+      step2.boundaryEdit = undefined;
+      step2.mapMode = "select";
+      step2.gpsFeedback = "Pengeditan batas dibatalkan. Batas sebelumnya dipulihkan.";
+      step2.gpsError = "";
+      renderBoundaryEdit('[data-boundary-action="begin"]');
+      return;
+    }
+    if (action === "undo") {
+      if (undoBoundaryEdit(edit)) {
+        step2.vertex = edit.vertex;
+        step2.gpsFeedback = "Perubahan sudut batas diurungkan.";
+        renderBoundaryEdit('[data-boundary-action="undo"]');
+      }
+      return;
+    }
+    if (action === "redo") {
+      if (redoBoundaryEdit(edit)) {
+        step2.vertex = edit.vertex;
+        step2.gpsFeedback = "Perubahan sudut batas diulangi.";
+        renderBoundaryEdit('[data-boundary-action="redo"]');
+      }
+      return;
+    }
+    if (action === "insert") {
+      const afterIndex = edit.vertex ?? Math.max(0, edit.points.length - 1);
+      if (insertBoundaryVertexAfter(edit, afterIndex)) {
+        step2.vertex = edit.vertex;
+        step2.gpsFeedback = `Sudut baru disisipkan (${edit.points.length} sudut).`;
+        renderBoundaryEdit('[data-boundary-action="insert"]');
+      }
+      return;
+    }
+    if (action === "remove") {
+      if (edit.vertex !== null && removeBoundaryVertex(edit, edit.vertex)) {
+        step2.vertex = edit.vertex;
+        step2.gpsFeedback = `Sudut dihapus (${edit.points.length} sudut tersisa).`;
+        renderBoundaryEdit('[data-boundary-select]');
+      }
+      return;
+    }
+    if (action === "apply-coord") {
+      const lat = root.querySelector<HTMLInputElement>("#ed-v-lat")?.valueAsNumber ?? NaN;
+      const lng = root.querySelector<HTMLInputElement>("#ed-v-lng")?.valueAsNumber ?? NaN;
+      const coord = { latitude: lat, longitude: lng };
+      if (!validBoundaryCoord(coord)) {
+        errorMsg = "Isi lintang (-90..90) dan bujur (-180..180) yang valid untuk sudut batas.";
+        render();
+        return;
+      }
+      if (edit.vertex !== null && moveBoundaryVertex(edit, edit.vertex, coord)) {
+        step2.gpsFeedback = `Koordinat sudut ${edit.vertex + 1} diperbarui.`;
+        errorMsg = "";
+        renderBoundaryEdit('[data-boundary-action="apply-coord"]');
+      }
+      return;
+    }
+    if (action === "finish") {
+      const issues = validateBoundaryPolygon(edit.points, active);
+      if (issues.length > 0) {
+        errorMsg = issues[0].message;
+        renderBoundaryEdit('[data-testid="studio-boundary-issues"]');
+        return;
+      }
+      const pack = structuredClone(active.pack);
+      const snap = structuredClone(active.snapshot);
+      const undoEntry = snapshotStep2Undo(active, "Sunting batas area");
+      snap.boundaryPolygon = edit.points.map(p => ({ latitude: p.latitude, longitude: p.longitude }));
+      syncBoundaryTransitStationsInDraft(pack, snap, step2);
+      const saved = await persistStep2WithUndo(pack, snap, undoEntry, `Batas area diterapkan (${snap.boundaryPolygon.length} sudut).`);
+      if (saved) {
+        step2.boundaryEdit = undefined;
+        step2.mapMode = "select";
+        renderBoundaryEdit('[data-boundary-action="begin"]');
+      }
+    }
+  }
+
+  function handleBoundaryNudge(direction: string) {
+    const edit = step2.boundaryEdit;
+    if (!edit || edit.vertex === null) return;
+    const pt = edit.points[edit.vertex];
+    if (!pt) return;
+    const dLat = direction === "north" ? BOUNDARY_NUDGE_STEP : direction === "south" ? -BOUNDARY_NUDGE_STEP : 0;
+    const dLng = direction === "east" ? BOUNDARY_NUDGE_STEP : direction === "west" ? -BOUNDARY_NUDGE_STEP : 0;
+    const next = roundCoord({ latitude: pt.latitude + dLat, longitude: pt.longitude + dLng });
+    if (moveBoundaryVertex(edit, edit.vertex, next)) {
+      step2.gpsFeedback = `Sudut ${edit.vertex + 1} digeser ke (${next.latitude}, ${next.longitude}).`;
+      renderBoundaryEdit(`[data-boundary-nudge="${direction}"]`);
+    }
+  }
+
   function changeZoneCoordinate(coord: GeoCoordinate, forceAppend = false, focus?: string) {
     const edit = step2.zoneEdit;
     if (!edit || edit.zoneId !== step2.zoneId || !validZoneCoordinate(coord)) return;
@@ -1971,6 +2158,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       renderZoneEdit(focus);
     } else if (action === "cancel") {
       step2.zoneEdit = undefined;
+    step2.boundaryEdit = undefined;
       step2.mapMode = "select";
       errorMsg = "";
       renderZoneEdit('[data-zone-edit="begin"]');
@@ -2007,6 +2195,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       const undo = snapshotStep2Undo(active, "Batas zona");
       if (await persistStep2WithUndo(structuredClone(active.pack), snapshot, undo, "Batas zona tersimpan.")) {
         step2.zoneEdit = undefined;
+    step2.boundaryEdit = undefined;
         step2.mapMode = "select";
         renderZoneEdit('[data-zone-edit="begin"]');
       }
@@ -2454,6 +2643,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             selectedTarget: ensureStep2Selection(active, step2),
             transitStations: buildTransitOverlayPins(active, step2),
             ...zoneMapOptions(),
+        ...boundaryMapOptions(),
             onToggleTransitStation: (stationId) => {
               void handleToggleTransitStation(stationId);
             },
@@ -2696,6 +2886,17 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   root.addEventListener("change", (event) => {
     if (event.target instanceof HTMLSelectElement && event.target.matches("[data-zone-vertex]")) {
       selectZoneVertex(event.target.value === "" ? null : Number(event.target.value));
+      return;
+    }
+    if (event.target instanceof HTMLSelectElement && event.target.matches("[data-boundary-select]")) {
+      if (step2.boundaryEdit) {
+        const idx = Number(event.target.value);
+        if (Number.isInteger(idx) && idx >= 0 && idx < step2.boundaryEdit.points.length) {
+          step2.boundaryEdit.vertex = idx;
+          step2.vertex = idx;
+          renderBoundaryEdit("[data-boundary-select]");
+        }
+      }
       return;
     }
     const target = event.target as HTMLElement | null;
@@ -3066,6 +3267,14 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       void handleZoneEdit(btn.dataset.zoneEdit);
       return;
     }
+    if (btn.dataset.boundaryAction) {
+      void handleBoundaryAction(btn.dataset.boundaryAction);
+      return;
+    }
+    if (btn.dataset.boundaryNudge) {
+      handleBoundaryNudge(btn.dataset.boundaryNudge);
+      return;
+    }
     if (btn.dataset.mapTab) {
       step2.editingChallenges = false;
       step2.inspectorCollapsed = false;
@@ -3074,6 +3283,9 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       if (step2.subTab === "secondary" && format === "claim-the-city") {
         step2.zoneId = step2.zoneEdit?.zoneId ?? step2.zoneId;
         if (step2.zoneEdit) step2.mapMode = "zone";
+      }
+      if (step2.subTab === "boundary" && step2.boundaryEdit) {
+        step2.mapMode = "boundary";
       }
       step2.assistantPinName = undefined;
       step2.pointQuery = "";
@@ -3870,6 +4082,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           const deleted = await persistStep2WithUndo(pack, snap, undoEntry, `Zona ${zId} dihapus.`, editKey);
           if (deleted && step2.zoneEdit?.zoneId === zId) {
             step2.zoneEdit = undefined;
+    step2.boundaryEdit = undefined;
             step2.mapMode = "select";
             renderZoneEdit();
           }
