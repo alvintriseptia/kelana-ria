@@ -25,6 +25,7 @@ import type {
   ClaimTeamOwnershipResolution,
   ClaimTeamPermanentLockAction,
   ClaimTeamPermanentLockToken,
+  ClaimTeamRecycleAction,
   ClaimTeamRulebookPack,
   ClaimTeamRewardOffer,
   ClaimTeamRewardSelection,
@@ -611,6 +612,7 @@ export function createClaimTeamMatch({
       standings: result?.standings ?? standings(),
       result,
       hand: tacticalDeck.hand(team.id),
+      recyclableCards: at < deadline ? tacticalDeck.recyclable(team.id) : [],
       activeChallenges: activeChallenges(team),
       undercoverUntil: team.undercover ? Math.min(team.undercover.expiresAt, deadline) : null,
       extraDrawPending: Boolean(team.extraDraw),
@@ -989,6 +991,23 @@ export function createClaimTeamMatch({
     return payment;
   }
 
+  function activateRecycle(actor: string, input: ClaimTeamRecycleAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { actionId, instanceId, targetInstanceId } = input;
+    if (!isActionId(actionId) || !isActionId(instanceId) || !isActionId(targetInstanceId)) {
+      return reject("invalid-request");
+    }
+    const result = tacticalDeck.recycle(team.id, {
+      activationId: actionId, played: instanceId, recover: targetInstanceId,
+    });
+    if (!result.ok) return result;
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "recycle", at });
+    return result;
+  }
+
   function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -1165,13 +1184,14 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),
       release: captainInventoryAction(tacticalDeck.release),
       pay: captainInventoryAction(tacticalDeck.pay),
       finishActive: captainInventoryAction(tacticalDeck.finishActive),
+      recycle: captainInventoryAction(tacticalDeck.recycle),
     },
     advance: reconcile,
   };

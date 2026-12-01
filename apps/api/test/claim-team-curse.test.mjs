@@ -705,3 +705,105 @@ test("D13 a Stakeout ignores its own starts and settles once in accepted order f
   assert.equal(f.facts.filter(event => event.cardType === "stakeout" && event.outcome === "signal-seen").length, 1);
   assert.equal(f.loc(stakeout).reason, "played");
 });
+
+test("C16/C17/C21/C23 Recycle recovers own played Defense/Espionage with exact provenance, full-hand net cap, and reshuffle/cutoff rejection", async () => {
+  const f = fixture(1_800);
+  // Seed A with Shield (instant Defense), Safe Passage (timed Defense), Double Agent (instant Espionage), Fog (Curse), Recycle.
+  const [shield, safePassage, doubleAgent, fog, recycle1] = f.hand("a", ["shield", "safe-passage", "double-agent", "fog", "recycle"]);
+  const [bShield, bCounter] = f.hand("b", ["shield", "counter"]);
+
+  // B plays Shield at L1 (initially owned by B) -> must NEVER be recyclable by A or visible in A's view.
+  assert.equal(f.shield("b", bShield, "L1").ok, true);
+  assert.deepEqual(f.view("a").recyclableCards, []);
+  assert.deepEqual(f.view("b").recyclableCards, [bShield]);
+  assert.equal(f.match.overview().recyclableCards, undefined);
+  assert.ok(!JSON.stringify(f.view("a")).includes(bShield.instanceId));
+
+  // A plays Safe Passage (active 5m) and casts Fog sacrificing Shield (payment -> excluded!).
+  assert.equal(f.act("a", safePassage).ok, true);
+  assert.equal(f.attack("a", fog, shield, "C").ok, true);
+  assert.deepEqual(f.loc(shield), { kind: "discard", teamId: "A", reason: "payment" });
+  assert.deepEqual(f.loc(safePassage), { kind: "active", teamId: "A", activationId: "cast-1" });
+  assert.deepEqual(f.view("a").recyclableCards, []);
+
+  // Fill A's hand to 5 cards (keeping recycle1, doubleAgent, extraRecycle + 2 fillers) and decline the rest ("released").
+  const res1 = f.match.tactical.reserve("a", { reservationId: "res-declined", count: 50 });
+  const extraShield = res1.cards.find(c => c.cardType === "shield");
+  const extraRecycle = res1.cards.find(c => c.cardType === "recycle");
+  const fillerCards = res1.cards.filter(c => c.instanceId !== extraShield.instanceId && c.instanceId !== extraRecycle.instanceId).slice(0, 2);
+  assert.equal(f.match.tactical.resolve("a", {
+    reservationId: "res-declined", keep: [extraRecycle.instanceId, ...fillerCards.map(c => c.instanceId)], replace: [],
+  }).ok, true);
+  assert.equal(f.view("a").hand.length, 5);
+  assert.equal(f.loc(extraShield).reason, "released");
+
+  // Also test replaced card from full hand ("replaced") is excluded from Recycle.
+  const repRes = f.match.tactical.reserve("a", { reservationId: "res-replace", count: 1 });
+  assert.equal(repRes.ok, true);
+  assert.equal(f.match.tactical.resolve("a", {
+    reservationId: "res-replace", keep: [repRes.cards[0].instanceId], replace: [fillerCards[0].instanceId],
+  }).ok, true);
+  assert.equal(f.loc(fillerCards[0]).reason, "replaced");
+
+  // Now A plays Double Agent (instant Espionage -> played discard) and tops hand back up to 5 with another card.
+  assert.equal(f.match.activateEspionageCard("a", {
+    cardType: "double-agent", actionId: "da-1", instanceId: doubleAgent.instanceId, targetTeamId: "B", queriedCardType: "counter",
+  }).ok, true);
+  assert.deepEqual(f.loc(doubleAgent), { kind: "discard", teamId: "A", reason: "played" });
+  const topUp = f.match.tactical.reserve("a", { reservationId: "res-topup", count: 1 });
+  assert.equal(f.match.tactical.resolve("a", {
+    reservationId: "res-topup", keep: [topUp.cards[0].instanceId], replace: [],
+  }).ok, true);
+  assert.equal(f.view("a").hand.length, 5);
+
+  // Only Double Agent is currently eligible (Safe Passage is active, Shield was payment, extraShield was declined, Fog is active Curse).
+  assert.deepEqual(f.view("a").recyclableCards, [doubleAgent]);
+
+  // Reject captain-only, active target, payment target, declined target, replaced target, opponent target, self-target atomically.
+  const cast = (actor, instanceId, targetInstanceId, actionId) =>
+    f.match.activateRecycle(actor, { instanceId, targetInstanceId, actionId });
+  const beforeRejects = f.snap();
+  assert.equal(cast("a2", recycle1.instanceId, doubleAgent.instanceId, "mem").error, "captain-only");
+  assert.equal(cast("a", recycle1.instanceId, safePassage.instanceId, "active-sp").error, "recycle-target-unavailable");
+  assert.equal(cast("a", recycle1.instanceId, shield.instanceId, "paid-shield").error, "recycle-target-unavailable");
+  assert.equal(cast("a", recycle1.instanceId, extraShield.instanceId, "declined-shield").error, "recycle-target-unavailable");
+  assert.equal(cast("a", recycle1.instanceId, fillerCards[0].instanceId, "replaced-card").error, "recycle-target-unavailable");
+  assert.equal(cast("a", recycle1.instanceId, bShield.instanceId, "rival-shield").error, "recycle-target-unavailable");
+  assert.equal(cast("a", recycle1.instanceId, recycle1.instanceId, "self").error, "invalid-recycle-target");
+  assert.deepEqual(f.snap(), beforeRejects);
+
+  // Expire Safe Passage (300s) and Fog (480s): Safe Passage becomes recyclable, Fog (Curse) does NOT.
+  f.at(480);
+  f.match.advance();
+  assert.deepEqual(f.loc(safePassage), { kind: "discard", teamId: "A", reason: "played" });
+  assert.deepEqual(f.loc(fog), { kind: "discard", teamId: "A", reason: "played" });
+  assert.deepEqual(f.view("a").recyclableCards, [doubleAgent, safePassage]);
+  assert.equal(cast("a", recycle1.instanceId, fog.instanceId, "curse-fog").error, "recycle-target-unavailable");
+
+  // Full-hand net capacity (5 cards including recycle1 -> frees 1 slot + recovers safePassage -> 5 cards, exact instanceId, no clone).
+  assert.equal(cast("a", recycle1.instanceId, safePassage.instanceId, "rec-1").ok, true);
+  assert.equal(f.view("a").hand.length, 5);
+  assert.ok(f.view("a").hand.some(c => c.instanceId === safePassage.instanceId));
+  assert.deepEqual(f.loc(recycle1), { kind: "discard", teamId: "A", reason: "played" });
+  assert.equal(new Set(f.snap().tacticalDeck.cards.map(c => c.instanceId)).size, 60);
+  // Recycle itself cannot be recovered by the second Recycle.
+  assert.equal(cast("a", extraRecycle.instanceId, recycle1.instanceId, "rec-self-type").error, "recycle-target-unavailable");
+  // Stale already-recovered instance and duplicate actionId rejected.
+  assert.equal(cast("a", extraRecycle.instanceId, safePassage.instanceId, "rec-stale").error, "recycle-target-unavailable");
+  assert.equal(cast("a", extraRecycle.instanceId, doubleAgent.instanceId, "rec-1").error, "activation-used");
+
+  // Reshuffle clears discard provenance: reserve triggers refill() so doubleAgent moves to draw -> no longer recyclable!
+  const sweep = f.match.tactical.reserve("c", { reservationId: "trigger-reshuffle", count: 55 });
+  assert.equal(sweep.ok, true);
+  assert.deepEqual(f.view("a").recyclableCards, []);
+  assert.equal(cast("a", extraRecycle.instanceId, doubleAgent.instanceId, "rec-reshuffled").error, "recycle-target-unavailable");
+  assert.equal(f.match.tactical.release("c", "trigger-reshuffle", "expired").ok, true);
+  assert.equal(cast("a", extraRecycle.instanceId, doubleAgent.instanceId, "rec-expired").error, "recycle-target-unavailable");
+
+  // Cutoff rejects Recycle and clears recyclableCards.
+  assert.equal(f.match.activateCurseCard("b", { cardType: "counter", instanceId: bCounter.instanceId, actionId: "noop" }).error, "no-active-curse");
+  f.at(1_800);
+  assert.deepEqual(f.view("a").recyclableCards, []);
+  assert.equal(cast("a", extraRecycle.instanceId, doubleAgent.instanceId, "rec-cutoff").error, "game-ended");
+  assert.equal(f.loc(extraRecycle).kind, "hand");
+});

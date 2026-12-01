@@ -67,6 +67,8 @@ const errors: Record<string, string> = {
   "cooldown-unavailable": "Waktu tunggu percobaan ulang sudah berakhir atau tidak tersedia.",
   "cooldown-changed": "Waktu tunggu percobaan ulang berubah. Pilih ulang landmark.",
   "second-chance-already-used": "Tim sudah menggunakan Second Chance di landmark ini.",
+  "invalid-recycle-target": "Pilih kartu Defense atau Espionage yang pernah dimainkan timmu dari buangan.",
+  "recycle-target-unavailable": "Kartu pilihan sudah tidak tersedia di buangan tim.",
   "extra-draw-pending": "Extra Draw sudah aktif untuk penemuan berikutnya.",
   "decoy-active": "Tim masih memiliki Decoy aktif.",
   "decoy-target-unavailable": "Landmark ini terkunci atau sedang menjadi lokasi tantangan timmu.",

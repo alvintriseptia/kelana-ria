@@ -12,6 +12,10 @@ const copies: Record<ClaimTeamCardType, number> = {
   undercover: 3, decoy: 2, "double-agent": 3, wiretap: 2, stakeout: 2,
 };
 const composition = Object.entries(copies) as [ClaimTeamCardType, number][];
+const recyclableCardTypes: ReadonlySet<ClaimTeamCardType> = new Set([
+  "shield", "counter", "safe-passage",
+  "undercover", "decoy", "double-agent", "wiretap", "stakeout",
+]);
 
 export function isClaimTeamCardType(value: unknown): value is ClaimTeamCardType {
   return typeof value === "string" && Object.hasOwn(copies, value);
@@ -247,8 +251,46 @@ export function createClaimTeamTacticalDeck(
     return accepted;
   }
 
+  function isRecyclableFor(teamId: string, card: StoredCard | undefined): card is StoredCard {
+    return Boolean(
+      card &&
+      card.location.kind === "discard" &&
+      card.location.teamId === teamId &&
+      card.location.reason === "played" &&
+      recyclableCardTypes.has(card.cardType),
+    );
+  }
+
+  function recyclable(teamId: string) {
+    if (!teams.has(teamId)) return [];
+    return state.cards
+      .filter(card => isRecyclableFor(teamId, card))
+      .sort((a, b) => a.cardType.localeCompare(b.cardType) || a.instanceId.localeCompare(b.instanceId))
+      .map(details);
+  }
+
+  function recycle(teamId: string, { activationId, played, recover }: { activationId: string; played: string; recover: string }) {
+    if (!teams.has(teamId) || !validId(activationId) || !validId(played) || !validId(recover)) {
+      return reject("invalid-activation");
+    }
+    const key = keyFor(teamId, activationId);
+    if (activations.has(key)) return reject("activation-used");
+    const hand = teamHand(teamId);
+    const playedCard = hand.find(card => card.instanceId === played && card.cardType === "recycle");
+    if (!playedCard) return reject("card-unavailable");
+    if (played === recover) return reject("invalid-recycle-target");
+    const target = cards.get(recover);
+    if (!isRecyclableFor(teamId, target)) return reject("recycle-target-unavailable");
+    // Casting Recycle frees its own hand slot before adding the recovered instance (net hand change = 0).
+    if (hand.length - 1 + 1 > CLAIM_TEAM_HAND_CAP) return reject("hand-full");
+    discard(playedCard, teamId, "played");
+    target.location = { kind: "hand", teamId };
+    activations.add(key);
+    return accepted;
+  }
+
   return {
-    reserve, resolve, pay, finishActive,
+    reserve, resolve, pay, finishActive, recycle, recyclable,
     release: (teamId: string, reservationId: string, reason?: "released" | "expired") =>
       resolve(teamId, { reservationId, keep: [], replace: [] }, reason),
     reserved: (teamId: string, reservationId: string) =>
