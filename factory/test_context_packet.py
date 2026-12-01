@@ -80,6 +80,48 @@ class ContextTests(unittest.TestCase):
         self.assertIn(cp.SKILLS + cp.INTERACTION, packet["required_guidance"])
         self.assertNotIn(cp.SKILLS + cp.VISUAL, packet["required_guidance"])
 
+    def test_ux_skills_route_only_for_relevant_outcomes(self):
+        index = cp.Index(ROOT, "HEAD")
+        cases = (
+            ("Studio workflow redesign", "Simplify creator navigation.",
+             {cp.UX_PLANNING, cp.UX_FOUNDATIONS}),
+            ("Gameplay onboarding", "Make the first player task discoverable.",
+             {cp.UX_PLANNING, cp.UX_FOUNDATIONS}),
+            ("UX audit of Studio", "Review usability.",
+             {cp.UX_FOUNDATIONS, cp.UX_AUDIT}),
+            ("Verify critical user journeys", "Replay the creator flow.",
+             {cp.UX_FOUNDATIONS, cp.UX_AUDIT}),
+            ("Card reveal animation", "Polish spring motion.", set()),
+            ("Fix Studio copy", "Correct a button label.", set()),
+            ("API contract validation", "Validate provider response.", set()),
+            ("Game UI visual review", "Audit HUD screenshots.", set()),
+        )
+        candidates = {cp.UX_PLANNING, cp.UX_FOUNDATIONS, cp.UX_AUDIT}
+        for title, outcome, expected in cases:
+            with self.subTest(title=title):
+                issue = sample(title=title, body=f"## Outcome\n{outcome}\n\n"
+                               "## Dependencies\nNone\n\n## Requirements\n"
+                               "Preserve usability, navigation and user journey verification.")
+                args = (index, issue, [], [], index.sha, index.sha)
+                packet = cp.build_packet(*args, limit=0)
+                self.assertEqual(packet, cp.build_packet(*args, limit=0))
+                actual = {s for s in candidates if cp.SKILLS + s in packet["required_guidance"]}
+                self.assertEqual(actual, expected)
+                self.assertEqual(packet["issue"]["body"], issue["body"])
+                if expected:
+                    self.assertIn(cp.SKILLS + cp.MOBILE[0], packet["required_guidance"])
+                for skill in expected:
+                    self.assertIn(cp.SKILLS + skill, index.paths)
+                    self.assertEqual(index.lines(cp.SKILLS + skill)[0], "---")
+
+    def test_ux_explicit_widening(self):
+        index = cp.Index(ROOT, "HEAD")
+        issue = sample(title="Fix behavior", body="## Outcome\nFix behavior.\n## Dependencies\nNone")
+        packet = cp.build_packet(index, issue, [], [], index.sha, index.sha,
+                                 explicit=("ux",), limit=0)
+        for skill in (cp.UX_PLANNING, cp.UX_FOUNDATIONS, cp.UX_AUDIT):
+            self.assertIn(cp.SKILLS + skill, packet["required_guidance"])
+
     def test_claim_packet_points_to_foundation_without_prototype_scenarios(self):
         index = cp.Index(ROOT, "HEAD")
         body = ("See [ownership](docs/foundation/02-claim-the-city-rulebook.md"
