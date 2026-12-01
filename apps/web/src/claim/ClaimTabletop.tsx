@@ -318,7 +318,7 @@ function Board({ room, board, act, busy, events }: {
         onSecondChance={(instanceId, landmarkId, expectedCooldownUntil) =>
           action("activate-second-chance", { instanceId, landmarkId, expectedCooldownUntil })}
         onExtraDraw={instanceId => action("activate-extra-draw", { instanceId })}
-        onUndercover={instanceId => action("activate-espionage-card", { instanceId, cardType: "undercover" })}
+        onEspionageCard={selection => action("activate-espionage-card", selection)}
         onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
@@ -441,6 +441,15 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
     {team.undercoverUntil !== null && team.undercoverUntil > now && <p role="status">
       Undercover · Tantangan tim tersembunyi · <span aria-live="off">{duration(team.undercoverUntil - now)}</span> tersisa.
     </p>}
+    {team.decoy && team.decoy.expiresAt > now && <p role="status">
+      Decoy · {name(team.decoy.landmarkId)} · <span aria-live="off">{duration(team.decoy.expiresAt - now)}</span> tersisa.
+    </p>}
+    {team.stakeout && team.stakeout.expiresAt > now && <p role="status">
+      Stakeout · {name(team.stakeout.landmarkId)} · <span aria-live="off">{duration(team.stakeout.expiresAt - now)}</span> tersisa.
+    </p>}
+    {team.stakeoutSignal && <p role="status">
+      Stakeout · Aktivitas {teamName(team.stakeoutSignal.teamId)} terlihat di {name(team.stakeoutSignal.landmarkId)}.
+    </p>}
     <CurseStatus curse={team.curse} now={now} duration={duration} name={name} />
   </aside>;
 }
@@ -533,7 +542,7 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
   const teams = [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
   const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team) ||
     ("targetTeamId" in event && event.targetTeamId === team)) && (!activity || event.activity === activity));
-  const effectEnd = { "next-discovery": "terpakai pada penemuan berikutnya", "discovered-elsewhere": "berakhir karena penemuan di landmark lain", expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
+  const effectEnd = { "signal-seen": "menangkap aktivitas terlihat", "next-discovery": "terpakai pada penemuan berikutnya", "discovered-elsewhere": "berakhir karena penemuan di landmark lain", expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
   return <section aria-labelledby="tabletop-history">
     <h3 id="tabletop-history">Riwayat virtual</h3>
     <div class="tabletop-actions">

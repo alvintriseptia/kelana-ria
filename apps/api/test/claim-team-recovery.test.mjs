@@ -1389,3 +1389,82 @@ test("D12 Extra Draw recovers at every speed and respects due success, concurren
     assert.ok(!JSON.stringify(history).includes(instanceId));
   });
 });
+
+test("D13 newly visible real and Decoy activity settles only its authorized Stakeout across SSE and restart", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], startAt: team => team === "C" ? "L2" : "L1",
+      geography: { extraOffsets: [0.003] },
+      challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 8 * minute, successProbability: 1 })),
+    });
+    const { A: [decoy, spareDecoy, undercover], B: [watchL1], C: [watchL3] } = seedTacticalHands(f, {
+      A: ["decoy", "decoy", "undercover"], B: ["stakeout"], C: ["stakeout"],
+    });
+    const cast = (actor, cardType, instanceId, actionId, landmarkId) => f.act(actor, "activate-espionage-card", {
+      cardType, instanceId, actionId, ...(landmarkId ? { landmarkId } : {}),
+    });
+    const real = { teamId: "A", landmarkId: "L1" };
+    const decoyIndicator = { teamId: "A", landmarkId: "L3" };
+    const start = await f.act("a", "start", { landmarkId: "L1", actionId: "visible" });
+    assert.equal(start.status, 200);
+    assert.equal((await cast("b", "stakeout", watchL1, "watch-real", "L1")).status, 200);
+    assert.equal((await f.read("b2")).match.stakeoutSignal, null);
+    assert.equal((await cast("c", "stakeout", watchL3, "watch-decoy", "L3")).status, 200);
+    assert.equal((await cast("b", "stakeout", watchL1, "stack", "L2")).body.error, "stakeout-active");
+    f.gameAt(f.anchor + 4 * second);
+    const controller = new AbortController();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      const revision = await watchTeamRevisions(f, "c2", signal);
+      await revision();
+      const target = (await f.read("a")).match.landmarks.find(point => point.id === "L3");
+      assert.equal(target.canRequestDecoy, true);
+      assert.ok(!(await f.read("a")).tabletop.movement.destinations.some(destination => destination.landmarkId === "L3"));
+      assert.equal((await cast("a", "decoy", decoy, "own", "L1")).body.error, "decoy-target-unavailable");
+      const replies = await Promise.all([
+        cast("a", "decoy", decoy, "decoy", "L3"), cast("a", "decoy", decoy, "decoy", "L3"),
+      ]);
+      assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+      await revision(replies.find(reply => reply.status === 200).body.revision);
+      const c = (await f.read("c2")).match;
+      assert.deepEqual(c.activeChallenges, [real, decoyIndicator]);
+      assert.deepEqual(c.stakeoutSignal, decoyIndicator);
+      assert.equal(c.stakeout, null);
+      assert.equal((await f.read("b2")).match.stakeoutSignal, null);
+      assert.equal((await f.read("a2")).match.stakeoutSignal, null);
+      assert.equal((await f.read("host")).match.stakeoutSignal, undefined);
+      assert.deepEqual((await f.read("host")).match.activeChallenges, [real]);
+      assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+      assert.equal((await cast("a", "decoy", spareDecoy, "another", "L2")).body.error, "decoy-active");
+    } finally {
+      controller.abort();
+    }
+    const concealedAt = f.anchor + 8 * second;
+    f.gameAt(concealedAt);
+    assert.equal((await cast("a", "undercover", undercover, "hide")).status, 200);
+    await f.restartGameAt(f.anchor + 12 * second);
+    assert.deepEqual((await f.read("b")).match.activeChallenges, [decoyIndicator]);
+    assert.deepEqual((await f.read("c2")).match.stakeoutSignal, decoyIndicator);
+    assert.equal((await f.read("a2")).match.attempt.id, start.body.attemptId);
+    assert.deepEqual((await f.read("a2")).match.activeChallenges, [real]);
+    f.gameAt(f.anchor + 184 * second);
+    assert.deepEqual((await f.read("b")).match.activeChallenges, []);
+    assert.equal((await f.read("b2")).match.stakeoutSignal, null);
+
+    const visibleAt = concealedAt + 5 * minute;
+    f.gameAt(visibleAt - speed);
+    assert.equal((await f.read("b2")).match.stakeoutSignal, null);
+    f.gameAt(visibleAt);
+    const [current, refreshed] = await Promise.all([f.read("b"), f.read("b2")]);
+    assert.deepEqual(current.match.stakeoutSignal, real);
+    assert.deepEqual(refreshed.match.stakeoutSignal, real);
+    assert.equal(refreshed.match.stakeout, null);
+    assert.deepEqual((await f.read("c2")).match.stakeoutSignal, decoyIndicator);
+
+    f.gameAt(f.deadline);
+    const history = (await f.send("b2", "read-claim-team-history")).body.events;
+    assert.equal(history.filter(event => event.cardType === "stakeout" && event.outcome === "signal-seen").length, 2);
+    assert.equal(history.filter(event => event.cardType === "decoy" && event.kind === "activated").length, 1);
+    assert.ok(!history.some(event => event.activity === "challenge" && event.landmarkId === "L3"));
+  });
+});

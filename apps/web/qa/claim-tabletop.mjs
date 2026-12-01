@@ -363,6 +363,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyEspionage(curseFixture);
     await verifySacrificeMaster(curseFixture);
     await verifyExtraDraw(curseFixture);
+    await verifyDecoyAndStakeout(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -976,4 +977,67 @@ async function verifyExtraDraw(fixture) {
   await a.page.screenshot({ path: join(results, "claim-tabletop-extra-draw-390.png"), fullPage: true });
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyDecoyAndStakeout(fixture) {
+  const { results, advance, cards, click, fit, walkTo } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "decoy-stakeout", "46", { "reward-1": { durationMs: 8 * 60_000 } });
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Decoy"]);
+  await keep(b, hall, ["Stakeout"]);
+  await click(b.page, "Pilih Stakeout");
+  const watch = panel(b, "Stakeout");
+  const confirm = watch.getByRole("button", { name: "Gunakan 1 Stakeout", exact: true });
+  assert.ok(await confirm.isDisabled());
+  await click(watch.getByRole("group", { name: "Target Stakeout" }), stop.name);
+  await confirm.press("Enter");
+  await status(b, "Stakeout digunakan.").waitFor();
+  const signal = actor => status(actor, "Stakeout · Aktivitas Tim Timur terlihat di Pos Hadiah 1.");
+  assert.equal(await signal(b).count(), 0);
+
+  const real = { name: "Pos Hadiah 2" };
+  await click(a.page, "Peta");
+  await click(b.page, "Peta");
+  const canvas = await b.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await walkTo(a, real.name);
+  await start(a, real);
+  const marker = (actor, name) => actor.page.getByLabel("Daftar landmark").getByRole("button", {
+    name: new RegExp(`${name}.*Tantangan aktif.*Tim Timur`),
+  });
+  const fakeMap = b.page.getByTestId("tabletop-map").getByRole("button", { name: /Pos Hadiah 1.*Tantangan aktif.*Tim Timur/ });
+  await marker(b, real.name).waitFor();
+  assert.equal(await signal(b).count(), 0);
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await cards(a.page);
+  await click(a.page, "Pilih Decoy");
+  const decoy = panel(a, "Decoy");
+  const targets = decoy.getByRole("group", { name: "Target Decoy" });
+  assert.equal(await targets.getByRole("button", { name: real.name, exact: true }).count(), 0);
+  const pick = targets.getByRole("button", { name: stop.name, exact: true });
+  await pick.click();
+  assert.ok((await pick.boundingBox()).height >= 44);
+  await click(decoy, "Gunakan 1 Decoy");
+  await status(a, "Decoy digunakan.").waitFor();
+  await marker(b, stop.name).waitFor();
+  await fakeMap.waitFor({ state: "attached" });
+  await marker(b, real.name).waitFor();
+  await signal(b).waitFor();
+  assert.equal(await signal(a).count(), 0);
+  assert.equal(await signal(observer).count(), 0);
+  assert.equal(await marker(observer, stop.name).count(), 0);
+  await fit(a.page);
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-stakeout-320.png"), fullPage: true });
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+  await b.page.reload();
+  await signal(b).waitFor();
+  assert.equal(await signal(b).count(), 1);
+  advance(3 * 60_000);
+  await marker(b, stop.name).waitFor({ state: "hidden" });
+  await marker(b, real.name).waitFor();
 }

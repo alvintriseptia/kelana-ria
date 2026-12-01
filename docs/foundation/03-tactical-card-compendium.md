@@ -72,6 +72,12 @@ The next unique successful discovery consumes the pending Extra Draw even when t
 
 Undercover and Decoy may combine. At most one false landmark indicator per team. The actual challenge indicator remains visible unless Undercover hides it. Wiretap can expose permitted use information, including activation of Undercover, without exposing a hidden location. Enforce these effects in server projections, feeds and SSE. Preserve real ownership, queue, score, GPS, safety and organizer data. Private authorized post-game history shows actual significant events.
 
+### Decoy targets and Stakeout visibility (D13)
+
+Decoy may select an existing landmark that is unlocked and is distinct from the caster team's current challenge landmark. Caster route reachability does not restrict the target. Opponents see at most one false indicator from the team for three game minutes. The real challenge remains visible unless Undercover hides it. Team and organizer views retain actual challenge activity.
+
+Stakeout watches a selected existing landmark for one newly visible opponent indicator after activation, for up to fifteen game minutes. Existing visible activity at activation does not trigger. A newly visible Decoy or a still-running challenge revealed when Undercover expires qualifies. Hidden activity and refresh or reconnect do not trigger. Settle once in authoritative event order. Send the team and landmark identifiers privately to the watching team. Preserve real challenge, navigation, ownership, score, queue and factual history. [Owner approval in #328](https://github.com/alvintriseptia/kelana-ria/issues/328)
+
 ## Remaining questions
 
 Resolve filtering before first success, exact Wiretap payload, target/no-op edges such as Empty Pocket on keep-1 and expiry/cancellation provenance in the relevant [delivery slices](05-decision-log.md#remaining-technical-and-field-questions). Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.

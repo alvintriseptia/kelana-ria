@@ -66,7 +66,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
 const extraDrawFields = ["actionId", "instanceId"];
-const espionageFields = ["actionId", "instanceId", "cardType"];
+const espionageFields = ["actionId", "instanceId", "cardType", "landmarkId"];
 const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId", "landmarkId", "sacrificeIds"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const secondChanceFields = ["landmarkId", "actionId", "instanceId", "expectedCooldownUntil"];
@@ -312,9 +312,13 @@ export function createClaimTeamRoomStore({
   }
 
   function espionageActivation(match: Match, actor: string, input: Record<string, unknown>) {
-    const { actionId, instanceId, cardType } = input;
-    if (typeof actionId !== "string" || typeof instanceId !== "string" || cardType !== "undercover") return reject("invalid-request");
-    return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
+    const { actionId, instanceId, cardType, landmarkId } = input;
+    if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    if (cardType === "undercover" && landmarkId === undefined) return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
+    if ((cardType === "decoy" || cardType === "stakeout") && typeof landmarkId === "string") {
+      return match.activateEspionageCard(actor, { actionId, instanceId, cardType, landmarkId });
+    }
+    return reject("invalid-request");
   }
 
   function shieldActivation(match: Match, actor: string, input: Record<string, unknown>, fix?: LocationFix) {
