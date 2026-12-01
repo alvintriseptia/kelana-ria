@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import batch_plan
 import context_packet
 import delivery
 import workflow
@@ -268,11 +269,13 @@ def main():
     context_packet.register(commands)
     delivery.register(commands)
     workflow.register(commands)
+    batch_plan.register(commands)
     args = parser.parse_args()
     root = Path(__file__).resolve().parent.parent
     if (context_packet.dispatch(args, root, api, dependencies)
             or delivery.dispatch(args, root, sys.modules[__name__])
-            or workflow.dispatch(args, root, api, dependencies)):
+            or workflow.dispatch(args, root, api, dependencies)
+            or batch_plan.dispatch(args, root, sys.modules[__name__])):
         return
     base = current_main(root)
     if args.command == "pickup":
