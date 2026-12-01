@@ -351,10 +351,12 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await east.page.getByText(/Hasil tantangan virtual gagal/).waitFor();
     await fit(east.page);
     await east.page.screenshot({ path: join(results, "claim-tabletop-results-390.png"), fullPage: true });
-    await verifyCurseCards({
+    const curseFixture = {
       origin, version, draft, routes, challenges, databasePath, results, east, west, member,
       click, fit, place, advance, cards, offer, walkTo, shortSuccess,
-    });
+    };
+    await verifyCurseCards(curseFixture);
+    await verifyChallengeRestrictions(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -378,12 +380,11 @@ function seedDeck(databasePath, packId, seed) {
   }
 }
 
-async function verifyCurseCards({
-  origin, version, draft, routes, challenges, databasePath, results, east, west, member, click, fit, place,
-  advance, cards, offer, walkTo, shortSuccess,
-}) {
+async function openCurseTestRoom({
+  origin, version, draft, routes, challenges, databasePath, east, west, member, click, place, cards, offer,
+}, suffix, seed) {
   const bundle = structuredClone(draft);
-  const packId = bundle.pack.meta.packId + "-curse";
+  const packId = `${bundle.pack.meta.packId}-${suffix}`;
   bundle.pack.meta.packId = packId;
   const [garden, hall] = bundle.pack.geography.landmarks;
   hall.challenge.effortMinutes = 7;
@@ -409,7 +410,7 @@ async function verifyCurseCards({
   await Promise.all([a, b, observer].map(actor => actor.page.goto(url)));
   for (const actor of [a, b]) await actor.send("set-claim-team-ready", { ready: true });
   await a.send("start-claim-team-match");
-  seedDeck(databasePath, packId, "12c4");
+  seedDeck(databasePath, packId, seed);
 
   async function start(actor, checkpoint) {
     await place(actor.page, checkpoint.name);
@@ -426,6 +427,13 @@ async function verifyCurseCards({
   const panel = (actor, name) => actor.page.getByRole("region", { name: `Aktivasi ${name}` });
   const effect = actor => actor.page.getByRole("region", { name: "Efek kartu tim" });
   const status = (actor, text) => actor.page.getByRole("status").getByText(text);
+  return { a, b, observer, garden, hall, stop, start, keep, panel, effect, status };
+}
+
+async function verifyCurseCards(fixture) {
+  const { results, click, fit, advance, cards, walkTo, shortSuccess } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
+    await openCurseTestRoom(fixture, "curse", "12c4");
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
@@ -512,4 +520,100 @@ async function verifyCurseCards({
   await a.page.getByText(/Fragile Shield diakhiri oleh Counter/).waitFor();
   await a.page.getByText(/Safe Passage berakhir/).waitFor();
   await a.page.getByText(/Fragile Shield berakhir · Target Tim Barat/).waitFor();
+}
+
+async function verifyChallengeRestrictions(fixture) {
+  const { results, advance, cards, click, fit, place, shortSuccess, walkTo } = fixture;
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
+    await openCurseTestRoom(fixture, "restrictions", "2dc8");
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Silent Hand", "Safe Passage"]);
+  await keep(b, hall, ["Counter", "Silent Hand"]);
+  await cards(observer.page);
+  await observer.page.getByRole("list", { name: "Inventaris tim" }).getByText("Silent Hand", { exact: true }).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: "Pilih Silent Hand" }).count(), 0);
+
+  await click(a.page, "Pilih Silent Hand");
+  const attack = panel(a, "Silent Hand");
+  await click(attack, "Tim Barat");
+  assert.ok(await attack.getByRole("button", { name: "Gunakan Silent Hand" }).isDisabled());
+  await click(attack, "Safe Passage");
+  await click(attack, "Gunakan Silent Hand");
+  await status(a, "Silent Hand digunakan.").waitFor();
+  await effect(b).getByText(/Curse baru tidak dapat digunakan/).waitFor();
+  assert.equal(await effect(observer).count(), 0);
+  await click(b.page, "Pilih Silent Hand");
+  const blocked = panel(b, "Silent Hand");
+  await blocked.getByText(/Silent Hand memblokir/).waitFor();
+  assert.ok(await blocked.getByRole("button", { name: "Gunakan Silent Hand" }).isDisabled());
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-silent-hand-320.png"), fullPage: true });
+  await click(b.page, "Pilih Counter");
+  await click(panel(b, "Counter"), "Gunakan Counter");
+  await status(b, "Counter digunakan.").waitFor();
+  await effect(b).getByText(/Curse baru tidak dapat digunakan/).waitFor({ state: "hidden" });
+  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+
+  await click(a.page, "Peta");
+  await shortSuccess(a, stop);
+  await keep(a, stop, ["Detour", "Shield"]);
+  await click(a.page, "Pilih Detour");
+  const detour = panel(a, "Detour");
+  assert.ok(await detour.getByRole("button", { name: "Tim Barat · Tidak tersedia" }).isDisabled());
+  await click(a.page, "Peta");
+  const waiting = (await b.send("read-claim-team-match")).match;
+  advance(waiting.curse.immunityUntil - waiting.now);
+  const rivalStop = { name: "Pos Hadiah 2" };
+  const alternative = { name: "Pos Hadiah 3" };
+  await shortSuccess(a, rivalStop);
+  await keep(a, rivalStop, ["Double Agent"]);
+  await click(b.page, "Peta");
+  await walkTo(b, rivalStop.name);
+  await start(b, rivalStop);
+  advance(4_000);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await cards(b.page);
+  const queued = (await b.send("read-claim-team-match")).match;
+
+  await click(a.page, "Pilih Detour");
+  await click(detour, "Tim Barat");
+  const eligibleLandmarks = detour.getByRole("group", { name: "Landmark Detour" });
+  assert.equal(await eligibleLandmarks.getByRole("button", { name: rivalStop.name, exact: true }).count(), 0);
+  await click(eligibleLandmarks, stop.name);
+  const confirmDetour = detour.getByRole("button", { name: "Gunakan Detour" });
+  await click(detour, "Shield");
+  assert.ok(await confirmDetour.isDisabled());
+  await click(detour, "Double Agent");
+  await confirmDetour.click();
+  await status(a, "Detour digunakan.").waitFor();
+  await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor();
+  assert.equal(await effect(observer).count(), 0);
+  const affected = (await b.send("read-claim-team-match")).match;
+  assert.deepEqual(affected.claimRight, queued.claimRight);
+  assert.deepEqual(affected.rewardOffers, queued.rewardOffers);
+  await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-detour-320.png"), fullPage: true });
+
+  await click(b.page, "Lanjut eksplorasi");
+  await click(b.page, "Peta");
+  await walkTo(b, stop.name);
+  await place(b.page, stop.name);
+  await b.page.getByText(/Detour memblokir tantangan baru di sini/).waitFor();
+  assert.ok(await b.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
+  await shortSuccess(b, alternative);
+  await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor({ state: "hidden" });
+  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+
+  const last = (await b.send("read-claim-team-match")).match;
+  advance(last.deadline - last.now);
+  await a.page.getByRole("heading", { name: "Hasil akhir · Uji virtual" }).waitFor();
+  await click(a.page, "Skor");
+  await click(a.page, "Buka riwayat virtual");
+  await a.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("tactical");
+  await a.page.getByText(/Detour berakhir karena penemuan di landmark lain/).waitFor();
 }

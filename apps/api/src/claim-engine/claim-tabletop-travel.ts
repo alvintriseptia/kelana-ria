@@ -174,6 +174,10 @@ export function createTabletopTravel(
     move, advance, finish, view, snapshot: () => teams,
     availableAt: (teamId: string, landmarkId: string) => teams.some(team =>
       team.teamId === teamId && !team.trip && "landmarkId" in team.position && team.position.landmarkId === landmarkId),
+    reachableLandmarks: (teamId: string, at: number) => {
+      const team = teams.find(entry => entry.teamId === teamId);
+      return team ? new Set(routesFrom(positionAt(team, at)).keys()) : new Set<string>();
+    },
     nextArrivalAt: () => teams.reduce((at, team) => Math.min(at, team.trip?.arrivesAt ?? Infinity), Infinity),
   };
 }

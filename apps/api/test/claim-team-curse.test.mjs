@@ -39,6 +39,8 @@ function fixture(duration = 7_200) {
     match.activateCurseCard(actor, { ...card, actionId: `cast-${++serial}`, ...fields });
   const attack = (actor, card, sacrifice, targetTeamId = "B", fields) =>
     act(actor, card, { targetTeamId, sacrificeId: sacrifice.instanceId, ...fields });
+  const detour = (actor, card, sacrifices, landmarkId = "L1", fields) =>
+    act(actor, card, { targetTeamId: "B", landmarkId, sacrificeIds: sacrifices.map(item => item.instanceId), ...fields });
   function hand(actor, types) {
     const reservationId = `seed-hand-${actor}`;
     const { cards } = match.tactical.reserve(actor, { reservationId, count: 60 });
@@ -60,8 +62,11 @@ function fixture(duration = 7_200) {
       actionId: `shield-${id}`, instanceId: card.instanceId, landmarkId: id, expectedProtectedUntil: exact(300), fix: fix(id),
     }),
     lock: () => match.permanentLock("b", { actionId: "lock", landmarkId: "L2", fix: fix("L2") }),
-    start: (actor, landmarkId) => match.start(actor, { actionId: `start-${landmarkId}`, landmarkId, fix: fix(landmarkId) }),
-    act, attack, hand, facts,
+    start: (actor, landmarkId, actionId = `start-${landmarkId}`) => match.start(actor, { actionId, landmarkId, fix: fix(landmarkId) }),
+    submit: (actor, attemptId, landmarkId, inputValue = "bridge") => match.submit(actor, {
+      attemptId, actionId: `submit-${attemptId}`, fix: fix(landmarkId), responses: [{ inputValue }],
+    }),
+    act, attack, detour, hand, facts,
     get match() { return match; }, get lobby() { return lobby; },
     restart(saved = match.snapshotState()) {
       const previous = JSON.parse(JSON.stringify(lobby.snapshot()));
@@ -213,4 +218,177 @@ test("C19/C24 cutoff ends both timed effects once, with actual cutoff time and p
   assert.equal(f.view("b").curse.active, null);
   assert.equal(f.view("c").curse.safePassageUntil, null);
   assert.equal(f.facts.filter(event => event.kind === "ended" && event.activity === "tactical").length, 2);
+});
+
+test("C19/C20 Silent Hand blocks every new Curse from the affected team while its earlier cast, attempt and defense continue", () => {
+  const f = fixture();
+  const [silence, payment] = f.hand("a", ["silent-hand", "fog"]);
+  const [existing, incoming, replacement, counter, spare] = f.hand("b", ["fragile-shield", "silent-hand", "fragile-shield", "counter", "fog"]);
+  const [another] = f.hand("c", ["counter"]);
+
+  // The first Curse was already applied to C. B can still keep its active challenge.
+  assert.equal(f.attack("b", existing, spare, "C").ok, true);
+  const attempt = f.start("b", "L3");
+  assert.equal(attempt.ok, true);
+  f.at(1);
+  assert.equal(f.attack("a", silence, payment).ok, true);
+  assert.equal(f.loc(silence).kind, "active");
+  assert.equal(f.loc(payment).reason, "payment");
+  assert.equal(f.view("c").curse.active.cardType, "fragile-shield");
+  assert.equal(f.view("b").attempt.id, attempt.attemptId);
+
+  const blocked = f.snap();
+  assert.equal(f.attack("b", incoming, counter, "A").error, "silent-hand-active");
+  assert.equal(f.attack("b", replacement, counter, "A").error, "silent-hand-active");
+  assert.deepEqual(f.snap(), blocked);
+  f.restart();
+  assert.equal(f.lobby.transfer("b", false, "B", "b2"), undefined);
+  assert.equal(f.act("b", counter).error, "captain-only");
+  assert.equal(f.act("b2", counter).ok, true);
+  assert.equal(f.view("b2").curse.immunityUntil, exact(1201));
+  assert.equal(f.view("c").curse.active.cardType, "fragile-shield");
+  assert.equal(f.attack("b2", incoming, replacement, "A").ok, true);
+  assert.equal(f.act("c", another).ok, true);
+  assert.equal(f.view("a").curse.active.cardType, "silent-hand");
+  f.at(301);
+  assert.equal(f.view("a").curse.active, null);
+  assert.equal(f.loc(incoming).reason, "played");
+});
+
+test("C13/C20 a restored Detour restricts only the affected team's new starts and Counter ends it", async () => {
+  const f = fixture();
+  const [detour, first, second] = f.hand("a", ["detour", "fog", "memory"]);
+  const [counter] = f.hand("b", ["counter"]);
+  const running = f.start("b", "L3");
+  assert.equal(running.ok, true);
+  assert.equal(f.detour("a", detour, [first, second]).ok, true);
+  const saved = f.snap();
+  f.at(10);
+  f.restart(saved);
+  assert.deepEqual(f.view("b2").curse.active, { cardType: "detour", landmarkId: "L1", expiresAt: exact(300) });
+  assert.equal(f.view("a").curse.active, null);
+  assert.ok(!JSON.stringify(f.view("b2")).includes(detour.instanceId));
+  assert.equal(f.start("b", "L1").error, "detour-blocked");
+  assert.equal(f.start("c", "L1").ok, true);
+  assert.equal(f.view("b").attempt.id, running.attemptId);
+  assert.equal((await f.submit("b", running.attemptId, "L3", "wrong")).error, "wrong-answer");
+  assert.equal(f.view("b").curse.active.landmarkId, "L1");
+  assert.equal(f.act("b", counter).ok, true);
+  assert.equal(f.view("b").curse.active, null);
+  assert.equal(f.view("b").curse.immunityUntil, exact(1200));
+  assert.equal(f.start("b", "L1").ok, true);
+  assert.equal(f.loc(detour).reason, "played");
+  assert.equal(f.facts.find(fact => fact.outcome === "countered").landmarkId, "L1");
+});
+
+test("D10.1 and D10.3 success from an already active attempt finishes Detour after the triggering reward", async () => {
+  const f = fixture();
+  const [detour, first, second] = f.hand("a", ["detour", "fog", "memory"]);
+  const running = f.start("b", "L3");
+  const initial = f.view("b");
+  const before = f.snap();
+  for (const [actor, targetId, payment, fields, error] of [
+    ["a2", "L1", [first, second], {}, "captain-only"],
+    ["a", "L3", [first, second], {}, "detour-target-unavailable"],
+    ["a", "missing", [first, second], {}, "detour-target-unavailable"],
+    ["a", "L1", [first, second], { targetTeamId: "A" }, "invalid-curse-target"],
+    ["a", "L1", [first, first], {}, "invalid-payment"],
+    ["a", "L1", [first], {}, "invalid-payment"],
+  ]) {
+    assert.equal(f.detour(actor, detour, payment, targetId, fields).error, error);
+    assert.deepEqual(f.snap(), before);
+  }
+  const projected = f.view("a").curse.targets.find(target => target.teamId === "B");
+  assert.deepEqual(projected.detourLandmarkIds, ["L1", "L2", "L4"]);
+  assert.ok(!Object.hasOwn(f.view("c").curse.targets.find(target => target.teamId === "B"), "detourLandmarkIds"));
+  assert.equal(f.lobby.transfer("a", false, "A", "a2"), undefined);
+  assert.equal(f.detour("a", detour, [first, second]).error, "captain-only");
+  assert.equal(f.detour("a2", detour, [first, second], "L1", { actionId: "detour" }).ok, true);
+  assert.equal(f.detour("a2", detour, [first, second], "L1", { actionId: "detour" }).ok, false);
+  assert.deepEqual(f.view("b").attempt, initial.attempt);
+  assert.equal(f.loc(detour).kind, "active");
+  assert.equal(f.loc(first).reason, "payment");
+  assert.equal(f.loc(second).reason, "payment");
+  assert.ok(f.match.tactical.reserve("c", { reservationId: "exhaust", count: 60 }).cards
+    .every(card => card.instanceId !== detour.instanceId));
+  f.at(10);
+  f.restart();
+  assert.ok((await f.submit("b", running.attemptId, "L3")).ok);
+  assert.ok((await f.submit("b", running.attemptId, "L3")).ok, "the accepted success can be replayed");
+  const done = f.view("b");
+  assert.equal(done.rewardOffers[0].status, "empty");
+  assert.equal(done.discoveries[0].landmarkId, "L3");
+  assert.equal(done.landmarks.find(item => item.id === "L3").ownership.ownerTeamId, "B");
+  assert.equal(done.curse.active, null);
+  assert.equal(done.curse.immunityUntil, exact(1200));
+  const end = f.facts.filter(event => event.kind === "ended" && event.cardType === "detour");
+  assert.deepEqual(end.map(event => [event.at, event.outcome, event.landmarkId]), [[exact(10), "discovered-elsewhere", "L1"]]);
+  assert.equal(f.loc(detour).reason, "played");
+  const persisted = f.snap().teams.find(team => team.id === "B").curse;
+  assert.equal(persisted.endReason, "discovered-elsewhere");
+  assert.equal(persisted.endedAt, exact(10));
+  f.restart();
+  assert.equal(f.view("b").curse.active, null);
+  const later = f.start("c", "L4");
+  assert.ok((await f.submit("c", later.attemptId, "L4")).ok);
+  assert.deepEqual(f.view("c").rewardOffers[0].cards, [detour]);
+});
+
+test("D10.1 Detour preserves a pending Claim Right, FIFO position and its independent reward", async () => {
+  for (const wait of [false, true]) {
+    const f = fixture();
+    const [detour, first, second] = f.hand("a", ["detour", "fog", "memory"]);
+    const started = f.start("b", "L1");
+    assert.ok((await f.submit("b", started.attemptId, "L1")).ok);
+    const pending = f.view("b").claimRight;
+    assert.equal(pending.status, "decision");
+    if (wait) {
+      const fix = { latitude: -6.247, longitude: 106.804, accuracy: 10, timestamp: epoch };
+      assert.equal(f.match.decideClaimRight("b", { type: "wait", rightId: pending.id, actionId: "wait", fix }).ok, true);
+    }
+    assert.equal(f.view("b").claimRight.status, wait ? "queued" : "decision");
+    const before = f.view("b");
+    assert.equal(f.detour("a", detour, [first, second], "L1").error, "detour-target-unavailable");
+    assert.equal(f.detour("a", detour, [first, second], "L2").ok, true);
+    assert.deepEqual(f.view("b").claimRight, before.claimRight);
+    assert.deepEqual(f.view("b").rewardOffers, before.rewardOffers);
+  }
+});
+
+test("D10.3 exact expiry runs before a simultaneous success and cutoff ends a still-active Detour", async () => {
+  for (const cutoff of [false, true]) {
+    const f = fixture(360);
+    const [detour, first, second] = f.hand("a", ["detour", "fog", "memory"]);
+    f.at(cutoff ? 60 : 0);
+    assert.equal(f.detour("a", detour, [first, second]).ok, true);
+    f.at(cutoff ? 359 : 299);
+    const attempt = f.start("b", "L3");
+    f.at(cutoff ? 360 : 300);
+    const result = await f.submit("b", attempt.attemptId, "L3");
+    assert.equal(result.ok, !cutoff);
+    const ended = f.facts.find(event => event.cardType === "detour" && event.kind === "ended");
+    assert.equal(ended.outcome, cutoff ? "game-ended" : "expired");
+    assert.equal(ended.at, exact(cutoff ? 360 : 300));
+    assert.equal(f.view("b").discoveries.length, cutoff ? 0 : 1);
+  }
+});
+
+test("Detour honors shared immunity and Silent Hand even when a valid landmark pair exists", () => {
+  const f = fixture();
+  const [detour, first, second] = f.hand("a", ["detour", "fog", "memory"]);
+  const [safe] = f.hand("b", ["safe-passage"]);
+  const [silent, extra] = f.hand("c", ["silent-hand", "fog"]);
+  assert.equal(f.act("b", safe).ok, true);
+  const before = f.snap();
+  assert.equal(f.detour("a", detour, [first, second]).error, "curse-protected");
+  assert.deepEqual(f.snap(), before);
+  f.at(300);
+  assert.equal(f.view("b").curse.safePassageUntil, null);
+  assert.equal(f.attack("c", silent, extra, "A").ok, true);
+  assert.equal(f.detour("a", detour, [first, second]).error, "silent-hand-active");
+  assert.equal(f.loc(detour).kind, "hand");
+  assert.equal(f.loc(first).kind, "hand");
+  assert.equal(f.loc(second).kind, "hand");
+  f.at(600);
+  assert.equal(f.detour("a", detour, [first, second]).ok, true);
 });

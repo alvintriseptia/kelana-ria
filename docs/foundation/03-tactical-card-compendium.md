@@ -52,6 +52,14 @@ Only the captain can activate a card for the team. Resolve actions atomically in
 
 Fortune and Trade-off together are limited to one filtering activation between successful landmark challenges. Casting and payment instances are ineligible for the same draw. Respect the hand cap. Recycle checks provenance. Extra Draw increases the next challenge offer by one up to four, preserves its keep limit and never stacks.
 
+### Detour clarifications (D10.1–D10.3)
+
+- An active attempt, pending Claim Right or FIFO place continues during Detour. Choose a different eligible landmark from the team's current activity and leave at least one other eligible alternative. A success elsewhere ends Detour, including success from an attempt already in progress.
+- Competitive Tabletop requires both the selected landmark and an eligible alternative to be reachable from the target team's authoritative virtual position on frozen routes. Field play uses existing landmark eligibility and access information. Detour blocks new challenge starts at the chosen landmark while routes remain available.
+- Reserve the reward for the discovery that ends Detour while its played instance is still active. Then end Detour at the recorded success time, moving the instance to played discard in the same transaction. Later eligible reshuffles may draw it. Scheduled expiry and cutoff retain their existing precedence.
+
+[Owner approval in #318](https://github.com/alvintriseptia/kelana-ria/issues/318#issuecomment-7304743667)
+
 ## Espionage integrity
 
 Undercover and Decoy may combine. At most one false landmark indicator per team. The actual challenge indicator remains visible unless Undercover hides it. Wiretap can expose permitted use information, including activation of Undercover, without exposing a hidden location. Enforce these effects in server projections, feeds and SSE. Preserve real ownership, queue, score, GPS, safety and organizer data. Private authorized post-game history shows actual significant events.
