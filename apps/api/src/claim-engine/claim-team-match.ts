@@ -39,7 +39,7 @@ import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-vali
 import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
 import { createClaimTeamQueue, type ClaimTeamOwnership, type ClaimTeamQueueState } from "./claim-team-queue.js";
-import { createClaimTeamTacticalDeck, type ClaimTeamTacticalDeckState } from "./claim-team-tactical-deck.js";
+import { createClaimTeamTacticalDeck, isClaimTeamCardType, type ClaimTeamTacticalDeckState } from "./claim-team-tactical-deck.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
@@ -56,7 +56,7 @@ const curseCards = {
 const safePassageMs = 5 * 60_000;
 const espionageDurations = {
   undercover: 5 * 60_000, decoy: 3 * 60_000, stakeout: 15 * 60_000,
-} satisfies Record<ClaimTeamEspionageAction["cardType"], number>;
+} satisfies Record<Exclude<ClaimTeamEspionageAction["cardType"], "double-agent">, number>;
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
@@ -105,6 +105,7 @@ type Team = {
   decoy?: LandmarkEffect;
   stakeout?: LandmarkEffect;
   stakeoutSignal?: NonNullable<ClaimTeamChallengeView["stakeoutSignal"]>;
+  doubleAgentResult?: NonNullable<ClaimTeamChallengeView["doubleAgentResult"]>;
   extraDraw?: ActiveCard;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
@@ -269,6 +270,7 @@ export function createClaimTeamMatch({
       ...(previous?.decoy ? { decoy: previous.decoy } : {}),
       ...(previous?.stakeout ? { stakeout: previous.stakeout } : {}),
       ...(previous?.stakeoutSignal ? { stakeoutSignal: previous.stakeoutSignal } : {}),
+      ...(previous?.doubleAgentResult ? { doubleAgentResult: previous.doubleAgentResult } : {}),
       ...(previous?.extraDraw ? { extraDraw: previous.extraDraw } : {}),
     });
   }
@@ -380,7 +382,7 @@ export function createClaimTeamMatch({
     };
   }
 
-  function finishEffect(team: Team, effect: ActiveCard, cardType: ClaimTeamCurseCard | "safe-passage" | ClaimTeamEspionageAction["cardType"] | "extra-draw", at: number, outcome: EffectEnd,
+  function finishEffect(team: Team, effect: ActiveCard, cardType: ClaimTeamCurseCard | "safe-passage" | keyof typeof espionageDurations | "extra-draw", at: number, outcome: EffectEnd,
     landmarkId?: string) {
     if (!tacticalDeck.finishActive(effect.sourceTeamId, effect.instanceId, effect.activationId).ok) {
       throw new Error("Missing active Claim tactical instance");
@@ -615,6 +617,7 @@ export function createClaimTeamMatch({
       decoy: landmarkEffectView(team.decoy),
       stakeout: landmarkEffectView(team.stakeout),
       stakeoutSignal: team.stakeoutSignal ? { ...team.stakeoutSignal } : null,
+      doubleAgentResult: team.doubleAgentResult ? { ...team.doubleAgentResult } : null,
       revealedOpponentHands: revealedOpponentHands(team),
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
@@ -890,14 +893,30 @@ export function createClaimTeamMatch({
     const { team, at } = captain;
     if (at >= deadline) return reject("game-ended");
     const { actionId, instanceId, cardType } = input;
-    if (!Object.hasOwn(espionageDurations, cardType) || !isActionId(actionId) || !isActionId(instanceId)) return reject("invalid-request");
+    if ((cardType !== "double-agent" && !Object.hasOwn(espionageDurations, cardType)) ||
+        !isActionId(actionId) || !isActionId(instanceId)) return reject("invalid-request");
     if (activeCurse(team)?.cardType === "broken-signal") return reject("broken-signal-active");
-    if (team[cardType]) return reject(`${cardType}-active`);
-    const landmarkId = input.cardType === "undercover" ? undefined : input.landmarkId;
-    if (input.cardType !== "undercover" && !landmarks.has(input.landmarkId)) return reject("invalid-request");
+    if (cardType !== "double-agent" && team[cardType]) return reject(`${cardType}-active`);
+    const landmarkId = "landmarkId" in input ? input.landmarkId : undefined;
+    if ((input.cardType === "decoy" || input.cardType === "stakeout") && !landmarks.has(input.landmarkId)) return reject("invalid-request");
     if (input.cardType === "decoy" && !decoyEligible(team, input.landmarkId)) return reject("decoy-target-unavailable");
     if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === cardType)) {
       return reject("card-unavailable");
+    }
+
+    if (input.cardType === "double-agent") {
+      const { targetTeamId, queriedCardType } = input;
+      if (!teams.has(targetTeamId) || targetTeamId === team.id || !isClaimTeamCardType(queriedCardType)) return reject("invalid-request");
+      const payment = tacticalDeck.pay(team.id, {
+        activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "discard",
+      });
+      if (!payment.ok) return payment;
+      team.doubleAgentResult = {
+        targetTeamId, cardType: queriedCardType,
+        held: tacticalDeck.hand(targetTeamId).some(card => card.cardType === queriedCardType),
+      };
+      record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: input.cardType, at });
+      return payment;
     }
 
     const payment = tacticalDeck.pay(team.id, {
@@ -905,7 +924,7 @@ export function createClaimTeamMatch({
     });
     if (!payment.ok) return payment;
     const before = activityLandmarks(team, true);
-    const expiresAt = at + espionageDurations[cardType];
+    const expiresAt = at + espionageDurations[input.cardType];
     const effect = { sourceTeamId: team.id, instanceId, activationId: actionId, startedAt: at, expiresAt };
     if (input.cardType === "undercover") team.undercover = effect;
     else {

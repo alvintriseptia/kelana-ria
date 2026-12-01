@@ -1468,3 +1468,88 @@ test("D13 newly visible real and Decoy activity settles only its authorized Stak
     assert.ok(!history.some(event => event.activity === "challenge" && event.landmarkId === "L3"));
   });
 });
+
+test("C13/C17/C22 Double Agent records private yes/no held-card snapshots at commit across speeds and reconnect", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], geography: { efforts: [7, 5] },
+      challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 1 }],
+    });
+    const { A: [agent, next, spare, counter], B: [shield], C: [broken, payment] } = seedTacticalHands(f, {
+      A: ["double-agent", "double-agent", "double-agent", "counter"], B: ["shield"], C: ["broken-signal", "fog"],
+    });
+    const input = { cardType: "double-agent", actionId: "look", instanceId: agent, targetTeamId: "B", queriedCardType: "shield" };
+    const act = (actor, changes = {}) => f.act(actor, "activate-espionage-card", { ...input, ...changes });
+    const result = async actor => (await f.read(actor)).match.doubleAgentResult;
+    assert.equal((await act("a2")).status, 403);
+    assert.equal((await act("outsider")).status, 404);
+    for (const invalid of [
+      { targetTeamId: "A" }, { targetTeamId: "unknown" }, { queriedCardType: "not-a-card" }, { queriedCardType: "__proto__" },
+      { queriedCardType: undefined }, { sacrificeId: spare }, { landmarkId: "L1" }, { cardType: "wiretap" },
+    ]) assert.equal((await act("a", invalid)).status, 400);
+    assert.equal((await f.read("a")).match.hand.length, 4);
+    assert.equal(await result("a"), null);
+    assert.equal((await f.act("b", "start", { actionId: "own", landmarkId: "L1" })).status, 200);
+    const observedAt = f.anchor + 4 * second;
+    f.gameAt(observedAt);
+    const prior = (await f.read("b")).match;
+    const [offer] = prior.rewardOffers;
+
+    const yes = { targetTeamId: "B", cardType: "shield", held: true };
+    const controller = new AbortController();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      const [ownRevision, rivalRevision] = await Promise.all(["a2", "b2"].map(actor => watchTeamRevisions(f, actor, signal)));
+      await Promise.all([ownRevision(), rivalRevision()]);
+      const replies = await Promise.all([act("a"), act("a")]);
+      assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+      const accepted = replies.find(reply => reply.status === 200).body;
+      assert.ok(!Object.hasOwn(accepted, "doubleAgentResult"));
+      await Promise.all([ownRevision(accepted.revision), rivalRevision(accepted.revision)]);
+      assert.deepEqual(await result("a2"), yes);
+      assert.equal(await result("b2"), null);
+      assert.equal(await result("c2"), null);
+      assert.equal(await result("host"), undefined);
+      const caster = (await f.read("a2")).match;
+      assert.ok(!JSON.stringify(caster).includes(shield));
+      assert.ok(!JSON.stringify(caster).includes(offer.cards[0].instanceId));
+      assert.deepEqual((await f.read("b")).match, prior);
+    } finally {
+      controller.abort();
+    }
+
+    const protectedUntil = prior.landmarks.find(landmark => landmark.id === "L1").ownership.protectedUntil;
+    assert.equal((await f.act("b", "activate-shield", {
+      instanceId: shield, landmarkId: "L1", actionId: "shield", expectedProtectedUntil: protectedUntil,
+    })).status, 200);
+    assert.deepEqual((await f.read("b")).match.hand, []);
+    assert.deepEqual(await result("a"), yes);
+    assert.equal((await f.act("c", "activate-curse-card", {
+      cardType: "broken-signal", instanceId: broken, sacrificeId: payment, targetTeamId: "A", actionId: "jam",
+    })).status, 200);
+    const query = { instanceId: next, actionId: "look-again", queriedCardType: offer.cards[0].cardType };
+    assert.equal((await act("a", query)).body.error, "broken-signal-active");
+    await f.restartGameAt(observedAt + 4 * second);
+    assert.deepEqual(await result("a2"), yes);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await act("a", query)).status, 403);
+    assert.equal((await f.act("a2", "activate-curse-card", { cardType: "counter", instanceId: counter, actionId: "clear" })).status, 200);
+    assert.equal((await act("a2", query)).status, 200);
+    const no = { targetTeamId: "B", cardType: query.queriedCardType, held: false };
+    assert.deepEqual(await result("a2"), no);
+    assert.equal((await f.act("b", "resolve-reward", {
+      offerId: offer.id, actionId: "take-offer", keep: [offer.cards[0].instanceId], replace: [],
+    })).status, 200);
+    assert.deepEqual(await result("a"), no);
+    assert.equal((await act("a2", { ...query, instanceId: spare })).body.error, "activation-used");
+    f.gameAt(f.deadline);
+    assert.equal((await act("a2", { ...query, instanceId: spare, actionId: "late" })).body.error, "game-ended");
+    assert.ok((await f.read("a2")).match.hand.some(card => card.instanceId === spare));
+    const { body: { events } } = await f.send("b2", "read-claim-team-history", { activity: "tactical" });
+    const casts = events.filter(event => event.cardType === "double-agent");
+    assert.equal(casts.length, 2);
+    for (const event of casts) {
+      assert.deepEqual(Object.keys(event).sort(), ["activity", "at", "cardType", "kind", "sequence", "teamId"]);
+    }
+  });
+});

@@ -13,6 +13,10 @@ const copies: Record<ClaimTeamCardType, number> = {
 };
 const composition = Object.entries(copies) as [ClaimTeamCardType, number][];
 
+export function isClaimTeamCardType(value: unknown): value is ClaimTeamCardType {
+  return typeof value === "string" && Object.hasOwn(copies, value);
+}
+
 type Reserved = { kind: "reserved"; teamId: string; reservationId: string; position: number };
 
 type Location =
@@ -104,7 +108,7 @@ export function createClaimTeamTacticalDeck(
   }
   for (const card of cards.values()) {
     const { location } = card;
-    if (!Object.hasOwn(copies, card.cardType) || !/^[0-9a-f]{32}$/.test(card.instanceId)) invalidState();
+    if (!isClaimTeamCardType(card.cardType) || !/^[0-9a-f]{32}$/.test(card.instanceId)) invalidState();
     counts.set(card.cardType, (counts.get(card.cardType) ?? 0) + 1);
     switch (location.kind) {
       case "draw":

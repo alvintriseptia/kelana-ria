@@ -13,6 +13,7 @@ import type {
   LocationFix,
 } from "@kelana-ria/contracts";
 import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lobby.js";
+import { isClaimTeamCardType } from "./claim-team-tactical-deck.js";
 import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 import { freezeTabletopManifest, isTabletopSpeed, type FrozenTabletopManifest } from "./claim-tabletop-manifest.js";
@@ -66,7 +67,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
 const extraDrawFields = ["actionId", "instanceId"];
-const espionageFields = ["actionId", "instanceId", "cardType", "landmarkId"];
+const espionageFields = ["actionId", "instanceId", "cardType", "landmarkId", "targetTeamId", "queriedCardType"];
 const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId", "landmarkId", "sacrificeIds"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const secondChanceFields = ["landmarkId", "actionId", "instanceId", "expectedCooldownUntil"];
@@ -312,8 +313,12 @@ export function createClaimTeamRoomStore({
   }
 
   function espionageActivation(match: Match, actor: string, input: Record<string, unknown>) {
-    const { actionId, instanceId, cardType, landmarkId } = input;
+    const { actionId, instanceId, cardType, landmarkId, targetTeamId, queriedCardType } = input;
     if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    if (cardType === "double-agent" && landmarkId === undefined && typeof targetTeamId === "string" && isClaimTeamCardType(queriedCardType)) {
+      return match.activateEspionageCard(actor, { actionId, instanceId, cardType, targetTeamId, queriedCardType });
+    }
+    if (targetTeamId !== undefined || queriedCardType !== undefined) return reject("invalid-request");
     if (cardType === "undercover" && landmarkId === undefined) return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
     if ((cardType === "decoy" || cardType === "stakeout") && typeof landmarkId === "string") {
       return match.activateEspionageCard(actor, { actionId, instanceId, cardType, landmarkId });

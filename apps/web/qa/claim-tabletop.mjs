@@ -364,6 +364,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifySacrificeMaster(curseFixture);
     await verifyExtraDraw(curseFixture);
     await verifyDecoyAndStakeout(curseFixture);
+    await verifyDoubleAgent(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1040,4 +1041,51 @@ async function verifyDecoyAndStakeout(fixture) {
   advance(3 * 60_000);
   await marker(b, stop.name).waitFor({ state: "hidden" });
   await marker(b, real.name).waitFor();
+}
+
+async function verifyDoubleAgent(fixture) {
+  const { results, advance, cards, click, fit } = fixture;
+  const { a, b, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "double-agent", "1");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Double Agent"]);
+  await keep(b, hall, ["Shield"]);
+
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Double Agent");
+  const agent = panel(a, "Double Agent");
+  const confirm = agent.getByRole("button", { name: "Gunakan 1 Double Agent", exact: true });
+  assert.ok(await confirm.isDisabled());
+  await click(agent.getByRole("group", { name: "Target Double Agent" }), "Tim Barat");
+  assert.ok(await confirm.isDisabled());
+  const namedCard = agent.getByLabel("Jenis kartu", { exact: true });
+  await namedCard.selectOption("shield");
+  assert.ok((await namedCard.boundingBox()).height >= 44);
+  await confirm.press("Enter");
+  await status(a, "Double Agent digunakan.").waitFor();
+  const answer = actor => actor.page.getByRole("status").filter({ hasText: /Double Agent · Tim Barat memegang Shield saat diperiksa\? Ya/ });
+  await answer(a).waitFor();
+  assert.equal(await answer(b).count(), 0);
+
+  await observer.page.reload();
+  await cards(observer.page);
+  await answer(observer).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: "Pilih Double Agent" }).count(), 0);
+  await click(b.page, "Pilih Shield");
+  const shield = panel(b, "Shield");
+  await shield.getByRole("button", { name: /Balai Uji Barat ·/ }).click();
+  await click(shield, "Gunakan 1 Shield");
+  await status(b, "Shield digunakan di Balai Uji Barat. Perlindungan bertambah 2 menit.").waitFor();
+  assert.equal((await b.send("read-claim-team-match")).match.hand.length, 0);
+  await answer(a).waitFor();
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-double-agent-390.png"), fullPage: true });
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }
