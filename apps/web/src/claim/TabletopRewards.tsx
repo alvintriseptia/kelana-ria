@@ -23,6 +23,7 @@ const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, strin
 const espionageInstructions = {
   undercover: "Gunakan 1 Undercover untuk menyembunyikan indikator tantangan aktif tim dari lawan selama 5 menit.",
   decoy: "Gunakan 1 Decoy untuk menampilkan satu indikator tantangan palsu kepada tim lawan selama 3 menit.",
+  "double-agent": "Gunakan 1 Double Agent untuk memeriksa apakah satu tim lawan memegang jenis kartu yang kamu pilih saat ini.",
   stakeout: "Gunakan 1 Stakeout untuk mendapat satu kabar aktivitas lawan yang baru terlihat di landmark dalam 15 menit.",
 };
 
@@ -58,6 +59,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
   const [cooldownTarget, chooseCooldownTarget] = useState<{ id: string; until: number }>();
   const [espionageTargetId, chooseEspionageTarget] = useState<string>();
+  const [queriedCardType, chooseQueriedCardType] = useState<ClaimTeamCardType>();
   const [cardFeedback, setCardFeedback] = useState("");
   const played = hand.find(card => card.instanceId === playedId);
   const shield = played?.cardType === "shield" ? played : undefined;
@@ -73,12 +75,15 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   const extraDraw = played?.cardType === "extra-draw" ? played : undefined;
   const espionage = played && isEspionage(played.cardType) ? { ...played, cardType: played.cardType } : undefined;
   const espionageType = espionage?.cardType;
+  const usesLandmark = espionageType === "decoy" || espionageType === "stakeout";
   const activeUntil = espionageType === "undercover" ? team.undercoverUntil
-    : espionageType ? team[espionageType]?.expiresAt : null;
+    : usesLandmark ? team[espionageType]?.expiresAt : null;
   const espionageActive = (activeUntil ?? 0) > now;
-  const espionageTargets = espionageType && espionageType !== "undercover"
-    ? team.landmarks.filter(point => espionageType === "stakeout" || point.canRequestDecoy) : [];
+  const espionageTargets = usesLandmark ? team.landmarks.filter(point => espionageType === "stakeout" || point.canRequestDecoy) : [];
   const espionageTarget = espionageTargets.find(point => point.id === espionageTargetId);
+  const opponents = team.standings.filter(standing => standing.teamId !== team.teamId);
+  const opponent = opponents.find(standing => standing.teamId === espionageTargetId);
+  const doubleAgent = team.doubleAgentResult;
   const signalBlocked = team.curse.active?.cardType === "broken-signal" && team.curse.active.expiresAt > now;
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
@@ -101,6 +106,8 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   return <>
     <h2>Kartu tim</h2>
     {team.extraDrawPending && <p role="status">Extra Draw aktif untuk penemuan berikutnya.</p>}
+    {doubleAgent && <p role="status">Double Agent · {teamName(doubleAgent.targetTeamId)} memegang {cardNames[doubleAgent.cardType]} saat diperiksa?
+      {" "}<strong>{doubleAgent.held ? "Ya" : "Tidak"}</strong>.</p>}
     <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu.</p>
     <h3>Penawaran hadiah</h3>
     {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
@@ -144,6 +151,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
               chooseShieldTarget(undefined);
               chooseCooldownTarget(undefined);
               chooseEspionageTarget(undefined);
+              chooseQueriedCardType(undefined);
               setCardFeedback("");
             }}>Pilih {cardNames[card.cardType]}</button>
           : <>{cardNames[card.cardType]}{card.cardType === "sacrifice-master" ? " · Pembayaran Curse"
@@ -212,22 +220,43 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
       <p>{espionageInstructions[espionage.cardType]}</p>
       {espionageActive && <p>{cardNames[espionage.cardType]} masih aktif.</p>}
       {signalBlocked && <p>Broken Signal memblokir penggunaan Espionage baru.</p>}
-      {espionage.cardType !== "undercover" && !espionageActive && !signalBlocked && (espionageTargets.length > 0
+      {usesLandmark && !espionageActive && !signalBlocked && (espionageTargets.length > 0
         ? <div class="tabletop-actions" role="group" aria-label={`Target ${cardNames[espionage.cardType]}`}>
           {espionageTargets.map(point => <button key={point.id} type="button" class="secondary" disabled={!enabled}
             aria-pressed={espionageTarget?.id === point.id} onClick={() => chooseEspionageTarget(point.id)}>{point.name}</button>)}
         </div> : <p>Tidak ada landmark yang memenuhi syarat.</p>)}
+      {espionage.cardType === "double-agent" && !signalBlocked && <>
+        <div class="tabletop-actions" role="group" aria-label="Target Double Agent">
+          {opponents.map(standing => <button key={standing.teamId} type="button" class="secondary" disabled={!enabled}
+            aria-pressed={opponent?.teamId === standing.teamId}
+            onClick={() => chooseEspionageTarget(standing.teamId)}>{teamName(standing.teamId)}</button>)}
+        </div>
+        <label htmlFor="tabletop-double-agent-card">Jenis kartu</label>
+        <select id="tabletop-double-agent-card" value={queriedCardType ?? ""} disabled={!enabled}
+          onChange={event => {
+            const type = event.currentTarget.value as ClaimTeamCardType | "";
+            chooseQueriedCardType(type || undefined);
+          }}>
+          <option value="">Pilih jenis kartu</option>
+          {Object.entries(cardNames).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
+        </select>
+      </>}
       <div class="tabletop-actions tabletop-reward-actions">
         <button type="button" class="primary"
-          disabled={!enabled || espionageActive || signalBlocked || (espionage.cardType !== "undercover" && !espionageTarget)}
+          disabled={!enabled || espionageActive || signalBlocked || (usesLandmark && !espionageTarget) ||
+            (espionage.cardType === "double-agent" && (!opponent || !queriedCardType))}
           onClick={async () => {
             const { instanceId, cardType } = espionage;
-            const selection = cardType === "undercover" ? { instanceId, cardType }
-              : espionageTarget && { instanceId, cardType, landmarkId: espionageTarget.id };
+            let selection: ClaimTeamEspionageSelection | undefined;
+            if (cardType === "undercover") selection = { instanceId, cardType };
+            else if (cardType === "double-agent") {
+              if (opponent && queriedCardType) selection = { instanceId, cardType, targetTeamId: opponent.teamId, queriedCardType };
+            } else if (espionageTarget) selection = { instanceId, cardType, landmarkId: espionageTarget.id };
             if (selection && await onEspionageCard(selection)) {
               setCardFeedback(`${cardNames[cardType]} digunakan.`);
               selectCard(undefined);
               chooseEspionageTarget(undefined);
+              chooseQueriedCardType(undefined);
             }
           }}>Gunakan 1 {cardNames[espionage.cardType]}</button>
         <button type="button" class="secondary" disabled={!enabled}
