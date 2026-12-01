@@ -287,7 +287,15 @@ def build_packet(index, issue, dependencies, related, main_sha, base_sha, explic
     skill_names = dict.fromkeys(["github-delivery/SKILL.md",
                                 *(s for name in names for s in DOMAINS[name].skills),
                                 *(s for s in extra_skills if SKILLS + s in tracked)])
+    design_path = "docs/design-system/README.md"
+    design_sections = []
+    if DESIGN in extra_skills and design_path in tracked:
+        section = "foundations" if VISUAL in extra_skills or "studio" in names else "gameplay"
+        design_sections.append(f"{design_path}#{section}")
+        if INTERACTION in extra_skills:
+            design_sections.append(f"{design_path}#motion-and-feedback")
     return {
+        "design_pointers": design_sections,
         "schema_version": 1, "revision": index.sha, "base_sha": base_sha, "main_at_collection": main_sha,
         "index": {"tracked_paths": len(index.paths), "ref": index.sha},
         "issue": {

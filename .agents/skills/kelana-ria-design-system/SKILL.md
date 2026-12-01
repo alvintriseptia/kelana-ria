@@ -5,7 +5,7 @@ description: Use for substantial player or Studio visual design, motion, and vis
 
 # Design for exploration, not a generic dashboard
 
-Read [mobile-pwa](../mobile-pwa/SKILL.md) and its [game UI workflow](../mobile-pwa/game-ui.md) first. The issue, approved product rules, and these project-specific constraints override external guidance. Use the [gameplay prototype](../../../docs/qa/gameplay-concept/README.md), [map evidence](../../../docs/qa/gameplay-concept/map-evidence.md), and [Studio concept](../../../docs/qa/studio-concept/README.md). If required evidence is missing or a new direction would contradict approved design, record it rather than inventing approval.
+Use the [canonical foundations](../../../docs/design-system/README.md#foundations) for visual roles and Studio/platform profiles. Load only the [gameplay](../../../docs/design-system/README.md#gameplay), [lifecycle](../../../docs/design-system/README.md#lifecycle), [motion](../../../docs/design-system/README.md#motion-and-feedback) or [Lab delivery](../../../docs/design-system/README.md#design-lab-and-delivery) section needed for the task. Find existing components in the [reuse inventory](../../../docs/design-system/reuse.md). Use earlier prototypes for regression examples. Follow [mobile QA](../mobile-pwa/SKILL.md) and [interaction behavior](../mobile-pwa/game-ui.md). Studio retains its [workspace concept](../../../docs/qa/studio-concept/README.md).
 
 For substantial behavior changes, resolve the task, navigation, states and
 recovery using [product design and UX](../product-design-and-ux/SKILL.md) before
@@ -27,7 +27,7 @@ Use existing game-motion helpers and their snappy, tactile, bouncy, dramatic and
 ## Delivery and review
 
 1. Identify the user's decision and approved reference; inspect current rendered state and reusable primitives.
-2. For substantial redesign, storyboard the normal and recovery path and produce a small clickable practice prototype if required by the issue. Identify intentional hierarchy, content, and token changes before implementing.
+2. For substantial redesign, storyboard the normal and recovery path and preview the actual shared components in the internal Design Lab. Identify intentional hierarchy, content, and token changes before implementing.
 3. Use the relevant adapted external skill only when needed: [frontend-design](../frontend-design/SKILL.md) for composition, [emil-design-eng](../emil-design-eng/SKILL.md) for interaction craft, [motion-design](../motion-design/SKILL.md) for coordinated game feedback.
 4. Compare the same fixture and viewport before/after, including reduced motion; inspect real rendered screenshots and a meaningful interaction trace. Check 390×844 and 320×640, plus affected Studio desktop/tablet sizes; test touch, focus, keyboard, failures, and reconnect where applicable. Preserve the existing cold-load budget, private information and map lifecycle.
 5. Report concrete visual/behavior differences, exact tests, and remaining defects. Distinguish prototype/synthetic evidence from live and field evidence. If browser execution is unavailable, mark it unverified; do not substitute code inspection for visual verification.

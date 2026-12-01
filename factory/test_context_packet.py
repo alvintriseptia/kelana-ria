@@ -65,6 +65,14 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(packet, cp.build_packet(*args, limit=0))
                 actual = {s for s in candidates if cp.SKILLS + s in packet["required_guidance"]}
                 self.assertEqual(actual, expected)
+                sections = [p.split("#")[1] for p in packet["design_pointers"]]
+                if title == "Card reveal animation":
+                    self.assertEqual(sections, ["gameplay", "motion-and-feedback"])
+                elif title == "Studio UI redesign":
+                    self.assertEqual(sections, ["foundations"])
+                elif title == "API contract validation":
+                    self.assertEqual(sections, [])
+
                 self.assertEqual(packet["issue"]["body"], issue["body"])
                 for skill in expected:
                     self.assertIn(cp.SKILLS + skill, index.paths)
