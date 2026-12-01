@@ -1,0 +1,100 @@
+import { useState } from "preact/hooks";
+import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
+
+const cardNames: Record<ClaimTeamCardType, string> = {
+  fog: "Fog", detour: "Detour", "empty-pocket": "Empty Pocket", "silent-hand": "Silent Hand",
+  "fragile-shield": "Fragile Shield", memory: "Memory", "broken-signal": "Broken Signal", "open-hand": "Open Hand",
+  shield: "Shield", counter: "Counter", "safe-passage": "Safe Passage",
+  fortune: "Fortune", "trade-off": "Trade-off", "extra-draw": "Extra Draw", recycle: "Recycle",
+  "second-chance": "Second Chance", "sacrifice-master": "Sacrifice Master",
+  undercover: "Undercover", decoy: "Decoy", "double-agent": "Double Agent", wiretap: "Wiretap", stakeout: "Stakeout",
+};
+
+const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, string> = {
+  confirmed: "Kartu disimpan",
+  declined: "Hadiah dilewati",
+  expired: "Waktu hadiah habis",
+  "game-ended": "Hadiah ditutup saat permainan berakhir",
+  empty: "Tidak ada kartu yang tersedia",
+};
+
+type Selection = { keep: string[]; replace: string[] };
+const emptySelection: Selection = { keep: [], replace: [] };
+
+function toggle(ids: string[], id: string) {
+  return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+}
+
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve }: {
+  team: ClaimTeamChallengeView;
+  now: number;
+  name: (id: string) => string;
+  duration: (ms: number) => string;
+  enabled: boolean;
+  onResolve: (offerId: string, keep: string[], replace: string[]) => void;
+}) {
+  const { rewardOffers, hand } = team;
+  const [selectedId, select] = useState<string>();
+  const [selections, setSelections] = useState<Record<string, Selection>>({});
+  const pending = rewardOffers.filter(offer => offer.status === "pending");
+  const offer = pending.find(offer => offer.id === selectedId) ?? pending[0];
+  const selection = offer ? selections[offer.id] ?? emptySelection : emptySelection;
+  const keep = offer?.status === "pending"
+    ? selection.keep.filter(id => offer.cards.some(card => card.instanceId === id)) : [];
+  const keepLimit = offer ? Math.min(offer.keepLimit, offer.drawCount) : 0;
+  const needed = Math.max(0, hand.length + keep.length - CLAIM_TEAM_HAND_CAP);
+  const replace = selection.replace.filter(id => hand.some(card => card.instanceId === id)).slice(0, needed);
+  const expired = Boolean(offer && now >= offer.expiresAt);
+  const canChoose = enabled && !expired;
+  const closed = rewardOffers.filter(offer => offer.status !== "pending").sort((a, b) => b.resolvedAt - a.resolvedAt);
+
+  function change(id: string, next: Selection) {
+    setSelections(previous => ({ ...previous, [id]: next }));
+  }
+
+  return <>
+    <h2>Kartu tim</h2>
+    <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu. Kartu belum bisa dimainkan.</p>
+    <h3>Penawaran hadiah</h3>
+    {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
+      {pending.map(item => <button type="button" class="secondary" key={item.id} aria-pressed={offer?.id === item.id}
+        onClick={() => select(item.id)}>{name(item.landmarkId)} · {duration(item.expiresAt - now)}</button>)}
+    </div>}
+    {!pending.length && <p>Belum ada penawaran aktif.</p>}
+    {offer?.status === "pending" && <section class="tabletop-place" aria-label={`Hadiah ${name(offer.landmarkId)}`}>
+      <h3>{name(offer.landmarkId)}</h3>
+      <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
+        `${duration(offer.expiresAt - now)} tersisa · ${offer.drawCount} kartu tersedia · simpan hingga ${keepLimit}`}</p>
+      <div class="tabletop-actions" aria-label="Kartu yang ditawarkan">
+        {offer.cards.map(card => <button type="button" class="secondary" key={card.instanceId}
+          aria-pressed={keep.includes(card.instanceId)}
+          disabled={!canChoose || (keep.length >= keepLimit && !keep.includes(card.instanceId))}
+          onClick={() => {
+            const next = toggle(keep, card.instanceId);
+            change(offer.id, { keep: next, replace: replace.slice(0, Math.max(0, hand.length + next.length - CLAIM_TEAM_HAND_CAP)) });
+          }}>{cardNames[card.cardType]}</button>)}
+      </div>
+      {needed > 0 && <>
+        <p>Pilih {needed} kartu tim untuk diganti ({replace.length} dipilih).</p>
+        <div class="tabletop-actions" aria-label="Kartu tim untuk diganti">
+          {hand.map(card => <button type="button" class="secondary" key={card.instanceId}
+            aria-pressed={replace.includes(card.instanceId)} disabled={!canChoose || (replace.length === needed && !replace.includes(card.instanceId))}
+            onClick={() => change(offer.id, { keep, replace: toggle(replace, card.instanceId) })}>{cardNames[card.cardType]}</button>)}
+        </div>
+      </>}
+      {team.isCaptain && <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!canChoose || !keep.length || replace.length !== needed}
+          onClick={() => onResolve(offer.id, keep, replace)}>Simpan pilihan</button>
+        <button type="button" class="secondary" disabled={!canChoose} onClick={() => onResolve(offer.id, [], [])}>Lewati hadiah</button>
+      </div>}
+    </section>}
+    {hand.length > 0 && <ul class="tabletop-standings" aria-label="Inventaris tim">
+      {hand.map(card => <li key={card.instanceId}>{cardNames[card.cardType]}</li>)}
+    </ul>}
+    <div aria-live="polite">
+      {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
+        {closed.map(item => <li key={item.id}>{name(item.landmarkId)} · {outcomes[item.status]}</li>)}
+      </ul>}
+    </div>
+  </>;
+}

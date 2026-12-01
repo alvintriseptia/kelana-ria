@@ -20,7 +20,7 @@ const challenge = {
 };
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer()).toString("base64");
 
-async function fixture(t, { photo = false, stageReal = true } = {}) {
+async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4] } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
   const databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
@@ -58,8 +58,9 @@ async function fixture(t, { photo = false, stageReal = true } = {}) {
   const first = bundle.pack.geography.landmarks[0];
   Object.assign(first, { id: "L1", challenge: photo ? {
     ...challenge, steps: [...challenge.steps, { primitive: "photo_proof", prompt: "Private photo step." }],
-  } : challenge });
-  const secondPoint = { ...first, id: "L2", name: "Jembatan Uji", latitude: first.latitude - 0.002, challenge };
+  } : { ...challenge, effortMinutes: efforts[0] } });
+  const secondPoint = { ...first, id: "L2", name: "Jembatan Uji", latitude: first.latitude - secondOffset,
+    challenge: { ...challenge, effortMinutes: efforts[1] } };
   bundle.pack.geography.landmarks.push(secondPoint);
   const roster = ["a", "b", "c"].map(actor => ({
     teamId: actor.toUpperCase(), captainId: accounts[actor].id,
@@ -325,8 +326,8 @@ test("C12/C13 technical photo write and discovery commit together, then bytes ar
   assert.equal((await f.view("a2")).body.match.discoveries.length, 1);
 });
 
-async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [] } = {}) {
-  const f = await fixture(t, { stageReal: false });
+async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [], geography } = {}) {
+  const f = await fixture(t, { stageReal: false, ...geography });
   const roomMode = "competitive-tabletop";
   const roster = f.roster.filter(team => teams.includes(team.teamId));
   const manifest = {
@@ -416,6 +417,13 @@ test("C14/C15 simultaneous sampled outcomes use accepted start order, preserve r
   const equivalent = (await f.view("a")).body.match;
   assert.deepEqual(equivalent.standings, view.match.standings);
   assert.deepEqual(equivalent.discoveries[0].rewardEntitlement, view.match.discoveries[0].rewardEntitlement);
+  const [fieldOffer] = equivalent.rewardOffers;
+  assert.equal(fieldOffer.drawCount, view.match.rewardOffers[0].drawCount);
+  const fieldSelection = { offerId: fieldOffer.id, actionId: "field-confirm", keep: [fieldOffer.cards[0].instanceId], replace: [] };
+  assert.equal((await f.action("a2", "resolve-reward", fieldSelection)).status, 403);
+  assert.equal((await f.action("a", "resolve-reward", fieldSelection)).status, 200);
+  assert.deepEqual((await f.view("a")).body.match.hand, fieldOffer.cards);
+  assert.equal((await f.view("a")).body.match.claimRight.status, "decision");
   const { id, decisionExpiresAt } = view.match.claimRight;
   assert.equal(decisionExpiresAt, f.anchor + durationMs + 30 * second);
   assert.equal((await f.act("a", "wait", { rightId: id, actionId: "wait" })).status, 200);
@@ -536,4 +544,69 @@ test("C16/C25 durable deck backfill and restart keep team inventory private and 
   const history = (await f.send("a", "read-claim-team-history")).body;
   assert.ok(history.ok);
   assert.doesNotMatch(JSON.stringify(history), new RegExp(hand[0].instanceId));
+});
+
+test("C16/C25 overlapping virtual reward reservations survive scaled time, restart and concurrent confirmation", async t => {
+  const f = await tabletopFixture(t, {
+    speed: 4, geography: { secondOffset: 0.0001, efforts: [7, 6] },
+    challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 4_000, successProbability: 1 })),
+  });
+  f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+    const state = JSON.parse(payload);
+    const deck = createClaimTeamTacticalDeck(["A", "B"], state.match.tacticalDeck);
+    const reservationId = "test-hand";
+    const { cards } = deck.reserve("A", { reservationId, count: 4 });
+    assert.equal(deck.resolve("A", { reservationId, keep: cards.map(card => card.instanceId), replace: [] }).ok, true);
+    state.match.tacticalDeck = deck.snapshot();
+    db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+  });
+  const start = (actor, landmarkId) => f.act(actor, "start", { landmarkId, actionId: `sample-${landmarkId}` });
+  assert.equal((await start("a", "L1")).status, 200);
+  assert.equal((await start("b", "L1")).status, 200);
+  f.gameAt(f.anchor + 4_000);
+  const [first] = (await f.read("a")).match.rewardOffers;
+  const [rival] = (await f.read("b")).match.rewardOffers;
+  assert.equal(first.expiresAt, first.issuedAt + 60_000);
+  assert.ok(!rival.cards.some(card => first.cards.some(own => own.instanceId === card.instanceId)));
+  assert.equal((await f.act("a", "travel", { landmarkId: "L2", actionId: "walk-with-reward" })).status, 200);
+  const { arrivesAt } = (await f.read("a")).tabletop.movement.travel;
+  assert.ok(arrivesAt < first.issuedAt + 32_000);
+  f.gameAt(first.issuedAt + 32_000);
+  assert.equal((await start("a", "L2")).status, 200);
+  f.gameAt(first.issuedAt + 36_000);
+  const both = (await f.read("a")).match.rewardOffers;
+  const second = both[1];
+  assert.deepEqual(both[0], first);
+  assert.equal(second.expiresAt, first.issuedAt + 96_000);
+
+  await f.restartGameAt(first.issuedAt + 40_000);
+  const readOnly = (await f.read("a2")).match;
+  assert.deepEqual(readOnly.rewardOffers, both);
+  assert.deepEqual((await f.read("b")).match.rewardOffers, [rival]);
+  assert.ok(!Object.hasOwn((await f.read("host")).match, "rewardOffers"));
+  assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+  const decide = (actor, offer, replace = []) => f.act(actor, "resolve-reward", {
+    offerId: offer.id, actionId: `confirm-${offer.id}`, keep: [offer.cards[0].instanceId], replace,
+  });
+  assert.equal((await decide("a2", first)).status, 403);
+  assert.equal((await decide("b", first)).body.error, "reward-unavailable");
+  const replies = await Promise.all(both.map(offer => decide("a", offer)));
+  assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+  const rejected = both[replies.findIndex(reply => reply.status === 400)];
+  const accepted = both.find(offer => offer.id !== rejected.id);
+  assert.equal(replies.find(reply => reply.status === 400).body.error, "hand-full");
+  assert.equal((await f.read("a")).match.hand.length, 5);
+  assert.equal((await decide("a", accepted)).status, 200);
+  assert.equal((await decide("a", rejected, [readOnly.hand[0].instanceId])).status, 200);
+  await f.restartGameAt(first.issuedAt + 60_000);
+  assert.equal((await f.read("b")).match.rewardOffers[0].status, "expired");
+  const finished = (await f.read("a")).match;
+  assert.deepEqual(finished.rewardOffers.map(offer => offer.status), ["confirmed", "confirmed"]);
+  assert.equal(finished.hand.length, 5);
+  f.gameAt(f.deadline);
+  const history = (await f.send("a", "read-claim-team-history")).body;
+  for (const card of [...first.cards, ...second.cards, ...rival.cards]) {
+    assert.ok(!JSON.stringify(history).includes(card.instanceId));
+  }
 });

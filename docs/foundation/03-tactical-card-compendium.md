@@ -13,6 +13,8 @@ One shared deck has 60 cards and 22 types. Each team starts with an empty hand a
 
 Elapsed solve time does not change the tier. A full hand receives an offer and may replace cards or decline all. Discard unkept and replaced cards. Offers expire after 60 game seconds or at cutoff. Discoveries and ownership remain earned. Offers do not pause gameplay clocks or queue decisions. Reshuffle discard when needed, excluding held, offered and active instances. If still short, offer only available cards.
 
+Each unique successful discovery issues its own private offer and reserves its cards immediately. As approved on 1 December 2026, a team may have multiple independent offers. Each expires 60 game seconds after its issuance or at cutoff, whichever is earlier. Captains resolve each offer separately against the hand they hold at that moment. A later discovery leaves existing offers and their deadlines intact.
+
 ## Cards and costs
 
 Each played card is consumed. Additional discards are paid on top of the played card. Minor Curse requires one additional discard and Major requires two. Track held, offered, active and discarded instances separately.

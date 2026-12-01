@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import type { ClaimTeamCardInstance, ClaimTeamCardType } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardInstance, type ClaimTeamCardType } from "@kelana-ria/contracts";
 
 const copies: Record<ClaimTeamCardType, number> = {
   // Curse
@@ -12,14 +12,15 @@ const copies: Record<ClaimTeamCardType, number> = {
   undercover: 3, decoy: 2, "double-agent": 3, wiretap: 2, stakeout: 2,
 };
 const composition = Object.entries(copies) as [ClaimTeamCardType, number][];
-const handCap = 5;
+
+type Reserved = { kind: "reserved"; teamId: string; reservationId: string; position: number };
 
 type Location =
   | { kind: "draw" }
-  | { kind: "reserved"; teamId: string; reservationId: string; position: number }
+  | Reserved
   | { kind: "hand"; teamId: string }
   | { kind: "active"; teamId: string; activationId: string }
-  | { kind: "discard"; teamId: string; reason: "released" | "replaced" | "played" | "payment" };
+  | { kind: "discard"; teamId: string; reason: "released" | "expired" | "replaced" | "played" | "payment" };
 type StoredCard = ClaimTeamCardInstance & { location: Location };
 export type ClaimTeamTacticalDeckState = {
   seed: string;
@@ -111,7 +112,7 @@ export function createClaimTeamTacticalDeck(
       case "hand": {
         if (!teams.has(location.teamId)) invalidState();
         const count = (held.get(location.teamId) ?? 0) + 1;
-        if (count > handCap) invalidState();
+        if (count > CLAIM_TEAM_HAND_CAP) invalidState();
         held.set(location.teamId, count);
         break;
       }
@@ -131,7 +132,7 @@ export function createClaimTeamTacticalDeck(
         break;
       }
       case "discard":
-        if (!teams.has(location.teamId) || !["released", "replaced", "played", "payment"].includes(location.reason)) invalidState();
+        if (!teams.has(location.teamId) || !["released", "expired", "replaced", "played", "payment"].includes(location.reason)) invalidState();
         break;
       default:
         invalidState();
@@ -185,9 +186,13 @@ export function createClaimTeamTacticalDeck(
     card.location = { kind: "discard", teamId, reason };
   }
 
-  function resolve(teamId: string, { reservationId, keep, replace }: Selection) {
-    const offered = state.cards.filter(({ location }) => location.kind === "reserved" &&
-      location.teamId === teamId && location.reservationId === reservationId);
+  function reservation(teamId: string, reservationId: string) {
+    return state.cards.filter((card): card is StoredCard & { location: Reserved } =>
+      card.location.kind === "reserved" && card.location.teamId === teamId && card.location.reservationId === reservationId);
+  }
+
+  function resolve(teamId: string, { reservationId, keep, replace }: Selection, reason: "released" | "expired" = "released") {
+    const offered: StoredCard[] = reservation(teamId, reservationId);
     if (!offered.length) return reject("reservation-closed");
     const kept = new Set(keep);
     const replaced = new Set(replace);
@@ -195,10 +200,10 @@ export function createClaimTeamTacticalDeck(
     if (kept.size !== keep.length || replaced.size !== replace.length || replace.length > keep.length ||
         keep.some(id => !offered.some(card => card.instanceId === id)) ||
         replace.some(id => !hand.some(card => card.instanceId === id))) return reject("invalid-selection");
-    if (hand.length + keep.length - replace.length > handCap) return reject("hand-full");
+    if (hand.length + keep.length - replace.length > CLAIM_TEAM_HAND_CAP) return reject("hand-full");
     for (const card of offered) {
       if (kept.has(card.instanceId)) card.location = { kind: "hand", teamId };
-      else discard(card, teamId, "released");
+      else discard(card, teamId, reason);
     }
     for (const id of replace) discard(cards.get(id)!, teamId, "replaced");
     return accepted;
@@ -233,7 +238,10 @@ export function createClaimTeamTacticalDeck(
 
   return {
     reserve, resolve, pay, finishActive,
-    release: (teamId: string, reservationId: string) => resolve(teamId, { reservationId, keep: [], replace: [] }),
+    release: (teamId: string, reservationId: string, reason?: "released" | "expired") =>
+      resolve(teamId, { reservationId, keep: [], replace: [] }, reason),
+    reserved: (teamId: string, reservationId: string) =>
+      reservation(teamId, reservationId).sort((a, b) => a.location.position - b.location.position).map(details),
     hand: (teamId: string) => teamHand(teamId).map(details),
     snapshot: () => structuredClone({
       ...state, reservations: [...reservations], activations: [...activations],

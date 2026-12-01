@@ -10,6 +10,19 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
   const [draft, routes, challenges] = await Promise.all(["draft", "routes", "challenges"].map(async name =>
     JSON.parse(await readFile(new URL(`${name}.json`, fixtures), "utf8"))));
   const { packId, version } = draft.pack.meta;
+  const [garden] = draft.pack.geography.landmarks;
+  garden.challenge.effortMinutes = 7;
+  // Short synthetic routes and outcomes let the browser exercise the 60-second overlap at 4×.
+  const rewardStops = [7, 5, 3].map((effortMinutes, index) => ({
+    ...garden, id: `reward-${index}`, name: `Pos Hadiah ${index + 1}`,
+    latitude: garden.latitude + (index + 1) * 0.00002,
+    challenge: { ...garden.challenge, effortMinutes },
+  }));
+  draft.pack.geography.landmarks.push(...rewardStops);
+  for (const stop of rewardStops) {
+    routes.push({ from: garden.id, to: stop.id, path: [garden, stop].map(({ latitude, longitude }) => ({ latitude, longitude })) });
+    challenges.push({ landmarkId: stop.id, durationMs: 4_000, successProbability: 1 });
+  }
   const directory = await mkdtemp(join(tmpdir(), "kelana-tabletop-"));
   const contexts = [];
   let clock = 1_800_000_000_000;
@@ -61,6 +74,25 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     const place = (page, name) => page.getByRole("button", { name: new RegExp(`^${name} ·?|^${name} `) })
       .and(page.locator(".tabletop-landmarks button")).click();
     const advance = gameMs => { clock += Math.ceil(gameMs / 4); };
+    const cards = page => page.getByRole("button", { name: /^Kartu(?: \(\d+\))?$/ }).click();
+    const offer = (page, name) => page.getByRole("region", { name: `Hadiah ${name}` });
+    const chooseCard = (panel, index) => panel.getByLabel("Kartu yang ditawarkan", { exact: true }).getByRole("button").nth(index).click();
+    const inventory = page => page.getByRole("list", { name: "Inventaris tim" }).getByRole("listitem");
+    async function walkTo(person, name) {
+      await place(person.page, name);
+      await click(person.page, "Jalan ke sini");
+      await person.page.getByText(`Berjalan ke ${name}.`, { exact: true }).waitFor();
+      const { match, tabletop } = await person.send("read-claim-team-match");
+      advance(tabletop.movement.travel.arrivesAt - match.now);
+      await person.page.getByText(`Tim berada di ${name}.`, { exact: true }).waitFor();
+    }
+    async function shortSuccess(person, stop) {
+      await walkTo(person, stop.name);
+      await click(person.page, "Mulai tantangan");
+      await person.page.getByText(`Tantangan virtual di ${stop.name} sedang berlangsung.`, { exact: true }).waitFor();
+      advance(4_000);
+      await person.page.getByText(`Penemuan terakhir · ${stop.name} · Klaim diperoleh.`, { exact: false }).waitFor();
+    }
 
     await east.page.goto(`${origin}/?play=rulebook-studio`);
     await click(east.page, "Buat Game");
@@ -145,6 +177,21 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.deepEqual((await east.send("read-claim-team-match")).match.attempt, eastAttempt);
     advance(55_000);
     await east.page.getByText(/Penemuan terakhir · Taman Uji Pusat · Klaim diperoleh/).waitFor();
+    await west.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
+    await cards(west.page);
+    const westOffer = offer(west.page, garden.name);
+    await westOffer.waitFor();
+    const queueButton = await west.page.getByRole("button", { name: "Ikut antrean" }).boundingBox();
+    const rewardPanel = await westOffer.boundingBox();
+    assert.ok(queueButton.height >= 44 && queueButton.y < rewardPanel.y);
+    const decisionBottom = await west.page.getByRole("button", { name: "Ikut antrean" }).evaluate(button =>
+      button.getBoundingClientRect().bottom + window.scrollY);
+    assert.ok(decisionBottom <= west.page.viewportSize().height, "Wait should be reachable in the first phone viewport");
+    assert.ok((await westOffer.getByRole("button", { name: "Lewati hadiah" }).boundingBox()).height >= 44);
+    const westCards = (await west.send("read-claim-team-match")).match.rewardOffers[0].cards;
+    const eastCards = (await east.send("read-claim-team-match")).match.rewardOffers[0].cards;
+    assert.ok(!westCards.some(card => eastCards.some(eastCard => eastCard.instanceId === card.instanceId)));
+    await fit(west.page);
     await click(west.page, "Ikut antrean");
     await west.page.getByText(/Posisi antrean 1/).waitFor();
     await west.page.screenshot({ path: join(results, "claim-tabletop-queue-320.png"), fullPage: true });
@@ -153,6 +200,46 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await west.page.getByText(/Dibatalkan karena landmark dikunci/).waitFor();
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
 
+    await cards(east.page);
+    await chooseCard(offer(east.page, garden.name), 0);
+    await click(east.page, "Peta");
+    await shortSuccess(east, rewardStops[0]);
+    await east.page.getByRole("button", { name: "Kartu (2)", exact: true }).click();
+    const firstReward = offer(east.page, garden.name);
+    const secondReward = offer(east.page, rewardStops[0].name);
+    await east.page.getByRole("button", { name: /^Pos Hadiah 1 ·/ }).click();
+    await chooseCard(secondReward, 0);
+    await chooseCard(secondReward, 1);
+    await click(secondReward, "Simpan pilihan");
+    await inventory(east.page).nth(1).waitFor();
+    assert.equal(await firstReward.getByLabel("Kartu yang ditawarkan").getByRole("button").first().getAttribute("aria-pressed"), "true");
+    await chooseCard(firstReward, 1);
+    await click(firstReward, "Simpan pilihan");
+    await inventory(east.page).nth(3).waitFor();
+    await click(east.page, "Peta");
+    assert.equal(await canvas.evaluate(node => node.isConnected), true);
+
+    await shortSuccess(east, rewardStops[1]);
+    await cards(east.page);
+    const thirdReward = offer(east.page, rewardStops[1].name);
+    await chooseCard(thirdReward, 0);
+    await click(thirdReward, "Simpan pilihan");
+    await inventory(east.page).nth(4).waitFor();
+    await click(east.page, "Peta");
+    await shortSuccess(east, rewardStops[2]);
+    await cards(east.page);
+    const replacementOffer = offer(east.page, rewardStops[2].name);
+    await chooseCard(replacementOffer, 0);
+    assert.equal(await replacementOffer.getByRole("button", { name: "Simpan pilihan" }).isDisabled(), true);
+    await replacementOffer.getByLabel("Kartu tim untuk diganti").getByRole("button").first().click();
+    await fit(east.page);
+    await east.page.screenshot({ path: join(results, "claim-tabletop-replacement-390.png"), fullPage: true });
+    await click(replacementOffer, "Simpan pilihan");
+    await east.page.getByText(`${rewardStops[2].name} · Kartu disimpan`, { exact: true }).waitFor();
+    assert.equal(await inventory(east.page).count(), 5);
+    await click(east.page, "Peta");
+
+    await click(west.page, "Peta");
     await place(west.page, "Balai Uji Barat");
     await click(west.page, "Jalan ke sini");
     await west.page.getByText("Berjalan ke Balai Uji Barat.", { exact: true }).waitFor();
@@ -164,6 +251,11 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     advance(60_000);
     await west.page.getByText(/Tantangan virtual gagal.*Jeda/).waitFor();
     assert.equal(await west.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled(), true);
+
+    await cards(west.page);
+    await west.page.getByText(`${garden.name} · Waktu hadiah habis`, { exact: true }).waitFor();
+    assert.equal(await inventory(west.page).count(), 0);
+    await fit(west.page);
 
     await place(east.page, "Menara Uji Timur");
     await click(east.page, "Jalan ke sini");
