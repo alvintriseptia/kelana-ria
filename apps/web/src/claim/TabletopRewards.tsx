@@ -21,7 +21,7 @@ const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, strin
 };
 
 const isPlayable = (type: ClaimTeamCardType) =>
-  type === "shield" || type === "second-chance" || isCurseInteractionCard(type);
+  type === "shield" || type === "second-chance" || type === "undercover" || isCurseInteractionCard(type);
 
 type Selection = { keep: string[]; replace: string[] };
 const emptySelection: Selection = { keep: [], replace: [] };
@@ -30,7 +30,7 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onUndercover }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
@@ -38,6 +38,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   enabled: boolean;
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
+  onUndercover: (instanceId: string) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
 }) {
@@ -57,6 +58,9 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
     point.canRequestSecondChance && point.cooldown && point.cooldown.until > now
       ? [{ id: point.id, name: point.name, until: point.cooldown.until }] : []);
   const cooldown = eligibleCooldowns.find(point => cooldownTarget?.id === point.id && cooldownTarget.until === point.until);
+  const undercover = played?.cardType === "undercover" ? played : undefined;
+  const undercoverActive = team.undercoverUntil !== null && team.undercoverUntil > now;
+  const signalBlocked = team.curse.active?.cardType === "broken-signal" && team.curse.active.expiresAt > now;
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const pending = rewardOffers.filter(offer => offer.status === "pending");
@@ -164,6 +168,21 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         }}>Gunakan 1 Second Chance</button>
         <button type="button" class="secondary" disabled={!enabled}
           onClick={() => { selectCard(undefined); chooseCooldownTarget(undefined); }}>Batal</button>
+      </div>
+    </section>}
+    {undercover && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Undercover">
+      <h3>Undercover</h3>
+      <p>Gunakan 1 Undercover untuk menyembunyikan indikator tantangan aktif tim dari lawan selama 5 menit.</p>
+      {undercoverActive && <p>Undercover masih aktif.</p>}
+      {signalBlocked && <p>Broken Signal memblokir penggunaan Espionage baru.</p>}
+      <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!enabled || undercoverActive || signalBlocked} onClick={async () => {
+          if (await onUndercover(undercover.instanceId)) {
+            setCardFeedback("Undercover digunakan.");
+            selectCard(undefined);
+          }
+        }}>Gunakan 1 Undercover</button>
+        <button type="button" class="secondary" disabled={!enabled} onClick={() => selectCard(undefined)}>Batal</button>
       </div>
     </section>}
     {played && isCurseInteractionCard(played.cardType) && team.isCaptain && !team.ended &&

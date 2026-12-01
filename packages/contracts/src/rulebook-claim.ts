@@ -684,7 +684,7 @@ export type ClaimTeamMatchResult = {
   winnerTeamIds: string[];
 };
 
-export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result"> & {
+export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result" | "activeChallenges"> & {
   landmarks: { id: string; name: string; ownership: ClaimTeamLandmarkOwnership }[];
 };
 
@@ -718,13 +718,19 @@ export type ClaimTeamRewardSelection = {
   replace: string[];
 };
 
-export type ClaimTeamMinorCurse = "fog" | "fragile-shield" | "memory" | "open-hand" | "silent-hand";
+export type ClaimTeamMinorCurse = "broken-signal" | "fog" | "fragile-shield" | "memory" | "open-hand" | "silent-hand";
 export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
   | { instanceId: string; cardType: "detour"; targetTeamId: string; landmarkId: string; sacrificeIds: string[] }
   | { instanceId: string; cardType: "counter" | "safe-passage" };
 export type ClaimTeamCurseAction = ClaimTeamCurseSelection & { actionId: string };
+
+export type ClaimTeamEspionageAction = {
+  actionId: string;
+  instanceId: string;
+  cardType: "undercover";
+};
 
 export type ClaimTeamSecondChanceAction = {
   actionId: string;
@@ -752,9 +758,9 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | "second-chance";
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
-  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage";
+  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
@@ -770,6 +776,8 @@ export type ClaimTeamChallengeView = {
   standings: ClaimTeamStanding[];
   result: ClaimTeamMatchResult | null;
   hand: ClaimTeamCardInstance[];
+  undercoverUntil: number | null;
+  activeChallenges: { teamId: string; landmarkId: string }[];
   revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;
   rewardOffers: ClaimTeamRewardOffer[];

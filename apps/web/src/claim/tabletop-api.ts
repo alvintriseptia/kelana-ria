@@ -67,6 +67,8 @@ const errors: Record<string, string> = {
   "cooldown-unavailable": "Waktu tunggu percobaan ulang sudah berakhir atau tidak tersedia.",
   "cooldown-changed": "Waktu tunggu percobaan ulang berubah. Pilih ulang landmark.",
   "second-chance-already-used": "Tim sudah menggunakan Second Chance di landmark ini.",
+  "undercover-active": "Undercover masih aktif untuk timmu.",
+  "broken-signal-active": "Broken Signal memblokir penggunaan Espionage baru.",
   "card-unavailable": "Kartu yang dipilih sudah tidak tersedia di inventaris tim.",
   "invalid-curse-target": "Pilih tim lawan sebagai target.",
   "curse-protected": "Tim yang dipilih tidak dapat menerima Curse saat ini.",

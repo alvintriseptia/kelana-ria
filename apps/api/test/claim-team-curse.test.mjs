@@ -577,3 +577,33 @@ test("C05/C12/C21 Second Chance preserves timeout outcomes and rejects expired, 
   assert.equal(cast(spare.instanceId, "L4", exact(2580)).error, "game-ended");
   assert.equal(f.loc(spare).kind, "hand");
 });
+
+test("C17/C22 Undercover hides new attempts before cutoff and preserves played provenance", () => {
+  const f = fixture(300);
+  const [card, spare] = f.hand("a", ["undercover", "undercover"]);
+  const play = (actor, instanceId, actionId) => f.match.activateEspionageCard(actor, { instanceId, actionId, cardType: "undercover" });
+  assert.equal(play("a2", card.instanceId, "early").error, "captain-only");
+  assert.equal(play("a", card.instanceId, "before-attempt").ok, true);
+  assert.deepEqual(f.loc(card), { kind: "active", teamId: "A", activationId: "before-attempt" });
+  f.at(250);
+  const started = f.start("a", "L3");
+  assert.equal(started.ok, true);
+  const own = f.view("a2");
+  const indicator = { teamId: "A", landmarkId: "L3" };
+  assert.equal(own.attempt.id, started.attemptId);
+  assert.deepEqual(own.activeChallenges, [indicator]);
+  assert.deepEqual(f.match.overview().activeChallenges, [indicator]);
+  assert.deepEqual(f.view("b").activeChallenges, []);
+  assert.equal(play("a", spare.instanceId, "second").error, "undercover-active");
+  f.at(299.999);
+  assert.deepEqual(f.view("c2").activeChallenges, []);
+  f.at(300);
+  assert.equal(play("a", spare.instanceId, "at-cutoff").error, "game-ended");
+  assert.deepEqual(f.view("b").activeChallenges, []);
+  assert.equal(f.view("a").undercoverUntil, null);
+  assert.equal(f.loc(card).reason, "played");
+  assert.equal(f.loc(spare).kind, "hand");
+  assert.deepEqual(f.facts.find(event => event.kind === "ended" && event.cardType === "undercover"), {
+    activity: "tactical", kind: "ended", teamId: "A", cardType: "undercover", at: exact(300), outcome: "game-ended",
+  });
+});

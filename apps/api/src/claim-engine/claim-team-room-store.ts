@@ -65,6 +65,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 }
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
+const espionageFields = ["actionId", "instanceId", "cardType"];
 const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId", "landmarkId", "sacrificeIds"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const secondChanceFields = ["landmarkId", "actionId", "instanceId", "expectedCooldownUntil"];
@@ -72,6 +73,7 @@ const actionFields: Record<string, readonly string[]> = {
   "resolve-reward": rewardFields,
   "activate-shield": [...shieldFields, "fix"],
   "activate-curse-card": curseFields,
+  "activate-espionage-card": espionageFields,
   "activate-second-chance": secondChanceFields,
   start: ["landmarkId", "actionId", "fix"],
   submit: ["attemptId", "actionId", "fix", "responses"],
@@ -86,6 +88,7 @@ const actionFields: Record<string, readonly string[]> = {
 const tabletopActionFields: Record<string, readonly string[]> = {
   "activate-shield": shieldFields,
   "activate-curse-card": curseFields,
+  "activate-espionage-card": espionageFields,
   "activate-second-chance": secondChanceFields,
   "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
@@ -289,7 +292,7 @@ export function createClaimTeamRoomStore({
     }
     if (landmarkId !== undefined || sacrificeIds !== undefined) return reject("invalid-request");
     if ((cardType === "fog" || cardType === "memory" || cardType === "fragile-shield" ||
-         cardType === "open-hand" || cardType === "silent-hand") &&
+         cardType === "open-hand" || cardType === "silent-hand" || cardType === "broken-signal") &&
         typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }
@@ -297,6 +300,12 @@ export function createClaimTeamRoomStore({
       return match.activateCurseCard(actor, { actionId, instanceId, cardType });
     }
     return reject("invalid-request");
+  }
+
+  function espionageActivation(match: Match, actor: string, input: Record<string, unknown>) {
+    const { actionId, instanceId, cardType } = input;
+    if (typeof actionId !== "string" || typeof instanceId !== "string" || cardType !== "undercover") return reject("invalid-request");
+    return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
   }
 
   function shieldActivation(match: Match, actor: string, input: Record<string, unknown>, fix?: LocationFix) {
@@ -323,6 +332,7 @@ export function createClaimTeamRoomStore({
     if (type === "resolve-reward") return mutationReply(rewardDecision(match, actor, input));
     if (type === "activate-shield") return mutationReply(shieldActivation(match, actor, input));
     if (type === "activate-curse-card") return mutationReply(curseActivation(match, actor, input));
+    if (type === "activate-espionage-card") return mutationReply(espionageActivation(match, actor, input));
     if (type === "activate-second-chance") return mutationReply(secondChanceActivation(match, actor, input));
     if (type === "travel" || type === "cancel-travel") {
       if (team.ended) return reject("game-ended");
@@ -356,6 +366,8 @@ export function createClaimTeamRoomStore({
     }
     const fix = input.fix as LocationFix;
     switch (type) {
+      case "activate-espionage-card":
+        return espionageActivation(match, actor, input);
       case "activate-curse-card":
         return curseActivation(match, actor, input);
       case "activate-second-chance":
