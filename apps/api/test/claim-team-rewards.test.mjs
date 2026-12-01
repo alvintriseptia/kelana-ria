@@ -168,3 +168,69 @@ test("C16 lock and queue choice preserve offers and exact cutoff closes them", a
   assert.deepEqual(f.match.view("b").hand, []);
   assert.equal(f.match.view("a2").result.winnerTeamIds[0], "A");
 });
+
+function giveExtraDraw(f, count = 1) {
+  const reservationId = "seed-extra-draw";
+  const { cards } = f.match.tactical.reserve("a", { reservationId, count: 60 });
+  const keep = ids(cards.filter(card => card.cardType === "extra-draw").slice(0, count));
+  assert.equal(keep.length, count);
+  assert.equal(f.match.tactical.resolve("a", { reservationId, keep, replace: [] }).ok, true);
+  return keep;
+}
+
+test("D12 Extra Draw applies once across all four tiers and leaves an earlier offer intact", async () => {
+  for (const [landmarkId, authoredDraw, keepLimit] of [["D", 1, 1], ["B", 2, 1], ["A", 3, 2], ["C", 4, 2]]) {
+    const f = fixture();
+    const [instanceId] = giveExtraDraw(f);
+    const earlier = await f.discover("a", landmarkId === "D" ? "B" : "D");
+    const activation = { instanceId, actionId: "extra-draw" };
+    assert.equal(f.match.activateExtraDraw("a2", activation).error, "captain-only");
+    assert.equal(f.match.activateExtraDraw("a", activation).ok, true);
+    assert.equal(f.match.view("a2").extraDrawPending, true);
+    assert.equal(f.match.view("b").extraDrawPending, false);
+    assert.equal(f.match.activateExtraDraw("a", activation).error, "extra-draw-pending");
+    const fix = f.fix(landmarkId);
+    const { attemptId } = f.match.start("a", { landmarkId, actionId: "next", fix });
+    assert.ok(attemptId);
+    const submission = { attemptId, actionId: "submit-next", fix, responses: [{ inputValue: "bridge" }] };
+    const [first, replay] = await Promise.all([f.match.submit("a", submission), f.match.submit("a", submission)]);
+    assert.equal(first.ok, true);
+    assert.deepEqual(replay, first);
+    assert.equal(f.offers().length, 2);
+    const next = f.offers()[1];
+    const drawLimit = Math.min(authoredDraw + 1, 4);
+    assert.deepEqual([next.drawLimit, next.drawCount, next.keepLimit], [drawLimit, drawLimit, keepLimit]);
+    assert.ok(!ids(next.cards).includes(instanceId));
+    assert.deepEqual(f.offers()[0], earlier);
+    assert.equal(f.match.view("a").extraDrawPending, false);
+    assert.equal(f.match.snapshotState().tacticalDeck.cards.find(card => card.instanceId === instanceId).location.reason, "played");
+  }
+});
+
+test("D12 Extra Draw stays active across a failed attempt, intervening reshuffle, and short or empty triggering draw", async () => {
+  for (const available of [0, 1]) {
+    const f = fixture();
+    const [instanceId] = giveExtraDraw(f);
+    assert.equal(f.match.activateExtraDraw("a", { instanceId, actionId: "extra" }).ok, true);
+    const { attemptId } = f.match.start("a", { landmarkId: "A", actionId: "fail", fix: f.fix("A") });
+    assert.ok(attemptId);
+    const failed = await f.match.submit("a", {
+      attemptId, actionId: "fail-answer", fix: f.fix("A"), responses: [{ inputValue: "wrong" }],
+    });
+    assert.equal(failed.error, "wrong-answer");
+    const excluded = f.match.tactical.reserve("b", { reservationId: "hold-exhaustion", count: 59 - available }).cards;
+    assert.equal(excluded.length, 59 - available);
+    assert.ok(!ids(excluded).includes(instanceId));
+    const snapshot = JSON.parse(JSON.stringify(f.match.snapshotState()));
+    const restored = fixture(snapshot);
+    assert.equal(restored.match.view("a2").extraDrawPending, true);
+    const triggered = await restored.discover("a", "B");
+    assert.deepEqual([triggered.drawLimit, triggered.keepLimit, triggered.drawCount], [3, 1, available]);
+    assert.equal(triggered.status, available ? "pending" : "empty");
+    assert.ok(!ids(triggered.cards ?? []).includes(instanceId));
+    assert.equal(restored.match.view("a2").extraDrawPending, false);
+    const later = await restored.discover("a", "D");
+    assert.equal(later.drawLimit, 1);
+    assert.deepEqual(ids(later.cards), [instanceId]);
+  }
+});

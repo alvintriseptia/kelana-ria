@@ -34,7 +34,7 @@ Each played card is consumed. Additional discards are paid on top of the played 
 | Defense — Safe Passage | 4 | Use only when vulnerable to a new Curse. Prevent new Curses for 5m with no stacking, extension or cancellation of an existing Curse. | 0 |
 | Power-up — Fortune | 3 | Offer 4, keep 1 at most. Shares the filtering limit with Trade-off. | 0 |
 | Power-up — Trade-off | 3 | Offer 3, keep up to 2. Pay one additional discard before revealing. Shares the filtering limit with Fortune. | 1 |
-| Power-up — Extra Draw | 3 | Add one offer to next challenge reward, max 4; keep limit unchanged; no stacking. | 0 |
+| Power-up — Extra Draw | 3 | Add one card to the next unique successful discovery reward, max 4. Keep limit unchanged. No stacking. | 0 |
 | Power-up — Recycle | 2 | Recover one of the team's previously played Defense or Espionage instances still in discard. Exclude sacrificed, rejected and reshuffled instances. | 0 |
 | Power-up — Second Chance | 3 | Immediately clear an active 20m retry cooldown on one eligible landmark; once per team per landmark; never bypass Permanent Lock. | 0 |
 | Power-up — Sacrifice Master | 1 | Pays the whole additional-discard cost of a legal Curse, up to two slots. No standalone use or mixing with ordinary sacrifices. | Special |
@@ -63,6 +63,10 @@ Fortune and Trade-off together are limited to one filtering activation between s
 ### Sacrifice Master payment (D11)
 
 A Minor Curse may use one ordinary held sacrifice or one Sacrifice Master credited as one slot. A Major Curse may use two distinct ordinary held sacrifices or one Sacrifice Master credited as both slots. The selected Master must be held by the caster's team and distinct from the played Curse. It covers the whole additional cost and cannot be combined with other sacrifices. Reject excess, duplicate and standalone use atomically. The Master leaves the hand as sacrificed payment, ineligible for Recycle, with no refund or leftover credit. Show exact selected payment in Kartu. [Owner approval in #325](https://github.com/alvintriseptia/kelana-ria/issues/325)
+
+### Extra Draw and the next discovery (D12)
+
+The next unique successful discovery consumes the pending Extra Draw even when the reward is already draw four or the deck offers zero cards. Add one to the authored draw limit up to four, keep the authored keep limit and record the actual draw, including a short or empty offer. Keep the Extra Draw instance active through all intervening reshuffles and the triggering reservation. Record the offer first, then finish the effect and move the instance to played discard in the same success transaction. Later eligible reshuffles may draw it. A failed challenge leaves the modifier pending. Cutoff ends it without a reward. Existing offers remain independent, and the current four-card ceiling still applies. [Owner approval in #326](https://github.com/alvintriseptia/kelana-ria/issues/326)
 
 ## Espionage integrity
 

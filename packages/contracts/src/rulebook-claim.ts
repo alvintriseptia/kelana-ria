@@ -732,6 +732,11 @@ export type ClaimTeamEspionageAction = {
   cardType: "undercover";
 };
 
+export type ClaimTeamExtraDrawAction = {
+  actionId: string;
+  instanceId: string;
+};
+
 export type ClaimTeamSecondChanceAction = {
   actionId: string;
   instanceId: string;
@@ -758,10 +763,10 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance";
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
-  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover";
-      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" }
+  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "extra-draw";
+      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
 
@@ -777,6 +782,7 @@ export type ClaimTeamChallengeView = {
   result: ClaimTeamMatchResult | null;
   hand: ClaimTeamCardInstance[];
   undercoverUntil: number | null;
+  extraDrawPending: boolean;
   activeChallenges: { teamId: string; landmarkId: string }[];
   revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;

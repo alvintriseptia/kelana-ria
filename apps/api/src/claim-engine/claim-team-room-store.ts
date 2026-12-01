@@ -65,6 +65,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 }
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
+const extraDrawFields = ["actionId", "instanceId"];
 const espionageFields = ["actionId", "instanceId", "cardType"];
 const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId", "landmarkId", "sacrificeIds"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
@@ -74,6 +75,7 @@ const actionFields: Record<string, readonly string[]> = {
   "activate-shield": [...shieldFields, "fix"],
   "activate-curse-card": curseFields,
   "activate-espionage-card": espionageFields,
+  "activate-extra-draw": extraDrawFields,
   "activate-second-chance": secondChanceFields,
   start: ["landmarkId", "actionId", "fix"],
   submit: ["attemptId", "actionId", "fix", "responses"],
@@ -89,6 +91,7 @@ const tabletopActionFields: Record<string, readonly string[]> = {
   "activate-shield": shieldFields,
   "activate-curse-card": curseFields,
   "activate-espionage-card": espionageFields,
+  "activate-extra-draw": extraDrawFields,
   "activate-second-chance": secondChanceFields,
   "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
@@ -302,6 +305,12 @@ export function createClaimTeamRoomStore({
     return reject("invalid-request");
   }
 
+  function extraDrawActivation(match: Match, actor: string, input: Record<string, unknown>) {
+    const { actionId, instanceId } = input;
+    if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    return match.activateExtraDraw(actor, { actionId, instanceId });
+  }
+
   function espionageActivation(match: Match, actor: string, input: Record<string, unknown>) {
     const { actionId, instanceId, cardType } = input;
     if (typeof actionId !== "string" || typeof instanceId !== "string" || cardType !== "undercover") return reject("invalid-request");
@@ -333,6 +342,7 @@ export function createClaimTeamRoomStore({
     if (type === "activate-shield") return mutationReply(shieldActivation(match, actor, input));
     if (type === "activate-curse-card") return mutationReply(curseActivation(match, actor, input));
     if (type === "activate-espionage-card") return mutationReply(espionageActivation(match, actor, input));
+    if (type === "activate-extra-draw") return mutationReply(extraDrawActivation(match, actor, input));
     if (type === "activate-second-chance") return mutationReply(secondChanceActivation(match, actor, input));
     if (type === "travel" || type === "cancel-travel") {
       if (team.ended) return reject("game-ended");
@@ -366,6 +376,8 @@ export function createClaimTeamRoomStore({
     }
     const fix = input.fix as LocationFix;
     switch (type) {
+      case "activate-extra-draw":
+        return extraDrawActivation(match, actor, input);
       case "activate-espionage-card":
         return espionageActivation(match, actor, input);
       case "activate-curse-card":

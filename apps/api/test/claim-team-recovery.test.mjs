@@ -1339,3 +1339,53 @@ test("D11 a Major Curse settles one Master as sacrificed payment across simultan
     assert.ok(!JSON.stringify(history).includes(master));
   });
 });
+
+test("D12 Extra Draw recovers at every speed and respects due success, concurrent reads and cutoff", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], geography: { efforts: [6, 7], secondOffset: 0.0001 },
+      challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 4 * second, successProbability: 1 })),
+    });
+    const { A: [instanceId, spare] } = seedTacticalHands(f, { A: ["extra-draw", "extra-draw"] });
+    const cast = (actor, card = instanceId, actionId = "extra") => f.act(actor, "activate-extra-draw", { instanceId: card, actionId });
+    const start = (actor, landmarkId) => f.act(actor, "start", { landmarkId, actionId: `start-${landmarkId}` });
+    assert.equal((await start("a", "L1")).status, 200);
+    const due = f.anchor + 4 * second;
+    f.gameAt(due);
+    const replies = await Promise.all([cast("a"), cast("a")]);
+    assert.deepEqual(replies.map(reply => reply.status).sort(), [200, 400]);
+    const [earlier] = (await f.read("a")).match.rewardOffers;
+    assert.deepEqual([earlier.drawLimit, earlier.keepLimit, earlier.issuedAt], [2, 1, due]);
+    assert.equal((await cast("a", spare, "stack")).body.error, "extra-draw-pending");
+    assert.equal((await cast("b")).body.error, "card-unavailable");
+    assert.equal((await f.read("b2")).match.extraDrawPending, false);
+    assert.equal((await f.read("host")).match.extraDrawPending, undefined);
+    await f.restartGameAt(due + 4 * second);
+    assert.equal((await f.read("a2")).match.extraDrawPending, true);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await cast("a", spare, "former")).status, 403);
+    assert.equal((await f.act("a2", "travel", { landmarkId: "L2", actionId: "walk" })).status, 200);
+    f.gameAt((await f.read("a2")).tabletop.movement.travel.arrivesAt);
+    assert.equal((await start("a2", "L2")).status, 200);
+    f.gameAt((await f.read("a2")).match.attempt.deadline);
+    const [first, secondViewer] = await Promise.all([f.read("a2"), f.read("a")]);
+    assert.deepEqual(first.match.rewardOffers, secondViewer.match.rewardOffers);
+    const [old, enhanced] = first.match.rewardOffers;
+    assert.deepEqual(old, earlier);
+    assert.deepEqual([enhanced.drawLimit, enhanced.keepLimit, enhanced.drawCount], [4, 2, 4]);
+    assert.equal(first.match.extraDrawPending, false);
+    assert.ok(enhanced.cards.every(card => card.instanceId !== instanceId));
+    assert.equal((await cast("a2", spare, "second-extra")).status, 200);
+    f.gameAt(f.deadline);
+    assert.equal((await cast("a2", spare, "deadline")).body.error, "game-ended");
+    const terminal = (await f.read("a2")).match;
+    assert.equal(terminal.extraDrawPending, false);
+    assert.equal(terminal.rewardOffers.length, 2);
+    const history = (await f.send("a2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    const endings = history.filter(event => event.cardType === "extra-draw" && event.kind === "ended");
+    assert.deepEqual(endings.map(event => [event.outcome, event.at, event.landmarkId]), [
+      ["next-discovery", enhanced.issuedAt, "L2"], ["game-ended", f.deadline, undefined],
+    ]);
+    assert.ok(!JSON.stringify(history).includes(instanceId));
+  });
+});
