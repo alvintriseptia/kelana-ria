@@ -1,0 +1,87 @@
+# Game Experience Design — reference pack
+
+**Reference only · Owner-approved direction discussed 2026-12-01 · Not a production implementation.**
+
+This pack accompanies [DS01 #384](https://github.com/alvintriseptia/kelana-ria/issues/384), [DS02 #386](https://github.com/alvintriseptia/kelana-ria/issues/386), [DS03 #387](https://github.com/alvintriseptia/kelana-ria/issues/387) and [DS04 #388](https://github.com/alvintriseptia/kelana-ria/issues/388). Design decision IDs are local to this pack, not Foundation decision IDs.
+
+Open [experience-reference.html](./experience-reference.html) locally in a browser (download raw file or use a checkout). It is a self-contained reconstruction of the discussion's illustrative wireframes and interaction demos, not an export of the original ChatGPT widgets, not approved production artwork, and not a replacement for the future shared-component Design Lab. No external dependencies, real GPS, server calls, or live game data. All fixtures are synthetic. A GitHub source preview does not execute HTML.
+
+## How to use
+
+Read the relevant rows and corresponding examples, then inspect existing production components. The reference captures intention, not pixel-perfect acceptance. Do not copy third-party game branding, illustrations, sound, or screenshots into the product. Do not hardcode illustrative teams, ranks, card effects, timings, or mechanics. The exact images returned by the original conversation's dynamic image searches are not available for export here; the reference names and original search themes below preserve their intent. No third-party images are redistributed.
+
+## Approved direction and reference index
+
+| ID | Approved direction | Reference / demonstration |
+|---|---|---|
+| D1 | PC-game feel throughout in-game, spectacle reserved for important moments | Hearthstone tactile interaction; Persona 5 expressive UI; Civilization VI world feedback; Marvel Snap game juice |
+| D2 | Modern Competitive visual direction | Valorant menu, agent selection, victory graphics; not military/futuristic branding |
+| D3 | Bright & Energetic default, Dark & Intense cinematics | Valorant light editorial and dark cinematic; The Finals sporty option was compared but not chosen as main atmosphere |
+| D4 | Angular & Tactile with layered depth | HTML component comparison A/B/C; chosen C, sharp B selectively in cinematics |
+| D5 | Bold condensed display + clean functional typography | HTML typography sample; evaluate Barlow Condensed / DM Sans existing fonts first |
+| D6 | L1 100–200ms; L2 200–500ms; L3 600–1500ms; L4 2–4s, skippable | Motion lab; anticipation, impact, follow-through; envelopes provisional, never delay authoritative state |
+| D7 | Graphic Impact + Cinematic Energy | Valorant / Persona 5 directional graphics; Hearthstone / League of Legends reward glow; Street Fighter 6 / Splatoon expressive option compared, not adopted wholesale |
+| D8 | Adaptive Game HUD | HTML mode switching, map-first / mission / inventory / event / cinematic; preserve map and authorized actions |
+| D9 | Player-centric multi-team HUD | HTML 2/3/5-team standings; own team, rank/time where applicable, contextual events, emblems; five is not a limit |
+| D10 | Minimal pastel basemap + tactical game layer | HTML toggle; Mapbox-style pastel cartography and tactical strategy-map inspiration; no real-time 3D requirement |
+| D11a | Composable landmark states | HTML marker gallery and claim impact; ownership color, state shape/icon, modifiers, focus, stable settlement |
+| D11b | Collectible & Tactile Cards | HTML card anatomy, reveal, store, inventory; existing offer/selection/replace/decline/targeting rules are authoritative |
+| D11c | Mission-driven challenge templates | HTML mission example, code/photo/choice/multi-step presentation ideas; supported types only |
+| D11d | Context-aware competitive feedback | HTML ambient vs own-team momentum vs incoming effect; no interruption of input, no hidden-information leaks |
+| D11e | Emotional game lifecycle | HTML lobby, opening, final stretch, finish; all teams' journeys, optional phases, confirmed results, no replay on reconnect |
+| D12 | Cinematic + tactile audio, optional haptics | HTML original synthetic audio sampler; no continuous exploration BGM, independent controls, graceful unsupported fallback |
+| D13 | Shared DNA, unique edition identity | HTML Blok M / Jakarta theme comparison, protected team and semantic tokens; no theme editor scope |
+| D14 | Urban Energy | HTML swatches; provisional #E95D3F, #192B35, #F5F2E9, #EFC16C; validate contrast before locking |
+| D15 | Geometric Editorial + Stylized 3D | Asset reference briefs below; static 3D-style artwork, original/licensed, not a real-time 3D engine |
+| D16 | Functional / Expressive / Immersive profiles | HTML three-surface comparison (Studio / catalog / gameplay) |
+| D17 | Production-component Design Lab, incremental Golden Vertical Slice | HTML reference path is illustrative only. Actual DS02/DS03 use real reusable components; owner approval DS04 before significant live visual rollout. |
+
+## External moodboard — lookup prompts, not bundled assets
+
+| Reference | Look for | Apply to Kelana Ria | Avoid |
+|---|---|---|---|
+| Valorant | Agent selection UI, competitive menu, match victory, player cards, diagonal motion graphics, light cream/red editorial layouts | Condensed headline hierarchy, hard-edged asymmetric layout, directional transitions, cinematic impact | Copying logo, characters, weapon/military aesthetic, exact layouts |
+| Hearthstone | Card opening, legendary reveal, card collection, playing effects | Card lift/flip, object thickness, tactile settlement, anticipation, controlled light | Fantasy ornaments, direct card art/audio copying |
+| Persona 5 Royal | Dynamic menu typography, all-out attack graphics, battle results | Kinetic typography, authored compositions, graphic impact | Exact characters, red-black brand, excessive visual noise |
+| Civilization VI | City territory map, world changes, wonder completion | Ownership changes that feel consequential, map-as-world feedback | Territory mechanics not present in edition |
+| Marvel Snap | Card reveal, reward impact and victory screens | Layered visual feedback, tight timing, restrained shake | Superhero artwork, monetization/rarity mechanics |
+| Legends of Runeterra | Card interface, board, reward animations | Tactile card art and readable state hierarchy | Fantasy IP and copied effects |
+| Sea of Thieves | Adventure map, navigation menu, inventory, quest reward | Exploration cues and physical object feel | Parchment/pirate visual direction as main style |
+| The Finals | Yellow/black game-show UI, victory and score graphics | Competitive energy, celebratory accents | Full sports-show palette as chosen brand |
+| League of Legends | Hextech reward opening, glowing particles | Cinematic lighting and reveal choreography | Magical framing or copied sound/music |
+| Street Fighter 6 / Splatoon 3 | Drive impact, ink splashes, halftone | Compared for expressive impact; use restraint | Random splashes, chaotic arcade style |
+| Fortnite | Stylized 3D inventory props, compass/backpack/reward objects | Volume and material in original static game-object art | Characters, item artwork, mandatory 3D runtime |
+| Jet Lag: The Game | Map graphics, team-color cues, travel competition scoreboard | Real-city competitive context and energy | Copying brand/design or treating 1v1 as universal |
+| Pastel street cartography | Minimal pastel city streets, light road hierarchy, muted buildings/parks | Real basemap remains quiet and legible | Replacing accurate geography with decorative illustrations |
+| Tactical strategy map | Objective markers, state overlays, team emblems | Tactical game layer above real geography | Obscuring street names, perpetual glow or map remount |
+| Geometric urban editorial | Angular city skyline, travel posters, bold vector city shapes, geometric team emblems | Original edition cover, identity, mission graphic | Generic icon-only or copyrighted artwork |
+| Stylized 3D objects | Compass, navigation arrow, deck, shield, card artwork with material depth | Original static artwork and optional parallax/light | New renderer solely for decoration |
+
+## Choreography reference (semantic state is immediate)
+
+| Interaction | Anticipation | Impact | Settlement |
+|---|---|---|---|
+| Primary button | Local compression | Tactile click | Release; pending separate |
+| Landmark selection | Elevate | Focus ring | Stable selected state |
+| Confirmed landmark claim | Lift | Ownership swap, ripple, geometric burst, score delta | Stable owner/emblem/status |
+| Card reveal | Lift, short suspense | Flip, light sweep, shards | Readable card face |
+| Keep reward | Confirmed kept card lifts | Flight to actual inventory | Updated slot and count |
+| Mission success | Confirmed result | Kinetic title, subtle ring, cue | Objective state and available next action |
+| Mission failure | Brief feedback | Restrained shake/outline | Constructive retry/recovery |
+| Opponent event | None or brief entrance | Small feed | Nonblocking log |
+| Own rank change | Directional cue | Animated rank/score | Actual authorized standings |
+| Incoming curse | Short urgent cue | Graphic impact | Readable active effect, no input loss |
+| Game start | Only when applicable | Skippable cinematic | Live game, no clock mutation |
+| Game finish | Confirmed outcome | Celebration, not false victory | Factual standings and journey |
+
+## Implementation boundaries
+
+- Reference HTML is intentionally independent of app code. Do not paste it wholesale into production. DS02/DS03 must implement and preview the same production-ready components.
+- Reuse Preact/Signals, Motion, existing game-motion helpers, GameFxOverlay, MapHost and MapLibre. GSAP remains landing-only. Rive remains deferred (#224).
+- Existing server rules, timers, permissions, visibility and gamepack-defined behavior outrank all mock data. No fictional Detour behavior, rarity, fixed inventory size, automatic card grant, ranking tiebreak, or 1v1 assumptions should be inferred from samples.
+- Keep mobile 390×844 and 320×640, keyboard, reduced-motion, mute, recovery, no duplicate effects or map remount, existing catalog startup budget.
+- Use this index selectively, not as an obligatory full context read for unrelated tasks. Preserve source provenance. No field test or verified token savings claimed.
+
+## Golden Vertical Slice
+
+Explore → select landmark → mission → confirmed result → claim (when the format permits) → reward offer/reveal/select/settle (when granted) → authorized standings feedback. Synthetic five-team Blok M-inspired scenario, with 2/3/5 fixtures and other edition/theme previews. Owner evaluates actual interactive DS02/DS03 output at DS04, not this reconstructed reference pack.
