@@ -26,6 +26,7 @@ import { haversineMeters, isValidCoordinate } from "../seek-engine/rulebook-vali
 import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
 import { createClaimTeamQueue, type ClaimTeamOwnership, type ClaimTeamQueueState } from "./claim-team-queue.js";
+import { createClaimTeamTacticalDeck, type ClaimTeamTacticalDeckState } from "./claim-team-tactical-deck.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
@@ -66,6 +67,7 @@ export type ClaimTeamMatchState = {
   ownership: ClaimTeamOwnership[];
   queue: ClaimTeamQueueState;
   finalResult: ClaimTeamMatchResult | null;
+  tacticalDeck?: ClaimTeamTacticalDeckState;
 };
 
 type ClaimVirtualInputs = {
@@ -183,6 +185,7 @@ export function createClaimTeamMatch({
 
   const teams = new Map<string, Team>();
   const saved = restored && structuredClone(restored);
+  const tacticalDeck = createClaimTeamTacticalDeck(lobby.teamIds, saved?.tacticalDeck);
   for (const teamId of lobby.teamIds) {
     const previous = saved?.teams.find(team => team.id === teamId);
     if (saved && !previous) throw new Error("Invalid saved Claim team");
@@ -308,7 +311,7 @@ export function createClaimTeamMatch({
 
   function snapshotState(): ClaimTeamMatchState {
     return structuredClone({
-      deadline, ownership: [...ownership.values()], queue: queue.snapshot(), finalResult,
+      deadline, ownership: [...ownership.values()], queue: queue.snapshot(), finalResult, tacticalDeck: tacticalDeck.snapshot(),
       teams: [...teams.values()].map(({ attempt, cooldowns, starts, discoveries, completions, ...team }) => {
         const savedAttempt = attempt && {
           id: attempt.id, landmarkId: attempt.landmark.id, startedAt: attempt.startedAt,
@@ -358,6 +361,7 @@ export function createClaimTeamMatch({
       ended: result !== null,
       standings: result?.standings ?? standings(),
       result,
+      hand: tacticalDeck.hand(team.id),
       permanentLockToken: { ...team.permanentLockToken },
       lastAttemptCancellation: cancellation ? { ...cancellation } : null,
       claimRight: queue.view(team.id, at),
@@ -392,6 +396,15 @@ export function createClaimTeamMatch({
     if (!team || !authority?.isCaptain) return;
     const at = reconcile();
     return { team, at, authority };
+  }
+
+  function captainInventoryAction<Args extends unknown[], Result>(operation: (teamId: string, ...args: Args) => Result) {
+    return (actor: string, ...args: Args) => {
+      const captain = captainAt(actor);
+      if (!captain) return reject("captain-only");
+      if (captain.at >= deadline) return reject("game-ended");
+      return operation(captain.team.id, ...args);
+    };
   }
 
   function location(attempt: Attempt, team: Team, fix: LocationFix, at: number, captainRevision: number) {
@@ -651,6 +664,13 @@ export function createClaimTeamMatch({
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
     permanentLock, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    tactical: {
+      reserve: captainInventoryAction(tacticalDeck.reserve),
+      resolve: captainInventoryAction(tacticalDeck.resolve),
+      release: captainInventoryAction(tacticalDeck.release),
+      pay: captainInventoryAction(tacticalDeck.pay),
+      finishActive: captainInventoryAction(tacticalDeck.finishActive),
+    },
     advance: reconcile,
   };
 }

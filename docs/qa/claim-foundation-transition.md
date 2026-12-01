@@ -64,6 +64,12 @@ The server uses HMAC-SHA-256 to sample once and persists the outcome and accepte
 
 The [recovery suite](../../apps/api/test/claim-team-recovery.test.mjs) exercises synthetic routes, seed repeatability, parity and cutoff. These routes and trial probabilities have no provider integration or field verification.
 
+### E06a Shared tactical inventory
+
+The redesigned team match persists the compendium's 60 unique instances and a private, reproducible draw order. The instance locations cover the draw pile, a reservation, a team hand, an active slot and discard. Discard provenance distinguishes played instances from payments, replacements and unkept cards. Internal operations check current captain authority. Match projections show only the viewer's team hand and keep the lock token separate.
+
+The [inventory tests](../../apps/api/test/claim-team-tactical-deck.test.mjs) and [room recovery tests](../../apps/api/test/claim-team-recovery.test.mjs) exercise the foundational parts of C06, C16 and C17. E06b owns reward offers, tiers, expiry and player choice. E07–E10 own effects and activation eligibility. Existing team matches gain an empty inventory and deck when restored, with the Tabletop challenge seed and sampling sequence preserved.
+
 ## Conflicting fixtures and replacement coverage
 
 | Pre-cutover artifact or assertion | Foundation replacement to plan |

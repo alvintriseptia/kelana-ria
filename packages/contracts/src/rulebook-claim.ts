@@ -676,6 +676,14 @@ export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadl
   landmarks: Pick<ClaimTeamChallengeView["landmarks"][number], "id" | "name" | "ownership">[];
 };
 
+export type ClaimTeamCardType =
+  | "fog" | "detour" | "empty-pocket" | "silent-hand" | "fragile-shield" | "memory" | "broken-signal" | "open-hand"
+  | "shield" | "counter" | "safe-passage"
+  | "fortune" | "trade-off" | "extra-draw" | "recycle" | "second-chance" | "sacrifice-master"
+  | "undercover" | "decoy" | "double-agent" | "wiretap" | "stakeout";
+
+export type ClaimTeamCardInstance = { instanceId: string; cardType: ClaimTeamCardType };
+
 export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "match"; kind: "started" | "ended" }
   | { activity: "team"; kind: "captain-changed"; teamId: string }
@@ -699,6 +707,7 @@ export type ClaimTeamChallengeView = {
   ended: boolean;
   standings: ClaimTeamStanding[];
   result: ClaimTeamMatchResult | null;
+  hand: ClaimTeamCardInstance[];
   permanentLockToken: ClaimTeamPermanentLockToken;
   lastAttemptCancellation: ClaimTeamAttemptCancellation | null;
   claimRight: ClaimTeamClaimRightView | null;
