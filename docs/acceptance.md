@@ -11,6 +11,10 @@
 | [#273 Team contracts and captain authority](https://github.com/alvintriseptia/kelana-ria/issues/273) | E01a, C01–C02 and C25 engineering scope |
 | [#268 Foundation redesign epic](https://github.com/alvintriseptia/kelana-ria/issues/268) | Tracks the [proposed slices](foundation/07-engineering-roadmap.md#m1m4--vertical-slices) and C01–C28. Individual delivery issues need targeted spec links and stable IDs once their gates permit work. |
 
+## Jakarta Edition
+
+[#303](https://github.com/alvintriseptia/kelana-ria/issues/303) tracks the edition. Use the [J-series acceptance and gates](foundation/09-jakarta-edition.md#acceptance-and-delivery) alongside the shared C-series and retain release evidence on the corresponding issue.
+
 ## Hide & Seek, platform and marketplace
 
 | Work item | PRD coverage |
