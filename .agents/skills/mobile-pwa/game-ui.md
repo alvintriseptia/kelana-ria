@@ -4,6 +4,11 @@ Kelana Ria is an illustrated city exploration game. Keep the map and the consequ
 
 Jakarta is the proof-of-concept edition. Shared UI owns the typography, controls, card frames, and interaction patterns. Use the selected version of the `RulebookPack` and its `GeoSnapshot` for geography, names, rules, timers, and card availability. Associate local illustrations with their edition. Exercise shared layouts with another city or a clearly labeled synthetic edition so they can accommodate different names, map extents, and rules. Use the [game rules skill](../game-rules/SKILL.md) when the flow changes a game rule or session state.
 
+Use the [local design system](../kelana-ria-design-system/SKILL.md) for
+visual direction and rendered review on substantial UI changes. Optional
+interaction and choreography guidance cannot override this workflow, the
+event timing table below, or current authoritative game rules.
+
 ## Design and deliver the interaction
 
 1. **Name the player’s goal.** Start from the issue, the selected edition, and the viewer’s role. Identify what they can see, what decision they’re making, and what confirms that the action succeeded. For Studio, start from the creator’s immediate task, such as defining a boundary or editing one landmark.
