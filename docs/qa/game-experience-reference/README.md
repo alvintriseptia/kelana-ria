@@ -85,3 +85,9 @@ Read the relevant rows and corresponding examples, then inspect existing product
 ## Golden Vertical Slice
 
 Explore → select landmark → mission → confirmed result → claim (when the format permits) → reward offer/reveal/select/settle (when granted) → authorized standings feedback. Synthetic five-team Blok M-inspired scenario, with 2/3/5 fixtures and other edition/theme previews. Owner evaluates actual interactive DS02/DS03 output at DS04, not this reconstructed reference pack.
+
+## Owner review iteration 02 (pending color approval)
+
+- Scoreboard feedback: do not append "/ YOU" to the team-name line. Use equal-width columns, consistent emblem/name/score rows and an absolutely positioned YOU badge plus outline; preserve team colors, names and semantic identity. Verify 2/3/5-team layouts at mobile widths. This addresses the reported layout defect in the reference only; actual browser verification remains pending.
+- Nature Competitive is a proposed refinement of D14: retain existing product identity by using Forest Green `#104A40` and Adventure Lime `#D9F181` from [existing rulebook CSS](../../../apps/web/src/rulebook-seek-play.css), retaining Deep Navy, Warm Cream and Adventure Gold as supporting colors. Forest primary actions use light text; lime is a high-energy accent. Red team ownership and semantic danger are unaffected. HTML defaults to the proposed preview and includes a toggle to compare the original Urban Energy option. **Do not treat this as an approved D14 change or apply it to production until the owner confirms.**
+- Other reported broken behavior is not yet triaged. Iterate on specific examples rather than broad rewrites. Preview is not yet browser-verified.
