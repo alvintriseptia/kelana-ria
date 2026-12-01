@@ -14,6 +14,7 @@ import type {
   ClaimTeamCurseView,
   ClaimTeamMinorCurse,
   ClaimTeamDiscovery,
+  ClaimTeamEspionageAction,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
   ClaimTeamLandmarkOwnership,
@@ -43,6 +44,7 @@ import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 const cooldownMs = 20 * 60_000;
 const shieldExtensionMs = 120_000;
 const curseCards = {
+  "broken-signal": { durationMs: 5 * 60_000, sacrifices: 1 },
   fog: { durationMs: 8 * 60_000, sacrifices: 1 },
   memory: { durationMs: 6 * 60_000, sacrifices: 1 },
   "open-hand": { durationMs: 4 * 60_000, sacrifices: 1 },
@@ -51,6 +53,7 @@ const curseCards = {
   detour: { durationMs: 5 * 60_000, sacrifices: 2 },
 } satisfies Record<ClaimTeamCurseCard, { durationMs: number; sacrifices: number }>;
 const safePassageMs = 5 * 60_000;
+const undercoverMs = 5 * 60_000;
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
@@ -93,6 +96,7 @@ type Team = {
   rewardOffers: RewardOffer[];
   curse?: Curse;
   safePassage?: TimedCard;
+  undercover?: TimedCard;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
@@ -252,6 +256,7 @@ export function createClaimTeamMatch({
       rewardOffers: previous?.rewardOffers ?? [],
       ...(previous?.curse ? { curse: previous.curse } : {}),
       ...(previous?.safePassage ? { safePassage: previous.safePassage } : {}),
+      ...(previous?.undercover ? { undercover: previous.undercover } : {}),
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -362,7 +367,7 @@ export function createClaimTeamMatch({
     };
   }
 
-  function finishEffect(team: Team, effect: TimedCard, cardType: ClaimTeamCurseCard | "safe-passage", at: number, outcome: EffectEnd,
+  function finishEffect(team: Team, effect: TimedCard, cardType: ClaimTeamCurseCard | "safe-passage" | "undercover", at: number, outcome: EffectEnd,
     landmarkId?: string) {
     if (!tacticalDeck.finishActive(effect.sourceTeamId, effect.instanceId, effect.activationId).ok) {
       throw new Error("Missing active Claim tactical instance");
@@ -390,14 +395,19 @@ export function createClaimTeamMatch({
       finishEffect(team, protection, "safe-passage", at, outcome);
       delete team.safePassage;
     }
+    const undercover = team.undercover;
+    if (undercover && (outcome === "game-ended" || undercover.expiresAt <= at)) {
+      finishEffect(team, undercover, "undercover", at, outcome);
+      delete team.undercover;
+    }
   }
 
   function nextScheduledAt() {
     let due = Math.min(queue.nextEventAt(), virtual?.nextArrivalAt() ?? Infinity);
     for (const team of teams.values()) {
-      const { attempt, rewardOffers, safePassage } = team;
+      const { attempt, rewardOffers, safePassage, undercover } = team;
       const immunityEndsAt = team.curse && !team.curse.immunityReleased ? curseImmunityUntil(team) : Infinity;
-      due = Math.min(due, activeCurse(team)?.expiresAt ?? Infinity, safePassage?.expiresAt ?? Infinity, immunityEndsAt);
+      due = Math.min(due, activeCurse(team)?.expiresAt ?? Infinity, safePassage?.expiresAt ?? Infinity, undercover?.expiresAt ?? Infinity, immunityEndsAt);
       if (attempt) due = Math.min(due, attempt.deadline);
       for (const offer of rewardOffers) {
         if (offer.status === "pending") due = Math.min(due, offer.expiresAt);
@@ -471,11 +481,18 @@ export function createClaimTeamMatch({
     });
   }
 
+  function activeChallenges(viewer?: Team): ClaimTeamChallengeView["activeChallenges"] {
+    return [...teams.values()].flatMap(team =>
+      team.attempt && (!viewer || viewer === team || !team.undercover)
+        ? [{ teamId: team.id, landmarkId: team.attempt.landmark.id }] : []);
+  }
+
   function overview(): ClaimTeamMatchOverview {
     const at = reconcile();
     const result = finalResult && structuredClone(finalResult);
     return {
       now: at, deadline, ended: result !== null, result, standings: result?.standings ?? standings(),
+      activeChallenges: activeChallenges(),
       landmarks: [...landmarks.values()].map(({ id, name }) => ({ id, name, ownership: queue.currentOwnership(id, at) })),
     };
   }
@@ -535,6 +552,8 @@ export function createClaimTeamMatch({
       standings: result?.standings ?? standings(),
       result,
       hand: tacticalDeck.hand(team.id),
+      activeChallenges: activeChallenges(team),
+      undercoverUntil: team.undercover ? Math.min(team.undercover.expiresAt, deadline) : null,
       revealedOpponentHands: revealedOpponentHands(team),
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
@@ -803,6 +822,29 @@ export function createClaimTeamMatch({
     return payment;
   }
 
+  function activateEspionageCard(actor: string, input: ClaimTeamEspionageAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { actionId, instanceId, cardType } = input;
+    if (cardType !== "undercover" || !isActionId(actionId) || !isActionId(instanceId)) return reject("invalid-request");
+    if (activeCurse(team)?.cardType === "broken-signal") return reject("broken-signal-active");
+    if (team.undercover) return reject("undercover-active");
+    if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === cardType)) {
+      return reject("card-unavailable");
+    }
+
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "active",
+    });
+    if (!payment.ok) return payment;
+    const expiresAt = at + undercoverMs;
+    team.undercover = { sourceTeamId: team.id, instanceId, activationId: actionId, startedAt: at, expiresAt };
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at, expiresAt: Math.min(expiresAt, deadline) });
+    return payment;
+  }
+
   function activateSecondChance(actor: string, input: ClaimTeamSecondChanceAction) {
     const captain = captainAt(actor);
     if (!captain) return reject("captain-only");
@@ -1007,7 +1049,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateSecondChance, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),

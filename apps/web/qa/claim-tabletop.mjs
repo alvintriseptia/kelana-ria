@@ -360,6 +360,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyInformationCurses(curseFixture);
     await verifyOpenHand(curseFixture);
     await verifySecondChance(curseFixture);
+    await verifyEspionage(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -385,7 +386,7 @@ function seedDeck(databasePath, packId, seed) {
 
 async function openTacticalTestRoom({
   origin, version, draft, routes, challenges, databasePath, east, west, member, click, place, cards, offer,
-}, suffix, seed, failedLandmarkId) {
+}, suffix, seed, challengeOverrides = {}) {
   const bundle = structuredClone(draft);
   const packId = `${bundle.pack.meta.packId}-${suffix}`;
   bundle.pack.meta.packId = packId;
@@ -406,7 +407,7 @@ async function openTacticalTestRoom({
     manifest: {
       starts: [{ teamId: "east", landmarkId: garden.id }, { teamId: "west", landmarkId: hall.id }],
       routes, challenges: challenges.map(challenge => ({
-        ...challenge, durationMs: 4_000, successProbability: challenge.landmarkId === failedLandmarkId ? 0 : 1,
+        ...challenge, durationMs: 4_000, successProbability: 1, ...challengeOverrides[challenge.landmarkId],
       })),
     },
   });
@@ -783,7 +784,7 @@ async function verifyOpenHand(fixture) {
 async function verifySecondChance(fixture) {
   const { results, advance, cards, click, fit, place, walkTo } = fixture;
   const { a, b, observer, garden, stop, start, keep, panel, status } =
-    await openTacticalTestRoom(fixture, "second-chance", "11", "reward-0");
+    await openTacticalTestRoom(fixture, "second-chance", "11", { "reward-0": { successProbability: 0 } });
   const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await start(a, garden);
   advance(4_000);
@@ -828,4 +829,68 @@ async function verifySecondChance(fixture) {
   await start(a, stop);
   advance(4_000);
   await a.page.getByText(/Pos Hadiah 1 · Tantangan virtual gagal/).waitFor();
+}
+
+async function verifyEspionage(fixture) {
+  const { results, advance, cards, click, fit, shortSuccess, walkTo } = fixture;
+  await fixture.west.page.unroute("**/api/map/config");
+  const { a, b, observer, garden, hall, stop, start, keep, panel, effect, status } =
+    await openTacticalTestRoom(fixture, "espionage", "2d8", { "reward-1": { durationMs: 8 * 60_000 } });
+  await start(a, garden);
+  await start(b, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(a, garden, ["Undercover"]);
+  await keep(b, hall, ["Broken Signal", "Shield"]);
+  await click(a.page, "Peta");
+  await shortSuccess(a, stop);
+  await keep(a, stop, ["Undercover"]);
+
+  const challenge = { name: "Pos Hadiah 2" };
+  await click(a.page, "Peta");
+  await click(b.page, "Peta");
+  await walkTo(a, challenge.name);
+  await start(a, challenge);
+  const rivalList = b.page.getByLabel("Daftar landmark").getByRole("button", { name: /Pos Hadiah 2.*Tantangan aktif.*Tim Timur/ });
+  const rivalMap = b.page.getByTestId("tabletop-map").getByRole("button", { name: /Pos Hadiah 2.*Tantangan aktif.*Tim Timur/ });
+  await rivalList.waitFor();
+  await rivalMap.waitFor({ state: "attached" });
+  const canvas = await b.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await cards(a.page);
+  await a.page.getByRole("button", { name: "Pilih Undercover", exact: true }).first().click();
+  await panel(a, "Undercover").getByRole("button", { name: "Gunakan 1 Undercover", exact: true }).press("Enter");
+  await status(a, "Undercover digunakan.").waitFor();
+  await rivalList.waitFor({ state: "hidden" });
+  await rivalMap.waitFor({ state: "detached" });
+  await b.page.getByLabel("Daftar landmark").getByRole("button", { name: /Pos Hadiah 2.*Belum dikuasai/ }).waitFor();
+
+  await observer.page.reload();
+  await observer.page.getByText(/Tantangan virtual di Pos Hadiah 2 sedang berlangsung/).waitFor();
+  await observer.page.getByLabel("Daftar landmark").getByRole("button", { name: /Pos Hadiah 2.*Tantangan aktif.*Tim Timur/ }).waitFor();
+  await cards(b.page);
+  await click(b.page, "Pilih Broken Signal");
+  const signal = panel(b, "Broken Signal");
+  await click(signal, "Tim Timur");
+  await click(signal, "Shield");
+  await click(signal, "Gunakan Broken Signal");
+  await status(b, "Broken Signal digunakan.").waitFor();
+  await effect(a).getByText(/Espionage baru tidak dapat digunakan/).waitFor();
+  await click(a.page, "Pilih Undercover");
+  const confirm = panel(a, "Undercover").getByRole("button", { name: "Gunakan 1 Undercover", exact: true });
+  assert.ok(await confirm.isDisabled());
+  await a.page.getByText(/Undercover · Tantangan tim tersembunyi/).waitFor();
+  await a.page.getByText(/Tantangan virtual di Pos Hadiah 2 sedang berlangsung/).waitFor();
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-broken-signal-390.png"), fullPage: true });
+
+  await click(b.page, "Peta");
+  advance(5 * 60_000);
+  await rivalList.waitFor();
+  await rivalMap.waitFor({ state: "attached" });
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+  await a.page.getByText("Broken Signal memblokir penggunaan Espionage baru.", { exact: true }).waitFor({ state: "hidden" });
+  await panel(a, "Undercover").locator("button:enabled").filter({ hasText: "Gunakan 1 Undercover" }).waitFor();
 }

@@ -1205,3 +1205,102 @@ test("C05/C13/C17/C21 Second Chance clears only its team's current cooldown once
     }]);
   });
 });
+
+test("C13/C19/C20/C22 Undercover and Broken Signal keep team and organizer projections distinct across SSE and recovery", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B", "C"], startAt: team => team === "C" ? "L2" : "L1",
+      challenges: ["L1", "L2"].map(landmarkId => ({ landmarkId, durationMs: 8 * minute, successProbability: 1 })),
+    });
+    const { A: [instanceId, spare, counter], B: [broken, sacrifice] } = seedTacticalHands(f, {
+      A: ["undercover", "undercover", "counter"], B: ["broken-signal", "fog"],
+    });
+    assert.equal((await f.act("a", "start", { landmarkId: "L1", actionId: "field" })).status, 200);
+    assert.equal((await f.act("c", "start", { landmarkId: "L2", actionId: "other-team" })).status, 200);
+    const a = { teamId: "A", landmarkId: "L1" };
+    const c = { teamId: "C", landmarkId: "L2" };
+    const activity = async actor => (await f.read(actor)).match.activeChallenges;
+    assert.deepEqual(await activity("b2"), [a, c]);
+    const original = await f.read("a");
+    const play = (actor, actionId, card = instanceId) => f.act(actor, "activate-espionage-card", {
+      cardType: "undercover", actionId, instanceId: card,
+    });
+    const activateAt = f.anchor + 4 * second;
+    const undercoverEndsAt = activateAt + 5 * minute;
+    const brokenAt = f.anchor + 12 * second;
+    const restoredAt = f.anchor + 16 * second;
+    f.gameAt(activateAt);
+    assert.equal((await play("a2", "member")).status, 403);
+    assert.equal((await play("outsider", "outsider")).status, 404);
+    const controller = new AbortController();
+    try {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]);
+      const [bRevision, cRevision] = await Promise.all(["b2", "c2"].map(actor => watchTeamRevisions(f, actor, signal)));
+      await Promise.all([bRevision(), cRevision()]);
+      const concurrent = await Promise.all([play("a", "hide"), play("a", "hide")]);
+      assert.deepEqual(concurrent.map(item => item.status).sort(), [200, 400]);
+      const { revision } = concurrent.find(item => item.status === 200).body;
+      await Promise.all([bRevision(revision), cRevision(revision)]);
+      assert.deepEqual(await activity("b2"), [c]);
+      assert.deepEqual(await activity("c2"), [c]);
+      assert.deepEqual(await activity("a2"), [a, c]);
+      const organizer = await f.read("host");
+      assert.equal(organizer.scope, "organizer");
+      assert.deepEqual(organizer.match.activeChallenges, [a, c]);
+      assert.equal(organizer.match.undercoverUntil, undefined);
+      const reply = await f.read("b2");
+      assert.equal(reply.match.attempt, null);
+      assert.equal(reply.match.undercoverUntil, null);
+      assert.ok(!JSON.stringify(reply).includes(original.match.attempt.id));
+      assert.ok(!JSON.stringify(organizer).includes(original.match.attempt.id));
+      assert.equal(reply.match.activeChallenges.every(indicator => Object.keys(indicator).length === 2), true);
+      assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+    } finally {
+      controller.abort();
+    }
+
+    f.gameAt(brokenAt);
+    const curse = await f.act("b", "activate-curse-card", {
+      cardType: "broken-signal", actionId: "jam", instanceId: broken, sacrificeId: sacrifice, targetTeamId: "A",
+    });
+    assert.equal(curse.status, 200);
+    assert.equal((await play("a", "jammed", spare)).body.error, "broken-signal-active");
+    await f.restartGameAt(restoredAt);
+    const hidden = await f.read("a2");
+    assert.equal(hidden.match.undercoverUntil, undercoverEndsAt);
+    assert.deepEqual(hidden.match.curse.active, { cardType: "broken-signal", expiresAt: brokenAt + 5 * minute });
+    assert.deepEqual(hidden.match.attempt, original.match.attempt);
+    assert.deepEqual(hidden.tabletop.movement, original.tabletop.movement);
+    assert.deepEqual(hidden.match.standings, original.match.standings);
+    assert.deepEqual(await activity("b"), [c]);
+
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await play("a", "former", spare)).status, 403);
+    f.gameAt(undercoverEndsAt - speed);
+    assert.deepEqual(await activity("b2"), [c]);
+    if (speed === 2) {
+      assert.equal((await f.act("a2", "activate-curse-card", { cardType: "counter", actionId: "counter", instanceId: counter })).status, 200);
+      assert.deepEqual(await activity("b2"), [c]);
+      assert.equal((await play("a2", "still-active", spare)).body.error, "undercover-active");
+    }
+
+    f.gameAt(undercoverEndsAt);
+    assert.deepEqual(await activity("b2"), [a, c]);
+    if (speed !== 2) {
+      assert.equal((await play("a2", "still-jammed", spare)).body.error, "broken-signal-active");
+      assert.ok((await f.read("a2")).match.hand.some(card => card.instanceId === spare));
+      f.gameAt(brokenAt + 5 * minute);
+    }
+    assert.equal((await play("a2", "hide-again", spare)).status, 200);
+    assert.deepEqual(await activity("b2"), [c]);
+    assert.equal((await f.read("a2")).match.curse.active, null);
+    f.gameAt(f.deadline);
+    assert.deepEqual(await activity("b2"), []);
+    const history = (await f.send("b2", "read-claim-team-history")).body.events;
+    assert.ok(history.some(event => event.activity === "challenge" && event.kind === "started" && event.teamId === "A" && event.landmarkId === "L1"));
+    assert.ok(history.some(event => event.activity === "challenge" && event.kind === "succeeded" && event.teamId === "A" && event.landmarkId === "L1"));
+    assert.ok(history.some(event => event.cardType === "undercover" && event.outcome === "expired" && event.at === undercoverEndsAt));
+    assert.ok(history.some(event => event.cardType === "broken-signal" && event.outcome === (speed === 2 ? "countered" : "expired")));
+    assert.ok(!JSON.stringify(history).includes(instanceId));
+  });
+});

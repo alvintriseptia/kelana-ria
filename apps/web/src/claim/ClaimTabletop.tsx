@@ -259,6 +259,11 @@ function ownershipLabel({ ownership: owner }: { ownership: ClaimTeamLandmarkOwne
   return `${state} · ${"ownerTeamId" in owner ? teamName(owner.ownerTeamId) : "Pemilik disembunyikan"}`;
 }
 
+function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChallenges"], landmarkId: string) {
+  const teams = activities.filter(activity => activity.landmarkId === landmarkId).map(activity => teamName(activity.teamId));
+  return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
+}
+
 function Board({ room, board, act, busy, events }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; events: ClaimTeamHistoryEvent[] | null;
 }) {
@@ -312,15 +317,22 @@ function Board({ room, board, act, busy, events }: {
           action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })}
         onSecondChance={(instanceId, landmarkId, expectedCooldownUntil) =>
           action("activate-second-chance", { instanceId, landmarkId, expectedCooldownUntil })}
+        onUndercover={instanceId => action("activate-espionage-card", { instanceId, cardType: "undercover" })}
         onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
       <TabletopMapView board={board} selected={selected} select={select} />
       <div class="tabletop-landmarks" aria-label="Daftar landmark">
-        {match.landmarks.map(landmark => <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
-          onClick={() => select(landmark.id)}><strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span>
-          {team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === landmark.id &&
-            <span>Detour · Tantangan diblokir</span>}</button>)}
+        {match.landmarks.map(landmark => {
+          const activity = challengeActivityLabel(match.activeChallenges, landmark.id);
+          return <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
+            onClick={() => select(landmark.id)}>
+            <strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span>
+            {team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === landmark.id &&
+              <span>Detour · Tantangan diblokir</span>}
+            {activity && <span>{activity}</span>}
+          </button>;
+        })}
       </div>
       {point && <section class="tabletop-place" aria-labelledby="tabletop-place-title">
         <h2 id="tabletop-place-title">{point.name}</h2>
@@ -425,6 +437,9 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
+    {team.undercoverUntil !== null && team.undercoverUntil > now && <p role="status">
+      Undercover · Tantangan tim tersembunyi · <span aria-live="off">{duration(team.undercoverUntil - now)}</span> tersisa.
+    </p>}
     <CurseStatus curse={team.curse} now={now} duration={duration} name={name} />
   </aside>;
 }
@@ -443,10 +458,14 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
     selectedId: selected,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
-      const label = ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } });
+      const label = [
+        ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } }),
+        point.id === detourLandmarkId ? "Detour" : "",
+        challengeActivityLabel(match.activeChallenges, point.id),
+      ].filter(Boolean).join(" · ");
       return {
         ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
-        label: point.id === detourLandmarkId ? `${label} · Detour` : label,
+        label,
         statusTag: ownership?.status === "protected" ? "shielded" : ownership?.status,
         ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
       };
