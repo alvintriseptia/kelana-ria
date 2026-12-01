@@ -67,6 +67,9 @@ DOMAINS = {
     "factory": Domain(r"\b(?:factory|codex|pull requests?|worktrees?|ci)\b",
         ("factory/agent.py", ".github/workflows/factory.yml", "factory/test_factory.py",
          "factory/metrics.py", "factory/*.py"), (), ("9", "10"), ()),
+    "ux": Domain(r"\b(?:user experience|usability|critical user journeys?|ux audit|ux review|information architecture)\b",
+        ("apps/web/qa/rulebook-studio.mjs", "apps/web/qa/player-errors.mjs",
+         "apps/web/qa/check.mjs", "docs/acceptance.md"), (), ("8",), ("A05", "A18")),
     "qa": Domain(r"\b(?:qa|playwright|rehearsal|release smoke|browser test)\b",
         ("apps/web/qa/check.mjs", "apps/web/qa/release.mjs", "docs/acceptance.md", ".github/workflows/factory.yml"),
         (), ("9", "10"), ("A05", "A18", "A20")),
@@ -131,6 +134,42 @@ def design_skills(title, body, explicit=()):
                      r"game|particles|score|curse)\b", text, re.I):
             result.append(CHOREOGRAPHY)
     return tuple(result)
+
+
+
+UX_PLANNING = "product-design-and-ux/SKILL.md"
+UX_FOUNDATIONS = "ux-usability-foundations/SKILL.md"
+UX_AUDIT = "ux-journey-audit/SKILL.md"
+
+
+def ux_skills(title, body, explicit=()):
+    """Route on the goal, not incidental UX mentions in requirements."""
+    outcome = re.split(r"(?m)^## Dependencies\s*$", body, maxsplit=1)[0]
+    text = safe_text(title) + "\n" + safe_text(outcome)
+    surface = re.search(r"\b(?:ui|ux|user experience|usability|frontend|screens?|"
+                        r"player|gameplay|onboarding|studio|kreator|creator|"
+                        r"cards?|checkout|navigation|interface|user journeys?|"
+                        r"information architecture)\b", text, re.I)
+    planning = re.search(r"\b(?:redesign|revamp|workflows?|task flows?|interaction flows?|"
+                         r"user journeys?|onboarding|information architecture|navigation|"
+                         r"cognitive load|simplif(?:y|ication)|discoverability|"
+                         r"action hierarchy|interaction contracts?)\b", text, re.I)
+    usability = re.search(r"\b(?:ux|user experience|usability|affordances?|"
+                          r"error recovery|cognitive load|discoverability)\b", text, re.I)
+    audit = re.search(r"\b(?:audit|review|playtest|verify|verification|usability test(?:ing)?|"
+                      r"journey test(?:ing)?|evaluate|evaluation)\b", text, re.I)
+    specific_audit = bool(surface and audit and (usability or planning))
+    if "ux" in explicit:
+        return (*MOBILE, UX_PLANNING, UX_FOUNDATIONS, UX_AUDIT)
+    if not surface or not (planning or usability):
+        return ()
+    selected = [*MOBILE]
+    if planning and not specific_audit:
+        selected.append(UX_PLANNING)
+    selected.append(UX_FOUNDATIONS)
+    if specific_audit:
+        selected.append(UX_AUDIT)
+    return tuple(selected)
 
 
 def git(root, *args):
@@ -243,7 +282,8 @@ def build_packet(index, issue, dependencies, related, main_sha, base_sha, explic
                 hints.append({"path": path, "domain": name, "symbols": index.symbols(path)})
             if len(hints) == limit:
                 break
-    extra_skills = design_skills(issue["title"], clean, explicit)
+    extra_skills = (*design_skills(issue["title"], clean, explicit),
+                    *ux_skills(issue["title"], clean, explicit))
     skill_names = dict.fromkeys(["github-delivery/SKILL.md",
                                 *(s for name in names for s in DOMAINS[name].skills),
                                 *(s for s in extra_skills if SKILLS + s in tracked)])
