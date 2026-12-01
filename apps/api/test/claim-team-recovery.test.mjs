@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import sharp from "sharp";
 import { createSoloServer } from "../dist/index.js";
+import { createClaimTeamTacticalDeck } from "../dist/claim-engine/claim-team-tactical-deck.js";
+import { sampleTabletopChallenge } from "../dist/claim-engine/claim-tabletop-sampling.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 
@@ -469,7 +471,6 @@ test("C14/C15 lock cancels an unfinished sample and rights while wrong answers a
 });
 
 test("C14 speeds have identical game-time durations and seeded draws reproduce from saved order", async t => {
-  const { sampleTabletopChallenge } = await import("../dist/claim-engine/claim-tabletop-sampling.js");
   const seed = "0123456789abcdef0123456789abcdef";
   const draws = Array.from({ length: 16 }, (_, i) => sampleTabletopChallenge(seed, i + 1, "L1", 9, { challenges: [] }));
   assert.ok(draws.some(draw => draw.success) && draws.some(draw => !draw.success));
@@ -482,4 +483,57 @@ test("C14 speeds have identical game-time durations and seeded draws reproduce f
     assert.equal(f.time() - f.anchor, 120_000 / speed);
     assert.equal((await f.read("a")).match.now - f.anchor, 120_000);
   }
+});
+
+test("C16/C25 durable deck backfill and restart keep team inventory private and tabletop sampling independent", async t => {
+  const f = await tabletopFixture(t);
+  function persisted(change) {
+    return f.database(db => {
+      const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+      const state = JSON.parse(payload);
+      if (change) {
+        change(state);
+        db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+      }
+      return state;
+    });
+  }
+  const original = persisted(state => { delete state.match.tacticalDeck; });
+  await f.restartGameAt(f.anchor + 2);
+  assert.deepEqual((await f.read("a")).match.hand, []);
+  const backfilled = persisted();
+  assert.equal(backfilled.tabletop.seed, original.tabletop.seed);
+  assert.equal(backfilled.match.deadline, original.match.deadline);
+  assert.equal(backfilled.match.tacticalDeck.drawOrder.length, 60);
+  const expectedSample = sampleTabletopChallenge(original.tabletop.seed, 1, "L1", 4, original.tabletop.manifest);
+  const seeded = persisted(state => {
+    const deck = createClaimTeamTacticalDeck(["A", "B"], state.match.tacticalDeck);
+    const offer = deck.reserve("A", { reservationId: "private-fixture", count: 2 });
+    assert.equal(deck.resolve("A", { reservationId: "private-fixture", keep: [offer.cards[0].instanceId], replace: [] }).ok, true);
+    state.match.tacticalDeck = deck.snapshot();
+  });
+  const hand = createClaimTeamTacticalDeck(["A", "B"], seeded.match.tacticalDeck).hand("A");
+  await f.restartGameAt(f.anchor + 4);
+  assert.deepEqual((await f.read("a2")).match.hand, hand);
+  assert.deepEqual((await f.read("b")).match.hand, []);
+  assert.ok(!Object.hasOwn((await f.read("host")).match, "hand"));
+  assert.equal((await f.send("outsider", "read-claim-team-match")).status, 404);
+  assert.deepEqual(persisted().match.tacticalDeck, seeded.match.tacticalDeck);
+  assert.equal((await f.act("a", "grant-card", { cardType: "shield" })).status, 400);
+  assert.equal((await f.act("a", "play-card", { instanceId: hand[0].instanceId })).status, 400);
+  const started = await f.act("a", "start", { landmarkId: "L1", actionId: "sample-independence" });
+  assert.equal(started.status, 200);
+  const runtime = persisted();
+  const attempt = runtime.match.teams.find(team => team.id === "A").attempt;
+  assert.deepEqual(attempt.sampled, { order: expectedSample.order, success: expectedSample.success });
+  assert.equal(attempt.deadline - attempt.startedAt, expectedSample.durationMs);
+  assert.deepEqual(runtime.match.tacticalDeck, seeded.match.tacticalDeck);
+  const view = (await f.read("a")).match;
+  assert.deepEqual(view.permanentLockToken, { status: "available" });
+  assert.ok(!Object.hasOwn(view, "tacticalDeck"));
+  assert.doesNotMatch(JSON.stringify(view), new RegExp(seeded.match.tacticalDeck.seed));
+  f.gameAt(f.deadline);
+  const history = (await f.send("a", "read-claim-team-history")).body;
+  assert.ok(history.ok);
+  assert.doesNotMatch(JSON.stringify(history), new RegExp(hand[0].instanceId));
 });
