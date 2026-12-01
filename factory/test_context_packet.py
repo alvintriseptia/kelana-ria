@@ -1,3 +1,5 @@
+import posixpath
+import re
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -113,6 +115,28 @@ class ContextTests(unittest.TestCase):
                 for skill in expected:
                     self.assertIn(cp.SKILLS + skill, index.paths)
                     self.assertEqual(index.lines(cp.SKILLS + skill)[0], "---")
+
+    def test_ux_skill_metadata_licenses_and_local_links(self):
+        index = cp.Index(ROOT, "HEAD")
+        paths = [cp.SKILLS + skill for skill in
+                 (cp.UX_PLANNING, cp.UX_FOUNDATIONS, cp.UX_AUDIT)]
+        for path in paths:
+            with self.subTest(path=path):
+                lines = index.lines(path)
+                self.assertEqual(lines[0], "---")
+                self.assertEqual(lines[1], "name: " + posixpath.basename(posixpath.dirname(path)))
+                self.assertTrue(lines[2].startswith("description: "))
+                self.assertIn("---", lines[3:])
+                license_path = posixpath.join(posixpath.dirname(path), "LICENSE.txt")
+                self.assertIn("MIT License", index.lines(license_path))
+                self.assertTrue(any("Copyright (c)" in line for line in index.lines(license_path)))
+        paths.append(cp.SKILLS + "kelana-ria-design-system/ux-upstream.md")
+        for path in paths:
+            for link in re.findall(r"\]\(([^)]+)\)", "\n".join(index.lines(path))):
+                if link.startswith(("https://", "http://", "#")):
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(path), link.split("#")[0]))
+                self.assertIn(target, index.paths, f"{path}: {link}")
 
     def test_ux_explicit_widening(self):
         index = cp.Index(ROOT, "HEAD")
