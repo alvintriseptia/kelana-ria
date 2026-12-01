@@ -7,6 +7,12 @@ description: Use for substantial player or Studio visual design, motion, and vis
 
 Read [mobile-pwa](../mobile-pwa/SKILL.md) and its [game UI workflow](../mobile-pwa/game-ui.md) first. The issue, approved product rules, and these project-specific constraints override external guidance. Use the [gameplay prototype](../../../docs/qa/gameplay-concept/README.md), [map evidence](../../../docs/qa/gameplay-concept/map-evidence.md), and [Studio concept](../../../docs/qa/studio-concept/README.md). If required evidence is missing or a new direction would contradict approved design, record it rather than inventing approval.
 
+For substantial behavior changes, resolve the task, navigation, states and
+recovery using [product design and UX](../product-design-and-ux/SKILL.md) before
+visual composition. Use [usability foundations](../ux-usability-foundations/SKILL.md)
+for action clarity and [UX journey audit](../ux-journey-audit/SKILL.md) for actual
+task verification when selected by issue scope.
+
 ## Visual contract
 
 - Player: illustrated city exploration board, clear objective and current state, map-first composition, compact HUD, contextual sheet and stable dock. Use the existing pastel map, landmark tokens, card art and state shapes. Never convey ownership or eligibility by color alone. Keep names, roles, timers and card choices data-driven.
