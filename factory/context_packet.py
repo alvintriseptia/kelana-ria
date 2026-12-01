@@ -99,16 +99,16 @@ INTERACTION = "emil-design-eng/SKILL.md"
 CHOREOGRAPHY = "motion-design/SKILL.md"
 
 
-def design_skills(title, body, names, explicit=()):
+def design_skills(title, body, explicit=()):
     """Select only the relevant design guidance from the issue title/outcome.
 
     Requirements often mention incidental UI regressions on API work. Do not
     route on those mentions. Existing domain guidance is always preserved.
     """
-    outcome = re.split(r"(?m)^## Dependencies\\s*$", body, maxsplit=1)[0]
+    outcome = re.split(r"(?m)^## Dependencies\s*$", body, maxsplit=1)[0]
     text = safe_text(title) + "\n" + outcome
-    surface = re.search(r"\b(?:ui|ux|frontend|screen|layout|hud|studio|kreator|editor|"
-                        r"card|map|player|interface|panel|drawer|dialog|component|gameplay)\b", text, re.I)
+    surface = re.search(r"\b(?:ui|ux|frontend|screens?|layout|hud|studio|kreator|editor|"
+                        r"cards?|map|player|interface|panels?|drawer|dialog|components?|gameplay)\b", text, re.I)
     visual = re.search(r"\b(?:redesign|revamp|visual design|visual hierarchy|"
                        r"art direction|mockup|prototype|visual polish|ui design|ui/ux|"
                        r"layout redesign)\b", text, re.I)
@@ -127,7 +127,7 @@ def design_skills(title, body, names, explicit=()):
         result.append(VISUAL)
     if animate:
         result.append(INTERACTION)
-        if re.search(r"\b(?:card|cards|gameplay|claim|reward|reveal|choreograph\\w*|celebration|"
+        if re.search(r"\b(?:card|cards|gameplay|claim|reward|reveal|choreograph\w*|celebration|"
                      r"game|particles|score|curse)\b", text, re.I):
             result.append(CHOREOGRAPHY)
     return tuple(result)
@@ -243,7 +243,7 @@ def build_packet(index, issue, dependencies, related, main_sha, base_sha, explic
                 hints.append({"path": path, "domain": name, "symbols": index.symbols(path)})
             if len(hints) == limit:
                 break
-    extra_skills = design_skills(issue["title"], clean, names, explicit)
+    extra_skills = design_skills(issue["title"], clean, explicit)
     skill_names = dict.fromkeys(["github-delivery/SKILL.md",
                                 *(s for name in names for s in DOMAINS[name].skills),
                                 *(s for s in extra_skills if SKILLS + s in tracked)])
