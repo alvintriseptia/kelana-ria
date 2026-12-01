@@ -644,3 +644,64 @@ test("D11 Sacrifice Master covers a Minor Curse and must be a currently held sac
   assert.equal(owner.attack("a", unused, heldMaster).error, "invalid-payment");
   assert.equal(owner.loc(heldMaster).reason, "payment");
 });
+
+test("D13 Decoy rejects locked and own active landmarks while preserving the real attempt", () => {
+  const f = fixture();
+  const [decoy, stakeout] = f.hand("a", ["decoy", "stakeout"]);
+  const [broken, payment] = f.hand("c", ["broken-signal", "memory"]);
+  const cast = (card, landmarkId, actor = "a") => f.match.activateEspionageCard(actor, {
+    ...card, landmarkId, actionId: `cast-${card.cardType}`,
+  });
+  assert.equal(f.lock().ok, true);
+  const started = f.start("a", "L3");
+  assert.equal(started.ok, true);
+  const before = f.snap();
+  assert.equal(cast(decoy, "L3").error, "decoy-target-unavailable");
+  assert.equal(cast(decoy, "L2").error, "decoy-target-unavailable");
+  assert.equal(cast(decoy, "L4", "a2").error, "captain-only");
+  assert.deepEqual(f.snap(), before);
+  assert.equal(cast(decoy, "L4").ok, true);
+  const real = { teamId: "A", landmarkId: "L3" };
+  const falseIndicator = { teamId: "A", landmarkId: "L4" };
+  assert.deepEqual(f.view("c").activeChallenges, [real, falseIndicator]);
+  assert.deepEqual(f.view("a2").activeChallenges, [real]);
+  assert.deepEqual(f.match.overview().activeChallenges, [real]);
+  assert.equal(f.view("a").attempt.id, started.attemptId);
+  assert.equal(f.attack("c", broken, payment, "A").ok, true);
+  assert.equal(cast(stakeout, "L4").error, "broken-signal-active");
+  assert.equal(f.loc(stakeout).kind, "hand");
+  assert.deepEqual(f.view("b").activeChallenges, [real, falseIndicator]);
+});
+
+test("D13 Stakeout expires before same-time starts and gives cutoff priority", () => {
+  for (const duration of [900, 1200]) {
+    const f = fixture(duration);
+    const [stakeout] = f.hand("a", ["stakeout"]);
+    assert.equal(f.match.activateEspionageCard("a", { ...stakeout, landmarkId: "L3", actionId: "watch" }).ok, true);
+    f.at(900);
+    const start = f.start("b", "L3");
+    assert.equal(start.ok, duration > 900);
+    assert.equal(f.view("a2").stakeoutSignal, null);
+    assert.equal(f.view("a2").stakeout, null);
+    assert.equal(f.loc(stakeout).reason, "played");
+    assert.deepEqual(f.facts.find(event => event.kind === "ended" && event.cardType === "stakeout"), {
+      activity: "tactical", kind: "ended", at: exact(900), teamId: "A", cardType: "stakeout",
+      landmarkId: "L3", outcome: duration === 900 ? "game-ended" : "expired",
+    });
+  }
+});
+
+test("D13 a Stakeout ignores its own starts and settles once in accepted order for new real opponent starts", () => {
+  const f = fixture();
+  const [stakeout] = f.hand("a", ["stakeout"]);
+  assert.equal(f.match.activateEspionageCard("a", { ...stakeout, landmarkId: "L3", actionId: "watch" }).ok, true);
+  f.at(899.999);
+  assert.equal(f.start("a", "L3").ok, true);
+  assert.equal(f.view("a").stakeoutSignal, null);
+  assert.equal(f.start("b", "L3").ok, true);
+  assert.equal(f.start("c", "L3").ok, true);
+  assert.deepEqual(f.view("a2").stakeoutSignal, { teamId: "B", landmarkId: "L3" });
+  assert.equal(f.view("a2").stakeout, null);
+  assert.equal(f.facts.filter(event => event.cardType === "stakeout" && event.outcome === "signal-seen").length, 1);
+  assert.equal(f.loc(stakeout).reason, "played");
+});

@@ -726,11 +726,12 @@ export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: "counter" | "safe-passage" };
 export type ClaimTeamCurseAction = ClaimTeamCurseSelection & { actionId: string };
 
-export type ClaimTeamEspionageAction = {
-  actionId: string;
-  instanceId: string;
-  cardType: "undercover";
-};
+export type ClaimTeamEspionageSelection = { instanceId: string } & (
+  | { cardType: "undercover" }
+  | { cardType: "decoy" | "stakeout"; landmarkId: string }
+);
+
+export type ClaimTeamEspionageAction = ClaimTeamEspionageSelection & { actionId: string };
 
 export type ClaimTeamExtraDrawAction = {
   actionId: string;
@@ -765,8 +766,8 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
   | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
-  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "extra-draw";
-      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" }
+  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | ClaimTeamEspionageSelection["cardType"] | "extra-draw";
+      targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
 
@@ -783,6 +784,9 @@ export type ClaimTeamChallengeView = {
   hand: ClaimTeamCardInstance[];
   undercoverUntil: number | null;
   extraDrawPending: boolean;
+  decoy: { landmarkId: string; expiresAt: number } | null;
+  stakeout: { landmarkId: string; expiresAt: number } | null;
+  stakeoutSignal: { teamId: string; landmarkId: string } | null;
   activeChallenges: { teamId: string; landmarkId: string }[];
   revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;
@@ -808,6 +812,7 @@ export type ClaimTeamChallengeView = {
     canRequestPermanentLock: boolean;
     canRequestShield: boolean;
     canRequestSecondChance: boolean;
+    canRequestDecoy: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
     narrativeHook?: string;

@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamEspionageSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
 import { teamName } from "./tabletop-api";
 import { CurseCardForm, isCurseInteractionCard } from "./TabletopCurseCards";
 
@@ -20,8 +20,18 @@ const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, strin
   empty: "Tidak ada kartu yang tersedia",
 };
 
+const espionageInstructions = {
+  undercover: "Gunakan 1 Undercover untuk menyembunyikan indikator tantangan aktif tim dari lawan selama 5 menit.",
+  decoy: "Gunakan 1 Decoy untuk menampilkan satu indikator tantangan palsu kepada tim lawan selama 3 menit.",
+  stakeout: "Gunakan 1 Stakeout untuk mendapat satu kabar aktivitas lawan yang baru terlihat di landmark dalam 15 menit.",
+};
+
+function isEspionage(type: ClaimTeamCardType): type is ClaimTeamEspionageSelection["cardType"] {
+  return Object.hasOwn(espionageInstructions, type);
+}
+
 const isPlayable = (type: ClaimTeamCardType) =>
-  type === "shield" || type === "second-chance" || type === "extra-draw" || type === "undercover" || isCurseInteractionCard(type);
+  type === "shield" || type === "second-chance" || type === "extra-draw" || isEspionage(type) || isCurseInteractionCard(type);
 
 type Selection = { keep: string[]; replace: string[] };
 const emptySelection: Selection = { keep: [], replace: [] };
@@ -30,7 +40,7 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onUndercover, onExtraDraw }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
@@ -39,7 +49,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
   onExtraDraw: (instanceId: string) => Promise<boolean | undefined>;
-  onUndercover: (instanceId: string) => Promise<boolean | undefined>;
+  onEspionageCard: (selection: ClaimTeamEspionageSelection) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
 }) {
@@ -47,6 +57,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   const [playedId, selectCard] = useState<string>();
   const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
   const [cooldownTarget, chooseCooldownTarget] = useState<{ id: string; until: number }>();
+  const [espionageTargetId, chooseEspionageTarget] = useState<string>();
   const [cardFeedback, setCardFeedback] = useState("");
   const played = hand.find(card => card.instanceId === playedId);
   const shield = played?.cardType === "shield" ? played : undefined;
@@ -60,8 +71,14 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
       ? [{ id: point.id, name: point.name, until: point.cooldown.until }] : []);
   const cooldown = eligibleCooldowns.find(point => cooldownTarget?.id === point.id && cooldownTarget.until === point.until);
   const extraDraw = played?.cardType === "extra-draw" ? played : undefined;
-  const undercover = played?.cardType === "undercover" ? played : undefined;
-  const undercoverActive = team.undercoverUntil !== null && team.undercoverUntil > now;
+  const espionage = played && isEspionage(played.cardType) ? { ...played, cardType: played.cardType } : undefined;
+  const espionageType = espionage?.cardType;
+  const activeUntil = espionageType === "undercover" ? team.undercoverUntil
+    : espionageType ? team[espionageType]?.expiresAt : null;
+  const espionageActive = (activeUntil ?? 0) > now;
+  const espionageTargets = espionageType && espionageType !== "undercover"
+    ? team.landmarks.filter(point => espionageType === "stakeout" || point.canRequestDecoy) : [];
+  const espionageTarget = espionageTargets.find(point => point.id === espionageTargetId);
   const signalBlocked = team.curse.active?.cardType === "broken-signal" && team.curse.active.expiresAt > now;
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
@@ -126,6 +143,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
               selectCard(card.instanceId);
               chooseShieldTarget(undefined);
               chooseCooldownTarget(undefined);
+              chooseEspionageTarget(undefined);
               setCardFeedback("");
             }}>Pilih {cardNames[card.cardType]}</button>
           : <>{cardNames[card.cardType]}{card.cardType === "sacrifice-master" ? " · Pembayaran Curse"
@@ -189,19 +207,31 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         <button type="button" class="secondary" disabled={!enabled} onClick={() => selectCard(undefined)}>Batal</button>
       </div>
     </section>}
-    {undercover && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Undercover">
-      <h3>Undercover</h3>
-      <p>Gunakan 1 Undercover untuk menyembunyikan indikator tantangan aktif tim dari lawan selama 5 menit.</p>
-      {undercoverActive && <p>Undercover masih aktif.</p>}
+    {espionage && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label={`Aktivasi ${cardNames[espionage.cardType]}`}>
+      <h3>{cardNames[espionage.cardType]}</h3>
+      <p>{espionageInstructions[espionage.cardType]}</p>
+      {espionageActive && <p>{cardNames[espionage.cardType]} masih aktif.</p>}
       {signalBlocked && <p>Broken Signal memblokir penggunaan Espionage baru.</p>}
+      {espionage.cardType !== "undercover" && !espionageActive && !signalBlocked && (espionageTargets.length > 0
+        ? <div class="tabletop-actions" role="group" aria-label={`Target ${cardNames[espionage.cardType]}`}>
+          {espionageTargets.map(point => <button key={point.id} type="button" class="secondary" disabled={!enabled}
+            aria-pressed={espionageTarget?.id === point.id} onClick={() => chooseEspionageTarget(point.id)}>{point.name}</button>)}
+        </div> : <p>Tidak ada landmark yang memenuhi syarat.</p>)}
       <div class="tabletop-actions tabletop-reward-actions">
-        <button type="button" class="primary" disabled={!enabled || undercoverActive || signalBlocked} onClick={async () => {
-          if (await onUndercover(undercover.instanceId)) {
-            setCardFeedback("Undercover digunakan.");
-            selectCard(undefined);
-          }
-        }}>Gunakan 1 Undercover</button>
-        <button type="button" class="secondary" disabled={!enabled} onClick={() => selectCard(undefined)}>Batal</button>
+        <button type="button" class="primary"
+          disabled={!enabled || espionageActive || signalBlocked || (espionage.cardType !== "undercover" && !espionageTarget)}
+          onClick={async () => {
+            const { instanceId, cardType } = espionage;
+            const selection = cardType === "undercover" ? { instanceId, cardType }
+              : espionageTarget && { instanceId, cardType, landmarkId: espionageTarget.id };
+            if (selection && await onEspionageCard(selection)) {
+              setCardFeedback(`${cardNames[cardType]} digunakan.`);
+              selectCard(undefined);
+              chooseEspionageTarget(undefined);
+            }
+          }}>Gunakan 1 {cardNames[espionage.cardType]}</button>
+        <button type="button" class="secondary" disabled={!enabled}
+          onClick={() => { selectCard(undefined); chooseEspionageTarget(undefined); }}>Batal</button>
       </div>
     </section>}
     {played && isCurseInteractionCard(played.cardType) && team.isCaptain && !team.ended &&
