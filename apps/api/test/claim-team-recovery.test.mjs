@@ -856,7 +856,7 @@ test("D10.1/D10.2 Detour uses frozen routes and restores a preserved active atte
     assert.deepEqual((await f.read("a2")).match.curse.targets, []);
     assert.equal((await f.act("a", "activate-curse-card", { ...request, landmarkId: "L4" })).body.error, "detour-target-unavailable");
     assert.equal((await f.act("a", "activate-curse-card", { ...request, sacrificeIds: [request.sacrificeIds[0]] })).body.error,
-      "invalid-request");
+      "invalid-payment");
     const replies = await Promise.all([
       f.act("a", "activate-curse-card", request), f.act("a", "activate-curse-card", request),
     ]);
@@ -1302,5 +1302,40 @@ test("C13/C19/C20/C22 Undercover and Broken Signal keep team and organizer proje
     assert.ok(history.some(event => event.cardType === "undercover" && event.outcome === "expired" && event.at === undercoverEndsAt));
     assert.ok(history.some(event => event.cardType === "broken-signal" && event.outcome === (speed === 2 ? "countered" : "expired")));
     assert.ok(!JSON.stringify(history).includes(instanceId));
+  });
+});
+
+test("D11 a Major Curse settles one Master as sacrificed payment across simultaneous requests and recovery", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, { speed, teams: ["A", "B", "C"] });
+    const { A: [detour, master, ordinary] } = seedTacticalHands(f, { A: ["detour", "sacrifice-master", "fog"] });
+    const cast = (actor, changes = {}) => f.act(actor, "activate-curse-card", {
+      actionId: "master-detour", instanceId: detour, cardType: "detour", targetTeamId: "B", landmarkId: "L1", sacrificeIds: [master], ...changes,
+    });
+    const kept = async () => (await f.read("a")).match.hand.map(card => card.instanceId).sort();
+    assert.equal((await cast("a2")).status, 403);
+    for (const payment of [[ordinary], [master, ordinary], [master, master], [master, ordinary, ordinary]]) {
+      assert.equal((await cast("a", { sacrificeIds: payment })).status, 400);
+    }
+    assert.equal((await cast("a", { cardType: "sacrifice-master", instanceId: master })).body.error, "invalid-request");
+    assert.deepEqual(await kept(), [detour, master, ordinary].sort());
+    assert.deepEqual((await f.read("b")).match.curse.active, null);
+    const requests = await Promise.all([cast("a"), cast("a")]);
+    assert.deepEqual(requests.map(reply => reply.status).sort(), [200, 400]);
+    assert.deepEqual(await kept(), [ordinary]);
+    await f.restartGameAt(f.anchor + 20 * second);
+    assert.equal((await f.read("b2")).match.curse.active.cardType, "detour");
+    assert.deepEqual(await kept(), [ordinary]);
+    f.database(db => {
+      const state = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload).match.tacticalDeck;
+      assert.equal(new Set(state.cards.map(card => card.instanceId)).size, 60);
+      assert.deepEqual(state.cards.find(card => card.instanceId === master).location, { kind: "discard", teamId: "A", reason: "payment" });
+      assert.deepEqual(state.cards.find(card => card.instanceId === detour).location, { kind: "active", teamId: "A", activationId: "master-detour" });
+    });
+    f.gameAt(f.deadline);
+    assert.equal((await cast("a")).body.error, "game-ended");
+    const history = (await f.send("b2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    assert.equal(history.filter(event => event.cardType === "detour" && event.kind === "activated").length, 1);
+    assert.ok(!JSON.stringify(history).includes(master));
   });
 });

@@ -125,7 +125,8 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
               chooseCooldownTarget(undefined);
               setCardFeedback("");
             }}>Pilih {cardNames[card.cardType]}</button>
-          : `${cardNames[card.cardType]}${isPlayable(card.cardType) ? "" : " · Belum bisa dimainkan"}`}
+          : <>{cardNames[card.cardType]}{card.cardType === "sacrifice-master" ? " · Pembayaran Curse"
+            : !isPlayable(card.cardType) && " · Belum bisa dimainkan"}</>}
       </li>)}
     </ul>}
     {shield && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Shield">

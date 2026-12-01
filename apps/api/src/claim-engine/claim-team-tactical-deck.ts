@@ -39,6 +39,7 @@ type Payment = {
   discards: readonly string[];
   // The caller validates the card-specific cost and legal disposition before applying payment.
   requiredDiscards: number;
+  allowSacrificeMaster?: boolean;
   disposition: "active" | "discard";
 };
 
@@ -209,7 +210,7 @@ export function createClaimTeamTacticalDeck(
     return accepted;
   }
 
-  function pay(teamId: string, { activationId, played, discards, requiredDiscards, disposition }: Payment) {
+  function pay(teamId: string, { activationId, played, discards, requiredDiscards, disposition, allowSacrificeMaster }: Payment) {
     if (!teams.has(teamId) || !validId(activationId) || (disposition !== "active" && disposition !== "discard")) {
       return reject("invalid-activation");
     }
@@ -217,9 +218,15 @@ export function createClaimTeamTacticalDeck(
     if (activations.has(key)) return reject("activation-used");
     const payment = [played, ...discards];
     const hand = new Set(teamHand(teamId).map(card => card.instanceId));
-    if (!Number.isSafeInteger(requiredDiscards) || requiredDiscards < 0 || discards.length !== requiredDiscards ||
+    if (!Number.isSafeInteger(requiredDiscards) || requiredDiscards < 0 ||
         new Set(payment).size !== payment.length || payment.some(id => !hand.has(id))) return reject("invalid-payment");
+    const hasMaster = discards.some(id => cards.get(id)?.cardType === "sacrifice-master");
+    const exactCost = hasMaster
+      ? allowSacrificeMaster && discards.length === 1 && (requiredDiscards === 1 || requiredDiscards === 2)
+      : discards.length === requiredDiscards;
+    if (!exactCost) return reject("invalid-payment");
     const card = cards.get(played)!;
+    if (card.cardType === "sacrifice-master") return reject("invalid-payment");
     if (disposition === "active") card.location = { kind: "active", teamId, activationId };
     else discard(card, teamId, "played");
     for (const id of discards) discard(cards.get(id)!, teamId, "payment");

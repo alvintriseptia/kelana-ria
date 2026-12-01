@@ -17,6 +17,7 @@
 | D10.1 | Detour and concurrent activity | Allow an otherwise eligible target distinct from the team's active attempt, pending Claim Right or FIFO landmark. Preserve that activity and end Detour on success elsewhere. |
 | D10.2 | Detour reachability | In Competitive Tabletop, both the selected landmark and another eligible alternative must be reachable via frozen routes from the team's current virtual position. Field play uses existing landmark eligibility and access information. |
 | D10.3 | Detour and the triggering reward | Reserve the success reward first, then end Detour and release its played instance at the actual success time in the same transaction. |
+| D11 | Sacrifice Master payment | One held Master pays the entire extra cost of a legal Curse, up to two discard slots. No mixed, excess, duplicate or standalone payment. Record it as a sacrifice. Approved 1 December 2026. [Owner decision #325](https://github.com/alvintriseptia/kelana-ria/issues/325) · [Compendium](03-tactical-card-compendium.md#sacrifice-master-payment-d11) |
 
 The product owner approved D10.1–D10.3 on 1 December 2026. [Decision thread](https://github.com/alvintriseptia/kelana-ria/issues/318#issuecomment-7304743667) · [Card compendium](03-tactical-card-compendium.md#detour-clarifications-d101d103)
 

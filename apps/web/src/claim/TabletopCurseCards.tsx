@@ -70,12 +70,16 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   const attacking = cardType !== "counter" && cardType !== "safe-passage";
   const cost = detour ? 2 : 1;
   const silenced = curse.active?.cardType === "silent-hand" && curse.active.expiresAt > now;
-  const sacrifices = attacking ? hand.filter(card => card.instanceId !== instanceId && card.cardType !== "sacrifice-master") : [];
+  const sacrifices = attacking ? hand.filter(card => card.instanceId !== instanceId) : [];
+  const contribution = (card: ClaimTeamCardInstance) => card.cardType === "sacrifice-master" ? cost : 1;
+  const canCoverCost = sacrifices.length >= cost || sacrifices.some(card => card.cardType === "sacrifice-master");
   const target = curse.targets.find(team => team.teamId === targetId && team.eligible);
   const landmarks = target?.detourLandmarkIds ?? [];
-  const paid = sacrificeIds.filter(id => sacrifices.some(card => card.instanceId === id));
+  const selectedSacrifices = sacrifices.filter(card => sacrificeIds.includes(card.instanceId));
+  const paid = selectedSacrifices.map(card => card.instanceId);
+  const selectedCost = selectedSacrifices.reduce((total, card) => total + contribution(card), 0);
   const counterAllowed = Boolean(curse.active && curse.active.expiresAt > now);
-  const valid = attacking ? Boolean(target && paid.length === cost && !silenced && (!detour || landmarks.includes(landmarkId))) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
+  const valid = attacking ? Boolean(target && selectedCost === cost && !silenced && (!detour || landmarks.includes(landmarkId))) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
   const title = curseCardNames[cardType];
 
   function confirm() {
@@ -91,7 +95,7 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   return <section class="tabletop-place" aria-label={`Aktivasi ${title}`}>
     <h3>{title}</h3>
     {attacking && <>
-      <p>{attackDescriptions[cardType]} Gunakan {title} dan buang {cost} kartu tambahan.</p>
+      <p>{attackDescriptions[cardType]} Gunakan {title} dan penuhi biaya {cost} slot kartu tambahan.</p>
       {silenced && <p>Silent Hand memblokir penggunaan Curse baru oleh timmu.</p>}
       <div class="tabletop-actions" role="group" aria-label={`Target ${title}`}>
         {curse.targets.map(team => {
@@ -107,15 +111,17 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
         {landmarks.map(id => <button key={id} type="button" class="secondary" disabled={!enabled || silenced}
           aria-pressed={landmarkId === id} onClick={() => selectLandmark(id)}>{name(id)}</button>)}
       </div>}
-      {sacrifices.length >= cost ? <>
-        {detour && <p>{paid.length} dari {cost} kartu tambahan dipilih.</p>}
+      {canCoverCost ? <>
+        <p>{selectedCost} dari {cost} slot biaya tambahan dipenuhi.</p>
         <div class="tabletop-actions" role="group" aria-label="Kartu tambahan untuk dibuang">
           {sacrifices.map(card => {
             const selected = paid.includes(card.instanceId);
             return <button key={card.instanceId} type="button" class="secondary"
-              disabled={!enabled || silenced || (detour && paid.length === cost && !selected)}
+              disabled={!enabled || silenced || (detour && selectedCost + contribution(card) > cost && !selected)}
               aria-pressed={selected} onClick={() => selectSacrifices(selected ? paid.filter(id => id !== card.instanceId)
-                : detour ? [...paid, card.instanceId] : [card.instanceId])}>{cardName(card.cardType)}</button>;
+                : detour ? [...paid, card.instanceId] : [card.instanceId])}>
+              {cardName(card.cardType)}{card.cardType === "sacrifice-master" && ` · Menutup ${cost} slot`}
+            </button>;
           })}
         </div>
       </> : <p>Tim memerlukan {cost} kartu tambahan yang bisa dibuang.</p>}
