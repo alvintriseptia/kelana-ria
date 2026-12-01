@@ -18,6 +18,7 @@ export type ClaimTeamOwnership = {
   ownerTeamId: string;
   protectedUntil: number;
   locked?: boolean;
+  shieldUsed?: boolean;
 };
 
 type DecisionReceipt = Pick<ClaimTeamClaimRightDecision, "rightId" | "type">;

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createClaimTeamTacticalDeck } from "../../api/dist/claim-engine/claim-team-tactical-deck.js";
 import { createSoloServer } from "../../api/dist/index.js";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -13,7 +15,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
   const [garden] = draft.pack.geography.landmarks;
   garden.challenge.effortMinutes = 7;
   // Short synthetic routes and outcomes let the browser exercise the 60-second overlap at 4×.
-  const rewardStops = [7, 5, 3].map((effortMinutes, index) => ({
+  const rewardStops = [7, 7, 3].map((effortMinutes, index) => ({
     ...garden, id: `reward-${index}`, name: `Pos Hadiah ${index + 1}`,
     latitude: garden.latitude + (index + 1) * 0.00002,
     challenge: { ...garden.challenge, effortMinutes },
@@ -24,13 +26,14 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     challenges.push({ landmarkId: stop.id, durationMs: 4_000, successProbability: 1 });
   }
   const directory = await mkdtemp(join(tmpdir(), "kelana-tabletop-"));
+  const databasePath = join(directory, "tabletop.sqlite");
   const contexts = [];
   let clock = 1_800_000_000_000;
   let port = 0;
   let server;
   async function startServer() {
     server = createSoloServer({
-      databasePath: join(directory, "tabletop.sqlite"), staticDir, now: () => clock, allowSandboxAuthOtp: true,
+      databasePath, staticDir, now: () => clock, allowSandboxAuthOtp: true,
     });
     await new Promise(resolve => server.listen(port, "127.0.0.1", resolve));
     port = server.address().port;
@@ -135,6 +138,15 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await click(east.page, "Mulai pertandingan");
     await east.page.getByTestId("tabletop-map").locator("canvas").waitFor();
     const canvas = await east.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+    // Seed only the shuffled draw pile in the synthetic room. Captains still earn and keep every card.
+    const db = new DatabaseSync(databasePath);
+    try {
+      const state = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload);
+      state.match.tacticalDeck = createClaimTeamTacticalDeck(["east", "west"], undefined, "a".padStart(64, "0")).snapshot();
+      db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+    } finally {
+      db.close();
+    }
     await click(east.page, "Skor");
     await click(east.page, "Peta");
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
@@ -190,15 +202,12 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.ok((await westOffer.getByRole("button", { name: "Lewati hadiah" }).boundingBox()).height >= 44);
     const westCards = (await west.send("read-claim-team-match")).match.rewardOffers[0].cards;
     const eastCards = (await east.send("read-claim-team-match")).match.rewardOffers[0].cards;
+    assert.equal(eastCards[0].cardType, "shield");
     assert.ok(!westCards.some(card => eastCards.some(eastCard => eastCard.instanceId === card.instanceId)));
     await fit(west.page);
     await click(west.page, "Ikut antrean");
     await west.page.getByText(/Posisi antrean 1/).waitFor();
     await west.page.screenshot({ path: join(results, "claim-tabletop-queue-320.png"), fullPage: true });
-    await click(east.page, "Kunci permanen");
-    await click(east.page, "Gunakan token kunci");
-    await west.page.getByText(/Dibatalkan karena landmark dikunci/).waitFor();
-    assert.equal(await canvas.evaluate(node => node.isConnected), true);
 
     await cards(east.page);
     await chooseCard(offer(east.page, garden.name), 0);
@@ -216,13 +225,84 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await chooseCard(firstReward, 1);
     await click(firstReward, "Simpan pilihan");
     await inventory(east.page).nth(3).waitFor();
+    await cards(member.page);
+    await member.page.getByRole("list", { name: "Inventaris tim" }).getByText("Shield", { exact: true }).first().waitFor();
+    assert.equal(await member.page.getByRole("button", { name: "Pilih Shield" }).count(), 0);
+
     await click(east.page, "Peta");
+    assert.equal(await east.page.getByRole("button", { name: "Pilih Shield" }).count(), 0);
+    await walkTo(east, garden.name);
+    await east.page.setViewportSize({ width: 320, height: 640 });
+    await east.page.emulateMedia({ reducedMotion: "reduce" });
+    await cards(east.page);
+    const pickShield = east.page.getByRole("button", { name: "Pilih Shield" });
+    await pickShield.first().click();
+    const panel = east.page.getByRole("region", { name: "Aktivasi Shield" });
+    const confirm = panel.getByRole("button", { name: "Gunakan 1 Shield" });
+    assert.ok(await confirm.isDisabled());
+    const targets = panel.getByLabel("Target Shield").getByRole("button");
+    assert.equal(await targets.count(), 1);
+    assert.match(await targets.first().innerText(), new RegExp(garden.name));
+    await targets.first().click();
+    await fit(east.page);
+    assert.ok((await confirm.boundingBox()).height >= 44);
+
+    const before = (await west.send("read-claim-team-match")).match;
+    const oldUntil = before.landmarks.find(point => point.id === garden.id).ownership.protectedUntil;
+    let attempted = 0;
+    let resumeRequest;
+    const blocked = new Promise(resolve => { resumeRequest = resolve; });
+    const endpoint = "**/api/rulebooks";
+    await east.page.route(endpoint, async route => {
+      const body = route.request().postDataJSON();
+      if (body?.action?.type !== "activate-shield") return route.continue();
+      attempted++;
+      if (attempted === 1) {
+        body.action.expectedProtectedUntil = oldUntil - 1;
+        return route.continue({ postData: JSON.stringify(body) });
+      }
+      await blocked;
+      return route.continue();
+    });
+    await confirm.click();
+    await east.page.getByRole("alert").getByText(/Perlindungan berubah/).waitFor();
+    assert.equal(await inventory(east.page).count(), 4);
+    await confirm.click();
+    try {
+      assert.ok(await confirm.isDisabled());
+      await east.page.screenshot({ path: join(results, "claim-tabletop-shield-320.png"), fullPage: true });
+    } finally {
+      resumeRequest();
+    }
+    await east.page.getByRole("status").getByText(/Shield digunakan di Taman Uji Pusat/).waitFor();
+    await east.page.unroute(endpoint);
+    const after = (await west.send("read-claim-team-match")).match;
+    assert.equal(after.claimRight.position, 1);
+    assert.equal(after.claimRight.estimatedWaitMs, before.claimRight.estimatedWaitMs + 120_000);
+    assert.equal(after.landmarks.find(point => point.id === garden.id).ownership.protectedUntil, oldUntil + 120_000);
+    await west.page.reload();
+    await west.page.getByText(/Perkiraan tunggu 6:/).waitFor();
+    await cards(west.page);
+
+    assert.equal(await pickShield.count(), 1);
+    await pickShield.click();
+    await panel.getByText(/Tidak ada landmark yang memenuhi syarat/).waitFor();
+    assert.ok(await confirm.isDisabled());
+    await click(panel, "Batal");
+    await east.page.setViewportSize({ width: 390, height: 844 });
+    await click(east.page, "Peta");
+    await east.page.getByRole("region", { name: garden.name }).getByText(/6:\d{2} perlindungan tersisa/).waitFor();
+    await click(east.page, "Kunci permanen");
+    await click(east.page, "Gunakan token kunci");
+    await west.page.getByText(/Dibatalkan karena landmark dikunci/).waitFor();
+    assert.equal(await canvas.evaluate(node => node.isConnected), true);
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
 
     await shortSuccess(east, rewardStops[1]);
     await cards(east.page);
     const thirdReward = offer(east.page, rewardStops[1].name);
     await chooseCard(thirdReward, 0);
+    await chooseCard(thirdReward, 1);
     await click(thirdReward, "Simpan pilihan");
     await inventory(east.page).nth(4).waitFor();
     await click(east.page, "Peta");
@@ -274,6 +354,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.equal(frozen.match.lastAttemptCancellation.reason, "game-ended");
     await click(east.page, "Buka riwayat virtual");
     await east.page.getByRole("heading", { name: "Riwayat virtual" }).waitFor();
+    assert.equal(await east.page.getByText(/Perlindungan diperpanjang 2 menit/).count(), 1);
     await east.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("challenge");
     await east.page.getByText(/Hasil tantangan virtual gagal/).waitFor();
     await fit(east.page);

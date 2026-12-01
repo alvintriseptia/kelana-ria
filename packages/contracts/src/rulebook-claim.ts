@@ -631,6 +631,14 @@ export type ClaimTeamClaimRightDecision =
 
 export type ClaimTeamPermanentLockAction = { landmarkId: string; actionId: string; fix: LocationFix };
 
+export type ClaimTeamShieldAction = {
+  actionId: string;
+  instanceId: string;
+  landmarkId: string;
+  expectedProtectedUntil: number;
+  fix?: LocationFix;
+};
+
 export type ClaimTeamPermanentLockToken =
   | { status: "available" }
   | { status: "spent"; landmarkId: string; at: number };
@@ -716,6 +724,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
       reason: ClaimTeamChallengeFailure | ClaimTeamAttemptCancellation["reason"] }
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
+  | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
 
@@ -750,6 +759,7 @@ export type ClaimTeamChallengeView = {
     name: string;
     ownership: ClaimTeamLandmarkOwnership;
     canRequestPermanentLock: boolean;
+    canRequestShield: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "active-attempt" | "pending-claim-right";
     effortMinutes: number;
     narrativeHook?: string;

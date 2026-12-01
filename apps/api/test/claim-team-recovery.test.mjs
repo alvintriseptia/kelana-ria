@@ -610,3 +610,101 @@ test("C16/C25 overlapping virtual reward reservations survive scaled time, resta
     assert.ok(!JSON.stringify(history).includes(card.instanceId));
   }
 });
+
+function seedShieldRewards(f, teamIds) {
+  f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+    const state = JSON.parse(payload);
+    // This deterministic shuffled deck starts with two Shields. The hand still starts empty.
+    state.match.tacticalDeck = createClaimTeamTacticalDeck(teamIds, undefined, "a".padStart(64, "0")).snapshot();
+    db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1").run(JSON.stringify(state));
+  });
+}
+
+test("C03 Shield uses real captain GPS through the private field transport", async t => {
+  const f = await fixture(t, { efforts: [7, 4] });
+  await f.ready("a");
+  await f.ready("b");
+  await f.ready("c");
+  assert.equal((await f.begin()).status, 200);
+  seedShieldRewards(f, ["A", "B", "C"]);
+  await f.discover("a");
+  const { match } = (await f.view("a")).body;
+  const [offer] = match.rewardOffers;
+  const [shield] = offer.cards;
+  assert.equal(shield.cardType, "shield");
+  const keep = [shield.instanceId];
+  assert.equal((await f.action("a", "resolve-reward", { offerId: offer.id, actionId: "keep", keep, replace: [] })).status, 200);
+  const request = {
+    instanceId: shield.instanceId, landmarkId: "L1", actionId: "shield", expectedProtectedUntil: match.landmarks[0].ownership.protectedUntil,
+  };
+  assert.equal((await f.action("a2", "activate-shield", { ...request, fix: f.fix() })).status, 403);
+  assert.equal((await f.action("a", "activate-shield", { ...request, fix: f.fix("L2") })).body.error, "outside-radius");
+  assert.equal((await f.action("a", "activate-shield", { ...request, fix: f.fix("L1", { virtual: true }) })).body.error, "invalid-request");
+  assert.equal((await f.action("a", "activate-shield", { ...request, fix: f.fix() })).status, 200);
+  const after = (await f.view("a")).body.match;
+  assert.equal(after.landmarks[0].ownership.protectedUntil, request.expectedProtectedUntil + 120 * second);
+  assert.deepEqual(after.hand, []);
+});
+
+test("C13/C17/C18 Shield serializes simultaneous activations and restores identical game-clock timing at 1×, 2× and 4×", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, geography: { efforts: [7, 4], secondOffset: 0.0001 },
+      challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 1 }],
+    });
+    seedShieldRewards(f, ["A", "B"]);
+    for (const actor of ["a", "b"]) {
+      assert.equal((await f.act(actor, "start", { landmarkId: "L1", actionId: "discovery" })).status, 200);
+    }
+    const acquiredAt = f.anchor + 4 * second;
+    f.gameAt(acquiredAt);
+    const { match } = await f.read("a");
+    const { id: rightId } = (await f.read("b")).match.claimRight;
+    assert.equal((await f.act("b", "wait", { rightId, actionId: "wait" })).status, 200);
+    const [offer] = match.rewardOffers;
+    const keep = offer.cards.filter(card => card.cardType === "shield").map(card => card.instanceId);
+    assert.equal(keep.length, 2);
+    assert.equal((await f.act("a", "resolve-reward", { offerId: offer.id, actionId: "keep", keep, replace: [] })).status, 200);
+    const expectedProtectedUntil = acquiredAt + 300 * second;
+    const request = { landmarkId: "L1", instanceId: keep[0], actionId: "shield", expectedProtectedUntil };
+    assert.equal((await f.act("a", "travel", { landmarkId: "L2", actionId: "walk" })).status, 200);
+    assert.equal((await f.act("a", "activate-shield", { ...request, fix: f.fix() })).body.error, "invalid-request");
+    assert.equal((await f.act("a", "activate-shield", request)).body.error, "outside-radius");
+    const { arrivesAt } = (await f.read("a")).tabletop.movement.travel;
+    f.gameAt(arrivesAt);
+    assert.equal((await f.act("a", "travel", { landmarkId: "L1", actionId: "return" })).status, 200);
+    f.gameAt(acquiredAt + 240 * second);
+    const outcomes = await Promise.all([
+      f.act("a", "activate-shield", request),
+      f.act("a", "activate-shield", request),
+      f.act("a", "activate-shield", { ...request, actionId: "race-other-instance", instanceId: keep[1] }),
+    ]);
+    assert.deepEqual(outcomes.map(reply => reply.status).sort(), [200, 400, 400]);
+    const used = outcomes[2].status === 200 ? keep[1] : keep[0];
+    const spare = keep.find(id => id !== used);
+    const extended = acquiredAt + 420 * second;
+    assert.equal((await f.read("a")).match.landmarks[0].ownership.protectedUntil, extended);
+    assert.equal((await f.read("b")).match.claimRight.estimatedWaitMs, 180 * second);
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+
+    await f.restartGameAt(acquiredAt + 300 * second);
+    const a = (await f.read("a2")).match;
+    assert.deepEqual(a.hand.map(card => card.instanceId), [spare]);
+    assert.equal(a.landmarks[0].ownership.protectedUntil, extended);
+    assert.equal((await f.act("a", "activate-shield", request)).status, 403);
+    assert.equal((await f.act("a2", "activate-shield", { ...request, actionId: "second", instanceId: spare, expectedProtectedUntil: extended })).body.error,
+      "shield-already-used");
+    assert.ok(!JSON.stringify(await f.read("b")).includes(spare));
+    assert.ok(!JSON.stringify(await f.read("host")).includes(used));
+    f.gameAt(extended);
+    assert.equal((await f.read("b")).match.lastClaimRightOutcome.at, extended);
+    assert.equal((await f.read("b")).match.landmarks[0].ownership.ownerTeamId, "B");
+    f.gameAt(f.deadline);
+    const history = (await f.send("b", "read-claim-team-history")).body.events;
+    const [event, extra] = history.filter(fact => fact.kind === "protection-extended");
+    assert.equal(extra, undefined);
+    assert.equal(event.protectedUntil, extended);
+    assert.ok(!JSON.stringify(history).includes(used));
+  });
+});
