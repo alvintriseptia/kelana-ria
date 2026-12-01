@@ -746,6 +746,12 @@ export type ClaimTeamSecondChanceAction = {
   expectedCooldownUntil: number;
 };
 
+export type ClaimTeamRecycleAction = {
+  actionId: string;
+  instanceId: string;
+  targetInstanceId: string;
+};
+
 export type ClaimTeamCurseView = {
   active: ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) & { expiresAt: number } | null;
   safePassageUntil: number | null;
@@ -765,7 +771,7 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw";
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw" | "recycle";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
   | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen" }
@@ -783,6 +789,7 @@ export type ClaimTeamChallengeView = {
   standings: ClaimTeamStanding[];
   result: ClaimTeamMatchResult | null;
   hand: ClaimTeamCardInstance[];
+  recyclableCards: ClaimTeamCardInstance[];
   undercoverUntil: number | null;
   extraDrawPending: boolean;
   decoy: { landmarkId: string; expiresAt: number } | null;

@@ -32,7 +32,7 @@ function isEspionage(type: ClaimTeamCardType): type is ClaimTeamEspionageSelecti
 }
 
 const isPlayable = (type: ClaimTeamCardType) =>
-  type === "shield" || type === "second-chance" || type === "extra-draw" || isEspionage(type) || isCurseInteractionCard(type);
+  type === "shield" || type === "second-chance" || type === "extra-draw" || type === "recycle" || isEspionage(type) || isCurseInteractionCard(type);
 
 type Selection = { keep: string[]; replace: string[] };
 const emptySelection: Selection = { keep: [], replace: [] };
@@ -41,7 +41,7 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw }: {
+export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw, onRecycle }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
@@ -50,6 +50,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
   onExtraDraw: (instanceId: string) => Promise<boolean | undefined>;
+  onRecycle: (instanceId: string, targetInstanceId: string) => Promise<boolean | undefined>;
   onEspionageCard: (selection: ClaimTeamEspionageSelection) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => void;
@@ -58,6 +59,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   const [playedId, selectCard] = useState<string>();
   const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
   const [cooldownTarget, chooseCooldownTarget] = useState<{ id: string; until: number }>();
+  const [recycleTargetId, chooseRecycleTarget] = useState<string>();
   const [espionageTargetId, chooseEspionageTarget] = useState<string>();
   const [queriedCardType, chooseQueriedCardType] = useState<ClaimTeamCardType>();
   const [cardFeedback, setCardFeedback] = useState("");
@@ -73,6 +75,20 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
       ? [{ id: point.id, name: point.name, until: point.cooldown.until }] : []);
   const cooldown = eligibleCooldowns.find(point => cooldownTarget?.id === point.id && cooldownTarget.until === point.until);
   const extraDraw = played?.cardType === "extra-draw" ? played : undefined;
+  const recycle = played?.cardType === "recycle" ? played : undefined;
+  const recyclableCards = team.recyclableCards;
+  const recycleTarget = recyclableCards.find(card => card.instanceId === recycleTargetId);
+  const recycleCounts = new Map<ClaimTeamCardType, number>();
+  for (const card of recyclableCards) recycleCounts.set(card.cardType, (recycleCounts.get(card.cardType) ?? 0) + 1);
+  const recycleSeen = new Map<ClaimTeamCardType, number>();
+  const recycleOptions = recyclableCards.map(card => {
+    const index = (recycleSeen.get(card.cardType) ?? 0) + 1;
+    recycleSeen.set(card.cardType, index);
+    return {
+      ...card,
+      label: (recycleCounts.get(card.cardType) ?? 0) > 1 ? `${cardNames[card.cardType]} #${index}` : cardNames[card.cardType],
+    };
+  });
   const espionage = played && isEspionage(played.cardType) ? { ...played, cardType: played.cardType } : undefined;
   const espionageType = espionage?.cardType;
   const usesLandmark = espionageType === "decoy" || espionageType === "stakeout";
@@ -150,6 +166,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
               selectCard(card.instanceId);
               chooseShieldTarget(undefined);
               chooseCooldownTarget(undefined);
+              chooseRecycleTarget(undefined);
               chooseEspionageTarget(undefined);
               chooseQueriedCardType(undefined);
               setCardFeedback("");
@@ -213,6 +230,26 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
           }
         }}>Gunakan 1 Extra Draw</button>
         <button type="button" class="secondary" disabled={!enabled} onClick={() => selectCard(undefined)}>Batal</button>
+      </div>
+    </section>}
+    {recycle && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Recycle">
+      <h3>Recycle</h3>
+      <p>Gunakan 1 Recycle untuk mengambil kembali 1 kartu Defense atau Espionage yang pernah dimainkan timmu dan masih ada di buangan.</p>
+      {recycleOptions.length > 0 ? <div class="tabletop-actions" role="group" aria-label="Target Recycle">
+        {recycleOptions.map(card => <button key={card.instanceId} type="button" class="secondary" disabled={!enabled}
+          aria-pressed={recycleTarget?.instanceId === card.instanceId}
+          onClick={() => chooseRecycleTarget(card.instanceId)}>{card.label}</button>)}
+      </div> : <p>Belum ada kartu Defense atau Espionage yang dapat diambil kembali dari buangan tim.</p>}
+      <div class="tabletop-actions tabletop-reward-actions">
+        <button type="button" class="primary" disabled={!enabled || !recycleTarget} onClick={async () => {
+          if (recycleTarget && await onRecycle(recycle.instanceId, recycleTarget.instanceId)) {
+            setCardFeedback(`${cardNames[recycleTarget.cardType]} diambil kembali ke inventaris tim.`);
+            selectCard(undefined);
+            chooseRecycleTarget(undefined);
+          }
+        }}>Gunakan 1 Recycle</button>
+        <button type="button" class="secondary" disabled={!enabled}
+          onClick={() => { selectCard(undefined); chooseRecycleTarget(undefined); }}>Batal</button>
       </div>
     </section>}
     {espionage && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label={`Aktivasi ${cardNames[espionage.cardType]}`}>

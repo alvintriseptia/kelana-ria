@@ -365,6 +365,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyExtraDraw(curseFixture);
     await verifyDecoyAndStakeout(curseFixture);
     await verifyDoubleAgent(curseFixture);
+    await verifyRecycle(curseFixture);
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1086,6 +1087,65 @@ async function verifyDoubleAgent(fixture) {
   await fit(a.page);
   await fit(b.page);
   await a.page.screenshot({ path: join(results, "claim-tabletop-double-agent-390.png"), fullPage: true });
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyRecycle(fixture) {
+  const { results, advance, cards, click, fit } = fixture;
+  const { a, b, observer, garden, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "recycle", "3b");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  // Keep Recycle and Shield; Double Agent is declined ("released") and must NOT be recyclable.
+  await keep(a, garden, ["Recycle", "Shield"]);
+  const shieldId = (await a.send("read-claim-team-match")).match.hand.find(c => c.cardType === "shield")?.instanceId;
+  assert.ok(shieldId, "Expected earned Shield instanceId");
+
+  await cards(observer.page);
+  const inventory = actor => actor.page.getByRole("list", { name: "Inventaris tim" });
+  await inventory(observer).getByText("Recycle", { exact: true }).waitFor();
+  assert.equal(await inventory(observer).getByRole("button", { name: "Pilih Recycle" }).count(), 0);
+
+  // Before playing Shield, declined Double Agent is excluded and Recycle has no eligible targets.
+  await click(a.page, "Pilih Recycle");
+  const recyclePanel = panel(a, "Recycle");
+  await recyclePanel.getByText("Belum ada kartu Defense atau Espionage yang dapat diambil kembali dari buangan tim.").waitFor();
+  assert.ok(await recyclePanel.getByRole("button", { name: "Gunakan 1 Recycle", exact: true }).isDisabled());
+  await click(recyclePanel, "Batal");
+
+  // Play Shield on Taman Uji Pusat so Shield moves to Team A's played discard.
+  await click(a.page, "Pilih Shield");
+  const shieldPanel = panel(a, "Shield");
+  await shieldPanel.getByRole("button", { name: /Taman Uji Pusat ·/ }).click();
+  await click(shieldPanel, "Gunakan 1 Shield");
+  await status(a, "Shield digunakan di Taman Uji Pusat. Perlindungan bertambah 2 menit.").waitFor();
+  assert.deepEqual((await b.send("read-claim-team-match")).match.recyclableCards, []);
+
+  // Recover the exact played Shield instance via keyboard at phone width (390×844) with zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Recycle");
+  const target = recyclePanel.getByRole("group", { name: "Target Recycle" }).getByRole("button", { name: "Shield", exact: true });
+  await target.click();
+  assert.equal(await target.getAttribute("aria-pressed"), "true");
+  assert.ok((await target.boundingBox()).height >= 44);
+  assert.equal(await recyclePanel.getByRole("group", { name: "Target Recycle" }).getByRole("button").count(), 1);
+  await fit(a.page);
+  await fit(b.page);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-recycle-390.png"), fullPage: true });
+  const confirm = recyclePanel.getByRole("button", { name: "Gunakan 1 Recycle", exact: true });
+  assert.ok((await confirm.boundingBox()).height >= 44);
+  await confirm.press("Enter");
+  await status(a, "Shield diambil kembali ke inventaris tim.").waitFor();
+
+  const after = (await a.send("read-claim-team-match")).match;
+  assert.deepEqual(after.hand, [{ instanceId: shieldId, cardType: "shield" }]);
+  assert.deepEqual(after.recyclableCards, []);
+  await observer.page.reload();
+  await cards(observer.page);
+  await inventory(observer).getByText("Shield", { exact: true }).waitFor();
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
 }

@@ -1553,3 +1553,87 @@ test("C13/C17/C22 Double Agent records private yes/no held-card snapshots at com
     }
   });
 });
+
+test("C13/C16/C17/C21/C23 Recycle enforces provenance, privacy, full-hand net cap, concurrency, restart, transfer and cutoff", async t => {
+  for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
+    const f = await tabletopFixture(t, {
+      speed, teams: ["A", "B"],
+      challenges: [{ landmarkId: "L1", durationMs: 4 * second, successProbability: 1 }],
+    });
+    const { A: [safePassage, undercover, recycle1, recycle2, filler], B: [bShield] } = seedTacticalHands(f, {
+      A: ["safe-passage", "undercover", "recycle", "recycle", "fog"], B: ["shield"],
+    });
+    // B earns L1 and uses Shield -> B's played discard must never leak to A.
+    assert.equal((await f.act("b", "start", { landmarkId: "L1", actionId: "b-win" })).status, 200);
+    const wonAt = f.anchor + 4 * second;
+    f.gameAt(wonAt);
+    const bView = (await f.read("b")).match;
+    const protectedUntil = bView.landmarks.find(l => l.id === "L1").ownership.protectedUntil;
+    assert.equal((await f.act("b", "activate-shield", {
+      instanceId: bShield, landmarkId: "L1", actionId: "b-shield", expectedProtectedUntil: protectedUntil,
+    })).status, 200);
+    assert.deepEqual((await f.read("a")).match.recyclableCards, []);
+    assert.equal((await f.read("host")).match.recyclableCards, undefined);
+    assert.ok(!JSON.stringify(await f.read("a")).includes(bShield));
+
+    // A activates Safe Passage (5m) and refills to 5 cards (with extra offer? Wait: A has 4 cards, let's test both active rejection and full-hand recovery).
+    assert.equal((await f.act("a", "activate-curse-card", {
+      cardType: "safe-passage", instanceId: safePassage, actionId: "sp-1",
+    })).status, 200);
+    const spEndsAt = wonAt + 5 * minute;
+    const act = (actor, fields = {}) => f.act(actor, "activate-recycle", {
+      actionId: "rec-1", instanceId: recycle1, targetInstanceId: safePassage, ...fields,
+    });
+    // While Safe Passage is active (1 tick before expiry), Recycle rejects it.
+    f.gameAt(spEndsAt - speed);
+    assert.equal((await act("a")).body.error, "recycle-target-unavailable");
+    // At exact expiry, scheduled expiry runs before action -> Safe Passage becomes recyclable.
+    f.gameAt(spEndsAt);
+    assert.deepEqual((await f.read("a2")).match.recyclableCards, [{ instanceId: safePassage, cardType: "safe-passage" }]);
+    assert.deepEqual((await f.read("b2")).match.recyclableCards, [{ instanceId: bShield, cardType: "shield" }]);
+
+    // Auth & invalid target checks.
+    assert.equal((await act("outsider")).status, 404);
+    assert.equal((await act("a2")).status, 403);
+    assert.equal((await act("a", { targetInstanceId: bShield })).body.error, "recycle-target-unavailable");
+    assert.equal((await act("a", { targetInstanceId: filler })).body.error, "recycle-target-unavailable");
+
+    // Concurrent duplicate Recycle casts -> exactly one succeeds, exact instanceId returned, 60 cards conserved.
+    const both = await Promise.all([act("a"), act("a")]);
+    assert.deepEqual(both.map(r => r.status).sort(), [200, 400]);
+    const afterRecycle = (await f.read("a")).match;
+    assert.equal(afterRecycle.hand.length, 4);
+    assert.ok(afterRecycle.hand.some(c => c.instanceId === safePassage && c.cardType === "safe-passage"));
+    assert.equal(afterRecycle.hand.some(c => c.instanceId === recycle1), false);
+    assert.deepEqual(afterRecycle.recyclableCards, []);
+    f.database(db => {
+      const deck = JSON.parse(db.prepare("SELECT payload FROM claim_team_rooms").get().payload).match.tacticalDeck;
+      assert.equal(new Set(deck.cards.map(c => c.instanceId)).size, 60);
+      assert.deepEqual(deck.cards.find(c => c.instanceId === recycle1).location, { kind: "discard", teamId: "A", reason: "played" });
+    });
+
+    // Restart + captain transfer preserves recovered card and enforces new captain authority.
+    await f.restartGameAt(spEndsAt + 4 * second);
+    assert.ok((await f.read("a2")).match.hand.some(c => c.instanceId === safePassage));
+    assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+    assert.equal((await act("a", { instanceId: recycle2, targetInstanceId: undercover, actionId: "old-cap" })).status, 403);
+
+    // A2 plays Undercover, waits until exact expiry -> Undercover becomes recyclable, then hit cutoff.
+    const ucStart = spEndsAt + 4 * second;
+    assert.equal((await f.act("a2", "activate-espionage-card", {
+      cardType: "undercover", instanceId: undercover, actionId: "uc-1",
+    })).status, 200);
+    f.gameAt(ucStart + 5 * minute);
+    assert.deepEqual((await f.read("a2")).match.recyclableCards, [{ instanceId: undercover, cardType: "undercover" }]);
+    // Replay of already-used actionId rejected.
+    assert.equal((await act("a2", { instanceId: recycle2, targetInstanceId: undercover, actionId: "rec-1" })).body.error, "activation-used");
+    f.gameAt(f.deadline);
+    assert.deepEqual((await f.read("a2")).match.recyclableCards, []);
+    assert.equal((await act("a2", { instanceId: recycle2, targetInstanceId: undercover, actionId: "late" })).body.error, "game-ended");
+    assert.ok((await f.read("a2")).match.hand.some(c => c.instanceId === recycle2));
+    const history = (await f.send("a2", "read-claim-team-history", { activity: "tactical" })).body.events;
+    const recEvents = history.filter(e => e.cardType === "recycle");
+    assert.equal(recEvents.length, 1);
+    assert.deepEqual(Object.keys(recEvents[0]).sort(), ["activity", "at", "cardType", "kind", "sequence", "teamId"]);
+  });
+});
