@@ -10,6 +10,7 @@ import { createRoomEventBridge } from "../room-events";
 import { MapHost } from "../ui/MapHost";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
+import { CurseStatus, curseCardNames } from "./TabletopCurseCards";
 import { TabletopRewards } from "./TabletopRewards";
 import "./claim-tabletop.css";
 
@@ -308,7 +309,8 @@ function Board({ room, board, act, busy, events }: {
       <TabletopRewards team={team} name={name} now={now} duration={duration} enabled={Boolean(playing)}
         onResolve={(offerId, keep, replace) => void action("resolve-reward", { offerId, keep, replace })}
         onShield={(instanceId, landmarkId, expectedProtectedUntil) =>
-          action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })} />
+          action("activate-shield", { instanceId, landmarkId, expectedProtectedUntil })}
+        onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
       <TabletopMapView board={board} selected={selected} select={select} />
@@ -418,6 +420,7 @@ function Activity({ team, travel, name, now, currentLandmarkId, onOpen, onCancel
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
+    <CurseStatus curse={team.curse} now={now} duration={duration} />
   </aside>;
 }
 
@@ -500,7 +503,9 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
   const [team, setTeam] = useState("");
   const [activity, setActivity] = useState("");
   const teams = [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
-  const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team)) && (!activity || event.activity === activity));
+  const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team) ||
+    ("targetTeamId" in event && event.targetTeamId === team)) && (!activity || event.activity === activity));
+  const effectEnd = { expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
   return <section aria-labelledby="tabletop-history">
     <h3 id="tabletop-history">Riwayat virtual</h3>
     <div class="tabletop-actions">
@@ -512,12 +517,16 @@ function History({ events, name, startedAt }: { events: ClaimTeamHistoryEvent[];
         <option value="">Semua aktivitas</option><option value="match">Pertandingan</option>
         <option value="team">Tim</option><option value="movement">Perjalanan</option>
         <option value="challenge">Tantangan</option><option value="ownership">Kepemilikan</option>
+        <option value="tactical">Kartu taktis</option>
       </select></label>
     </div>
     {filtered.length ? <ol class="tabletop-history">{filtered.map(event => <li key={event.sequence}>
       <time>{duration(event.at - startedAt)}</time> · {"teamId" in event && `${teamName(event.teamId)} · `}
       {"landmarkId" in event && `${name(event.landmarkId)} · `}
-      {"reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
+      {event.activity === "tactical" ? <>
+        {curseCardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
+        {event.targetTeamId && ` · Target ${teamName(event.targetTeamId)}`}
+      </> : "reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
     </li>)}</ol> : <p>Belum ada catatan yang cocok.</p>}
   </section>;
 }

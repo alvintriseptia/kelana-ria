@@ -50,7 +50,7 @@ function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
 const roomKey = ({ packId, version, roomMode }: RoomKey) => JSON.stringify(
   roomMode === "competitive-tabletop" ? [packId, version, roomMode] : [packId, version],
 );
-const activityTypes = new Set(["match", "team", "challenge", "ownership", "movement"]);
+const activityTypes = new Set(["match", "team", "challenge", "ownership", "movement", "tactical"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 
@@ -65,10 +65,12 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
 }
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
+const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacrificeId"];
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const actionFields: Record<string, readonly string[]> = {
   "resolve-reward": rewardFields,
   "activate-shield": [...shieldFields, "fix"],
+  "activate-curse-card": curseFields,
   start: ["landmarkId", "actionId", "fix"],
   submit: ["attemptId", "actionId", "fix", "responses"],
   abandon: ["attemptId"],
@@ -81,6 +83,7 @@ const actionFields: Record<string, readonly string[]> = {
 
 const tabletopActionFields: Record<string, readonly string[]> = {
   "activate-shield": shieldFields,
+  "activate-curse-card": curseFields,
   "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
   "cancel-travel": ["actionId"],
@@ -273,6 +276,18 @@ export function createClaimTeamRoomStore({
     return match.resolveReward(actor, { offerId, actionId, keep, replace });
   }
 
+  function curseActivation(match: Match, actor: string, input: Record<string, unknown>) {
+    const { actionId, instanceId, cardType, targetTeamId, sacrificeId } = input;
+    if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    if (cardType === "fragile-shield" && typeof targetTeamId === "string" && typeof sacrificeId === "string") {
+      return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
+    }
+    if ((cardType === "counter" || cardType === "safe-passage") && targetTeamId === undefined && sacrificeId === undefined) {
+      return match.activateCurseCard(actor, { actionId, instanceId, cardType });
+    }
+    return reject("invalid-request");
+  }
+
   function shieldActivation(match: Match, actor: string, input: Record<string, unknown>, fix?: LocationFix) {
     const { landmarkId, actionId, instanceId, expectedProtectedUntil } = input;
     if (typeof landmarkId !== "string" || typeof actionId !== "string" ||
@@ -289,6 +304,7 @@ export function createClaimTeamRoomStore({
     if (!team?.isCaptain) return reject("captain-only", 403);
     if (type === "resolve-reward") return mutationReply(rewardDecision(match, actor, input));
     if (type === "activate-shield") return mutationReply(shieldActivation(match, actor, input));
+    if (type === "activate-curse-card") return mutationReply(curseActivation(match, actor, input));
     if (type === "travel" || type === "cancel-travel") {
       if (team.ended) return reject("game-ended");
       if (typeof actionId !== "string" || (type === "travel" && typeof landmarkId !== "string") || !room.travel) {
@@ -321,6 +337,8 @@ export function createClaimTeamRoomStore({
     }
     const fix = input.fix as LocationFix;
     switch (type) {
+      case "activate-curse-card":
+        return curseActivation(match, actor, input);
       case "activate-shield":
         return shieldActivation(match, actor, input, fix);
       case "resolve-reward":
@@ -429,7 +447,7 @@ export function createClaimTeamRoomStore({
             } else if (!match?.overview().ended) reply = reject("claim-team-history-unavailable", 409);
             else reply = accept({ events: room.state.history.filter(event =>
               (activity === undefined || event.activity === activity) &&
-              (teamId === undefined || ("teamId" in event && event.teamId === teamId))) });
+              (teamId === undefined || ("teamId" in event && event.teamId === teamId) || ("targetTeamId" in event && event.targetTeamId === teamId))) });
             break;
           }
           case "claim-team-match-action": {

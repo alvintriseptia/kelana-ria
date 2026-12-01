@@ -58,4 +58,4 @@ Undercover and Decoy may combine. At most one false landmark indicator per team.
 
 ## Remaining questions
 
-Resolve overlapping offers, filtering before first success, exact Wiretap payload, target/no-op edges such as Empty Pocket on keep-1 and expiry/cancellation provenance in the relevant [delivery slices](05-decision-log.md#remaining-technical-and-field-questions). Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
+Resolve filtering before first success, exact Wiretap payload, target/no-op edges such as Empty Pocket on keep-1 and expiry/cancellation provenance in the relevant [delivery slices](05-decision-log.md#remaining-technical-and-field-questions). Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
