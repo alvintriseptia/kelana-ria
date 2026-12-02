@@ -1,0 +1,56 @@
+name: Release image
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - deploy/**
+      - .github/workflows/release-image.yml
+      - apps/**
+      - packages/**
+      - package*.json
+      - tsconfig*.json
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - name: Build and verify release image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="kelana-ria:${GITHUB_SHA}"
+          docker build --build-arg REVISION="${GITHUB_SHA}" --tag "$image" .
+          node deploy/smoke.mjs "$image"
+      - name: Archive the reviewed main image by exact commit
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir release-artifact
+          image="kelana-ria:${GITHUB_SHA}"
+          docker save "$image" | gzip -n > release-artifact/kelana-ria-image.tar.gz
+          (
+            cd release-artifact
+            printf 'revision=%s\nimage=%s\nimage_id=%s\n' "$GITHUB_SHA" "$image" \
+              "$(docker image inspect --format '{{.Id}}' "$image")" > release.txt
+            sha256sum kelana-ria-image.tar.gz > SHA256SUMS
+          )
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push'
+        with:
+          name: kelana-ria-image-${{ github.sha }}
+          path: release-artifact/
+          retention-days: 30
+          if-no-files-found: error

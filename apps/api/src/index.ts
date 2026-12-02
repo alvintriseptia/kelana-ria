@@ -511,6 +511,19 @@ if (import.meta.main) {
       console.error("Kelana Ria could not bind its configured server address.");
       process.exitCode = 1;
     });
+    let stopping = false;
+    function stop() {
+      if (stopping) return;
+      stopping = true;
+      const grace = setTimeout(() => server.closeAllConnections(), 20_000);
+      grace.unref();
+      server.close((error) => {
+        clearTimeout(grace);
+        if (error) process.exitCode = 1;
+      });
+    }
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
     server.listen(runtime.port, runtime.host, () => {
       const address = server.address();
       const port = address && typeof address === "object" ? address.port : runtime.port;

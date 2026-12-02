@@ -1,0 +1,21 @@
+services:
+  kelana:
+    image: ${KELANA_IMAGE:?Set an immutable release image reference}
+    init: true
+    env_file:
+      - ${KELANA_ENV_FILE:?Set the absolute environment file path}
+    ports:
+      - "127.0.0.1:${KELANA_BIND_PORT:?Set the private upstream port}:8787"
+    volumes:
+      - application-data:/var/lib/kelana
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    restart: unless-stopped
+volumes:
+  application-data:
