@@ -32,7 +32,7 @@ export type PackVersionStatus =
   | "paused";
 
 export type PackOrderStatus = "pending" | "settled" | "expired";
-export type PackPaymentMode = "midtrans-sandbox" | "recorded-sandbox";
+export type PackPaymentMode = "midtrans-sandbox" | "recorded-sandbox" | "midtrans-production";
 
 export type PackOrderSummary = {
   orderId: string;

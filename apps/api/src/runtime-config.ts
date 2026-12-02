@@ -7,6 +7,7 @@ import { parseMapDailyCredits } from "./map-budget.js";
 import { readOpsMetricsToken } from "./operational-metrics.js";
 import { isPublicOsmService } from "./osm-poi-curator.js";
 import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
+import { readProductionMidtransConfig } from "./midtrans-production-config.js";
 
 type Env = Record<string, string | undefined>;
 export type RuntimeMode = "local" | "test" | "staging" | "public";
@@ -92,6 +93,7 @@ export function readRuntimeConfig(env: Env) {
   const isPublic = mode === "public";
   const stage = mode === "staging";
   const hosted = isPublic || stage;
+  const productionMidtrans = readProductionMidtransConfig(env, mode);
   const flags = Object.fromEntries(sandboxFlags.map((name) => [name, flag(env, name)]));
   if (isPublic) {
     const enabled = sandboxFlags.filter((name) => flags[name]);
@@ -128,7 +130,7 @@ export function readRuntimeConfig(env: Env) {
   if (stage && !proxy && !["127.0.0.1", "::1", "localhost"].includes(host)) invalid("HOST", "KELANA_PUBLIC_ORIGIN");
   const development = mode === "local" && env.NODE_ENV === "development";
   return {
-    mode, providerEnv, proxy, host, port, databasePath, mapDailyCredits, opsMetricsToken,
+    mode, providerEnv, productionMidtrans, proxy, host, port, databasePath, mapDailyCredits, opsMetricsToken,
     secureCookie: Boolean(proxy) || cookieFlag,
     allowSimulatedLocation: flags.ALLOW_SIMULATED_LOCATION || development,
     allowHideSeekQa: flags.ALLOW_HIDE_SEEK_QA,
