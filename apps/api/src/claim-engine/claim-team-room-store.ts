@@ -111,13 +111,16 @@ const tabletopActionFields: Record<string, readonly string[]> = {
 };
 
 export function createClaimTeamRoomStore({
-  db, transact, onCommit, now, hasAccount, accessDraft,
+  db, transact, onCommit, now, hasAccount, onRecovered, onTickFailure, onStorageError, accessDraft,
 }: {
   db: DatabaseSync;
   transact: <T>(fn: () => T) => T;
   onCommit: (fn: () => void) => void;
   now: () => number;
   hasAccount: (id: string) => boolean;
+  onRecovered?: () => void;
+  onTickFailure?: (error: unknown) => void;
+  onStorageError?: (error: unknown) => void;
   accessDraft: (key: RoomKey, credential: string) => DraftAccess | undefined;
 }) {
   db.exec(`
@@ -235,7 +238,9 @@ export function createClaimTeamRoomStore({
       } else if (state.match && !state.match.finalResult && row.observed_at !== observedAt) {
         heartbeat.run(observedAt, row.room_key);
       }
-      if (recovering) onCommit(() => needsRecovery.delete(row.room_key));
+      if (recovering) onCommit(() => {
+        if (needsRecovery.delete(row.room_key)) onRecovered?.();
+      });
       return revision;
     }
     return {
@@ -250,14 +255,22 @@ export function createClaimTeamRoomStore({
   }
 
   function tick() {
-    for (const { room_key } of active.all() as { room_key: string }[]) {
+    let rooms: { room_key: string }[];
+    try {
+      rooms = active.all() as typeof rooms;
+    } catch (error) {
+      onTickFailure?.(error);
+      return;
+    }
+    for (const { room_key } of rooms) {
       try {
         transact(() => {
           const row = load(room_key);
           if (row) open(row).persist();
         });
-      } catch {
+      } catch (error) {
         // The next clock check retries. The last committed snapshot remains authoritative.
+        onTickFailure?.(error);
       }
     }
   }
@@ -579,6 +592,7 @@ export function createClaimTeamRoomStore({
       });
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ERR_SQLITE_ERROR") {
+        onStorageError?.(error);
         return reject("claim-team-storage-unavailable", 503);
       }
       throw error;
@@ -624,7 +638,8 @@ export function createClaimTeamRoomStore({
             if (!room.state.tabletop) room.match?.disconnect(actor);
             room.persist();
           });
-        } catch {
+        } catch (error) {
+          onStorageError?.(error);
           // Freshness expiry still runs on the next durable clock check if this write failed.
         }
       },
