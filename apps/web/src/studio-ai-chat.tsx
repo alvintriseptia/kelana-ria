@@ -1,5 +1,6 @@
 import { signal, type ReadonlySignal } from "@preact/signals";
 import type { JSX } from "preact";
+import { useRef } from "preact/hooks";
 import type {
   StudioChatProposal, StudioChatRequest, StudioChatResponse, StudioChatTurn, StudioKnowledgeDocSummary,
   StudioResolvedPinpoint,
@@ -9,6 +10,8 @@ import type { StudioVersionRecord } from "./studio-types";
 
 const path = "/api/rulebooks/studio";
 const maxFileBytes = 2 * 1024 * 1024;
+const maxMessageChars = 1_200;
+const maxGuideChars = 50_000;
 const quickPrompts = [
   "Jadikan panduan ini titik dan tantangan",
   "Terjemahkan panduan ke Bahasa Indonesia",
@@ -28,8 +31,7 @@ export function createStudioChatState(scope: DraftScope) {
   const response = signal<StudioChatResponse | null>(null);
   const selected = signal<ReadonlySet<string>>(new Set());
   const message = signal("");
-  const guide = signal("");
-  const guideOpen = signal(false);
+  const attachment = signal<File | null>(null);
   const notice = signal("");
   const error = signal("");
   const batchApplied = signal(false);
@@ -83,36 +85,49 @@ export function createStudioChatState(scope: DraftScope) {
   }
 
   function pasteGuide() {
-    if (!guide.value.trim()) return;
+    if (!message.value.trim()) return;
     return run(async () => {
-      const text = guide.value.trim();
+      const text = message.value.trim();
       const title = text.split(/\r?\n/, 1)[0].trim().slice(0, 80) || "Panduan tempel";
       const { doc } = await request<{ doc: StudioKnowledgeDocSummary }>("/knowledge/ingest", "POST", {
         ...identity, title, text,
       });
       remember(doc);
-      guide.value = "";
-      guideOpen.value = false;
+      message.value = "";
       notice.value = "Panduan disimpan untuk draf ini.";
     });
   }
 
-  function upload(file?: File) {
-    if (!file) return;
-    return run(async () => {
-      if (!/\.(pdf|txt|md)$/i.test(file.name)) throw new Error("Pilih file PDF, TXT, atau MD.");
-      if (file.size > maxFileBytes) throw new Error("File maksimal 2 MiB.");
-      const data = new Uint8Array(await file.arrayBuffer());
-      let bytes = "";
-      for (let offset = 0; offset < data.length; offset += 16_384) {
-        bytes += String.fromCharCode(...data.subarray(offset, offset + 16_384));
-      }
-      const { doc } = await request<{ doc: StudioKnowledgeDocSummary }>("/knowledge/ingest", "POST", {
-        ...identity, title: file.name.slice(0, 120), fileName: file.name, mimeType: file.type, fileBase64: btoa(bytes),
-      });
-      remember(doc);
-      notice.value = "Panduan ditambahkan.";
+  function stageAttachment(file: File) {
+    if (busy.value || lifetime.signal.aborted) return;
+    notice.value = "";
+    if (!/\.(pdf|txt|md)$/i.test(file.name)) {
+      error.value = "Pilih file PDF, TXT, atau MD.";
+    } else if (file.size > maxFileBytes) {
+      error.value = "File maksimal 2 MiB.";
+    } else {
+      attachment.value = file;
+      error.value = "";
+    }
+  }
+
+  function removeAttachment() {
+    attachment.value = null;
+    error.value = "";
+  }
+
+  async function upload(file: File) {
+    const data = new Uint8Array(await file.arrayBuffer());
+    let bytes = "";
+    for (let offset = 0; offset < data.length; offset += 16_384) {
+      bytes += String.fromCharCode(...data.subarray(offset, offset + 16_384));
+    }
+    const { doc } = await request<{ doc: StudioKnowledgeDocSummary }>("/knowledge/ingest", "POST", {
+      ...identity, title: file.name.slice(0, 120), fileName: file.name, mimeType: file.type, fileBase64: btoa(bytes),
     });
+    remember(doc);
+    attachment.value = null;
+    notice.value = "Panduan ditambahkan.";
   }
 
   function remove(id: string) {
@@ -125,8 +140,11 @@ export function createStudioChatState(scope: DraftScope) {
 
   function send() {
     const content = message.value.trim();
-    if (!content) return;
+    const file = attachment.value;
+    if ((!content && !file) || content.length > maxMessageChars) return;
     return run(async () => {
+      if (file) await upload(file);
+      if (!content) return;
       const body: StudioChatRequest = {
         ...identity, format, message: content, history: turns.value.slice(-6),
         docIds: docs.value.slice(0, 5).map(doc => doc.docId), targetLanguage: "id",
@@ -143,8 +161,8 @@ export function createStudioChatState(scope: DraftScope) {
   }
 
   return {
-    lifetime, open, busy, docs, turns, response, selected, message, guide, guideOpen, notice, error,
-    batchApplied, loadDocs, pasteGuide, upload, remove, send, run,
+    lifetime, open, busy, docs, turns, response, selected, message, attachment, notice, error,
+    batchApplied, loadDocs, pasteGuide, stageAttachment, removeAttachment, remove, send, run,
   };
 }
 
@@ -169,101 +187,88 @@ function proposalDetail(proposal: StudioChatProposal) {
 }
 
 export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }: Options): JSX.Element {
+  const fileInput = useRef<HTMLInputElement>(null);
+  const attachment = state.attachment.value;
   const result = state.response.value;
   const allRows = result ? chatProposalRows(result.proposals) : [];
   const checked = state.selected.value;
   const busy = state.busy.value;
   const applied = state.batchApplied.value;
+  const content = state.message.value.trim();
+  const tooLong = content.length > maxMessageChars;
   return <section role="dialog" aria-modal="false" aria-labelledby="st-ai-heading" class="studio-ai-chat">
     <div class="studio-ai-chat-head">
       <h4 id="st-ai-heading" tabIndex={-1}>Asisten AI</h4>
-      <button type="button" class="studio-tool" onClick={close}>Tutup</button>
+      <button type="button" class="studio-tool" onClick={close}>Minimalkan</button>
     </div>
-    <section class="studio-ai-shelf" aria-label="Sumber Panduan">
-      <h5>Sumber Panduan</h5>
-      {state.docs.value.length > 0 && <ul>
-        {state.docs.value.map(doc => <li key={doc.docId}>
-          <span>{doc.title} <small>· {doc.chunkCount} bagian</small></span>
-          <button type="button" class="studio-tool" aria-label={`Hapus panduan ${doc.title}`} disabled={busy}
-            onClick={() => void state.remove(doc.docId)}>Hapus</button>
-        </li>)}
-      </ul>}
-      <div class="studio-ai-actions">
-        <button type="button" class="secondary" aria-expanded={state.guideOpen.value} disabled={busy}
-          onClick={() => { state.guideOpen.value = !state.guideOpen.value; }}>Tempel teks panduan</button>
-        <label class="studio-ai-file">Lampirkan file
-          <input class="sr-only" type="file" aria-label="Lampirkan file PDF, TXT, atau MD"
-            accept=".pdf,.txt,.md" disabled={busy} onChange={event => {
-              const input = event.currentTarget;
-              const file = input.files?.[0];
-              input.value = "";
-              void state.upload(file);
-            }} />
-        </label>
+    <div class="studio-ai-content">
+      {state.docs.value.length > 0 && <details class="studio-ai-shelf">
+        <summary>Panduan tersimpan ({state.docs.value.length})</summary>
+        <ul>
+          {state.docs.value.map(doc => <li key={doc.docId}>
+            <span>{doc.title} <small>· {doc.chunkCount} bagian</small></span>
+            <button type="button" class="studio-tool" aria-label={`Hapus panduan ${doc.title}`} disabled={busy}
+              onClick={() => void state.remove(doc.docId)}>Hapus</button>
+          </li>)}
+        </ul>
+      </details>}
+      <div class="studio-ai-thread" aria-label="Percakapan">
+        {state.turns.value.length === 0 ? <div class="studio-ai-quick">
+          {quickPrompts.map(prompt => <button key={prompt} type="button" class="studio-tool" disabled={busy}
+            onClick={() => { state.message.value = prompt; document.getElementById("st-ai-composer")?.focus(); }}>{prompt}</button>)}
+        </div> : state.turns.value.map((turn, index) => <p key={index} data-chat-turn={turn.role}>{turn.content}</p>)}
       </div>
-      {state.guideOpen.value && <form onSubmit={event => { event.preventDefault(); void state.pasteGuide(); }}>
-        <label class="rb-field"><span>Teks panduan</span>
-          <textarea rows={4} maxLength={50_000} value={state.guide.value} disabled={busy}
-            onInput={event => { state.guide.value = event.currentTarget.value; }} />
-        </label>
-        <button type="submit" class="secondary" disabled={busy || !state.guide.value.trim()}>Simpan panduan</button>
-      </form>}
-    </section>
-    <div class="studio-ai-thread" aria-label="Percakapan">
-      {state.turns.value.length === 0 ? <div class="studio-ai-quick">
-        {quickPrompts.map(prompt => <button key={prompt} type="button" class="studio-tool" disabled={busy}
-          onClick={() => { state.message.value = prompt; document.getElementById("st-ai-composer")?.focus(); }}>{prompt}</button>)}
-      </div> : state.turns.value.map((turn, index) => <p key={index} data-chat-turn={turn.role}>{turn.content}</p>)}
-    </div>
-    {result && <div class="studio-ai-mode">
-      <span class="rb-badge">{result.mode === "live" ? "AI Langsung" : "Mode Simulasi"}</span>
-      {result.ragMetrics.retrievedChunks > 0 && <span class="rb-badge">Memakai {result.ragMetrics.retrievedChunks} bagian relevan</span>}
-    </div>}
-    {allRows.length > 0 && <section class="studio-ai-proposals" aria-label="Usulan perubahan">
-      <h5>Usulan perubahan</h5>
-      {allRows.map(row => <label class="studio-ai-proposal" key={row.key}>
-        <input type="checkbox" data-chat-proposal={row.key} checked={checked.has(row.key)} disabled={busy || applied}
-          onChange={event => {
-            const selected = new Set(state.selected.value);
-            if (event.currentTarget.checked) selected.add(row.key);
-            else {
-              selected.delete(row.key);
-              if (row.proposal.kind === "add_landmarks" && row.point) {
-                const name = row.point.name.toLocaleLowerCase("id");
-                for (const other of allRows) {
-                  if (other.proposal.kind === "add_claim_challenges" &&
-                      other.proposal.targetLandmarkNameOrId.toLocaleLowerCase("id") === name) selected.delete(other.key);
+      {result && <div class="studio-ai-mode">
+        <span class="rb-badge">{result.mode === "live" ? "AI Langsung" : "Mode Simulasi"}</span>
+        {result.ragMetrics.retrievedChunks > 0 && <span class="rb-badge">Memakai {result.ragMetrics.retrievedChunks} bagian relevan</span>}
+      </div>}
+      {allRows.length > 0 && <section class="studio-ai-proposals" aria-label="Usulan perubahan">
+        <h5>Usulan perubahan</h5>
+        {allRows.map(row => <label class="studio-ai-proposal" key={row.key}>
+          <input type="checkbox" data-chat-proposal={row.key} checked={checked.has(row.key)} disabled={busy || applied}
+            onChange={event => {
+              const selected = new Set(state.selected.value);
+              if (event.currentTarget.checked) selected.add(row.key);
+              else {
+                selected.delete(row.key);
+                if (row.proposal.kind === "add_landmarks" && row.point) {
+                  const name = row.point.name.toLocaleLowerCase("id");
+                  for (const other of allRows) {
+                    if (other.proposal.kind === "add_claim_challenges" &&
+                        other.proposal.targetLandmarkNameOrId.toLocaleLowerCase("id") === name) selected.delete(other.key);
+                  }
                 }
               }
-            }
-            state.selected.value = selected;
-          }} />
-        <span><strong>{row.label}</strong>
-          {proposalDetail(row.proposal) && <small>{proposalDetail(row.proposal)}</small>}
-          {(row.point || row.proposal.kind === "add_claim_challenges" ||
-            (row.proposal.kind === "add_seek_questions" && row.proposal.family === "photo")) && <small>Perlu Cek Lapangan</small>}
-        </span>
-      </label>)}
-      {result?.attribution?.notice && <small>{result.attribution.notice}</small>}
-      {allRows.some(row => row.point) && !onMap.value && !applied && <button type="button" class="secondary" disabled={busy}
-        onClick={() => void state.run(showMap)}>Lihat usulan di Peta</button>}
-      {!applied && <button type="button" class="primary" disabled={!checked.size || busy}
-        onClick={() => void state.run(async () => {
-          if (!result) return;
-          const count = await apply(allRows.filter(row => checked.has(row.key)).map(row => row.proposal), result);
-          state.batchApplied.value = true;
-          state.selected.value = new Set();
-          state.notice.value = count ? `${count} perubahan tersimpan. Gunakan Urungkan di Peta bila perlu.` : "Usulan ini sudah ada di draf.";
-        })}>Terapkan {checked.size} Perubahan ke Draf</button>}
-    </section>}
-    {result?.unresolvedPlaces.map(place => <div class="studio-ai-unresolved" key={place.clientKey}>
-      <strong>{place.name}</strong>
-      <p>{place.status === "outside_boundary" ? "Lokasi berada di luar batas permainan." : "Lokasi belum cocok dengan data peta."}</p>
-      <button type="button" class="secondary" disabled={busy} onClick={() => void state.run(() => manual(place))}>Tentukan Pin Manual</button>
-    </div>)}
+              state.selected.value = selected;
+            }} />
+          <span><strong>{row.label}</strong>
+            {proposalDetail(row.proposal) && <small>{proposalDetail(row.proposal)}</small>}
+            {(row.point || row.proposal.kind === "add_claim_challenges" ||
+              (row.proposal.kind === "add_seek_questions" && row.proposal.family === "photo")) && <small>Perlu Cek Lapangan</small>}
+          </span>
+        </label>)}
+        {result?.attribution?.notice && <small>{result.attribution.notice}</small>}
+        {allRows.some(row => row.point) && !onMap.value && !applied && <button type="button" class="secondary" disabled={busy}
+          onClick={() => void state.run(showMap)}>Lihat usulan di Peta</button>}
+        {!applied && <button type="button" class="primary" disabled={!checked.size || busy}
+          onClick={() => void state.run(async () => {
+            if (!result) return;
+            const count = await apply(allRows.filter(row => checked.has(row.key)).map(row => row.proposal), result);
+            state.batchApplied.value = true;
+            state.selected.value = new Set();
+            state.notice.value = count ? `${count} perubahan tersimpan. Gunakan Urungkan di Peta bila perlu.` : "Usulan ini sudah ada di draf.";
+          })}>Terapkan {checked.size} Perubahan ke Draf</button>}
+      </section>}
+      {result?.unresolvedPlaces.map(place => <div class="studio-ai-unresolved" key={place.clientKey}>
+        <strong>{place.name}</strong>
+        <p>{place.status === "outside_boundary" ? "Lokasi berada di luar batas permainan." : "Lokasi belum cocok dengan data peta."}</p>
+        <button type="button" class="secondary" disabled={busy} onClick={() => void state.run(() => manual(place))}>Tentukan Pin Manual</button>
+      </div>)}
+    </div>
     <form class="studio-ai-compose" onSubmit={event => { event.preventDefault(); void state.send(); }}>
       <label class="rb-field"><span>Pesan untuk Asisten AI</span>
-        <textarea id="st-ai-composer" rows={2} maxLength={1200} value={state.message.value}
+        <textarea id="st-ai-composer" rows={2} maxLength={maxGuideChars} value={state.message.value} readOnly={busy}
+          placeholder="Tulis instruksi atau tempel teks panduan..."
           onInput={event => { state.message.value = event.currentTarget.value; }}
           onKeyDown={event => {
             if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
@@ -271,10 +276,37 @@ export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }:
             void state.send();
           }} />
       </label>
-      <button type="submit" class="primary" disabled={busy || !state.message.value.trim()}>{busy ? "Memproses…" : "Kirim pesan"}</button>
+      {tooLong && <small>Pesan maksimal 1.200 karakter. Simpan teks ini sebagai panduan atau pendekkan pesan.</small>}
+      {attachment && <div class="studio-ai-attachment">
+        <span>{attachment.name} <small>· Belum diunggah</small></span>
+        <button type="button" class="studio-tool" aria-label="Hapus lampiran" disabled={busy}
+          onClick={() => {
+            state.removeAttachment();
+            document.getElementById("st-ai-attach")?.focus();
+          }}>Hapus</button>
+      </div>}
+      <div class="studio-ai-actions">
+        <button id="st-ai-attach" type="button" class="secondary" aria-label="Lampirkan sumber panduan" disabled={busy}
+          onClick={() => fileInput.current?.click()}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="m20 11-8 8a5 5 0 0 1-7-7l8-8a3 3 0 0 1 4 4l-8 8a1 1 0 0 1-2-2l7-7" />
+          </svg>
+        </button>
+        <input ref={fileInput} hidden type="file" aria-label="Lampirkan file PDF, TXT, atau MD"
+          accept=".pdf,.txt,.md" disabled={busy} onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) state.stageAttachment(file);
+          }} />
+        {content && <button type="button" class="secondary" disabled={busy}
+          onClick={() => void state.pasteGuide()}>Simpan sebagai panduan</button>}
+        <button type="submit" class="primary" disabled={busy || tooLong || (!content && !attachment)}>
+          {busy ? "Memproses…" : attachment && state.error.value ? "Coba lagi" : !content && attachment ? "Simpan lampiran" : "Kirim pesan"}
+        </button>
+      </div>
+      <div role="status" aria-live="polite" aria-atomic="true">{state.notice.value}</div>
+      {state.error.value && <p role="alert" class="rb-errors">{state.error.value}</p>}
     </form>
-    <div role="status" aria-live="polite" aria-atomic="true">{state.notice.value}</div>
-    {state.error.value && <p role="alert" class="rb-errors">{state.error.value}</p>}
   </section>;
 }
 
