@@ -64,6 +64,7 @@ import {
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
 import { createFieldMetricsStore } from "./field-metrics-store.js";
+import { createStudioAiBudget } from "./studio-ai-budget.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
 import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
 import { createCommunityFieldStore, readFieldIterationPlan, readFieldTestReadiness } from "./community-field-store.js";
@@ -453,6 +454,7 @@ export function rulebookStore(
     PRAGMA foreign_keys = ON;
   `);
   const recaps = rulebookRecapStore(db);
+  const studioAiBudget = createStudioAiBudget(db);
   const midtrans = options.midtrans ?? createMidtransAdapterFromEnv();
 
   db.exec(`
@@ -3612,6 +3614,7 @@ export function rulebookStore(
         ? record : undefined;
     },
     studioKnowledge,
+    studioAiBudget,
     ingestStudioDoc: (credential: string, packId: string, version: number, input: Parameters<typeof studioKnowledge.ingestStudioDoc>[1]) =>
       transact(() => {
         const scope = ownedStudioDraft(credential, packId, version);

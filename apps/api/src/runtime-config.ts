@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
 
 type Env = Record<string, string | undefined>;
 export type RuntimeMode = "local" | "test" | "staging" | "public";
@@ -20,6 +21,7 @@ const providerEndpoints = [
 const providerSettings = [
   "EMAIL_API_KEY", "EMAIL_FROM", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
   "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
+  "STUDIO_AI_ENABLED", ...studioAiBudgetSettings,
 ] as const;
 
 function invalid(...keys: string[]): never {
@@ -67,6 +69,12 @@ function validateProviders(env: Env, mode: RuntimeMode) {
     if (env[name] && (/\s/.test(env[name]) || /^replace[-_ ]?me$/i.test(env[name]))) invalid(name);
   }
   if (Boolean(env.CLOUDFLARE_ACCOUNT_ID) !== Boolean(env.CLOUDFLARE_API_TOKEN)) invalid("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
+  if (flag(env, "STUDIO_AI_ENABLED")) {
+    if (!env.CLOUDFLARE_ACCOUNT_ID) invalid("STUDIO_AI_ENABLED", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
+    const missing = hosted ? studioAiBudgetSettings.filter(name => !env[name]) : [];
+    if (missing.length) invalid(...missing);
+  }
+  studioAiLimitsFromEnv(env);
   if (Boolean(env.EMAIL_API_KEY) !== Boolean(env.EMAIL_FROM) || (mode === "public" && !env.EMAIL_API_KEY)) invalid("EMAIL_API_KEY", "EMAIL_FROM");
   if (env.EMAIL_FROM && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(env.EMAIL_FROM)) invalid("EMAIL_FROM");
   if (env.MIDTRANS_SERVER_KEY && (!env.MIDTRANS_SERVER_KEY.startsWith("SB-Mid-server-") || mode === "public")) invalid("MIDTRANS_SERVER_KEY");
