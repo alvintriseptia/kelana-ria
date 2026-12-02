@@ -2,7 +2,7 @@
 
 Tested implementation `8f3e3913bd2a374f5950b6dccbeeb3afc47193eb` against main `ec47b64755a08d03ecbe0dc02a9a68e9adad84de`. Node 24.22.1, Linux, Chromium 156.0.8078.79. All interactions and device sizes below were exercised synthetically. Physical phones, assistive-technology users and real exploration sessions remain untested.
 
-The opening screenshots and journey results reflect the later poster-style opening revision. Cold-load numbers below describe the earlier baseline build.
+The opening screenshots, five-viewport journey checks and internal cold-load profile were refreshed for the Blok M transit poster on Node 24.22.3. Catalog measurements and other chapter screenshots retain the earlier baseline. The journey checks exercise train movement on scroll at 390 px and its static reduced-motion equivalent at 430 px.
 
 ## Rendered chapters
 
@@ -39,7 +39,7 @@ Three fresh 390 × 844 Chromium contexts per surface, DPR 2, 4× CPU slowdown, 1
 | Surface | LCP | CLS | Transferred JavaScript |
 | --- | ---: | ---: | ---: |
 | Public catalog | 1.480 s | 0.000 | 48,196 B |
-| Internal opening | 1.956 s | 0.022 | 27,963 B |
+| Internal opening | 1.088 s | 0.012 | 28,582 B |
 
 The public catalog met its existing budgets of 2.5 s LCP, 0.10 CLS and 100 KiB of JavaScript. The preview’s journal photographs, workshop and horizon stayed off the opening’s request list. The diorama and nearby landmark detail were eligible for Chromium’s native lazy loading. These runs provide a baseline for the review build. [Catalog measurements](catalog-profile.json) · [Internal opening measurements](profile.json)
 

@@ -123,14 +123,40 @@ try {
           .evaluateAll((els) => els.map((e) => e.id)),
         chapters,
       );
+      if (width === 390 || width === 430) {
+        const train = page.locator(".uj-transit-train");
+        const atRest = await train.evaluate(
+          (el) => getComputedStyle(el).transform,
+        );
+        await page.evaluate(() => window.scrollTo(0, 180));
+        if (width === 390) {
+          await page.waitForFunction(
+            () =>
+              document.querySelector(".uj-transit-train").getCTM().e !==
+              document.querySelector(".uj-transit-train").parentElement.getCTM()
+                .e,
+          );
+        } else {
+          await page.waitForSelector('.uj[data-landing-gsap="reduced"]');
+          assert.equal(
+            await train.evaluate((el) => getComputedStyle(el).transform),
+            atRest,
+          );
+        }
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.waitForFunction(() => window.scrollY === 0);
+      }
       for (const id of chapters) {
         if (id !== "pembuka") await jump(page, id);
         await dimensions(page);
         if (width === 390 || width === 1440) {
-          await page
-            .locator("#" + id + " .uj-picture img")
-            .first()
-            .evaluate((img) => img.decode());
+          if (id === "pembuka")
+            assert.ok(await page.locator(".uj-transit-art").isVisible());
+          else
+            await page
+              .locator("#" + id + " .uj-picture img")
+              .first()
+              .evaluate((img) => img.decode());
           await page.screenshot({
             path: join(output, width + "-" + id + ".jpg"),
             type: "jpeg",
@@ -141,16 +167,16 @@ try {
       }
       await jump(page, "pembuka");
       assert.equal(await page.locator("#pembuka button").count(), 0);
-      const monasLink = page.getByRole("link", {
-        name: "Lihat Monas di peta Jakarta",
+      const mapLink = page.getByRole("link", {
+        name: "Jelajahi peta Jakarta",
       });
       assert.ok(
-        await monasLink.evaluate((link) => {
+        await mapLink.evaluate((link) => {
           const box = link.getBoundingClientRect();
           return box.left >= 0 && box.right <= innerWidth;
         }),
       );
-      await monasLink.focus();
+      await mapLink.focus();
       await page.keyboard.press("Enter");
       await page.waitForURL("**/#dunia");
       assert.equal(
@@ -232,7 +258,7 @@ try {
     }
   }
   report.passed.push(
-    "Seven chapter jumps, opening Monas link, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
+    "Seven chapter jumps, opening city-map link, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
   );
 
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -336,8 +362,11 @@ try {
   await page.route("**/api/rulebooks/catalog", (route) => route.abort());
   await page.route("**/*.webp", (route) => route.abort());
   await page.reload();
-  await page.locator(".uj-opening [data-failed=true]").waitFor();
   await jump(page, "dunia");
+  await page
+    .locator(".uj-world [data-failed=true], #dunia [data-failed=true]")
+    .first()
+    .waitFor();
   await button(page, "Jelajahi Kota Tua").click();
   await page.unroute("**/api/rulebooks/catalog");
   await button(page, "Coba lagi").click();

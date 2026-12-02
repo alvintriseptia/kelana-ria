@@ -230,7 +230,7 @@ export function Journey({
     <div ref={root} class="uj">
       <Navigation active={active} actions={actions} />
       <main>
-        <Opening art={art} />
+        <Opening />
         <Trail active={active} />
         {actions.resume && (
           <aside class="uj-resume">

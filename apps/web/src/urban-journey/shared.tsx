@@ -12,8 +12,6 @@ export const chapters = [
 ] as const;
 
 export type Artwork = {
-  opening: string;
-  openingMobile: string;
   diorama: string;
   dioramaMobile: string;
   monument: string;
@@ -144,40 +142,22 @@ export function useJourneyMotion() {
           if (cancelled) return;
           handle = mountLandingGsap(root!, ({ gsap, reducedMotion }) => {
             if (reducedMotion) return;
-            const exposure = root?.querySelector<HTMLElement>(
-              ".uj-miniature-exposure",
-            );
-            if (exposure) {
-              const scene = matchMedia("(max-width:640px)").matches
-                ? exposure.dataset.mobileModel
-                : exposure.dataset.model;
-              exposure.style.backgroundImage = `url("${scene}")`;
-              gsap.fromTo(
-                exposure,
-                { opacity: 0 },
-                {
-                  opacity: 0.95,
-                  ease: "none",
-                  scrollTrigger: {
-                    trigger: ".uj-opening",
-                    start: "18% top",
-                    end: "85% top",
-                    scrub: true,
-                  },
-                },
-              );
-            }
-            gsap.to(".uj-opening .uj-picture", {
-              yPercent: 7,
-              scale: 1.045,
-              ease: "none",
+            const travel = gsap.timeline({
+              defaults: { ease: "none" },
               scrollTrigger: {
                 trigger: ".uj-opening",
                 start: "top top",
-                end: "bottom top",
+                end: "bottom 35%",
                 scrub: true,
               },
             });
+            travel.fromTo(".uj-transit-train", { x: 0 }, { x: 86 }, 0);
+            travel.fromTo(
+              ".uj-transit-line",
+              { strokeDashoffset: 0.64 },
+              { strokeDashoffset: 0 },
+              0,
+            );
             gsap.fromTo(
               ".uj-world-model .uj-picture",
               { scale: 1.065 },

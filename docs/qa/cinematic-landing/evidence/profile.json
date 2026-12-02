@@ -17,39 +17,36 @@
   "mode": "Isolated bundled internal entry, CDP encoded script transfer, no service worker",
   "runs": [
     {
-      "lcpMs": 1976,
-      "cls": 0.022156344110730808,
+      "lcpMs": 1088,
+      "cls": 0.01176605497301331,
       "artwork": [
-        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 27963
+      "transferredJsBytes": 28582
     },
     {
-      "lcpMs": 1912,
-      "cls": 0.022156344110730808,
+      "lcpMs": 1368,
+      "cls": 0.011691771736735156,
       "artwork": [
-        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 27963
+      "transferredJsBytes": 28582
     },
     {
-      "lcpMs": 1956,
-      "cls": 0.022156344110730808,
+      "lcpMs": 964,
+      "cls": 0.011691771736735156,
       "artwork": [
-        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 27963
+      "transferredJsBytes": 28582
     }
   ],
   "median": {
-    "lcpMs": 1956,
-    "cls": 0.022156344110730808,
-    "transferredJsBytes": 27963
+    "lcpMs": 1088,
+    "cls": 0.011691771736735156,
+    "transferredJsBytes": 28582
   }
 }

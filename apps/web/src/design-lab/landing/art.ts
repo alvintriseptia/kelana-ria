@@ -1,6 +1,4 @@
 import type { Artwork } from "../../urban-journey/shared";
-import opening from "./art/opening-jakarta.webp";
-import openingMobile from "./art/opening-jakarta-mobile.webp";
 import diorama from "./art/jakarta-diorama.webp";
 import dioramaMobile from "./art/jakarta-diorama-mobile.webp";
 import monument from "./art/monas-detail.webp";
@@ -13,8 +11,6 @@ import workshop from "./art/workshop-book.webp";
 import closing from "./art/closing-merdeka.webp";
 
 export const reviewArt: Artwork = {
-  opening,
-  openingMobile,
   diorama,
   dioramaMobile,
   monument,
