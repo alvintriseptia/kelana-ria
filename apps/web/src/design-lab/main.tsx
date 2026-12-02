@@ -9,6 +9,7 @@ import {
   observation, origin, ownId, teamFixture,
 } from "./fixtures";
 import { previews } from "./registry";
+import { useEntryPreview } from "./entry-fixture";
 import "./lab.css";
 
 type MapStatus = "ready" | "loading" | "error";
@@ -70,6 +71,7 @@ function Lab() {
     setMetrics("all");
     setList(false);
     setMapStatus("ready");
+    entry.reset();
   }
   function reconnect() {
     clearPending();
@@ -92,6 +94,7 @@ function Lab() {
 
   const claimed = outcome === "confirmed";
   const rows = useMemo(() => teamFixture(count, claimed, longNames), [count, claimed, longNames]);
+  const entry = useEntryPreview(rows);
   const own = rows.find((team) => team.id === ownId)!;
   const teams = rows.map((team) => ({
     ...team,
@@ -156,6 +159,7 @@ function Lab() {
         <button disabled={!claimed} onClick={() => showClaimFeedback()}>Kirim ulang peristiwa klaim</button>
         <button onClick={reconnect}>Simulasikan sambung ulang</button>
         <button onClick={reset}>Ulangi simulasi</button>
+        {entry.controls}
         <details>
           <summary>Indeks pratinjau</summary>
           <dl>
@@ -165,7 +169,7 @@ function Lab() {
           </dl>
         </details>
       </aside>
-      <ClaimExperience
+      {entry.preview ?? <ClaimExperience
         edition="Rediscover Blok M"
         remaining={metrics === "none" || metrics === "no-clock" ? undefined : "24:08"}
         teams={teams}
@@ -195,7 +199,7 @@ function Lab() {
           onSubmit: submit,
           onReturn: () => setPhase("brief"),
         }}
-      />
+      />}
     </main>
   );
 }

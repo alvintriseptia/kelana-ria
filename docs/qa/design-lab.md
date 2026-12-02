@@ -33,3 +33,11 @@ The Lab test writes full panel captures, Chromium interaction traces and a contr
 Compared with [Iteration 10](game-experience-reference/browser-review.md), this Lab renders real MapLibre markers and the local list fallback, shows owned landmarks and shared server-shaped ranks, and keeps one board mounted through tab changes and mission recovery. It uses only the supported observation-input fixture. Compared with the [takeover checkpoint](https://github.com/alvintriseptia/kelana-ria/commit/e62e9b92eeb5441f7b830c2bef28d091e1a20530), Skor preserves position and restores focus, the confirmed discovery and ownership are independently visible, and the Lab can replay the effect separately from duplicate event delivery.
 
 Physical phone safe areas, OS keyboard, screen reader and outdoor/low-power rendering remain unverified. This evidence uses synthetic data and browser emulation. Owner visual acceptance and live adapter integration follow the [DS04 gate](https://github.com/alvintriseptia/kelana-ria/issues/388). Card interactions and sensory cues follow DS03.
+
+## Team roster and preparation
+
+Use **Pratinjau lobi tim** to inspect team tiles, member roles and the current player. Vary the team count and names, then change **Cakupan daftar tim** to see selection recover and the empty state. The fixture exposes roster inspection only.
+
+Select **Kesiapan sesi** and open **Pratinjau persiapan**. **Sudah siap** goes directly to the board. In the slow scenario, **Lewati animasi** settles the composition while the board is still pending. In the failure scenario, **Coba lagi** retries the board while keeping the session ready. **Papan siap dalam simulasi** supplies the readiness signal. **Simulasikan koneksi ruang** exercises recovery without replay or a clock change.
+
+The browser suite captures the roster, preparation and retry states at the same three phone sizes. This uses a fixture signal and simulated reconnect. Physical-device evidence and owner acceptance remain under [#388](https://github.com/alvintriseptia/kelana-ria/issues/388).

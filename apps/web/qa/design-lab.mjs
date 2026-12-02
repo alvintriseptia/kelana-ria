@@ -241,6 +241,57 @@ try {
       await button("Ulangi simulasi").click();
       assert.equal(await page.locator(".exp-metric b").innerText(), "2");
       assert.ok(await open.isVisible());
+      await page.getByLabel("Jumlah tim").selectOption("10");
+      await page.getByLabel("Nama tim panjang").check();
+      await button("Pratinjau lobi tim").click();
+      const ownTile = play.locator('[aria-pressed="true"]');
+      assert.match(await ownTile.innerText(), /Komunitas Penjelajah Jakarta Selatan/);
+      assert.match(await ownTile.innerText(), /Tim kamu/);
+      assert.equal(await ownTile.locator(".entry-stack").innerText(), "A\nB\nC\n+5");
+      await play.getByText("Anggota · Kamu").waitFor();
+      await play.getByText("Kapten", { exact: true }).waitFor();
+      await capture("entry-lobby");
+      await play.getByRole("button", { name: /Jelajah 3 anggota/ }).press("Enter");
+      const rosterTitle = play.getByRole("region", { name: "Anggota Jelajah" }).getByRole("heading");
+      assert.ok(await rosterTitle.evaluate((el) => el === document.activeElement));
+      await page.getByLabel("Cakupan daftar tim").selectOption("own");
+      assert.match(await ownTile.innerText(), /Tim kamu/);
+      await page.getByLabel("Cakupan daftar tim").selectOption("empty");
+      await play.getByText("Belum ada tim di ruang ini.").waitFor();
+      await page.getByLabel("Cakupan daftar tim").selectOption("full");
+      await button("Simulasikan koneksi ruang").click();
+      await play.getByText("Menyambungkan ulang ke ruang…").waitFor();
+
+      const readiness = page.getByLabel("Kesiapan sesi");
+      await readiness.selectOption("instant");
+      await button("Pratinjau persiapan").click();
+      await page.getByRole("navigation", { name: "Navigasi permainan" }).waitFor();
+      const remaining = await play.locator(".exp-clock b").innerText();
+      await readiness.selectOption("slow");
+      await button("Pratinjau persiapan").click();
+      await play.getByRole("heading", { name: "Menyiapkan permainan" }).waitFor();
+      await capture("entry-preparing");
+      await button("Lewati animasi").press("Enter");
+      assert.ok(await play.getByRole("heading", { name: "Menyiapkan permainan" }).evaluate((el) => el === document.activeElement));
+      await play.getByText("Menunggu persiapan yang diperlukan…").waitFor();
+      await button("Simulasikan koneksi ruang").click();
+      await play.getByText("Menyambungkan ulang ke ruang…").waitFor();
+      assert.ok(await button("Papan siap dalam simulasi").isDisabled());
+      await button("Simulasikan koneksi ruang").click();
+      assert.equal(await button("Lewati animasi").count(), 0);
+      await button("Papan siap dalam simulasi").click();
+      assert.equal(await play.locator(".exp-clock b").innerText(), remaining);
+
+      await readiness.selectOption("failed");
+      await button("Pratinjau persiapan").click();
+      await play.getByText("Papan permainan gagal dimuat.").waitFor();
+      await capture("entry-retry");
+      assert.ok(await button("Papan siap dalam simulasi").isDisabled());
+      await button("Coba lagi").press("Enter");
+      await play.getByText("Menunggu persiapan yang diperlukan…").waitFor();
+      assert.equal(await play.locator(".entry-tasks li").first().locator("strong").innerText(), "Siap");
+      await button("Papan siap dalam simulasi").click();
+      assert.equal(await play.locator(".exp-clock b").innerText(), remaining);
       assert.deepEqual(faults, []);
       report.phones.push({ width, height, reduced });
       console.log(width + "×" + height + " passed · " + (reduced ? "reduced" : "normal") + " motion");
@@ -257,7 +308,7 @@ try {
   assert.ok(Math.abs(box.x + box.width / 2 - 640) < 1);
   await desktop.close();
 
-  const labNames = /design-lab|literasi-pavilion|ClaimExperience|ExperienceBoard/;
+  const labNames = /design-lab|literasi-pavilion|ClaimExperience|ExperienceBoard|EntryExperience/;
   for (const filename of await readdir(dist, { recursive: true })) assert.doesNotMatch(filename, labNames);
   for (const path of [".vite/manifest.json", "sw.js"]) {
     assert.doesNotMatch(await readFile(join(dist, path), "utf8"), labNames);

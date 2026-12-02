@@ -1,0 +1,140 @@
+.exp-play.entry-frame {
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.entry-hero {
+  display: grid;
+  align-items: end;
+  position: relative;
+  min-height: clamp(124px, 27dvh, 220px);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--exp-forest);
+  color: var(--exp-paper);
+  padding: max(16px, var(--exp-safe-top)) 16px 18px;
+}
+.entry-hero img {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.entry-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(transparent, #104a40 87%);
+}
+.entry-hero p {
+  color: var(--exp-lime);
+  font-weight: 800;
+}
+.entry-hero h1 {
+  text-transform: uppercase;
+  font-size: clamp(2rem, 8vw, 3.3rem);
+}
+.entry-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 16px max(16px, var(--exp-safe-right)) max(20px, var(--exp-safe-bottom)) max(16px, var(--exp-safe-left));
+}
+.entry-frame h2 {
+  font-size: 2.1rem;
+  margin-block: 12px;
+}
+.entry-frame :is(ul, li) {
+  list-style: none;
+  padding: 0;
+}
+.entry-status {
+  padding: 10px;
+  border-inline-start: 3px solid currentColor;
+  margin-block: 12px;
+}
+.entry-teams {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.entry-teams button {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  width: 100%;
+  height: 100%;
+  padding: 8px;
+  background: #fffdf5;
+  text-align: start;
+  border: 1px solid #607568;
+  border-block-end-width: 3px;
+}
+.entry-teams button[aria-pressed="true"] {
+  border-color: var(--exp-forest);
+  background: #e5eedc;
+}
+.entry-emblem {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--exp-ink);
+  background: var(--entry-team);
+  clip-path: polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%);
+}
+.entry-stack {
+  display: flex;
+  margin-top: 4px;
+}
+.entry-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  background: var(--exp-forest);
+  color: var(--exp-paper);
+  border: 1px solid var(--exp-paper);
+  border-radius: 50%;
+  overflow: hidden;
+  font-size: .68rem;
+}
+.entry-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.entry-stack .entry-avatar + .entry-avatar { margin-inline-start: -4px; }
+.entry-roster {
+  margin-top: 16px;
+  border-block-start: 2px solid var(--exp-forest);
+  padding-top: 10px;
+}
+.entry-roster h3 { font-size: 1.55rem; }
+.entry-roster li, .entry-participants li, .entry-tasks li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 7px;
+}
+.entry-frame small { display: block; }
+.entry-preparation {
+  color: var(--exp-paper);
+  background: var(--exp-ink);
+}
+.entry-mission {
+  padding-top: 14px;
+  color: var(--exp-lime);
+  font-weight: 700;
+}
+.entry-tasks li {
+  justify-content: space-between;
+  border-bottom: 1px solid #779087;
+}
+.entry-preparation .exp-primary { margin-bottom: 8px; }
+.entry-frame .entry-skip {
+  padding: 6px 12px;
+  color: var(--exp-paper);
+  background: transparent;
+  border: 1px solid currentColor;
+}
+.entry-preparation :focus-visible { outline-color: var(--exp-lime); }

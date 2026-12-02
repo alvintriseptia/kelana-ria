@@ -29,4 +29,9 @@ export const previews = [
     component: "ClaimExperience",
     state: "Peta → misi observasi → penemuan dan klaim; ditolak dan sambung ulang",
   },
+  {
+    group: "Masuk permainan",
+    component: "TeamRosterLobby, RoomPreparation",
+    state: "Ruang menunggu, daftar tim, persiapan siap, lambat, gagal dan sambung ulang",
+  },
 ] as const;
