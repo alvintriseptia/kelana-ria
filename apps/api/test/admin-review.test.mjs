@@ -25,6 +25,35 @@ async function listen(options) {
   };
 }
 
+test("Studio geo reload requires access to an editable Seek draft and checks the input", async t => {
+  const app = await listen();
+  t.after(() => app.close());
+  const writer = app.client();
+  const outsider = app.client();
+  await signInWithSandboxOtp(writer, creatorEmail);
+  await signInWithSandboxOtp(outsider, "outside-geo@kelana.test");
+  const draft = await writer.post(rulebooks, {
+    type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId: "reload-geo-test",
+    title: "Studio map fixture", byline: "Kreator QA", priceIdr: 0,
+  });
+  assert.equal(draft.status, 200);
+  const version = draft.body.record;
+  const { boundaryPolygon, startPoint } = version.snapshot;
+  const input = { packId: version.packId, version: version.version, boundaryPolygon, startPoint };
+  const endpoint = rulebooks + "/seed-geo";
+  assert.equal((await app.client().post(endpoint, input)).status, 401);
+  assert.equal((await outsider.post(endpoint, input)).status, 403);
+  assert.equal((await writer.post(endpoint, { ...input, startPoint: {} })).status, 400);
+  assert.equal((await writer.post(endpoint, { ...input, junk: "x".repeat(33_000) })).status, 413);
+  const map = await writer.post(endpoint, input);
+  assert.equal(map.status, 200);
+  assert.equal(map.headers.get("cache-control"), "private, no-store");
+  assert.equal(map.body.snapshot.id, version.snapshot.id);
+  assert.deepEqual(map.body.snapshot.boundaryPolygon, boundaryPolygon);
+  assert.equal((await writer.post(rulebooks, { type: "submit-draft", packId: version.packId, version: version.version })).status, 200);
+  assert.equal((await writer.post(endpoint, input)).status, 403);
+});
+
 test("admin role migration preserves accounts and protects bootstrap and last admin", async t => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-admin-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
