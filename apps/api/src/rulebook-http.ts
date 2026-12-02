@@ -109,6 +109,7 @@ export function rulebookHandler(
   osmPoiOptions: OsmPoiCuratorOptions = {},
   studioAi = createStudioAiCoCreator({ now }, store.studioKnowledge.retrieveStudioContext),
   allowPrivateFixtures = true,
+  observeStream?: (format: "claim" | "seek", request: IncomingMessage, response: ServerResponse) => void,
 ): RulebookRequestHandler {
   const poiCurator = createOsmPoiCurator({ ...osmPoiOptions, now });
   const chat = createStudioAiChat(studioAi, store.studioKnowledge, { ...osmPoiOptions, now }, now);
@@ -150,6 +151,7 @@ export function rulebookHandler(
       Connection: "keep-alive",
     });
     activeSseStreams.add(cleanup);
+    observeStream?.("claim", request, response);
     response.write("retry: 3000\n\n");
     if (request.headers["last-event-id"] === String(sub.revision)) sentRevision = sub.revision;
     else write(sub.revision);
@@ -459,14 +461,15 @@ export function rulebookHandler(
       let keepalive: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: (() => void) | undefined;
 
-      const writeEvent = (event: RoomStreamEvent) => {
+      const writeEvent = (event: RoomStreamEvent, initial = false) => {
         if (closed || response.writableEnded || response.destroyed) return;
         if (!authenticated()) return cleanup();
         if (event.type === "presence") {
           if (!response.write(`event: presence\ndata: ${JSON.stringify({ positions: event.positions, now: event.now })}\n\n`)) cleanup();
           return;
         }
-        if (!response.write(`event: rev\ndata: ${JSON.stringify({ stateRev: event.stateRev, now: event.now })}\n\n`)) cleanup();
+        const retry = initial ? "retry: 3000\n" : "";
+        if (!response.write(`${retry}id: ${event.stateRev}\nevent: rev\ndata: ${JSON.stringify({ stateRev: event.stateRev, now: event.now })}\n\n`)) cleanup();
       };
 
       const cleanup = () => {
@@ -503,10 +506,10 @@ export function rulebookHandler(
       });
       response.flushHeaders?.();
       activeSseStreams.add(cleanup);
-      response.write(`retry: 3000\nevent: rev\ndata: ${JSON.stringify({ stateRev: sub.stateRev, now: sub.now })}\n\n`);
-      if (sub.presence) {
-        response.write(`event: presence\ndata: ${JSON.stringify(sub.presence)}\n\n`);
-      }
+      observeStream?.(sub.format === "claim-the-city" ? "claim" : "seek", request, response);
+      writeEvent({ type: "rev", stateRev: sub.stateRev, now: sub.now }, true);
+      if (sub.presence) writeEvent({ type: "presence", ...sub.presence });
+      if (closed) return;
 
       keepalive = setInterval(() => {
         if (closed || response.writableEnded || response.destroyed || !authenticated()) {

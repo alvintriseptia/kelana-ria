@@ -4,6 +4,7 @@ import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeEmail } from "./auth-store.js";
 import { parseMapDailyCredits } from "./map-budget.js";
+import { readOpsMetricsToken } from "./operational-metrics.js";
 import { isPublicOsmService } from "./osm-poi-curator.js";
 import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
 
@@ -99,12 +100,14 @@ export function readRuntimeConfig(env: Env) {
     if (env.MIDTRANS_SANDBOX_SNAP_URL || env.MIDTRANS_SANDBOX_API_URL) invalid("MIDTRANS_SANDBOX_SNAP_URL", "MIDTRANS_SANDBOX_API_URL");
   }
   if (stage) {
-    const unscoped = ["KELANA_DATABASE_PATH", "RULEBOOK_DB_PATH", "SOLO_DATABASE_PATH", ...providerSettings].filter((name) => env[name]?.trim());
+    const unscoped = ["KELANA_DATABASE_PATH", "RULEBOOK_DB_PATH", "SOLO_DATABASE_PATH", "KELANA_OPS_METRICS_TOKEN", ...providerSettings].filter((name) => env[name]?.trim());
     if (unscoped.length) invalid(...unscoped);
   }
   const providerEnv: Env = Object.fromEntries(providerSettings.map((name) => [name, env[stage ? "KELANA_STAGING_" + name : name]?.trim()]));
   validateProviders(providerEnv, mode);
   const mapDailyCredits = parseMapDailyCredits(providerEnv.GEOAPIFY_DAILY_CREDIT_LIMIT);
+  const opsSetting = stage ? "KELANA_STAGING_OPS_METRICS_TOKEN" : "KELANA_OPS_METRICS_TOKEN";
+  const opsMetricsToken = readOpsMetricsToken(env[opsSetting], opsSetting);
 
   const databaseKey = stage ? "KELANA_STAGING_DATABASE_PATH" : "KELANA_DATABASE_PATH";
   const databasePath = env[databaseKey]?.trim() || (!hosted ? env.SOLO_DATABASE_PATH?.trim() : undefined);
@@ -125,7 +128,7 @@ export function readRuntimeConfig(env: Env) {
   if (stage && !proxy && !["127.0.0.1", "::1", "localhost"].includes(host)) invalid("HOST", "KELANA_PUBLIC_ORIGIN");
   const development = mode === "local" && env.NODE_ENV === "development";
   return {
-    mode, providerEnv, proxy, host, port, databasePath, mapDailyCredits,
+    mode, providerEnv, proxy, host, port, databasePath, mapDailyCredits, opsMetricsToken,
     secureCookie: Boolean(proxy) || cookieFlag,
     allowSimulatedLocation: flags.ALLOW_SIMULATED_LOCATION || development,
     allowHideSeekQa: flags.ALLOW_HIDE_SEEK_QA,

@@ -443,7 +443,16 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
 
 export function rulebookStore(
   databasePath: string,
-  options: { midtrans?: MidtransAdapter; officialPacksDir?: string; now?: () => number; hasAccount?: (id: string) => boolean } = {},
+  options: {
+    midtrans?: MidtransAdapter;
+    officialPacksDir?: string;
+    now?: () => number;
+    hasAccount?: (id: string) => boolean;
+    onClaimRoomRecovered?: () => void;
+    onClaimTickFailure?: (error: unknown) => void;
+    onClaimStorageError?: (error: unknown) => void;
+    onPaymentReconciliationFailure?: () => void;
+  } = {},
 ) {
   if (databasePath !== ":memory:") mkdirSync(dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath, { timeout: 5000 });
@@ -765,6 +774,9 @@ export function rulebookStore(
   const initNow = (options.now ?? Date.now)();
   const claimTeamRooms = createClaimTeamRoomStore({
     db, transact, onCommit, now: options.now ?? Date.now, hasAccount: options.hasAccount ?? (() => false),
+    onRecovered: options.onClaimRoomRecovered,
+    onTickFailure: options.onClaimTickFailure,
+    onStorageError: options.onClaimStorageError,
     accessDraft({ packId, version }, credential) {
       const record = getRecord(packId, version);
       if (!record || !isClaimTeamRulebook(record.pack) ||
@@ -2181,9 +2193,11 @@ export function rulebookStore(
     try {
       status = await midtrans.fetchTransactionStatus(orderId);
     } catch {
+      options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
     if (status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR") {
+      options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "amount-or-currency-mismatch" };
     }
     const isSettled = status.transactionStatus === "settlement" ||
@@ -3274,7 +3288,7 @@ export function rulebookStore(
     onEvent: (event: RoomStreamEvent) => void,
     onClose?: () => void,
   ):
-    | { ok: true; stateRev: number; now: number; presence?: ClaimPresenceEvent; unsubscribe: () => void }
+    | { ok: true; format: RulebookFormat; stateRev: number; now: number; presence?: ClaimPresenceEvent; unsubscribe: () => void }
     | { ok: false; error: "room-not-found" | "not-a-member" } {
     const session = liveRooms.get(roomCode);
     if (!session) return { ok: false, error: "room-not-found" };
@@ -3309,7 +3323,7 @@ export function rulebookStore(
       effectiveOpponentTracking(session.match).mode !== "off"
         ? { positions: [...session.seatPositions.values()], now: roomNow }
         : undefined;
-    return { ok: true, stateRev: session.stateRev, now: roomNow, ...(presence ? { presence } : {}), unsubscribe };
+    return { ok: true, format: session.format, stateRev: session.stateRev, now: roomNow, ...(presence ? { presence } : {}), unsubscribe };
   }
 
   async function seedGeoFromOfficialFixture(request: GeoSeedRequest): Promise<GeoSnapshot> {

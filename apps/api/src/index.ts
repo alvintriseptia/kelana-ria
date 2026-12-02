@@ -31,6 +31,7 @@ import {
 } from "./midtrans-adapter.js";
 import { mapHandler, type MapProxyOptions } from "./map-http.js";
 import { createMapBudget } from "./map-budget.js";
+import { createOpsMetrics, opsMetricsPath, readOpsMetricsToken } from "./operational-metrics.js";
 import { rulebookHandler } from "./rulebook-http.js";
 import { rulebookStore } from "./rulebook-store.js";
 import { staticHandler } from "./static-http.js";
@@ -319,6 +320,7 @@ export type GameServerOptions = {
   demoVideoYoutubeId?: string | null;
   osmPoi?: OsmPoiCuratorOptions;
   studioAi?: StudioAiOptions;
+  opsMetricsToken?: string;
 };
 
 export function createSoloServer({
@@ -340,6 +342,7 @@ export function createSoloServer({
   demoVideoYoutubeId = null,
   osmPoi,
   studioAi,
+  opsMetricsToken,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
   if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
@@ -347,10 +350,18 @@ export function createSoloServer({
       osmPoi?.mode === "fixture" || (studioAi?.mode && studioAi.mode !== "live"))) {
     throw new Error("Invalid runtime configuration: public server options");
   }
+  const token = readOpsMetricsToken(opsMetricsToken);
+  const ops = token ? createOpsMetrics(token, databasePath) : undefined;
   const auth = authStore(databasePath, { adminEmails });
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
-  const rulebooks = rulebookStore(databasePath, { midtrans, now, hasAccount: auth.hasUser });
+  const rulebooks = rulebookStore(databasePath, {
+    midtrans, now, hasAccount: auth.hasUser,
+    onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
+    onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
+    onClaimStorageError: ops?.sqliteError,
+    onPaymentReconciliationFailure: ops && (() => ops.count("paymentReconciliationFailures")),
+  });
   const handleAuth = authHandler({
     auth,
     emailAdapter: resolvedEmailAdapter,
@@ -363,8 +374,19 @@ export function createSoloServer({
   });
   const studioCoCreator = createStudioAiCoCreator(
     { ...studioAi, now: studioAi?.now ?? now,
-      enabled: publicRuntime || runtimeMode === "staging" ? studioAi?.enabled === true : studioAi?.enabled },
-    rulebooks.studioKnowledge.retrieveStudioContext, rulebooks.studioAiBudget,
+      enabled: publicRuntime || runtimeMode === "staging" ? studioAi?.enabled === true : studioAi?.enabled,
+      onEvent: ops ? event => {
+        if (event.outcome !== "accepted") ops.count("studioProviderFailures");
+        studioAi?.onEvent?.(event);
+      } : studioAi?.onEvent },
+    rulebooks.studioKnowledge.retrieveStudioContext,
+    ops ? {
+      reserve(...args: Parameters<typeof rulebooks.studioAiBudget.reserve>) {
+        const result = rulebooks.studioAiBudget.reserve(...args);
+        if (!result.ok) ops.count(result.reason === "quota" ? "studioQuota" : result.reason === "busy" ? "studioBusy" : "studioBudgetFailures");
+        return result;
+      },
+    } : rulebooks.studioAiBudget,
   );
   const handleRulebooks = rulebookHandler(
     rulebooks,
@@ -377,11 +399,16 @@ export function createSoloServer({
     runtimeMode === "public" || runtimeMode === "staging" ? { ...osmPoi, allowPublicEndpoints: false } : osmPoi,
     studioCoCreator,
     !publicRuntime,
+    ops?.trackStream,
   );
   const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
     ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)
     : undefined);
-  const handleMap = mapHandler({ ...mapProxy, budget: mapBudget });
+  const handleMap = mapHandler({
+    ...mapProxy, budget: mapBudget,
+    onStorageError: ops?.sqliteError,
+    onRequestFailure: ops && (reason => ops.count(reason === "quota" ? "mapQuota" : "mapFailures")),
+  });
   const handleStatic = staticDir ? staticHandler(staticDir) : undefined;
   const mapMode = mapProxy?.geoapifyApiKey?.trim() && mapBudget && mapBudget.limit > 0 ? "geoapify-vector" : "offline-vector";
   const resolvedDemoVideoYoutubeId = parseYoutubeVideoId(demoVideoYoutubeId);
@@ -394,6 +421,11 @@ export function createSoloServer({
       if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
         response.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");
       }
+      if (url.pathname === opsMetricsPath) {
+        return ops ? ops.handle(request, response, mapBudget)
+          : json(response, 404, { error: "not-found" }, { "Cache-Control": "no-store" });
+      }
+      ops?.trackResponse(url.pathname, response);
       if (request.method === "GET" && url.pathname === "/api/health") {
         json(response, 200, {
           ok: true,
@@ -405,7 +437,7 @@ export function createSoloServer({
           staticWeb: Boolean(handleStatic),
           allowSimulatedLocation: Boolean(allowSimulatedLocation),
           demoVideoYoutubeId: resolvedDemoVideoYoutubeId,
-        });
+        }, { "Cache-Control": "no-store" });
         return;
       }
       if (url.pathname === "/api/auth" || url.pathname.startsWith("/api/auth/")) {
@@ -459,7 +491,8 @@ export function createSoloServer({
       json(response, 404, { error: "not-found" });
     } catch (error) {
       if (request.aborted) return;
-      if (publicRuntime || runtimeMode === "staging") console.error("Game API request failed");
+      ops?.sqliteError(error);
+      if (publicRuntime || runtimeMode === "staging") console.error(JSON.stringify({ event: "game-api-request-failed" }));
       else console.error("Game API request failed", error);
       json(response, 500, { error: "server-error" });
     }
@@ -515,6 +548,7 @@ if (import.meta.main) {
       },
       healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },
       studioAi,
+      opsMetricsToken: runtime.opsMetricsToken,
       mapProxy: {
         geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
         geoapifyMapsBaseUrl: providerEnv.GEOAPIFY_MAPS_BASE_URL,

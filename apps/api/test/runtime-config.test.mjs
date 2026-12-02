@@ -70,6 +70,12 @@ test("local/test defaults, staging-only credentials, and public launch requireme
   assert.equal(readRuntimeConfig({ ...publicEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "0" }).mapDailyCredits, 0);
   assert.equal(readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }).mapDailyCredits, 250);
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }), /GEOAPIFY_DAILY_CREDIT_LIMIT/);
+  const opsToken = "synthetic-staging-ops-credential-value";
+  assert.equal(readRuntimeConfig(stagingEnv).opsMetricsToken, undefined);
+  assert.equal(readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_OPS_METRICS_TOKEN: opsToken }).opsMetricsToken, opsToken);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_OPS_METRICS_TOKEN: opsToken }), /KELANA_OPS_METRICS_TOKEN/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_OPS_METRICS_TOKEN: "invalid" }), /KELANA_STAGING_OPS_METRICS_TOKEN/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_OPS_METRICS_TOKEN: "short-value" }), /^Error: Invalid runtime configuration: KELANA_OPS_METRICS_TOKEN$/);
   assert.equal(readRuntimeConfig({ ...publicEnv, KELANA_ENV: "production" }).mode, "public");
   assert.throws(() => readRuntimeConfig({ NODE_ENV: "production", KELANA_ENV: "local" }), /NODE_ENV/);
   assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_ENV: "unknown" }), /KELANA_ENV/);

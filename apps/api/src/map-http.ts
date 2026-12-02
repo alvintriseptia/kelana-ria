@@ -24,6 +24,8 @@ export type MapProxyOptions = {
   dailyCreditLimit?: number;
   budget?: MapBudget;
   getRoutingRequestCount?: () => number;
+  onStorageError?: (error: unknown) => void;
+  onRequestFailure?: (reason: "quota" | "provider") => void;
 };
 
 function removeApiKey(url: URL) {
@@ -127,10 +129,12 @@ export function mapHandler(options: MapProxyOptions = {}) {
     try {
       const day = budget?.reserve(kind);
       if (day !== undefined) return day;
+      options.onRequestFailure?.("quota");
       json(response, 429, { error: "map-quota-exhausted" }, {
         "Cache-Control": "no-store", "Retry-After": String(budget?.retryAfter() ?? 1),
       });
-    } catch {
+    } catch (error) {
+      options.onStorageError?.(error);
       json(response, 503, { error: "map-provider-unavailable" }, { "Cache-Control": "no-store" });
     }
   }
@@ -195,9 +199,7 @@ export function mapHandler(options: MapProxyOptions = {}) {
           `${mapsBaseUrl}/v1/styles/osm-bright/style.json?apiKey=${encodeURIComponent(apiKey)}`,
           { headers: { Accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(8_000) },
         );
-        if (!upstream.ok) {
-          return json(response, 502, { error: "map-provider-unavailable" });
-        }
+        if (!upstream.ok) throw new Error("Map style unavailable");
         const style = (await upstream.json()) as Record<string, unknown>;
         if (style?.version !== 8 || !Array.isArray(style.layers) || !style.sources || typeof style.sources !== "object") {
           throw new Error("Invalid map style");
@@ -205,6 +207,7 @@ export function mapHandler(options: MapProxyOptions = {}) {
         const rewritten = rewriteStyleJson(style, configuredBase);
         return metadata(response, rewritten);
       } catch {
+        options.onRequestFailure?.("provider");
         return json(response, 502, { error: "map-provider-unavailable" });
       }
     }
@@ -257,6 +260,7 @@ export function mapHandler(options: MapProxyOptions = {}) {
         response.end(bytes);
         return;
       } catch {
+        options.onRequestFailure?.("provider");
         if (countsAsTile) budget?.tileFailed(day);
         return json(response, 502, { error: "map-provider-unavailable" });
       }
