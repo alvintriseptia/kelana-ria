@@ -13,6 +13,17 @@ const nominatim = (name, osm_id, lat = "-6.1754", lon = "106.8272", overrides = 
 });
 const places = (...names) => names.map((name, i) => ({ clientKey: `p${i + 1}`, name }));
 
+test("hosted place search without an approved endpoint keeps names unresolved and avoids public OSM traffic", async () => {
+  let calls = 0;
+  const requested = places("City Museum");
+  const result = await osm.resolvePlaceNamesFromOsm({ ...draft, places: requested }, {
+    allowPublicEndpoints: false, nominatimApiUrl: "https://nominatim.openstreetmap.org/search",
+    fetchImpl: async () => { calls++; return Response.json([]); },
+  });
+  assert.deepEqual(result, requested.map(item => ({ ...item, status: "unresolved" })));
+  assert.equal(calls, 0);
+});
+
 test("recorded search classifies exact, outside, misleading and ambiguous names without inventing coordinates", async () => {
   assert.equal(typeof osm.resolvePlaceNamesFromOsm, "function");
   const results = await osm.resolvePlaceNamesFromOsm({

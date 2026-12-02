@@ -67,6 +67,9 @@ test("local/test defaults, staging-only credentials, and public launch requireme
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_DATABASE_PATH: "/generic.sqlite" }), /KELANA_DATABASE_PATH/);
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, HOST: "0.0.0.0" }), /HOST/);
   assert.equal(readRuntimeConfig(publicEnv).secureCookie, true);
+  assert.equal(readRuntimeConfig({ ...publicEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "0" }).mapDailyCredits, 0);
+  assert.equal(readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }).mapDailyCredits, 250);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }), /GEOAPIFY_DAILY_CREDIT_LIMIT/);
   assert.equal(readRuntimeConfig({ ...publicEnv, KELANA_ENV: "production" }).mode, "public");
   assert.throws(() => readRuntimeConfig({ NODE_ENV: "production", KELANA_ENV: "local" }), /NODE_ENV/);
   assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_ENV: "unknown" }), /KELANA_ENV/);
@@ -78,6 +81,10 @@ test("local/test defaults, staging-only credentials, and public launch requireme
     ["MIDTRANS_SERVER_KEY", "SB-Mid-server-synthetic"], ["OSM_POI_MODE", "fixture"],
     ["CLOUDFLARE_API_TOKEN", "unpaired-synthetic-token"],
     ["EMAIL_FROM", "Display<game@example.test>"],
+    ["GEOAPIFY_DAILY_CREDIT_LIMIT", "-1"], ["GEOAPIFY_DAILY_CREDIT_LIMIT", "1.25"],
+    ["NOMINATIM_API_URL", "https://nominatim.openstreetmap.org/search"],
+    ["OVERPASS_API_URL", "https://overpass-api.de/api/interpreter"],
+    ["OVERPASS_API_URL", "https://overpass.private.coffee/api/interpreter"],
     ["EMAIL_API_BASE_URL", "https://synthetic-secret@example.test"],
   ]) {
     assert.throws(() => readRuntimeConfig({ ...publicEnv, [name]: value }), (error) => {

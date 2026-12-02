@@ -94,6 +94,10 @@ export type MapUsageSummary = {
   estimatedRoutingCredits: number;
   totalEstimatedCredits: number;
   freeDailyCredits: number;
+  budgetDay?: string;
+  budgetDailyCreditLimit: number;
+  budgetReservedCredits?: number;
+  metadataRequests?: number;
 };
 
 export type * from "./rulebook.js";

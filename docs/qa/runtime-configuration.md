@@ -23,6 +23,8 @@ Public requires `EMAIL_API_KEY` and `EMAIL_FROM`. Hosted URL overrides require H
 
 Hosted Studio uses templates until the operator supplies `STUDIO_AI_ENABLED=1` and explicit attempt and concurrency caps. Staging prefixes those settings and the Cloudflare credentials with `KELANA_STAGING_`. See the [Studio AI budget and evaluation procedure](studio-ai-evaluation.md).
 
+Geoapify assets and route preparation share `GEOAPIFY_DAILY_CREDIT_LIMIT` on the configured database. Set it to `0` for offline operation. Hosted Overpass and Nominatim require configured endpoints approved for curation. See the [map provider and outage procedure](map-provider-boundary.md).
+
 Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
 
 Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim admission remains denied. Real checkout enablement and live provider verification remain part of their respective delivery slices.

@@ -30,12 +30,34 @@ const osmAttributionNotice = "© OpenStreetMap contributors (ODbL)";
 export type OsmPoiCuratorOptions = {
   overpassApiUrl?: string;
   nominatimApiUrl?: string;
+  allowPublicEndpoints?: boolean;
   mode?: "live" | "fixture" | "recorded-rehearsal";
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** Recorded Nominatim search results keyed by the queried place name. */
   recordedResults?: Readonly<Record<string, readonly unknown[]>>;
 };
+
+export function isPublicOsmService(url: URL) {
+  const host = url.hostname.replace(/\.$/, "");
+  return host === "nominatim.openstreetmap.org" || host === "overpass-api.de" || host.endsWith(".overpass-api.de") ||
+    host === "overpass.kumi.systems" || host === "overpass.private.coffee" || host === "overpass.openstreetmap.fr" ||
+    host === "overpass.osm.ch" || host === "overpass.osm.jp" || host === "overpass.osm.rambler.ru";
+}
+
+function osmEndpoint(value: string | undefined, allowPublic: boolean): string | undefined {
+  if (!value?.trim()) return;
+  try {
+    return !allowPublic && isPublicOsmService(new URL(value)) ? undefined : value.trim();
+  } catch {
+    return undefined;
+  }
+}
+
+function overpassUrl(options: OsmPoiCuratorOptions): string | undefined {
+  const allowPublic = options.allowPublicEndpoints !== false;
+  return osmEndpoint(options.overpassApiUrl, allowPublic) ?? (allowPublic ? defaultOverpassUrl : undefined);
+}
 
 type NormalizedRequest = StudioPoiCurateRequest & { categories: StudioPoiCategory[]; limit: number };
 type SourcePoint = Omit<StudioPoiCandidate, "source" | "fieldVerified" | "alreadyInDraft" | "distanceFromStartMeters" | "suggestedZoneId">;
@@ -248,7 +270,7 @@ function projectCandidates(points: SourcePoint[], request: NormalizedRequest): S
 export function createOsmPoiCurator(options: OsmPoiCuratorOptions = {}) {
   const now = options.now ?? Date.now;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const url = options.overpassApiUrl?.trim() || defaultOverpassUrl;
+  const url = overpassUrl(options);
   const windows = new Map<string, { until: number; count: number }>();
   const cache = new Map<string, { expiresAt: number; retrievedAt: string; points: SourcePoint[] }>();
 
@@ -277,6 +299,7 @@ export function createOsmPoiCurator(options: OsmPoiCuratorOptions = {}) {
     if (options.mode === "fixture" || options.mode === "recorded-rehearsal") {
       return reply(fixturePoints(request), "recorded-rehearsal", retrievedAt, "fixture-mode");
     }
+    if (!url) return reply(fixturePoints(request), "local-fallback", retrievedAt, "overpass-unavailable");
     const bbox = Object.values(bounds(request.boundaryPolygon)).map(value => value.toFixed(3));
     // Include the shape so different polygons with the same bbox cannot share incomplete results.
     const quantizedShape = request.boundaryPolygon.map(p => [p.latitude.toFixed(6), p.longitude.toFixed(6)]);
@@ -287,6 +310,7 @@ export function createOsmPoiCurator(options: OsmPoiCuratorOptions = {}) {
     try {
       const response = await fetchImpl(url, {
         method: "POST",
+        redirect: "error",
         body: new URLSearchParams({ data: buildQuery(request) }),
         signal: AbortSignal.timeout(10_000),
       });
@@ -336,7 +360,8 @@ const placeSearchCaches = new WeakMap<typeof fetch, Map<string, { expiresAt: num
 let publicNominatimNextRequest = 0;
 
 function nominatimUrl(options: OsmPoiCuratorOptions): string | undefined {
-  return options.nominatimApiUrl?.trim() || process.env.NOMINATIM_API_URL?.trim() || undefined;
+  const allowPublic = options.allowPublicEndpoints !== false;
+  return osmEndpoint(options.nominatimApiUrl || (allowPublic ? process.env.NOMINATIM_API_URL : undefined), allowPublic);
 }
 
 export function osmPlaceNameAttribution(now = Date.now(), options: OsmPoiCuratorOptions = {}): GeoAttribution {
@@ -431,7 +456,7 @@ async function searchOsm(fetchImpl: typeof fetch, fetchUrl: URL | string, signal
   }
   signal.throwIfAborted();
   const response = await fetchImpl(fetchUrl, {
-    signal, headers: placeNameHeaders,
+    signal, headers: placeNameHeaders, redirect: "error",
     ...(overpassQuery ? { method: "POST", body: new URLSearchParams({ data: overpassQuery }) } : {}),
   });
   if (!response.ok) throw new Error("OSM place search failed");
@@ -491,6 +516,8 @@ export async function resolvePlaceNamesFromOsm(input: ResolvePlaceNamesFromOsmIn
     const fetchImpl = options.fetchImpl ?? fetch;
     const now = options.now ?? Date.now;
     const configuredNominatim = nominatimUrl(options);
+    const configuredOverpass = overpassUrl(options);
+    if (!configuredNominatim && !configuredOverpass) return requested;
     const controller = new AbortController();
     const timeoutMs = Math.min(placeNameTimeoutMs, Math.max(1, options.timeoutMs ?? placeNameTimeoutMs));
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -507,10 +534,10 @@ export async function resolvePlaceNamesFromOsm(input: ResolvePlaceNamesFromOsmIn
           resultsByName.set(key, points);
         });
         await Promise.race([Promise.allSettled(searches), aborted]);
-      } else {
+      } else if (configuredOverpass) {
         // Only place names and the authored area leave the server. Draft metadata and GPS stay local.
         const query = overpassNameQuery([...queries.values()].sort(), scope);
-        const lookup = searchOsm(fetchImpl, options.overpassApiUrl?.trim() || defaultOverpassUrl, signal, now, query)
+        const lookup = searchOsm(fetchImpl, configuredOverpass, signal, now, query)
           .then(points => { for (const key of queries.keys()) resultsByName.set(key, points); });
         await Promise.race([lookup, aborted]);
       }

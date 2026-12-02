@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 import * as api from "../dist/index.js";
+import { createMapBudget } from "../dist/map-budget.js";
 import { makeClient } from "./auth-client.mjs";
 
 const SECRET_ACCOUNT_ID = "cf-acct-secret-99887766";
@@ -299,7 +300,7 @@ test("provider HTTP 503 outages and malformed Geoapify payloads fall back to lab
   assert.equal(totalCalls, callsBeforePlay, "Active rulebook session makes zero external provider calls");
 });
 
-test("createProvidersFromEnv stays unconfigured without credentials and activates live adapters when env vars are set", () => {
+test("createProvidersFromEnv requires credentials and an enabled ledger for live routing", (context) => {
   const unconfigured = api.createProvidersFromEnv({});
   assert.equal(unconfigured.aiMode, "unconfigured");
   assert.equal(unconfigured.routeMode, "unconfigured");
@@ -309,11 +310,17 @@ test("createProvidersFromEnv stays unconfigured without credentials and activate
   const partialAi = api.createProvidersFromEnv({ CLOUDFLARE_ACCOUNT_ID: SECRET_ACCOUNT_ID });
   assert.equal(partialAi.aiMode, "unconfigured");
 
-  const configured = api.createProvidersFromEnv({
+  const settings = {
     CLOUDFLARE_ACCOUNT_ID: SECRET_ACCOUNT_ID,
     CLOUDFLARE_API_TOKEN: SECRET_API_TOKEN,
     GEOAPIFY_API_KEY: SECRET_GEOAPIFY_KEY,
-  });
+  };
+  const enabledBudget = createMapBudget(":memory:", 1);
+  const offlineBudget = createMapBudget(":memory:", 0);
+  context.after(() => { enabledBudget.close(); offlineBudget.close(); });
+  assert.equal(api.createProvidersFromEnv(settings).routeMode, "unconfigured");
+  assert.equal(api.createProvidersFromEnv(settings, { mapBudget: offlineBudget }).routeMode, "unconfigured");
+  const configured = api.createProvidersFromEnv(settings, { mapBudget: enabledBudget });
   assert.equal(configured.aiMode, "live");
   assert.equal(configured.routeMode, "live");
   assert.equal(typeof configured.aiProvider, "function");
@@ -325,4 +332,33 @@ test("createProvidersFromEnv stays unconfigured without credentials and activate
   );
   assert.ok(!scrubbed.includes(SECRET_GEOAPIFY_KEY));
   assert.match(scrubbed, /apiKey=\[REDACTED\]/);
+});
+
+test("live routing fails closed without a ledger and keeps a timed-out reservation", async (context) => {
+  let calls = 0;
+  const events = [];
+  const options = {
+    apiKey: SECRET_GEOAPIFY_KEY,
+    fetchImpl: async () => {
+      calls++;
+      throw new DOMException("synthetic routing timeout", "TimeoutError");
+    },
+    onEvent: event => events.push(event),
+  };
+  const unbudgeted = api.createGeoapifyWalkingRouteProvider(options);
+  assert.equal((await api.prepareProviderEdition({ routeProvider: unbudgeted })).routeSource, "snapshot");
+  assert.equal(calls, 0);
+  assert.equal(events.at(-1).outcome, "quota-exhausted");
+
+  const budget = createMapBudget(":memory:", 1);
+  context.after(() => budget.close());
+  const routeProvider = api.createGeoapifyWalkingRouteProvider({ ...options, mapBudget: budget });
+  assert.equal((await api.prepareProviderEdition({ routeProvider })).routeSource, "snapshot");
+  assert.equal(calls, 1);
+  assert.equal(events.at(-1).outcome, "timeout");
+  assert.equal(budget.usage().routingRequests, 1);
+  assert.equal(budget.usage().budgetReservedCredits, 1);
+  assert.doesNotMatch(JSON.stringify(events), /waypoints|geo-key-secret/);
+  assert.equal((await api.prepareProviderEdition({ routeProvider })).routeSource, "snapshot");
+  assert.equal(calls, 1);
 });
