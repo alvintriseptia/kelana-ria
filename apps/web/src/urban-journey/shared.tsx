@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 
 export const chapters = [
@@ -131,7 +131,7 @@ export function Picture({
 }
 export function useJourneyMotion() {
   const container = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = container.current;
     if (!root) return;
     let cancelled = false;

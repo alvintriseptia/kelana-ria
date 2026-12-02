@@ -38,6 +38,7 @@ export function Navigation({
           aria-label="Kelana Ria, kembali ke pembuka"
         >
           <Wordmark />
+          <span class="uj-tagline">Berkelana dengan Ria</span>
         </a>
         <nav class="uj-nav-links" aria-label="Navigasi utama">
           <a href="#dunia">Dunia Kelana</a>

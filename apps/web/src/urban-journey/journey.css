@@ -937,9 +937,12 @@
     600 11px ui-monospace,
     monospace;
 }
+.uj-tagline {
+  display: none;
+}
 @media (min-width: 1100px) {
-  .uj-mast .uj-brand::after {
-    content: "Berkelana dengan Ria";
+  .uj-mast .uj-tagline {
+    display: inline;
     margin-left: 18px;
     padding-left: 18px;
     border-left: 1px solid #fff5;
@@ -1322,4 +1325,35 @@
 .uj-install {
   color: var(--forest);
   width: 100%;
+}
+
+@media (max-width: 760px) {
+  .uj-brand {
+    flex-direction: column;
+    align-items: start;
+    justify-content: center;
+  }
+  .uj-tagline {
+    display: block;
+    padding-left: 39px;
+    font-size: 9px;
+    line-height: 1.2;
+    letter-spacing: 0.02em;
+  }
+  .uj-cross-layout > div {
+    display: contents;
+  }
+  .uj-paths {
+    order: 0;
+  }
+  .uj-format-object {
+    order: 1;
+  }
+  .uj-path-detail {
+    order: 2;
+    padding-top: 0;
+  }
+  .uj-cross-layout {
+    gap: 12px;
+  }
 }
