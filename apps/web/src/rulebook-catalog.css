@@ -250,3 +250,28 @@
   font-weight: 725;
   text-underline-offset: 4px;
 }
+.cat-private-previews {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--line, #c6d6ce);
+}
+.cat-preview-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: .74rem;
+  font-weight: 750;
+  background: #f5f2e9;
+  color: #192b35;
+  border: 1px solid #c6b68a;
+}
+.cat-preview-card .cat-preview-note {
+  font-size: .78rem;
+  color: #3a4f46;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.cat-preview-cover, .cat-preview-hero {
+  background: linear-gradient(135deg, #104a40 0%, #192b35 100%);
+}

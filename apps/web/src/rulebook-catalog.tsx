@@ -11,6 +11,7 @@ import type {
   RulebookEntitlementSummary,
   RulebookFormat,
   RulebookPlayMode,
+  TransitMode,
 } from "@kelana-ria/contracts";
 import { useSignal } from "@preact/signals";
 import { useEffect, useRef } from "preact/hooks";
@@ -63,8 +64,16 @@ const endpoint = "/api/rulebooks/catalog";
 const cacheKey = "kelana-rulebook-catalog";
 const formatNames = { "claim-the-city": "Claim the City", "hide-and-seek": "Hide & Seek" } as const;
 const formatSubtitles: Record<RulebookFormat, string> = {
-  "claim-the-city": "Rebut & kunci landmark nyata untuk kuasai zona kota.",
+  "claim-the-city": "Rebut & kunci landmark nyata bersama tim untuk kuasai kota.",
   "hide-and-seek": "Sembunyi di stasiun transit; pencari melacak lewat radar & petunjuk.",
+};
+const transitModeNames: Record<TransitMode, string> = {
+  walk: "Jalan kaki",
+  mrt: "MRT",
+  krl: "KRL",
+  transjakarta: "Transjakarta",
+  lrt: "LRT",
+  other: "Lainnya",
 };
 const resumePhaseLabels: Record<ActiveRulebookRoomPhase, string> = {
   lobby: "Ruang Tunggu",
@@ -76,7 +85,7 @@ const resumePhaseLabels: Record<ActiveRulebookRoomPhase, string> = {
 const recapDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "medium" });
 const gameOverviews = {
   "claim-the-city":
-    "Jelajahi landmark di peta. Check-in di lokasi, lalu selesaikan tantangan untuk mengunci landmark.",
+    "Jelajahi landmark di peta bersama tim. Check-in di lokasi, selesaikan tantangan, dan manfaatkan kartu untuk menguasai landmark terbanyak.",
   "hide-and-seek":
     "Bergantian jadi penyembunyi dan pencari. Ajukan pertanyaan untuk mempersempit area pencarian.",
 } satisfies Record<RulebookFormat, string>;
@@ -117,9 +126,17 @@ export type CatalogEdition = {
 } & (
   | {
       format: "claim-the-city";
+      schemaVersion?: "claim-city-rulebook-v1" | "claim-city-rulebook-v2";
+      zoneFree?: boolean;
       durationMinutes: number;
       durationMs?: number;
       checkInRadiusMeters: number;
+      minTeams?: number;
+      maxTeams?: number;
+      minTeamSize?: number;
+      maxTeamSize?: number;
+      allowedTransitModes?: TransitMode[];
+      landmarkCount?: number;
       claimWeight?: number;
       lockWeight?: number;
       soloTargets: { lockedLandmarks: number; distinctZones: number } | null;
@@ -147,6 +164,56 @@ export type CatalogEdition = {
     }
 );
 type Edition = CatalogEdition;
+
+type ClaimTeamPreview = {
+  packId: string;
+  version: number;
+  edition: string;
+  stage: "private-candidate" | "synthetic-fixture";
+  format: "claim-the-city";
+  schemaVersion: "claim-city-rulebook-v2";
+  isOfficial: true;
+  zoneFree: true;
+  teamMode: "teams";
+  title: string;
+  byline: string;
+  cityLabel: string;
+  difficulty: string;
+  priceIdr: number;
+  durationMinutes: number;
+  durationMs: number;
+  minTeams: number;
+  maxTeams: number;
+  minTeamSize: number;
+  maxTeamSize: number;
+  minPlayers: number;
+  maxPlayers: number;
+  checkInRadiusMeters: number;
+  allowedTransitModes: TransitMode[];
+  startName: string;
+  landmarkCount: number;
+  challengePrimitives: string[];
+  tacticalDeckSummary: { enabled: true; totalCards: number; maxHandSize: number };
+  hasTabletopPreset: boolean;
+  unverifiedLabel: string;
+  studioHref: string;
+  tabletopHref: string;
+};
+
+const previewsEndpoint = "/api/rulebooks/catalog/previews";
+
+function isRedesignedClaim(item: { format: RulebookFormat; schemaVersion?: string; zoneFree?: boolean }) {
+  return item.format === "claim-the-city" && (item.zoneFree === true || item.schemaVersion === "claim-city-rulebook-v2");
+}
+
+function formatTransitModes(modes?: TransitMode[]) {
+  if (!modes?.length) return "";
+  return modes.map(mode => transitModeNames[mode] ?? mode).join(", ");
+}
+
+function previewHref(item: Pick<ClaimTeamPreview, "packId" | "version">) {
+  return `/catalog?${new URLSearchParams({ preview: item.packId, version: String(item.version) })}`;
+}
 
 type Catalog = {
   editions: Edition[];
@@ -227,13 +294,38 @@ function isJakartaCover(item: Edition) {
 
 function objective(item: Edition, mode: RulebookPlayMode) {
   if (item.format === "hide-and-seek") return "Waktu sembunyi akhir terlama menang.";
+  if (isRedesignedClaim(item)) {
+    return "Kuasai landmark terbanyak bersama tim sebelum waktu habis. Penemuan unik menjadi penentu jika seri.";
+  }
   if (mode === "solo" && item.soloTargets) {
     return `Kunci ${item.soloTargets.lockedLandmarks} landmark di setidaknya ${item.soloTargets.distinctZones} zona sebelum waktu habis.`;
   }
-  return "Kuasai zona terbanyak.";
+  return "Kuasai landmark terbanyak sebelum waktu habis.";
 }
 
 function buildFacts(item: Edition, mode: RulebookPlayMode, owned: boolean): [string, string][] {
+  if (item.format === "claim-the-city" && isRedesignedClaim(item)) {
+    const teamText =
+      item.minTeams && item.maxTeams && item.minTeamSize && item.maxTeamSize
+        ? `${item.minTeams}–${item.maxTeams} tim (${item.minTeamSize}–${item.maxTeamSize} pemain/tim)`
+        : playerRange(Math.max(2, item.minPlayers), item.maxPlayers);
+    const travel = formatTransitModes(item.allowedTransitModes);
+    const priceFact =
+      item.priceIdr === 0
+        ? "Gratis"
+        : owned
+          ? `${price(item)} · Dimiliki`
+          : `${price(item)} · Beli sekali`;
+    return [
+      ["Titik awal", item.startName],
+      ["Tim", teamText],
+      ...(item.landmarkCount ? [["Landmark", `${item.landmarkCount} lokasi · tanpa zona`] as [string, string]] : []),
+      ...(travel ? [["Moda perjalanan", travel] as [string, string]] : []),
+      ["Durasi ronde", `${item.durationMinutes} menit`],
+      ["Dek", `${item.tacticalDeckSummary?.totalCards ?? 60} kartu · maks. ${item.tacticalDeckSummary?.maxHandSize ?? 5}/tim`],
+      ["Harga paket", priceFact],
+    ];
+  }
   const players =
     mode === "solo"
       ? "1 pemain · Solo"
@@ -514,10 +606,14 @@ function CatalogApp({
 }) {
   const params = new URLSearchParams(location.search);
   const pack = params.get("edition");
+  const previewPack = params.get("preview");
   const version = Number(params.get("version"));
 
   const initialCatalog = readStored<Catalog>(cacheKey);
   const catalogSig = useSignal<Catalog | undefined>(initialCatalog);
+  const previewsSig = useSignal<ClaimTeamPreview[]>([]);
+  const previewsLoadingSig = useSignal(false);
+  const previewsCheckedSig = useSignal(false);
   const authSig = useSignal<AuthMeReply | null>(
     hydrateAuthFromCatalog(initialCatalog?.auth) ?? getCachedAuth(),
   );
@@ -564,6 +660,31 @@ function CatalogApp({
   const entitlementFor = (packId: string) =>
     catalogSig.value?.entitlements?.find((entry) => entry.packId === packId);
 
+  async function loadPreviews(authenticated: boolean) {
+    if (!authenticated) {
+      previewsSig.value = [];
+      previewsLoadingSig.value = false;
+      previewsCheckedSig.value = true;
+      return;
+    }
+    previewsLoadingSig.value = true;
+    try {
+      const { ok, data } = await fetchApiJson<{ ok?: boolean; previews?: ClaimTeamPreview[] }>(
+        previewsEndpoint,
+        { signal, cache: "no-store" },
+      );
+      if (signal.aborted) return;
+      previewsSig.value = ok && Array.isArray(data.previews) ? data.previews : [];
+    } catch {
+      if (!signal.aborted) previewsSig.value = [];
+    } finally {
+      if (!signal.aborted) {
+        previewsLoadingSig.value = false;
+        previewsCheckedSig.value = true;
+      }
+    }
+  }
+
   async function load() {
     const sequence = ++loadSeqRef.current;
     try {
@@ -580,6 +701,7 @@ function CatalogApp({
       freshSig.value = true;
       failedSig.value = false;
       store(cacheKey, data);
+      void loadPreviews(Boolean(data.auth?.authenticated ?? authSig.value?.authenticated));
     } catch {
       if (signal.aborted || sequence !== loadSeqRef.current) return;
       failedSig.value = true;
@@ -869,6 +991,144 @@ function CatalogApp({
     </div>
   ) : null;
 
+  if (previewPack) {
+    const selectedPreview = previewsSig.value.find(
+      (entry) => entry.packId === previewPack && entry.version === version,
+    );
+    const backLink = (
+      <a
+        class="cat-back"
+        href="/catalog"
+        data-catalog-link
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          options.navigate(new URL("/catalog", location.origin).href);
+        }}
+      >
+        ‹ Katalog
+      </a>
+    );
+
+    if (!authSig.value?.authenticated) {
+      return (
+        <article class="cat-detail" data-testid="catalog-preview-denied">
+          <div class="catalog-top">
+            {backLink}
+            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+          </div>
+          <h1>Pratinjau privat lokal</h1>
+          <InlineAlert
+            message="Pratinjau kandidat privat hanya tersedia untuk akun penyelenggara lokal yang berwenang."
+            tone="warn"
+          />
+          <div class="cat-actions">
+            <button type="button" class="primary" onClick={openSignIn}>
+              Masuk dengan Email
+            </button>
+          </div>
+        </article>
+      );
+    }
+
+    if (!selectedPreview) {
+      return (
+        <article class="cat-detail" data-testid="catalog-preview-unavailable">
+          <div class="catalog-top">
+            {backLink}
+            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+          </div>
+          <h1>Pratinjau privat lokal</h1>
+          {loadingSig.value || previewsLoadingSig.value || !previewsCheckedSig.value ? (
+            <p role="status">Memuat pratinjau privat…</p>
+          ) : (
+            <InlineAlert
+              message="Pratinjau kandidat privat ini tidak tersedia untuk akunmu atau belum disemai di lingkungan lokal."
+              tone="warn"
+            />
+          )}
+        </article>
+      );
+    }
+
+    const travelText = formatTransitModes(selectedPreview.allowedTransitModes);
+    const previewFacts: [string, string][] = [
+      ["Status", selectedPreview.unverifiedLabel],
+      ["Titik awal", selectedPreview.startName],
+      [
+        "Tim",
+        `${selectedPreview.minTeams}–${selectedPreview.maxTeams} tim (${selectedPreview.minTeamSize}–${selectedPreview.maxTeamSize} pemain/tim)`,
+      ],
+      ["Landmark", `${selectedPreview.landmarkCount} lokasi · tanpa zona`],
+      ...(travelText ? [["Moda perjalanan", travelText] as [string, string]] : []),
+      ["Durasi ronde", `${selectedPreview.durationMinutes} menit`],
+      [
+        "Dek",
+        `${selectedPreview.tacticalDeckSummary.totalCards} kartu · maks. ${selectedPreview.tacticalDeckSummary.maxHandSize}/tim`,
+      ],
+      ["Harga publik", "Belum ditetapkan · Hanya uji privat"],
+    ];
+
+    return (
+      <article class="cat-detail" aria-label="Detail pratinjau kandidat privat" data-testid="catalog-preview-detail">
+        <div class="catalog-top">
+          {backLink}
+          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+        </div>
+        <div class="cat-cover cat-hero claim-the-city cat-preview-hero">
+          <div class="cat-hero-copy">
+            <div class="cat-hero-badges">
+              <span class="cat-hero-tag">
+                {formatNames["claim-the-city"]} · v{selectedPreview.version}
+              </span>
+              <span class="cat-preview-badge" data-testid="preview-unverified-badge">
+                {selectedPreview.unverifiedLabel}
+              </span>
+            </div>
+            <h1>{editionTitle(selectedPreview as unknown as Edition)}</h1>
+            <p>{selectedPreview.cityLabel}</p>
+          </div>
+        </div>
+        <InlineAlert
+          message="Kandidat uji lokal privat (bukan rilis publik dan belum terverifikasi lapangan). Pembelian dan ruang publik Claim the City tetap dinonaktifkan."
+          tone="info"
+        />
+        <section class="cat-box">
+          <h2>Cara bermain (Uji Privat)</h2>
+          <p>{gameOverviews["claim-the-city"]}</p>
+        </section>
+        {selectedPreview.byline && <p class="cat-byline">Oleh {selectedPreview.byline}</p>}
+        <section class="cat-rules" aria-label="Aturan kandidat edisi">
+          <h2>Aturan kandidat edisi</h2>
+          <p>
+            Kuasai landmark terbanyak bersama tim sebelum waktu habis. Penemuan unik menjadi penentu jika seri.
+          </p>
+          <dl class="cat-facts">
+            {previewFacts.map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
+        <div class="cat-actions">
+          <button
+            type="button"
+            class="primary"
+            data-cat-action="open-preview-studio"
+            onClick={() => options.openStudio()}
+          >
+            Siapkan di Studio Kreator
+          </button>
+          <a class="secondary cat-link" href={selectedPreview.tabletopHref} data-cat-action="open-preview-tabletop">
+            Buka Lobi Tabletop Privat
+          </a>
+        </div>
+      </article>
+    );
+  }
+
   if (pack) {
     const hasPaymentOrder = Boolean(
       item &&
@@ -943,7 +1203,7 @@ function CatalogApp({
           </div>
         </div>
 
-        {item.format === "claim-the-city" && item.minPlayers === 1 && item.maxPlayers > 1 && (
+        {item.format === "claim-the-city" && !isRedesignedClaim(item) && item.minPlayers === 1 && item.maxPlayers > 1 && (
           <div class="cat-modes" role="group" aria-label="Mode permainan">
             {(["solo", "group"] as const).map((choice) => (
               <button
@@ -1233,6 +1493,70 @@ function CatalogApp({
           Memuat katalog…
         </p>
       ) : null}
+
+      {previewsSig.value.length > 0 && (
+        <section
+          class="catalog-group cat-private-previews"
+          aria-labelledby="catalog-private-previews"
+          data-testid="catalog-private-previews"
+        >
+          <div class="catalog-group-head">
+            <h2 id="catalog-private-previews">
+              <span aria-hidden="true" class="cat-mark claim-the-city">
+                ◆
+              </span>
+              Pratinjau Kandidat Privat (Lokal)
+            </h2>
+            <p class="catalog-group-sub">
+              Hanya terlihat oleh akun penyelenggara di lingkungan uji lokal. Belum terverifikasi lapangan dan tidak tampil di katalog publik.
+            </p>
+          </div>
+          <div class="catalog-grid">
+            {previewsSig.value.map((preview) => {
+              const href = previewHref(preview);
+              const travelText = formatTransitModes(preview.allowedTransitModes);
+              return (
+                <a
+                  key={`${preview.packId}@${preview.version}`}
+                  class="cat-card cat-preview-card"
+                  href={href}
+                  data-catalog-link
+                  data-preview-pack-id={preview.packId}
+                  data-preview-version={preview.version}
+                  onClick={(event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    event.preventDefault();
+                    options.navigate(new URL(href, location.origin).href);
+                  }}
+                >
+                  <div class="cat-cover claim-the-city cat-preview-cover">
+                    <div class="cat-cover-tags">
+                      <span class="cat-cover-city">{preview.cityLabel}</span>
+                      <span class="cat-preview-badge">Uji Privat</span>
+                    </div>
+                  </div>
+                  <div class="cat-card-copy">
+                    <h3>{editionTitle(preview as unknown as Edition)}</h3>
+                    <p>
+                      v{preview.version} · {preview.minTeams}–{preview.maxTeams} tim · {preview.landmarkCount} landmark
+                    </p>
+                    <p class="cat-preview-note">
+                      {preview.unverifiedLabel}
+                      {travelText ? ` · ${travelText}` : ""}
+                    </p>
+                    <div class="cat-card-footer">
+                      <span>{preview.durationMinutes} mnt</span>
+                      <strong>
+                        Pratinjau <span aria-hidden="true">›</span>
+                      </strong>
+                    </div>
+                  </div>
+                </a>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </>
   );
 }

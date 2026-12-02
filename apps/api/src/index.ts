@@ -253,6 +253,7 @@ export {
   toPublicSeekListing,
   type AnyRulebookPack,
   type ClaimPublicListing,
+  type ClaimTeamPreviewListing,
   type HideSeekPublicListing,
   type RulebookPublicListing,
   type RulebookRoomPass,

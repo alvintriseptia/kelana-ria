@@ -314,6 +314,20 @@ export function rulebookHandler(
       if (!store.deleteStudioDoc(signedIn.cred, docId)) return json(response, 403, { error: "owner-only" });
       return json(response, 200, { ok: true }, privateResponse);
     }
+    if (request.method === "GET" && path === "/api/rulebooks/catalog/previews") {
+      const isProd = (process.env.NODE_ENV ?? "").toLowerCase() === "production" ||
+        (process.env.KELANA_ENV ?? "").toLowerCase() === "production" ||
+        (process.env.KELANA_ENV ?? "").toLowerCase() === "public";
+      if (isProd) {
+        return json(response, 404, { ok: false, error: "preview-unavailable" }, privateResponse);
+      }
+      const signedIn = requireSignedIn(request, response, now());
+      if (!signedIn) return;
+      return json(response, 200, {
+        ok: true,
+        previews: store.listAuthorizedClaimPreviews(signedIn.cred, process.env),
+      }, privateResponse);
+    }
     if (request.method === "GET" && path === "/api/rulebooks/catalog") {
       const ts = now();
       const user = resolveUser?.(request, response, ts) ?? null;
