@@ -133,6 +133,9 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await outsider.send("read-claim-team-lobby", {}, 404);
     await member.page.getByText("Anggota · hanya lihat", { exact: false }).waitFor();
     assert.equal(await member.page.getByRole("button", { name: "Tim siap" }).count(), 0);
+    await member.page.getByText("Susunan tim", { exact: true }).click();
+    await member.page.getByText(`Kapten · ${east.user.userId}`, { exact: true }).waitFor();
+    assert.equal(await member.page.getByText(`Kapten · ${west.user.userId}`, { exact: true }).count(), 0);
     const westLobby = await west.send("read-claim-team-lobby");
     assert.deepEqual(westLobby.lobby.roster.map(team => team.teamId), ["west"]);
     await click(east.page, "Tim siap");
@@ -145,6 +148,15 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await click(east.page, "Peta");
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
     await west.page.getByText(/Peta belum dapat dibuka/).waitFor();
+    const mapPin = east.page.getByTestId("tabletop-map").getByRole("button", { name: /Taman Uji Pusat/ });
+    await mapPin.focus();
+    await mapPin.press("Enter");
+    const eastPlace = east.page.getByRole("region", { name: garden.name, exact: true });
+    await eastPlace.getByRole("heading", { name: garden.name }).and(east.page.locator(":focus")).waitFor();
+    await eastPlace.getByRole("button", { name: "Tutup detail landmark" }).press("Escape");
+    await eastPlace.waitFor({ state: "hidden" });
+    assert.ok(await mapPin.evaluate(node => document.activeElement === node));
+    assert.equal(await canvas.evaluate(node => node.isConnected), true);
     await fit(west.page);
     await fit(east.page);
     assert.equal(await west.page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches), true);
@@ -174,6 +186,21 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await west.page.getByText(/Tantangan virtual di Taman Uji Pusat sedang berlangsung/).waitFor();
     const eastAttempt = (await east.send("read-claim-team-match")).match.attempt;
     assert.deepEqual(eastAttempt.steps, []);
+    await cards(west.page);
+    await click(west.page, "Lihat tantangan");
+    const westPlace = west.page.getByRole("region", { name: garden.name, exact: true });
+    await westPlace.getByRole("heading", { name: "Tantangan virtual" }).waitFor();
+    assert.equal(await westPlace.getByText(garden.challenge.learningExplanation, { exact: true }).count(), 0);
+    await west.page.screenshot({ path: join(results, "claim-tabletop-mission-320.png"), fullPage: true });
+    const abandon = westPlace.getByRole("button", { name: "Hentikan tantangan" });
+    await abandon.press("Enter");
+    await westPlace.getByText(/20 menit/).and(west.page.locator(":focus")).waitFor();
+    await westPlace.getByRole("button", { name: "Tetap lanjutkan tantangan" }).press("Enter");
+    await abandon.and(west.page.locator(":focus")).waitFor();
+    await click(westPlace, "Tutup detail landmark");
+    assert.equal((await west.send("read-claim-team-match")).match.attempt.landmarkId, garden.id);
+    await member.page.getByRole("button", { name: "Lihat tantangan" }).click();
+    assert.equal(await member.page.getByRole("button", { name: "Hentikan tantangan" }).count(), 0);
     assert.doesNotMatch(await west.page.locator(".claim-tabletop").innerText(), /synthetic-answer|Pertanyaan draf/);
     await stopServer();
     advance(5_000);
@@ -183,6 +210,9 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.deepEqual((await east.send("read-claim-team-match")).match.attempt, eastAttempt);
     advance(55_000);
     await east.page.getByText(/Penemuan terakhir · Taman Uji Pusat · Klaim diperoleh/).waitFor();
+    await click(east.page, "Lihat penemuan terakhir");
+    await eastPlace.getByText(garden.challenge.learningExplanation, { exact: true }).waitFor();
+    await east.page.screenshot({ path: join(results, "claim-tabletop-discovery-390.png"), fullPage: true });
     await west.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
     await cards(west.page);
     const westOffer = offer(west.page, garden.name);
@@ -199,9 +229,36 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.equal(eastCards[0].cardType, "shield");
     assert.ok(!westCards.some(card => eastCards.some(eastCard => eastCard.instanceId === card.instanceId)));
     await fit(west.page);
-    await click(west.page, "Ikut antrean");
-    await west.page.getByText(/Posisi antrean 1/).waitFor();
+    let releaseReward;
+    const pausedReward = new Promise(resolve => { releaseReward = resolve; });
+    let markRewardPending;
+    const rewardPending = new Promise(resolve => { markRewardPending = resolve; });
+    const delayReward = async route => {
+      if (route.request().postDataJSON()?.action?.type !== "resolve-reward") return route.continue();
+      markRewardPending();
+      await pausedReward;
+      return route.abort();
+    };
+    await west.page.route("**/api/rulebooks", delayReward);
+    try {
+      await click(westOffer, "Lewati hadiah");
+      await rewardPending;
+      await west.page.getByRole("status").getByText("Menunggu konfirmasi kartu…").waitFor();
+      await click(west.page, "Ikut antrean");
+      await west.page.getByText(/Posisi antrean 1/).waitFor();
+    } finally {
+      releaseReward();
+      await west.page.unroute("**/api/rulebooks", delayReward);
+    }
+    await west.page.getByRole("alert").getByText(/Aksi belum dapat dikonfirmasi/).waitFor();
+    await westOffer.waitFor();
+    await click(west.page, "Keluar dari antrean");
+    await west.page.getByText(/Penemuan dan hak hadiah tetap tercatat/).waitFor();
+    await click(west.page, "Tetap mengantre");
+    assert.equal((await west.send("read-claim-team-match")).match.claimRight.status, "queued");
     await west.page.screenshot({ path: join(results, "claim-tabletop-queue-320.png"), fullPage: true });
+    await click(west.page, "Lihat landmark antrean");
+    await westPlace.getByText(/Antrean tim · Posisi 1/).waitFor();
 
     await cards(east.page);
     await chooseCard(offer(east.page, garden.name), 0);
@@ -357,6 +414,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
       origin, version, draft, routes, challenges, databasePath, results, east, west, member,
       click, fit, place, advance, cards, offer, walkTo, shortSuccess,
     };
+    await verifyChallengeAbandonment(curseFixture);
     await verifyCurseCards(curseFixture);
     await verifyChallengeRestrictions(curseFixture);
     await verifyInformationCurses(curseFixture);
@@ -378,6 +436,30 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await stopServer();
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+async function verifyChallengeAbandonment(fixture) {
+  const { cards, click } = fixture;
+  const { a, observer, garden, start } = await openTacticalTestRoom(fixture, "abandon", "a");
+  await start(a, garden);
+  const originalAttempt = (await a.send("read-claim-team-match")).match.attempt;
+  await click(a.page, "Skor");
+  await a.page.getByText("Ganti kapten", { exact: true }).click();
+  await a.page.getByLabel(/Kapten baru/).selectOption(observer.user.userId);
+  await click(a.page, "Alihkan kapten");
+  await observer.page.getByText(/^Tim Timur · Kapten/).waitFor();
+  assert.deepEqual((await observer.send("read-claim-team-match")).match.attempt, originalAttempt);
+  await a.send("claim-team-match-action", { action: { type: "abandon", attemptId: originalAttempt.id } }, 403);
+  await cards(observer.page);
+  await click(observer.page, "Lihat tantangan");
+  await click(observer.page, "Hentikan tantangan");
+  await click(observer.page, "Ya, hentikan");
+  await observer.page.getByText(/Taman Uji Pusat · Percobaan ditutup/).waitFor();
+  const { match } = await a.send("read-claim-team-match");
+  assert.equal(match.attempt, null);
+  assert.equal(match.landmarks.find(point => point.id === garden.id).cooldown.reason, "abandoned");
+  assert.equal(match.discoveries.length, 0);
+  assert.equal(match.rewardOffers.length, 0);
 }
 
 function seedDeck(databasePath, packId, seed) {
@@ -704,16 +786,38 @@ async function verifyInformationCurses(fixture) {
 
   await walkTo(b, garden.name);
   await start(b, garden);
-  await point(b, garden).getByText(/Upaya tantangan · Disembunyikan/).waitFor();
-  await b.page.getByText(/Hasil dikonfirmasi oleh server dalam/).waitFor();
+  const mission = point(b, garden);
+  await mission.getByText(/Server menghitung hasil tantangan/).waitFor();
+  assert.equal(await mission.getByText(/Upaya tantangan|Tantangan berhasil membuka hadiah kartu tim|Penemuan tercatat/).count(), 0);
+  assert.equal((await b.send("read-claim-team-match")).match.landmarks.find(item => item.id === garden.id).effortMinutes, undefined);
   advance(4_000);
   await b.page.getByRole("button", { name: "Ikut antrean" }).waitFor();
   await point(b, garden).getByText(/Upaya tantangan · 7 menit/).waitFor();
   await cards(b.page);
-  await offer(b.page, garden.name).getByText(/3 kartu tersedia · simpan hingga 2/).waitFor();
-  await click(b.page, "Ikut antrean");
+  const reward = offer(b.page, garden.name);
+  await reward.getByText(/3 kartu tersedia · simpan hingga 2/).waitFor();
+  const kept = (await b.send("read-claim-team-match")).match.rewardOffers.find(item => item.landmarkId === garden.id).cards[0];
+  await reward.getByLabel("Kartu yang ditawarkan").getByRole("button").first().click();
+  let releaseSelection;
+  const pauseSelection = new Promise(resolve => { releaseSelection = resolve; });
+  const queueWhileSelecting = async route => {
+    if (route.request().postDataJSON()?.action?.type === "resolve-reward") await pauseSelection;
+    return route.continue();
+  };
+  await b.page.route("**/api/rulebooks", queueWhileSelecting);
+  try {
+    await click(reward, "Simpan pilihan");
+    await b.page.getByRole("status").getByText("Menunggu konfirmasi kartu…").waitFor();
+    await click(b.page, "Ikut antrean");
+  } finally {
+    releaseSelection();
+    await b.page.unroute("**/api/rulebooks", queueWhileSelecting);
+  }
+  await reward.waitFor({ state: "hidden" });
   await b.page.getByText(/Posisi antrean 1/).waitFor();
   const first = (await b.send("read-claim-team-match")).match;
+  assert.equal(first.rewardOffers.find(item => item.landmarkId === garden.id).status, "confirmed");
+  assert.equal(first.hand.filter(card => card.instanceId === kept.instanceId).length, 1);
   const protection = first.landmarks.find(point => point.id === garden.id).ownership.protectedUntil;
   const memoryEnd = first.curse.active.expiresAt;
   const fogEnd = (await a.send("read-claim-team-match")).match.curse.active.expiresAt;
