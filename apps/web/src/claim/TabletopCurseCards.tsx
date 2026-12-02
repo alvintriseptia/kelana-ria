@@ -45,7 +45,7 @@ export function CurseStatus({ curse, now, duration, name }: {
   const safe = curse.safePassageUntil !== null && curse.safePassageUntil > now ? curse.safePassageUntil : null;
   const immunity = curse.immunityUntil !== null && curse.immunityUntil > now ? curse.immunityUntil : null;
   return <div aria-live="polite" aria-relevant="additions">
-    {(active || safe || immunity) && <section aria-label="Efek kartu tim">
+    {(active || safe || immunity) && <section class="tabletop-effects" aria-label="Efek kartu tim">
       {active && <p>{curseCardNames[active.cardType]} · {restriction} · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
       {safe && <p>Safe Passage · Terlindung dari Curse · <span aria-live="off">{duration(safe - now)}</span> tersisa.</p>}
       {immunity && <p>Kebal terhadap Curse baru · <span aria-live="off">{duration(immunity - now)}</span> tersisa.</p>}

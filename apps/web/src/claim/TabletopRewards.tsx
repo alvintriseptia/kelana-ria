@@ -1,16 +1,10 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamEspionageSelection, type ClaimTeamFilteringCard, type ClaimTeamFilteringSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
+import { animatePop } from "../game-motion";
+import { RewardDrawCard } from "../ui/RewardDrawCard";
 import { teamName } from "./tabletop-api";
+import { cardNames, TabletopCardFace } from "./TabletopCardFace";
 import { CurseCardForm, isCurseInteractionCard } from "./TabletopCurseCards";
-
-export const cardNames: Record<ClaimTeamCardType, string> = {
-  fog: "Fog", detour: "Detour", "empty-pocket": "Empty Pocket", "silent-hand": "Silent Hand",
-  "fragile-shield": "Fragile Shield", memory: "Memory", "broken-signal": "Broken Signal", "open-hand": "Open Hand",
-  shield: "Shield", counter: "Counter", "safe-passage": "Safe Passage",
-  fortune: "Fortune", "trade-off": "Trade-off", "extra-draw": "Extra Draw", recycle: "Recycle",
-  "second-chance": "Second Chance", "sacrifice-master": "Sacrifice Master",
-  undercover: "Undercover", decoy: "Decoy", "double-agent": "Double Agent", wiretap: "Wiretap", stakeout: "Stakeout",
-};
 
 const outcomes: Record<Exclude<ClaimTeamRewardOffer["status"], "pending">, string> = {
   confirmed: "Kartu disimpan",
@@ -46,12 +40,16 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw, onRecycle, onFilteringCard }: {
+export function TabletopRewards({ team, now, name, duration, enabled, visible, restored, source,
+  onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw, onRecycle, onFilteringCard }: {
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
   duration: (ms: number) => string;
   enabled: boolean;
+  visible: boolean;
+  restored: boolean;
+  source: HTMLElement | null;
   onShield: (instanceId: string, landmarkId: string, expectedProtectedUntil: number) => Promise<boolean | undefined>;
   onSecondChance: (instanceId: string, landmarkId: string, expectedCooldownUntil: number) => Promise<boolean | undefined>;
   onExtraDraw: (instanceId: string) => Promise<boolean | undefined>;
@@ -59,9 +57,22 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   onFilteringCard: (selection: ClaimTeamFilteringSelection) => Promise<boolean | undefined>;
   onEspionageCard: (selection: ClaimTeamEspionageSelection) => Promise<boolean | undefined>;
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
-  onResolve: (offerId: string, keep: string[], replace: string[]) => void;
+  onResolve: (offerId: string, keep: string[], replace: string[]) => Promise<boolean | undefined>;
 }) {
   const { rewardOffers, hand } = team;
+  const presented = useRef<Set<string> | null>(null);
+  if (!presented.current) presented.current = new Set(rewardOffers.map(offer => offer.id));
+  const priorOffers = useRef(rewardOffers);
+  const handTitle = useRef<HTMLHeadingElement>(null);
+  const offerHeading = useRef<HTMLHeadingElement>(null);
+  const handList = useRef<HTMLUListElement>(null);
+  const resolvedOffers = useRef<HTMLUListElement>(null);
+  const cardArea = useRef<HTMLDivElement>(null);
+  const feedback = useRef<HTMLParagraphElement>(null);
+  const inspection = useRef<HTMLDivElement>(null);
+  const returnCard = useRef<string | undefined>(undefined);
+  const lastCardFocus = useRef<{ node: HTMLElement; inInspection: boolean; inOffer: boolean } | null>(null);
+  const wasEnabled = useRef(enabled);
   const [playedId, selectCard] = useState<string>();
   const [shieldTarget, chooseShieldTarget] = useState<{ id: string; protectedUntil: number }>();
   const [cooldownTarget, chooseCooldownTarget] = useState<{ id: string; until: number }>();
@@ -132,12 +143,93 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
   const expired = Boolean(offer && now >= offer.expiresAt);
   const canChoose = enabled && !expired;
   const closed = rewardOffers.filter(offer => offer.status !== "pending").sort((a, b) => b.resolvedAt - a.resolvedAt);
+  const deal = !restored && offer && !presented.current.has(offer.id) ? offer.id : null;
+  const inspectId = played?.instanceId;
+  const canActivate = played && isPlayable(played.cardType) && team.isCaptain && !team.ended;
+
+  useLayoutEffect(() => {
+    if (cardFeedback) return animatePop(feedback.current, { fromScale: 0.98, preset: "snappy" });
+  }, [cardFeedback]);
+
+  useLayoutEffect(() => {
+    if (!visible) {
+      lastCardFocus.current = null;
+      return;
+    }
+    const remember = ({ target }: FocusEvent) => {
+      if (target instanceof HTMLElement && cardArea.current?.contains(target)) {
+        lastCardFocus.current = {
+          node: target,
+          inInspection: Boolean(inspection.current?.contains(target)),
+          inOffer: Boolean(target.closest(".tabletop-offer")),
+        };
+      } else if (target !== document.body) lastCardFocus.current = null;
+    };
+    document.addEventListener("focusin", remember);
+    return () => document.removeEventListener("focusin", remember);
+  }, [visible]);
+
+  useLayoutEffect(() => {
+    const focused = lastCardFocus.current;
+    if (!wasEnabled.current && enabled && visible && document.activeElement === document.body && focused) {
+      if (focused.node.isConnected && !focused.node.matches(":disabled")) focused.node.focus();
+      else if (focused.inInspection) inspection.current?.querySelector("h3")?.focus();
+      else (offerHeading.current ?? handTitle.current)?.focus();
+    }
+    wasEnabled.current = enabled;
+  }, [enabled, visible]);
+
+  useLayoutEffect(() => {
+    const focused = lastCardFocus.current;
+    if (visible && enabled && focused?.inOffer && document.activeElement === document.body &&
+      (expired || !focused.node.isConnected)) {
+      (offerHeading.current ?? resolvedOffers.current ?? handTitle.current)?.focus();
+    }
+  }, [expired, offer?.id, visible]);
+
+  useLayoutEffect(() => {
+    if (!visible) return;
+    if (inspectId) {
+      returnCard.current = inspectId;
+      const heading = inspection.current?.querySelector("h3");
+      if (heading) {
+        heading.tabIndex = -1;
+        heading.focus();
+      }
+    } else if (returnCard.current) {
+      if (lastCardFocus.current?.inInspection) {
+        const button = handList.current?.querySelector<HTMLButtonElement>(`button[data-instance="${CSS.escape(returnCard.current)}"]:enabled`);
+        (button ?? handTitle.current)?.focus();
+      }
+      returnCard.current = undefined;
+    }
+  }, [inspectId, visible]);
+
+  useLayoutEffect(() => {
+    if (restored) for (const item of rewardOffers) presented.current?.add(item.id);
+    const previous = priorOffers.current;
+    priorOffers.current = rewardOffers;
+    if (!visible || restored || previous === rewardOffers) return;
+    const kept = previous.flatMap(item => item.status === "pending" &&
+      rewardOffers.some(next => next.id === item.id && next.status === "confirmed") ? item.cards : []);
+    const stops = kept.map(card => {
+      const target = handList.current?.querySelector<HTMLElement>(`li[data-instance="${CSS.escape(card.instanceId)}"]`);
+      return animatePop(target, { fromScale: 0.92, preset: "tactile" });
+    });
+    return () => { for (const stop of stops) stop(); };
+  }, [rewardOffers, restored, visible]);
 
   function change(id: string, next: Selection) {
     setSelections(previous => ({ ...previous, [id]: next }));
   }
 
-  return <>
+  async function settle(origin: HTMLButtonElement, offerId: string, keepIds: string[], replaceIds: string[]) {
+    if (!await onResolve(offerId, keepIds, replaceIds)) return;
+    const target = keepIds.length ? handTitle.current : resolvedOffers.current;
+    if (lastCardFocus.current?.node === origin && target?.getClientRects().length) target.focus();
+  }
+
+  return <div ref={cardArea}>
     <h2>Kartu tim</h2>
     {team.extraDrawPending && <p role="status">Extra Draw aktif untuk penemuan berikutnya.</p>}
     {doubleAgent && <p role="status">Double Agent · {teamName(doubleAgent.targetTeamId)} memegang {cardNames[doubleAgent.cardType]} saat diperiksa?
@@ -159,19 +251,27 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         onClick={() => select(item.id)}>{offerTitle(item)} · {duration(item.expiresAt - now)}</button>)}
     </div>}
     {!pending.length && <p>Belum ada penawaran aktif.</p>}
-    {offer?.status === "pending" && <section class="tabletop-place" aria-label={`Hadiah ${offerTitle(offer)}`}>
-      <h3>{offerTitle(offer)}</h3>
+    {offer?.status === "pending" && <section class="tabletop-place tabletop-offer" aria-label={`Hadiah ${offerTitle(offer)}`}>
+      <h3 ref={offerHeading} tabIndex={-1}>{offerTitle(offer)}</h3>
       <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
         `${duration(offer.expiresAt - now)} tersisa · ${offer.drawCount} kartu tersedia · simpan hingga ${keepLimit}`}</p>
-      <div class="tabletop-actions" aria-label="Kartu yang ditawarkan">
-        {offer.cards.map(card => <button type="button" class="secondary" key={card.instanceId}
-          aria-pressed={keep.includes(card.instanceId)}
-          disabled={!canChoose || (keep.length >= keepLimit && !keep.includes(card.instanceId))}
-          onClick={() => {
-            const next = toggle(keep, card.instanceId);
-            change(offer.id, { keep: next, replace: replace.slice(0, Math.max(0, hand.length + next.length - CLAIM_TEAM_HAND_CAP)) });
-          }}>{cardNames[card.cardType]}</button>)}
+      {offer.drawCount < offer.drawLimit && <p>Tarikan singkat · {offer.drawCount} dari {offer.drawLimit} kartu tersedia.</p>}
+      <div class="tabletop-card-grid" role="group" aria-label="Kartu yang ditawarkan">
+        {visible && offer.cards.map((card, index) => {
+          const selected = keep.includes(card.instanceId);
+          const descriptionId = `tabletop-offered-${card.instanceId}`;
+          return <RewardDrawCard key={card.instanceId} index={index} deal={deal} selected={selected} sourcePanel="cards" source={source} skipOnIntent
+            onPresented={() => presented.current?.add(offer.id)}>
+            <button type="button" class="tabletop-card" aria-label={cardNames[card.cardType]} aria-describedby={`${descriptionId}-kind ${descriptionId}`}
+              aria-pressed={selected} disabled={!canChoose || (keep.length >= keepLimit && !selected)}
+              onClick={() => {
+                const next = toggle(keep, card.instanceId);
+                change(offer.id, { keep: next, replace: replace.slice(0, Math.max(0, hand.length + next.length - CLAIM_TEAM_HAND_CAP)) });
+              }}><TabletopCardFace type={card.cardType} descriptionId={descriptionId} /></button>
+          </RewardDrawCard>;
+        })}
       </div>
+      {team.isCaptain && <p>{keep.length} dari {keepLimit} pilihan simpan.</p>}
       {needed > 0 && <>
         <p>Pilih {needed} kartu tim untuk diganti ({replace.length} dipilih).</p>
         <div class="tabletop-actions" aria-label="Kartu tim untuk diganti">
@@ -182,14 +282,22 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
       </>}
       {team.isCaptain && <div class="tabletop-actions tabletop-reward-actions">
         <button type="button" class="primary" disabled={!canChoose || !keep.length || replace.length !== needed}
-          onClick={() => onResolve(offer.id, keep, replace)}>Simpan pilihan</button>
-        <button type="button" class="secondary" disabled={!canChoose} onClick={() => onResolve(offer.id, [], [])}>Lewati hadiah</button>
+          onClick={event => void settle(event.currentTarget, offer.id, keep, replace)}>Simpan pilihan</button>
+        <button type="button" class="secondary" disabled={!canChoose}
+          onClick={event => void settle(event.currentTarget, offer.id, [], [])}>Lewati hadiah</button>
       </div>}
     </section>}
-    {hand.length > 0 && <ul class="tabletop-standings" aria-label="Inventaris tim">
-      {hand.map(card => <li key={card.instanceId}>
-        {isPlayable(card.cardType) && team.isCaptain && !team.ended
-          ? <button type="button" class="secondary" aria-pressed={playedId === card.instanceId} disabled={!enabled}
+    <h3 ref={handTitle} tabIndex={-1}>Inventaris tim</h3>
+    {hand.length > 0 && <ul ref={handList} class="tabletop-card-grid tabletop-inventory" role="list" aria-label="Inventaris tim">
+      {hand.map(card => {
+        const playable = isPlayable(card.cardType) && team.isCaptain && !team.ended;
+        const label = cardNames[card.cardType];
+        const heading = card.cardType === "sacrifice-master" ? `${label} · Pembayaran Curse` : playable ? `Pilih ${label}` : label;
+        const descriptionId = `tabletop-held-${card.instanceId}`;
+        return <li key={card.instanceId} data-instance={card.instanceId}>
+          <button type="button" class="tabletop-card" data-instance={card.instanceId}
+            aria-pressed={playedId === card.instanceId} aria-label={`${playable ? "Pilih" : "Rincian"} ${label}`}
+            aria-describedby={`${descriptionId}-kind ${descriptionId}`} disabled={team.isCaptain && !team.ended && !enabled}
             onClick={() => {
               selectCard(card.instanceId);
               chooseShieldTarget(undefined);
@@ -199,11 +307,20 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
               chooseEspionageTarget(undefined);
               chooseQueriedCardType(undefined);
               setCardFeedback("");
-            }}>Pilih {cardNames[card.cardType]}</button>
-          : <>{cardNames[card.cardType]}{card.cardType === "sacrifice-master" ? " · Pembayaran Curse"
-            : !isPlayable(card.cardType) && " · Belum bisa dimainkan"}</>}
-      </li>)}
+            }}><TabletopCardFace type={card.cardType} heading={heading} descriptionId={descriptionId} /></button>
+        </li>;
+      })}
     </ul>}
+    {!hand.length && <p>Inventaris masih kosong.</p>}
+    <div ref={inspection} class="tabletop-card-inspection" onKeyDown={event => {
+      if (event.key === "Escape" && (enabled || !canActivate)) selectCard(undefined);
+    }}>
+    {played && !canActivate && <section class="tabletop-place" aria-label={`Rincian ${cardNames[played.cardType]}`}>
+      <h3>{cardNames[played.cardType]}</h3>
+      <TabletopCardFace type={played.cardType} />
+      {played.cardType === "sacrifice-master" && <p>Gunakan kartu ini sebagai pembayaran saat mengaktifkan Curse lain.</p>}
+      <button type="button" class="secondary" onClick={() => selectCard(undefined)}>Tutup rincian</button>
+    </section>}
     {shield && team.isCaptain && !team.ended && <section class="tabletop-place" aria-label="Aktivasi Shield">
       <h3>Shield</h3>
       <p>Gunakan 1 Shield untuk menambah 2 menit pada perlindungan yang aktif, sekali per siklus kepemilikan. Tim harus berada di landmark.</p>
@@ -373,6 +490,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
             selectCard(undefined);
           }
         }} />}
+    </div>
     {team.revealedOpponentHands.map(({ teamId, cards }) => <section class="tabletop-place" key={teamId}
       aria-label={`Open Hand · ${teamName(teamId)}`}>
       <h3>Open Hand · {teamName(teamId)}</h3>
@@ -380,11 +498,11 @@ export function TabletopRewards({ team, now, name, duration, enabled, onResolve,
         {cards.map(({ cardType, count }) => <li key={cardType}>{cardNames[cardType]} × {count}</li>)}
       </ul> : <p>Tim ini sedang tidak memegang kartu.</p>}
     </section>)}
-    <div role="status">{cardFeedback}</div>
+    <div role="status">{cardFeedback && <p ref={feedback} class="tabletop-card-feedback">{cardFeedback}</p>}</div>
     <div aria-live="polite">
-      {closed.length > 0 && <ul class="tabletop-standings" aria-label="Hadiah yang ditutup">
+      {closed.length > 0 && <ul ref={resolvedOffers} tabIndex={-1} class="tabletop-standings" aria-label="Hadiah yang ditutup">
         {closed.map(item => <li key={item.id}>{offerTitle(item)} · {outcomes[item.status]}</li>)}
       </ul>}
     </div>
-  </>;
+  </div>;
 }

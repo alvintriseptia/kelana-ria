@@ -19,7 +19,7 @@ function animateRewardDraw(
   const deal = 0.23;
   const flip = 0.14;
   const control = animate([
-    [back, { x: [x, 0], y: [y, 0], scale: [0.55, 1] }, { ...motionPresets.tactile, duration: deal, at: delay }],
+    [back, { x: [x, 0], y: [y, 0], scale: [0.55, 1], opacity: [1, 1] }, { ...motionPresets.tactile, duration: deal, at: delay }],
     [back, { transformPerspective: 520, rotateY: [0, 90], opacity: [1, 0] }, { duration: flip, at: delay + deal, ease: "easeIn" }],
     [face, { opacity: [0, 0] }, { duration: delay + deal + flip, at: 0 }],
     [face, { transformPerspective: 520, rotateY: [-90, 0], opacity: [0, 1] }, { duration: flip, ease: motionEaseOut, at: delay + deal + flip }],
@@ -33,12 +33,14 @@ function animateRewardDraw(
   };
 }
 
-export function RewardDrawCard({ children, index, deal, selected, sourcePanel, onPresented }: {
+export function RewardDrawCard({ children, index, deal, selected, sourcePanel, source, skipOnIntent, onPresented }: {
   children: ComponentChildren;
   index: number;
   deal: number | string | null;
   selected: boolean;
   sourcePanel: "hand" | "cards";
+  source?: HTMLElement | null;
+  skipOnIntent?: boolean;
   onPresented?: () => void;
 }) {
   const offer = useRef<HTMLDivElement>(null);
@@ -46,19 +48,22 @@ export function RewardDrawCard({ children, index, deal, selected, sourcePanel, o
   const back = useRef<HTMLSpanElement>(null);
   const previousSelection = useRef(selected);
   const initialDeal = useRef(deal).current;
+  const stopDraw = useRef<(() => void) | undefined>(undefined);
 
   useLayoutEffect(() => {
     if (index === 0) onPresented?.();
     const node = offer.current;
     if (initialDeal === null || !face.current || !back.current || !node || !motionAllowed()) return;
     node.dataset.gameMotion = `draw:${initialDeal}`;
-    const source = node.closest(".sg-dock")?.querySelector<HTMLElement>(`[data-panel="${sourcePanel}"]`) ?? null;
-    const stop = animateRewardDraw(back.current, face.current, source, index);
+    const origin = source ?? node.closest(".sg-dock")?.querySelector<HTMLElement>(`[data-panel="${sourcePanel}"]`) ?? null;
+    const stop = animateRewardDraw(back.current, face.current, origin, index);
+    stopDraw.current = stop;
     const preference = matchMedia("(prefers-reduced-motion: reduce)");
     preference.addEventListener("change", stop, { once: true });
     return () => {
       preference.removeEventListener("change", stop);
       stop();
+      stopDraw.current = undefined;
     };
   }, []);
 
@@ -68,7 +73,12 @@ export function RewardDrawCard({ children, index, deal, selected, sourcePanel, o
     return animatePop(offer.current, { fromScale: selected ? 0.94 : 1.03, preset: "bouncy" });
   }, [selected]);
 
-  return <div ref={offer} class="sg-offer">
+  const skip = skipOnIntent ? () => {
+    stopDraw.current?.();
+    stopDraw.current = undefined;
+  } : undefined;
+
+  return <div ref={offer} class="sg-offer" onPointerDown={skip} onFocusIn={skip}>
     <div ref={face} class="sg-offer-face">{children}</div>
     <span ref={back} hidden={initialDeal === null} class="sg-offer-back" aria-hidden="true">◆</span>
   </div>;
