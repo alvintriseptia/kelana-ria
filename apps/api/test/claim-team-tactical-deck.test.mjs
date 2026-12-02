@@ -154,12 +154,16 @@ test("C06/C16/C17 match inventory belongs to the team and authority changes acro
   assert.equal((await match.submit("a", submit)).ok, true);
   assert.equal((await match.submit("a", submit)).ok, true);
   const before = match.view("a");
-  const reservation = { reservationId: "inventory", count: 2 };
+  // Exercise inventory without adding Detour's authorized target projection or
+  // selecting Sacrifice Master, which cannot be paid as the activating card.
+  const excluded = match.snapshotState().tacticalDeck.cards.filter(card =>
+    card.cardType === "detour" || card.cardType === "sacrifice-master");
+  const reservation = { reservationId: "inventory", count: 2, exclude: ids(excluded) };
   assert.equal(match.tactical.reserve("a2", reservation).error, "captain-only");
   const offer = match.tactical.reserve("a", reservation);
   assert.equal(offer.ok, true);
   assert.deepEqual(match.view("a2").hand, []);
-  const hand = [offer.cards.find(card => card.cardType !== "sacrifice-master")];
+  const hand = [offer.cards[0]];
   assert.equal(match.tactical.resolve("a", { reservationId: "inventory", keep: ids(hand), replace: [] }).ok, true);
   assert.deepEqual(match.view("a"), { ...before, hand });
   assert.equal(match.view("a").discoveries.length, 1);
