@@ -10,6 +10,7 @@ import {
 } from "./fixtures";
 import { previews } from "./registry";
 import { useEntryPreview } from "./entry-fixture";
+import { useResultPreview } from "./result-fixture";
 import "./lab.css";
 
 type MapStatus = "ready" | "loading" | "error";
@@ -17,6 +18,7 @@ type Metrics = "all" | "no-rank" | "no-clock" | "no-score" | "none";
 
 function Lab() {
   const [count, setCount] = useState(5);
+  const [showResults, setShowResults] = useState(false);
   const [longNames, setLongNames] = useState(false);
   const [metrics, setMetrics] = useState<Metrics>("all");
   const [list, setList] = useState(false);
@@ -72,6 +74,7 @@ function Lab() {
     setList(false);
     setMapStatus("ready");
     entry.reset();
+    setShowResults(false);
   }
   function reconnect() {
     clearPending();
@@ -94,7 +97,8 @@ function Lab() {
 
   const claimed = outcome === "confirmed";
   const rows = useMemo(() => teamFixture(count, claimed, longNames), [count, claimed, longNames]);
-  const entry = useEntryPreview(rows);
+  const entry = useEntryPreview(rows, () => setShowResults(false));
+  const results = useResultPreview(rows, metrics, showResults, setShowResults);
   const own = rows.find((team) => team.id === ownId)!;
   const teams = rows.map((team) => ({
     ...team,
@@ -160,6 +164,7 @@ function Lab() {
         <button onClick={reconnect}>Simulasikan sambung ulang</button>
         <button onClick={reset}>Ulangi simulasi</button>
         {entry.controls}
+        {results.controls}
         <details>
           <summary>Indeks pratinjau</summary>
           <dl>
@@ -169,7 +174,7 @@ function Lab() {
           </dl>
         </details>
       </aside>
-      {entry.preview ?? <ClaimExperience
+      {results.preview ?? entry.preview ?? <ClaimExperience
         edition="Rediscover Blok M"
         remaining={metrics === "none" || metrics === "no-clock" ? undefined : "24:08"}
         teams={teams}

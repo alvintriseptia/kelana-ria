@@ -34,4 +34,9 @@ export const previews = [
     component: "TeamRosterLobby, RoomPreparation",
     state: "Ruang menunggu, daftar tim, persiapan siap, lambat, gagal dan sambung ulang",
   },
+  {
+    group: "Hasil pertandingan",
+    component: "ResultExperience",
+    state: "Menang, menang bersama, selesai, hasil menunggu atau gagal, dan perjalanan yang terlihat",
+  },
 ] as const;
