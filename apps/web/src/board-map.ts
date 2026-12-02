@@ -41,6 +41,7 @@ type BoardCamera = Pick<maplibregl.CameraOptions, "center" | "zoom" | "bearing" 
 export type BoardMapOptions = {
   container: HTMLElement;
   config: MapConfig;
+  localBasemap?: { style: maplibregl.StyleSpecification; credit: string };
   theme?: "player";
   start: SoloPoint;
   startSelectable?: boolean;
@@ -66,7 +67,7 @@ export type BoardMapOptions = {
   onError?: (reason: string) => void;
 };
 
-export type BoardMapUpdateOptions = Omit<BoardMapOptions, "container" | "config" | "theme">;
+export type BoardMapUpdateOptions = Omit<BoardMapOptions, "container" | "config" | "theme" | "localBasemap">;
 
 export type BoardMapHandle = {
   getCamera: () => BoardCamera | undefined;
@@ -381,6 +382,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
   const shell = container.querySelector<HTMLElement>(".board-map-shell")!;
   const attribution = shell.querySelector<HTMLElement>(".board-map-attribution")!;
+  if (options.localBasemap) attribution.textContent = options.localBasemap.credit;
   const canvasHost = container.querySelector<HTMLElement>(".board-map-canvas")!;
 
   let map: maplibregl.Map | undefined;
@@ -1187,7 +1189,9 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
   syncRadarList();
 
-  if (config.mode === "geoapify-vector" && config.styleUrl) {
+  if (options.localBasemap) {
+    initMap(options.localBasemap.style);
+  } else if (config.mode === "geoapify-vector" && config.styleUrl) {
     void fetch(absolutizeMapUrl(config.styleUrl))
       .then(async (res) => {
         if (!res.ok) throw new Error(`style-${res.status}`);

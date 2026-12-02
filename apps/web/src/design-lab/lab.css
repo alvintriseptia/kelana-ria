@@ -1,0 +1,64 @@
+body {
+  background: #e5e6df;
+  color: #192b35;
+  font:
+    500 1rem/1.5 "DM Sans Variable",
+    sans-serif;
+}
+.lab-layout {
+  min-height: 100dvh;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+}
+.lab-controls {
+  box-sizing: border-box;
+  background: #fffdf5;
+  padding: 18px;
+  width: min(100%, 440px);
+  display: grid;
+  gap: 8px;
+  order: 2;
+}
+.lab-controls h1,
+.lab-controls p {
+  margin: 0;
+}
+.lab-controls h1 {
+  font:
+    700 2rem/1 "Barlow Condensed",
+    sans-serif;
+}
+.lab-controls label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  justify-content: space-between;
+}
+.lab-controls label:has(input) {
+  justify-content: start;
+}
+.lab-controls select,
+.lab-controls button {
+  font: inherit;
+  min-height: 44px;
+  color: #163e32;
+  background: #fffdf5;
+  border: 1px solid #547267;
+  padding: 5px;
+}
+@media (min-width: 880px) {
+  .lab-layout {
+    grid-template-columns: 230px minmax(0, 1fr);
+    padding: 24px;
+    align-items: start;
+  }
+  .lab-controls {
+    order: 0;
+  }
+  .exp-play {
+    height: min(calc(100dvh - 48px), 900px);
+    box-shadow: 0 5px 30px #21372c22;
+  }
+}
