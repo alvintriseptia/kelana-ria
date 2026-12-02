@@ -67,6 +67,20 @@ try {
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(6000);
+      if (reduced) await page.addInitScript(() => {
+        Object.defineProperty(window, "AudioContext", { value: undefined });
+        Object.defineProperty(navigator, "vibrate", { value: undefined });
+      });
+      if (width === 390) await page.addInitScript(() => {
+        window.sensoryPreview = { sound: 0, vibration: 0 };
+        const start = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function (...args) {
+          window.sensoryPreview.sound++;
+          return start.apply(this, args);
+        };
+        Object.defineProperty(navigator, "vibrate", { value: () => { window.sensoryPreview.vibration++; return true; } });
+      });
+      if (width === 390) await page.clock.install();
       const faults = [];
       page.on("pageerror", (error) => faults.push(error.message));
       page.on("request", (request) => {
@@ -85,7 +99,8 @@ try {
         const undersized = await play.locator("button,input").evaluateAll((controls) => controls.flatMap((control) => {
           const box = control.getBoundingClientRect();
           return box.width && box.height && !control.closest("[inert]") && (box.width < 43.99 || box.height < 43.99)
-            ? [control.getAttribute("aria-label") || control.textContent]
+            ? [{ button: control.getAttribute("aria-label") || control.textContent, width: box.width, height: box.height,
+              minHeight: getComputedStyle(control).minHeight }]
             : [];
         }));
         assert.deepEqual(undersized, [], "44 px controls");
@@ -93,6 +108,14 @@ try {
       }
 
       await page.goto(origin + "/design-lab/");
+      const sound = page.getByLabel(/Bunyi konfirmasi/);
+      const vibration = page.getByLabel(/Getaran konfirmasi/);
+      assert.equal(await sound.isChecked(), false);
+      assert.equal(await vibration.isChecked(), false);
+      if (reduced) {
+        assert.ok(await sound.isDisabled());
+        assert.ok(await vibration.isDisabled());
+      }
       await page.locator(".exp-board[data-map-ready=true]").waitFor();
       await page.evaluate(() => { window.labCanvas = document.querySelector(".exp-board canvas"); });
       await page.evaluate(() => document.fonts.ready);
@@ -216,6 +239,13 @@ try {
         assert.equal(await stamp.count(), 1);
       }
       await capture("confirmed");
+      await button("Lihat hadiah").press("Enter");
+      await play.getByRole("heading", { name: "Kartu", exact: true }).and(page.locator(":focus")).waitFor();
+      const reward = page.getByRole("region", { name: "Hadiah Taman Literasi" });
+      await reward.getByRole("button", { name: "Shield", exact: true }).waitFor();
+      const firstDeal = await reward.locator('[data-game-motion^="draw:"]').count();
+      assert.equal(firstDeal, reduced ? 0 : 3);
+      await button("Peta").click();
       await button("Simulasikan sambung ulang").click();
       await button("Kirim ulang peristiwa klaim").click();
       assert.equal(await stamp.count(), 0);
@@ -233,6 +263,85 @@ try {
       assert.ok(await page.evaluate(() => window.labCanvas === document.querySelector(".exp-board canvas")));
       assert.ok(Math.abs(await pinDistance() - cameraDistance) < 2, "Marker spacing and camera zoom preserved");
       await capture("settled");
+      await button("Kartu").click();
+      await reward.getByRole("button", { name: "Shield", exact: true }).waitFor();
+      assert.equal(await reward.locator("[data-game-motion]").count(), 0);
+      const keep = reward.getByRole("button", { name: "Simpan pilihan" });
+      assert.ok(await keep.isDisabled());
+      await reward.getByRole("button", { name: "Shield", exact: true }).press("Enter");
+      if (width === 390) await capture("reward-choice");
+      await keep.click();
+      await reward.getByText(/Menunggu konfirmasi/).waitFor();
+      const shield = button("Periksa Shield");
+      await shield.waitFor();
+      await shield.press("Enter");
+      const inspection = page.getByRole("region", { name: "Periksa Shield" });
+      const cast = inspection.getByRole("button", { name: "Gunakan 1 Shield" });
+      assert.ok(await inspection.getByRole("heading").evaluate(node => node === document.activeElement));
+      assert.ok(await cast.isDisabled());
+      await inspection.getByRole("heading").press("Escape");
+      await shield.and(page.locator(":focus")).waitFor();
+      await shield.press("Enter");
+      await inspection.getByRole("button", { name: "Taman Literasi", exact: true }).click();
+      if (width === 390) await capture("card-inspection");
+      await cast.click();
+      await page.getByText(/Shield digunakan · Perlindungan bertambah 2 menit/).waitFor();
+      const cardStamp = page.locator('[data-fx-key^="fixture-shield-"]');
+      if (reduced) assert.equal(await cardStamp.count(), 0);
+      else await cardStamp.waitFor();
+      await button("Simulasikan sambung ulang").click();
+      await button("Kirim ulang peristiwa Shield").click();
+      assert.equal(await cardStamp.count(), 0);
+      await button("Skor").click();
+      await scorePanel.getByText("Peringkat 1 bersama", { exact: false }).waitFor();
+      await capture("reward-to-standings");
+      if (width === 390) {
+        assert.deepEqual(await page.evaluate(() => window.sensoryPreview), { sound: 0, vibration: 0 });
+        await page.clock.fastForward(5 * 60_000);
+        await button("Peta").click();
+        assert.equal(await target.getAttribute("data-protected"), "true");
+        await page.clock.fastForward(2 * 60_000);
+        await page.locator('[data-map-point="taman"]:not([data-protected])').waitFor();
+        assert.equal(await page.locator(".exp-metric b").innerText(), "3");
+        const mode = page.getByLabel("Contoh hadiah");
+        await vibration.check();
+        await mode.selectOption("full");
+        await button("Kartu").click();
+        const offeredShield = reward.getByRole("button", { name: "Shield", exact: true });
+        await offeredShield.click();
+        assert.equal(await reward.locator("[data-game-motion]").count(), 0);
+        assert.ok(await keep.isDisabled());
+        await reward.getByRole("group", { name: "Kartu untuk diganti" }).getByRole("button", { name: "Fog" }).click();
+        await keep.click();
+        await reward.waitFor({ state: "hidden" });
+        await page.getByRole("list", { name: "Inventaris tim" }).getByRole("listitem").nth(4).waitFor();
+        assert.equal(await page.getByRole("list", { name: "Inventaris tim" }).getByRole("listitem").count(), 5);
+        assert.deepEqual(await page.evaluate(() => window.sensoryPreview), { sound: 0, vibration: 1 });
+        await vibration.uncheck();
+        await sound.check();
+        await mode.selectOption("reject");
+        await offeredShield.click();
+        await keep.click();
+        await reward.getByText(/Menunggu konfirmasi/).waitFor();
+        await button("Simulasikan sambung ulang").press("Enter");
+        assert.equal(await offeredShield.getAttribute("aria-pressed"), "true");
+        await keep.click();
+        await page.getByRole("alert").getByText(/Pilihan belum dikonfirmasi/).waitFor();
+        assert.equal(await offeredShield.getAttribute("aria-pressed"), "true");
+        await keep.and(page.locator(":focus")).waitFor();
+        await keep.click();
+        await shield.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.sensoryPreview), { sound: 1, vibration: 1 });
+        await sound.uncheck();
+        await mode.selectOption("expired");
+        await page.getByText("Waktu hadiah habis. Penemuan tetap tercatat.").waitFor();
+        assert.equal(await keep.count(), 0);
+        await page.getByLabel("Tema visual").selectOption("arunika");
+        await play.getByRole("heading", { name: "Kota Arunika" }).waitFor();
+        await capture("second-theme");
+      }
+      await button("Peta").click();
+      assert.ok(await page.evaluate(() => window.labCanvas === document.querySelector(".exp-board canvas")));
       const statePicker = page.getByLabel("Status misi");
       await statePicker.focus();
       await chooseState("confirmed");
@@ -351,7 +460,7 @@ try {
       await button("Tutup pratinjau hasil").click();
       await page.getByRole("navigation", { name: "Navigasi permainan" }).waitFor();
       assert.deepEqual(faults, []);
-      report.phones.push({ width, height, reduced });
+      report.phones.push({ width, height, reduced, firstDeal, replayedAfterReconnect: 0 });
       console.log(width + "×" + height + " passed · " + (reduced ? "reduced" : "normal") + " motion");
     } finally {
       await context.tracing.stop({ path: join(results, "flow-" + width + ".zip") });
@@ -366,7 +475,7 @@ try {
   assert.ok(Math.abs(box.x + box.width / 2 - 640) < 1);
   await desktop.close();
 
-  const labNames = /design-lab|literasi-pavilion|ClaimExperience|ExperienceBoard|EntryExperience|ResultExperience/;
+  const labNames = /design-lab|literasi-pavilion|ClaimExperience|ExperienceBoard|EntryExperience|ResultExperience|ExperienceCards|experience-cards/;
   for (const filename of await readdir(dist, { recursive: true })) assert.doesNotMatch(filename, labNames);
   for (const path of [".vite/manifest.json", "sw.js"]) {
     assert.doesNotMatch(await readFile(join(dist, path), "utf8"), labNames);

@@ -1,0 +1,126 @@
+.exp-card-experience { display: grid; gap: 0.75rem; }
+.exp-card-panel {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.65rem;
+  border: 1px solid #597267;
+  border-radius: 0.65rem;
+  background: #fffdf5;
+}
+.exp-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.3rem;
+  align-items: baseline;
+}
+.exp-card-heading > strong { font-variant-numeric: tabular-nums; color: var(--exp-forest); }
+.exp-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: 0.45rem;
+}
+.exp-card-hand { list-style: none; padding: 0; }
+.exp-card-grid .sg-offer { position: relative; min-width: 0; }
+.exp-card-grid .sg-offer-face { height: 100%; }
+.exp-card-grid .sg-offer-back:not([hidden]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--exp-lime);
+  border-radius: 0.5rem;
+  background: repeating-linear-gradient(135deg, #104a40 0 8px, #1d5d4d 8px 16px);
+  color: #fffdf5;
+  font-size: 1.5rem;
+  opacity: 0;
+  pointer-events: none;
+}
+.exp-card, .exp-card-quiet {
+  border: 1px solid #597267;
+  border-radius: 0.5rem;
+  background: #fffdf5;
+  font-weight: 700;
+}
+.exp-play :is(.exp-card, .exp-card-quiet, .exp-card-panel .exp-primary) { min-height: 46px; min-width: 46px; }
+.exp-card { width: 100%; height: 100%; padding: 0; text-align: start; }
+.exp-card-quiet { padding: 0.5rem 0.75rem; }
+.exp-card[aria-pressed="true"], .exp-card-quiet[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 2px var(--exp-forest);
+  background: #f0f6df;
+}
+.exp-card:focus-visible, .exp-card-quiet:focus-visible { outline-offset: 2px; }
+.exp-card:active:not(:disabled) { transform: scale(0.97); }
+.exp-card-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.exp-card-inspect { border-block: 1px solid #d0d9c5; }
+.exp-card-inspect .tabletop-card-face strong { display: none; }
+.exp-card-experience .tabletop-card-face {
+  --exp-card-kind: #e4eed5;
+  display: grid;
+  align-content: start;
+  gap: 0.2rem;
+  padding: 0.55rem;
+  overflow-wrap: anywhere;
+}
+.exp-card-experience .tabletop-card-face[data-category="curse"] { --exp-card-kind: #f2dedb; }
+.exp-card-experience .tabletop-card-face[data-category="power"] { --exp-card-kind: #f7e8ba; }
+.exp-card-experience .tabletop-card-face[data-category="espionage"] { --exp-card-kind: #e7e9fa; }
+.exp-card-experience .tabletop-card-kind {
+  justify-self: start;
+  color: #163e32;
+  background: var(--exp-card-kind);
+  font-size: 0.72rem;
+  padding: 0.12rem 0.3rem;
+  border-radius: 0.25rem;
+}
+.exp-card-experience .tabletop-card-face small { color: #425e52; }
+.exp-card-feedback, .exp-notices p {
+  padding: 0.45rem 0.6rem;
+  border-inline-start: 3px solid var(--exp-forest);
+  background: #edf3dc;
+}
+.exp-card-feedback[data-tone="error"] { border-color: #864131; background: #f5e4db; }
+.exp-notices { display: grid; gap: 0.35rem; margin-top: 0.7rem; }
+.exp-notices strong { display: block; }
+.exp-notices [data-kind="ambient"] { background: #fffdf5; }
+.exp-notices [data-kind="direct"] { border-color: #375a92; background: #e5edf8; }
+.exp-dock button { position: relative; }
+.exp-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.exp-dock-reward {
+  position: absolute;
+  inset: 0.42rem 23% auto auto;
+  width: 0.58rem;
+  height: 0.58rem;
+  rotate: 45deg;
+  border: 1px solid var(--exp-forest);
+  background: var(--exp-lime);
+}
+.exp-play[data-theme="arunika"] .exp-header { box-shadow: inset 0 -4px #e9a95c; }
+.exp-play[data-theme="arunika"] .exp-header h1 { letter-spacing: 0.03em; }
+.exp-stage [data-fx-key^="fixture-shield-"]::before,
+.exp-stage [data-fx-key^="fixture-shield-"]::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  animation: exp-card-impact 580ms ease-out both;
+}
+.exp-stage [data-fx-key^="fixture-shield-"]::before {
+  inset: 0 18%;
+  background: linear-gradient(105deg, transparent 30%, #fff8cc85 48%, transparent 70%);
+}
+.exp-stage [data-fx-key^="fixture-shield-"]::after {
+  inset: -0.35rem 0;
+  background: var(--exp-lime);
+  clip-path: polygon(1% 82%, 5% 70%, 3% 92%, 1% 82%, 88% 8%, 93% 0, 90% 17%, 88% 8%, 98% 70%, 100% 92%, 95% 81%, 98% 70%);
+}
+@keyframes exp-card-impact {
+  from { opacity: 0.9; transform: translateX(-15%) scale(0.85); }
+  to { opacity: 0; transform: translateX(15%) scale(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .exp-card-grid .sg-offer-back { visibility: hidden; }
+  .exp-card-grid .sg-offer-face { opacity: 1 !important; transform: none !important; }
+  .exp-card:active:not(:disabled) { transform: none; }
+  .exp-stage [data-fx-key^="fixture-shield-"]::before,
+  .exp-stage [data-fx-key^="fixture-shield-"]::after { animation: none; display: none; }
+}
