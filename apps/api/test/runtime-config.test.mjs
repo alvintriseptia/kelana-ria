@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { request as httpRequest } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { DatabaseSync } from "node:sqlite";
+import { test } from "node:test";
+import { createSoloServer } from "../dist/index.js";
+import { bindRuntimeDatabase, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
+
+const origin = "https://play.example.test";
+const publicEnv = {
+  KELANA_ENV: "public",
+  KELANA_DATABASE_PATH: join(tmpdir(), "public-profile.sqlite"),
+  KELANA_PUBLIC_ORIGIN: origin,
+  KELANA_TRUSTED_PROXY_IP: "127.0.0.1",
+  EMAIL_API_KEY: "synthetic-email-token",
+  EMAIL_FROM: "game@example.test",
+};
+const stagingEnv = {
+  KELANA_ENV: "staging",
+  NODE_ENV: "production",
+  KELANA_STAGING_DATABASE_PATH: join(tmpdir(), "staging-profile.sqlite"),
+};
+const headers = { Host: "play.example.test", "X-Forwarded-Proto": "https", Origin: origin };
+
+function listen(options) {
+  const server = createSoloServer(options);
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
+    resolve({
+      url: "http://127.0.0.1:" + server.address().port,
+      close: () => new Promise((done) => server.close(done)),
+    });
+  }));
+}
+
+function request(url, options = {}) {
+  return new Promise((resolve, reject) => {
+    const client = httpRequest(url, options, (response) => {
+      const chunks = [];
+      response.on("data", (chunk) => chunks.push(chunk));
+      response.on("end", () => resolve(new Response(Buffer.concat(chunks), {
+        status: response.statusCode, headers: response.headers,
+      })));
+      response.on("error", reject);
+    });
+    client.on("error", reject);
+    client.end(options.body);
+  });
+}
+
+const post = (url, body, extra = {}) => request(url + "/api/rulebooks", {
+  method: "POST", headers: { "content-type": "application/json", ...extra }, body: JSON.stringify(body),
+});
+
+test("local/test defaults, staging-only credentials, and public launch requirements are explicit", () => {
+  assert.equal(readRuntimeConfig({}).mode, "local");
+  assert.equal(readRuntimeConfig({ NODE_ENV: "development" }).allowSandboxAuthOtp, true);
+  assert.equal(readRuntimeConfig({ NODE_ENV: "test", ALLOW_HIDE_SEEK_QA: "1" }).allowHideSeekQa, true);
+  assert.equal(readRuntimeConfig({ ...stagingEnv, ALLOW_SANDBOX_AUTH_OTP: "true" }).allowSandboxAuthOtp, true);
+  assert.equal(readRuntimeConfig({
+    ...stagingEnv, KELANA_STAGING_MIDTRANS_SERVER_KEY: "SB-Mid-server-synthetic",
+  }).providerEnv.MIDTRANS_SERVER_KEY, "SB-Mid-server-synthetic");
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, EMAIL_API_KEY: "unscoped" }), /EMAIL_API_KEY/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_DATABASE_PATH: "/generic.sqlite" }), /KELANA_DATABASE_PATH/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, HOST: "0.0.0.0" }), /HOST/);
+  assert.equal(readRuntimeConfig(publicEnv).secureCookie, true);
+  assert.equal(readRuntimeConfig({ ...publicEnv, KELANA_ENV: "production" }).mode, "public");
+  assert.throws(() => readRuntimeConfig({ NODE_ENV: "production", KELANA_ENV: "local" }), /NODE_ENV/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_ENV: "unknown" }), /KELANA_ENV/);
+  for (const [name, value] of [
+    ["EMAIL_API_KEY", ""], ["KELANA_DATABASE_PATH", ":memory:"], ["KELANA_PUBLIC_ORIGIN", "http://play.example.test"],
+    ["KELANA_TRUSTED_PROXY_IP", "127.0.0.0/8"], ["SOLO_SECURE_COOKIE", "0"], ["PORT", "65536"],
+    ["ALLOW_SIMULATED_LOCATION", "1"], ["ALLOW_SANDBOX_AUTH_OTP", "true"], ["ALLOW_HIDE_SEEK_QA", "1"],
+    ["ALLOW_RULEBOOK_SANDBOX_CHECKOUT", "1"], ["ALLOW_OFFICIAL_PREVIEW", "1"],
+    ["MIDTRANS_SERVER_KEY", "SB-Mid-server-synthetic"], ["OSM_POI_MODE", "fixture"],
+    ["CLOUDFLARE_API_TOKEN", "unpaired-synthetic-token"],
+    ["EMAIL_API_BASE_URL", "https://synthetic-secret@example.test"],
+  ]) {
+    assert.throws(() => readRuntimeConfig({ ...publicEnv, [name]: value }), (error) => {
+      assert.ok(error.message.includes(name), error.message);
+      assert.doesNotMatch(error.message, /synthetic-secret|unpaired-synthetic-token|server-synthetic/);
+      return true;
+    });
+  }
+});
+
+test("hosted database roles survive restart and reject shared or unmarked staging data", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "kelana-runtime-"));
+  try {
+    const stage = join(folder, "stage.sqlite");
+    const live = join(folder, "live.sqlite");
+    bindRuntimeDatabase(stage, "staging");
+    bindRuntimeDatabase(stage, "staging");
+    bindRuntimeDatabase(live, "public");
+    bindRuntimeDatabase(live, "public");
+    assert.throws(() => bindRuntimeDatabase(live, "staging"), /KELANA_STAGING_DATABASE_PATH/);
+    assert.throws(() => bindRuntimeDatabase(stage, "public"), /KELANA_DATABASE_PATH/);
+    const old = join(folder, "old.sqlite");
+    const database = new DatabaseSync(old);
+    database.exec("CREATE TABLE existing_records (id INTEGER)");
+    database.close();
+    assert.throws(() => bindRuntimeDatabase(old, "staging"), /KELANA_STAGING_DATABASE_PATH/);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("proxy trust derives from the socket and requires HTTPS, configured Host and matching browser Origin", () => {
+  const proxy = readRuntimeConfig(publicEnv).proxy;
+  const request = { socket: { remoteAddress: "::ffff:127.0.0.1" }, headers: {
+    host: "play.example.test", "x-forwarded-proto": "https", origin,
+  } };
+  assert.equal(trustedHttpsRequest(request, proxy), true);
+  assert.equal(trustedHttpsRequest({ ...request, socket: { remoteAddress: "192.0.2.3" } }, proxy), false);
+  for (const [name, value] of [
+    ["host", "foreign.example.test"], ["x-forwarded-proto", "https,http"], ["origin", "https://foreign.example.test"],
+  ]) {
+    assert.equal(trustedHttpsRequest({ ...request, headers: { ...request.headers, [name]: value } }, proxy), false);
+  }
+});
+
+test("public runtime retains supported play, issues Secure cookies, and denies private fixture and checkout routes", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "kelana-public-"));
+  const databasePath = join(folder, "game.sqlite");
+  let fixture;
+  let server;
+  try {
+    fixture = await listen({ databasePath, allowHideSeekQa: true });
+    const pack = { packId: "official-jakarta-compact-seek", version: 3, mode: "group" };
+    const qa = await post(fixture.url, { type: "create-free-room", ...pack, qa: true });
+    const qaRecord = await qa.json();
+    assert.ok(qa.ok, JSON.stringify(qaRecord));
+    const qaCookie = qa.headers.get("set-cookie").split(";")[0];
+    await fixture.close();
+    fixture = undefined;
+
+    const config = readRuntimeConfig({ ...publicEnv, KELANA_DATABASE_PATH: databasePath });
+    bindRuntimeDatabase(databasePath, "public");
+    assert.throws(() => createSoloServer({ runtimeMode: "public" }), /public server options/);
+    const emailAdapter = { mode: "http-transactional", sendOtp() { throw new Error("Provider must not be called"); } };
+    server = await listen({ databasePath, runtimeMode: "public", httpsProxy: config.proxy, secureCookie: config.secureCookie, emailAdapter });
+    assert.equal((await request(server.url + "/api/health")).status, 403);
+    const health = await request(server.url + "/api/health", { headers });
+    assert.equal(health.status, 200);
+    const data = await health.json();
+    assert.equal(data.runtimeMode, "public");
+    assert.equal(data.allowSimulatedLocation, false);
+    assert.doesNotMatch(JSON.stringify(data), /synthetic-email-token|game@example.test|game\.sqlite|proxy/);
+
+    const catalog = await request(server.url + "/api/rulebooks/catalog", { headers: { ...headers, Cookie: qaCookie } });
+    assert.equal(catalog.status, 200);
+    assert.ok(!(await catalog.json()).activeRooms.some((room) => room.roomCode === qaRecord.roomCode));
+
+    const room = await post(server.url, { type: "create-free-room", ...pack }, headers);
+    assert.equal(room.status, 200, await room.text());
+    assert.match(room.headers.get("set-cookie"), /; Secure/);
+    for (const path of [
+      "/api/rulebooks/rooms/" + qaRecord.roomCode,
+      "/api/rulebooks/claim-team/tabletop/rediscover-blok-m/1/events",
+      "/api/rulebooks/claim-team/rediscover-blok-m/1/submit",
+    ]) {
+      assert.equal((await request(server.url + path, { headers: { ...headers, Cookie: qaCookie } })).status, 404);
+    }
+    for (const body of [
+      { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "competitive-tabletop" },
+      { type: "join-room", roomCode: qaRecord.roomCode, name: "QA" },
+    ]) assert.equal((await post(server.url, body, headers)).status, 404);
+    for (const body of [
+      { type: "create-free-room", ...pack, qa: true }, { type: "start-draft-playtest", ...pack },
+    ]) assert.equal((await post(server.url, body, headers)).status, 403);
+    assert.equal((await request(server.url + "/api/rulebooks/midtrans-notification", { method: "POST", headers })).status, 403);
+  } finally {
+    await server?.close();
+    await fixture?.close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test("entry point rejects invalid public configuration and the seeder cannot create public previews", () => {
+  const base = { PATH: process.env.PATH, NODE_NO_WARNINGS: "1", KELANA_ENV: "public" };
+  const exec = (entry, args, env) => spawnSync(process.execPath, [fileURLToPath(new URL(entry, import.meta.url)), ...args], { env, encoding: "utf8" });
+  const startup = exec("../dist/index.js", [], base);
+  assert.equal(startup.status, 1);
+  assert.match(startup.stderr, /Invalid runtime configuration:/);
+  assert.doesNotMatch(startup.stdout, /listening/);
+  const seed = exec("../scripts/seed-official.mjs", ["--mode", "preview", "--dry-run"], base);
+  assert.equal(seed.status, 1);
+  assert.match(seed.stderr, /production-preview-prohibited/);
+});

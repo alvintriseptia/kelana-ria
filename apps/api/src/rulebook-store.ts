@@ -2614,6 +2614,10 @@ export function rulebookStore(
     return Boolean(liveRooms.get(roomCode)?.pass.draftPlaytest);
   }
 
+  function isQaRoom(roomCode: string): boolean {
+    return Boolean(liveRooms.get(roomCode)?.qa);
+  }
+
   function qaLocation(roomCode: string, credential: string, locationId: string, now: number): LocationFix | undefined {
     const session = liveRooms.get(roomCode);
     if (!session?.qa || session.pass.fieldTestId) return undefined;
@@ -3357,7 +3361,7 @@ export function rulebookStore(
     if (mode === "preview") {
       const nodeEnv = (env.NODE_ENV ?? "").toLowerCase();
       const kelanaEnv = (env.KELANA_ENV ?? "").toLowerCase();
-      if (nodeEnv === "production" || kelanaEnv === "production") {
+      if (nodeEnv === "production" || kelanaEnv === "production" || kelanaEnv === "public") {
         return { ok: false, error: "production-preview-prohibited" };
       }
       const organizer = organizerUserId?.trim();
@@ -3654,6 +3658,7 @@ export function rulebookStore(
     previewFieldInvite,
     joinFieldTest,
     isDraftPlaytestRoom,
+    isQaRoom,
     migrateOwner,
     createOrder,
     viewCatalogOrder,

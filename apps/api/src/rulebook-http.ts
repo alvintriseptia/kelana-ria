@@ -107,9 +107,13 @@ export function rulebookHandler(
   allowSandboxAuthOtp = false,
   osmPoiOptions: OsmPoiCuratorOptions = {},
   studioAi = createStudioAiCoCreator({ now }, store.studioKnowledge.retrieveStudioContext),
+  allowPrivateFixtures = true,
 ): RulebookRequestHandler {
   const poiCurator = createOsmPoiCurator({ ...osmPoiOptions, now });
   const chat = createStudioAiChat(studioAi, store.studioKnowledge, { ...osmPoiOptions, now }, now);
+  const hiddenPreview = (record: StoredRulebookRecord) => !allowPrivateFixtures && record.isOfficial &&
+    record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta &&
+    record.pack.meta.schemaVersion === "claim-city-rulebook-v2";
   const activeSseStreams = new Set<() => void>();
 
   function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: Parameters<Store["subscribeClaimTeam"]>[0]) {
@@ -159,7 +163,7 @@ export function rulebookHandler(
 
   function resolveQaFix(action: Record<string, unknown>, roomCode: string, cred: string, ts: number): boolean {
     if (!isObject(action.fix) || !("qaLocationId" in action.fix)) return true;
-    if ((!allowHideSeekQa && !store.isDraftPlaytestRoom(roomCode)) || typeof action.fix.qaLocationId !== "string") {
+    if ((!allowHideSeekQa && !(allowPrivateFixtures && store.isDraftPlaytestRoom(roomCode))) || typeof action.fix.qaLocationId !== "string") {
       return false;
     }
     const fix = store.qaLocation(roomCode, cred, action.fix.qaLocationId, ts);
@@ -317,7 +321,7 @@ export function rulebookHandler(
       json(response, 200, {
         editions: store.listPublicListings(undefined, true),
         sharedRecaps: store.listPublicRecaps(),
-        activeRooms: member ? store.listActiveRooms(member, ts) : [],
+        activeRooms: member ? store.listActiveRooms(member, ts).filter(room => allowPrivateFixtures || !store.isQaRoom(room.roomCode)) : [],
         ownedPackIds: ownership.ownedPackIds,
         entitlements: ownership.entitlements,
         allowSandboxCheckout,
@@ -379,7 +383,7 @@ export function rulebookHandler(
         json(response, 200, {
           role,
           listings,
-          versions: versions.filter(record => !format || record.format === format).map(record => studioRecord(record, store)),
+          versions: versions.filter(record => !hiddenPreview(record) && (!format || record.format === format)).map(record => studioRecord(record, store)),
           earnings,
           communities,
           ownedPackIds: ownership.ownedPackIds,
@@ -401,6 +405,16 @@ export function rulebookHandler(
         allowSandboxCheckout,
       });
       return;
+    }
+
+    if (!allowPrivateFixtures) {
+      const room = /^\/api\/rulebooks\/rooms\/([^/]+)/.exec(path);
+      if (path.startsWith("/api/rulebooks/claim-team/") || (room && store.isQaRoom(normalizeRoomCode(decodeURIComponent(room[1]))))) {
+        return json(response, 404, { error: "not-found" }, privateResponse);
+      }
+      if (path === "/api/rulebooks/midtrans-notification") {
+        return json(response, 403, { error: "checkout-unavailable" });
+      }
     }
 
     const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
@@ -586,6 +600,9 @@ export function rulebookHandler(
       return json(response, 400, { error: "invalid-request" });
     }
     if (!isObject(body)) return json(response, 400, { error: "invalid-request" });
+    if (!allowPrivateFixtures && typeof body.roomCode === "string" && store.isQaRoom(normalizeRoomCode(body.roomCode))) {
+      return json(response, 404, { error: "not-found" }, privateResponse);
+    }
     if (claimTeamUpload && uploadSession) {
       const authenticated = () => resolveUser?.(request, undefined, now())?.userId === uploadSession.user.userId;
       if (!authenticated()) return json(response, 401, { error: "auth-required" }, privateResponse);
@@ -958,6 +975,7 @@ export function rulebookHandler(
           type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "read-claim-team-match" ||
           type === "claim-team-match-action" || type === "read-claim-team-history") {
+        if (!allowPrivateFixtures) return json(response, 404, { error: "not-found" }, privateResponse);
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const draft = studioDraftInput(body.packId, body.version);
@@ -1000,6 +1018,7 @@ export function rulebookHandler(
         return;
       }
       if (type === "start-draft-playtest" || type === "start-admin-playtest") {
+        if (!allowPrivateFixtures) return json(response, 403, { error: "seek-qa-disabled" }, privateResponse);
         const access = type === "start-admin-playtest" ? "admin" : "creator";
         const signedIn = access === "admin" ? requireAdmin(request, response, ts) : requireSignedIn(request, response, ts);
         if (!signedIn) return;
@@ -1094,7 +1113,7 @@ export function rulebookHandler(
       const roomCode = type === "join-room" ? normalizeRoomCode(body.roomCode) : String(body.roomCode ?? "");
       const roomTs = store.roomTime(roomCode, ts);
       if (type === "seek-qa-advance" || type === "qa-advance") {
-        if (!allowHideSeekQa && !store.isDraftPlaytestRoom(roomCode)) {
+        if (!allowHideSeekQa && !(allowPrivateFixtures && store.isDraftPlaytestRoom(roomCode))) {
           return json(response, 403, { error: "seek-qa-disabled" });
         }
         const { step, actionId, expectedDeadline } = body;

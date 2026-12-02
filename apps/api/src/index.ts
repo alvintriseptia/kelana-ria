@@ -33,6 +33,7 @@ import { mapHandler, type MapProxyOptions } from "./map-http.js";
 import { rulebookHandler } from "./rulebook-http.js";
 import { rulebookStore } from "./rulebook-store.js";
 import { staticHandler } from "./static-http.js";
+import { bindRuntimeDatabase, readRuntimeConfig, trustedHttpsRequest, type HttpsProxy, type RuntimeMode } from "./runtime-config.js";
 import {
   filterTransitCatalog,
   loadJakartaTransitCatalog,
@@ -302,6 +303,8 @@ export type GameServerOptions = {
   databasePath?: string;
   now?: () => number;
   secureCookie?: boolean;
+  runtimeMode?: RuntimeMode;
+  httpsProxy?: HttpsProxy;
   midtrans?: MidtransAdapter;
   emailAdapter?: EmailOtpAdapter;
   mapProxy?: MapProxyOptions;
@@ -321,6 +324,8 @@ export function createSoloServer({
   databasePath = defaultDatabasePath,
   now = Date.now,
   secureCookie = false,
+  runtimeMode,
+  httpsProxy,
   midtrans,
   emailAdapter,
   mapProxy,
@@ -335,6 +340,12 @@ export function createSoloServer({
   osmPoi,
   studioAi,
 }: GameServerOptions = {}) {
+  const publicRuntime = runtimeMode === "public";
+  if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
+      allowSimulatedLocation || allowHideSeekQa || allowRulebookSandboxCheckout || allowSandboxAuthOtp ||
+      osmPoi?.mode === "fixture" || (studioAi?.mode && studioAi.mode !== "live"))) {
+    throw new Error("Invalid runtime configuration: public server options");
+  }
   const auth = authStore(databasePath, { adminEmails });
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
@@ -361,6 +372,7 @@ export function createSoloServer({
     allowSandboxAuthOtp,
     osmPoi,
     studioCoCreator,
+    !publicRuntime,
   );
   const handleMap = mapHandler(mapProxy);
   const handleStatic = staticDir ? staticHandler(staticDir) : undefined;
@@ -368,10 +380,14 @@ export function createSoloServer({
   const resolvedDemoVideoYoutubeId = parseYoutubeVideoId(demoVideoYoutubeId);
   const server = createServer({ requestTimeout: 15_000 }, async (request, response) => {
     try {
+      if (httpsProxy && !trustedHttpsRequest(request, httpsProxy)) {
+        return json(response, 403, { error: "https-origin-required" }, { "Cache-Control": "no-store" });
+      }
       const url = new URL(request.url ?? "/", "http://localhost");
       if (request.method === "GET" && url.pathname === "/api/health") {
         json(response, 200, {
           ok: true,
+          ...(runtimeMode ? { runtimeMode } : {}),
           aiMode: healthMeta?.aiMode ?? "prepared-fallback",
           routeMode: healthMeta?.routeMode ?? "prepared-fallback",
           studioAiMode: studioCoCreator.mode,
@@ -433,7 +449,8 @@ export function createSoloServer({
       json(response, 404, { error: "not-found" });
     } catch (error) {
       if (request.aborted) return;
-      console.error("Game API request failed", error);
+      if (publicRuntime || runtimeMode === "staging") console.error("Game API request failed");
+      else console.error("Game API request failed", error);
       json(response, 500, { error: "server-error" });
     }
   });
@@ -454,42 +471,55 @@ export function createSoloServer({
 export const createGameServer = createSoloServer;
 
 if (import.meta.main) {
-  const host = process.env.HOST ?? "127.0.0.1";
-  const port = Number(process.env.PORT ?? 8787);
-  const providers = createProvidersFromEnv(process.env);
-  const defaultWebDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
-  const staticDir = process.env.WEB_DIST_DIR || (process.env.SERVE_WEB === "1" ? defaultWebDist : undefined);
-  const allowSimulatedLocation =
-    process.env.ALLOW_SIMULATED_LOCATION === "1" || process.env.NODE_ENV === "development";
-  const allowSandboxAuthOtp =
-    process.env.ALLOW_SANDBOX_AUTH_OTP === "1" || process.env.NODE_ENV === "development";
-  const server = createSoloServer({
-    databasePath: process.env.KELANA_DATABASE_PATH ?? process.env.SOLO_DATABASE_PATH,
-    secureCookie: process.env.SOLO_SECURE_COOKIE === "1",
-    staticDir,
-    allowSimulatedLocation,
-    allowHideSeekQa: process.env.ALLOW_HIDE_SEEK_QA === "1",
-    allowRulebookSandboxCheckout: process.env.ALLOW_RULEBOOK_SANDBOX_CHECKOUT === "1",
-    allowSandboxAuthOtp,
-    adminEmails: process.env.ADMIN_EMAILS?.split(","),
-    demoVideoYoutubeId: process.env.DEMO_VIDEO_YOUTUBE_ID,
-    osmPoi: {
-      overpassApiUrl: process.env.OVERPASS_API_URL,
-      nominatimApiUrl: process.env.NOMINATIM_API_URL,
-      mode: process.env.OSM_POI_MODE === "fixture" ? "fixture" : "live",
-    },
-    healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },
-    studioAi: studioAiOptionsFromEnv(process.env),
-    mapProxy: {
-      geoapifyApiKey: process.env.GEOAPIFY_API_KEY,
-      geoapifyMapsBaseUrl: process.env.GEOAPIFY_MAPS_BASE_URL,
-      getRoutingRequestCount: () =>
-        providers.events.filter((event) => event.kind === "walking-route" && event.creditsUsed > 0).length,
-    },
-  });
-  server.listen(port, host, () => {
-    console.log(
-      `Kelana Ria server listening on http://${host}:${port} (ai=${providers.aiMode}, routes=${providers.routeMode}, web=${staticDir ? "enabled" : "api-only"}, qaSim=${allowSimulatedLocation})`,
-    );
-  });
+  try {
+    const env = process.env;
+    const runtime = readRuntimeConfig(env);
+    const { mode, providerEnv, proxy, databasePath } = runtime;
+    if (databasePath && (mode === "public" || mode === "staging")) bindRuntimeDatabase(databasePath, mode);
+    const providers = createProvidersFromEnv(providerEnv);
+    const defaultWebDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
+    const staticDir = env.WEB_DIST_DIR || (env.SERVE_WEB === "1" ? defaultWebDist : undefined);
+    const server = createSoloServer({
+      databasePath,
+      runtimeMode: mode,
+      httpsProxy: proxy,
+      secureCookie: runtime.secureCookie,
+      staticDir,
+      allowSimulatedLocation: runtime.allowSimulatedLocation,
+      allowHideSeekQa: runtime.allowHideSeekQa,
+      allowRulebookSandboxCheckout: runtime.allowRulebookSandboxCheckout,
+      allowSandboxAuthOtp: runtime.allowSandboxAuthOtp,
+      emailAdapter: createEmailOtpAdapterFromEnv(providerEnv, { allowSandboxFallback: runtime.allowSandboxAuthOtp }),
+      midtrans: createMidtransAdapterFromEnv(providerEnv),
+      adminEmails: env.ADMIN_EMAILS?.split(","),
+      demoVideoYoutubeId: env.DEMO_VIDEO_YOUTUBE_ID,
+      osmPoi: {
+        overpassApiUrl: providerEnv.OVERPASS_API_URL,
+        nominatimApiUrl: providerEnv.NOMINATIM_API_URL,
+        mode: env.OSM_POI_MODE === "fixture" ? "fixture" : "live",
+      },
+      healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },
+      studioAi: studioAiOptionsFromEnv(providerEnv),
+      mapProxy: {
+        geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
+        geoapifyMapsBaseUrl: providerEnv.GEOAPIFY_MAPS_BASE_URL,
+        getRoutingRequestCount: () =>
+          providers.events.filter((event) => event.kind === "walking-route" && event.creditsUsed > 0).length,
+      },
+    });
+    server.on("error", () => {
+      console.error("Kelana Ria could not bind its configured server address.");
+      process.exitCode = 1;
+    });
+    server.listen(runtime.port, runtime.host, () => {
+      const address = server.address();
+      const port = address && typeof address === "object" ? address.port : runtime.port;
+      console.log(`Kelana Ria server listening on port ${port} (mode=${mode}, ai=${providers.aiMode}, routes=${providers.routeMode}, web=${staticDir ? "enabled" : "api-only"})`);
+    });
+  } catch (error) {
+    const message = error instanceof Error && error.message.startsWith("Invalid runtime configuration:")
+      ? error.message : "Kelana Ria could not initialize its runtime.";
+    console.error(message);
+    process.exitCode = 1;
+  }
 }

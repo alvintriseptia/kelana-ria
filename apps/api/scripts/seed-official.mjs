@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import path from "node:path";
+import { bindRuntimeDatabase, runtimeMode } from "../dist/runtime-config.js";
 import { authStore, loadVersionedOfficialClaimBundles, rulebookStore } from "../dist/index.js";
 
 const UNSAFE_PROD_PREVIEW_FLAGS = [
@@ -72,8 +73,8 @@ try {
     fail("invalid-version", { message: "--version must be a positive integer." });
   }
   const envName = (process.env.NODE_ENV ?? "").toLowerCase();
-  const kelanaEnv = (process.env.KELANA_ENV ?? "").toLowerCase();
-  const isProd = envName === "production" || kelanaEnv === "production";
+  const mode = runtimeMode(process.env);
+  const isProd = envName === "production" || mode === "public";
   if (isProd) {
     if (args.mode === "preview") {
       fail("production-preview-prohibited", { message: "Preview seeding is prohibited in production." });
@@ -84,11 +85,12 @@ try {
     }
   }
 
-  const dbPath =
-    args.db ??
-    process.env.KELANA_DATABASE_PATH ??
-    process.env.RULEBOOK_DB_PATH ??
-    process.env.SOLO_DATABASE_PATH ??
+  const stagedDb = process.env.KELANA_STAGING_DATABASE_PATH;
+  if (mode === "staging" && (args.db || process.env.KELANA_DATABASE_PATH || process.env.RULEBOOK_DB_PATH || process.env.SOLO_DATABASE_PATH)) {
+    fail("isolated-staging-database-required", { message: "Set KELANA_STAGING_DATABASE_PATH for staging seed operations." });
+  }
+  const dbPath = (mode === "staging" ? stagedDb :
+    args.db ?? process.env.KELANA_DATABASE_PATH ?? process.env.RULEBOOK_DB_PATH ?? process.env.SOLO_DATABASE_PATH) ??
     (args.dryRun ? ":memory:" : undefined);
   if (!dbPath) {
     fail("db-path-required", {
@@ -96,6 +98,10 @@ try {
     });
   }
   const resolvedDb = dbPath === ":memory:" ? ":memory:" : path.resolve(dbPath);
+  if (!args.dryRun && (mode === "staging" || mode === "public")) {
+    if (resolvedDb === ":memory:" || !path.isAbsolute(dbPath)) fail("invalid-hosted-database-path");
+    bindRuntimeDatabase(resolvedDb, mode);
+  }
   const auth = authStore(resolvedDb);
   const store = rulebookStore(resolvedDb, {
     hasAccount: auth.hasUser,

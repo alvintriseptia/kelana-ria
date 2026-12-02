@@ -74,6 +74,8 @@ Open `http://127.0.0.1:8787/?play=rulebook-seek` and choose **Buat Ruang QA** on
 
 QA rooms are temporary and require explicit server opt-in. Run the two-seat browser test with `npm run qa:seek-mode --workspace @kelana-ria/web`.
 
+See the [runtime profiles and configuration](docs/qa/runtime-configuration.md) for staging and public startup.
+
 ## Studio Kreator & Midtrans sandbox checkout
 
 Open **Studio Kreator** (`/?play=rulebook-studio`) and sign in with Email OTP to clone an official template, edit map points and rules, submit for editorial review, and publish to `/catalog`. Use a Hide & Seek pack to run a private live playtest (`Main Uji Coba (Draf)`) or test one-time checkout.

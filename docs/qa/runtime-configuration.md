@@ -1,0 +1,34 @@
+# Runtime profiles and sandbox isolation
+
+The Node API entry point reads `KELANA_ENV` once at startup. Configuration errors report variable names. The server validates configuration before opening the database or binding a listener.
+
+| Profile | Bind, data and feature contract |
+| --- | --- |
+| `local` | Default, with a loopback bind and existing local SQLite path. Explicit QA flags enable the relevant tools. `NODE_ENV=development` retains the local simulated-location and OTP defaults. |
+| `test` | Explicit test profile or `NODE_ENV=test`. Supports deterministic flags and disposable data. Use `KELANA_DATABASE_PATH=:memory:` for command-line tests that need no persistence. |
+| `staging` | Requires an absolute `KELANA_STAGING_DATABASE_PATH`. Use a new staging database in a staging-only volume. The process records the database role and enforces it on restart. Serving through HTTPS uses the proxy configuration below. A stage without that configuration binds to loopback. |
+| `public` | Requires absolute `KELANA_DATABASE_PATH`, HTTPS origin, a trusted proxy address, and transactional email settings. `production` is a compatibility alias. `NODE_ENV=production` selects public if the application profile is absent. |
+
+## HTTPS and data
+
+For public mode set `KELANA_PUBLIC_ORIGIN` to the exact origin and `KELANA_TRUSTED_PROXY_IP` to the application's immediate TCP proxy peer. The proxy terminates TLS, forwards the canonical `Host`, and overwrites `X-Forwarded-Proto` with the verified protocol. Requests require the configured peer, host and `https` value. Any browser Origin header must match. Health probes use the same proxy path. Keep the upstream listener on a private interface. HTTPS profiles set Secure cookies automatically.
+
+Provision separate database directories for staging and public. Both profiles claim the database role at startup. Staging rejects an unmarked database with existing tables. Use a fresh staging database when first adopting the profile. Public can adopt an existing unmarked production database at its explicit path. The role marker guards operator mistakes across restart and applies to hosted official seeding. Keep database and provider credentials in each environment's secret store.
+
+## Providers
+
+Public requires `EMAIL_API_KEY` and `EMAIL_FROM`. Hosted URL overrides require HTTPS and exclude user information, query strings and fragments. Cloudflare needs both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` when enabled. Optional provider fields include `EMAIL_API_BASE_URL`, `CLOUDFLARE_AI_MODEL`, `CLOUDFLARE_AI_BASE_URL`, `GEOAPIFY_API_KEY`, `GEOAPIFY_MAPS_BASE_URL`, `GEOAPIFY_ROUTING_BASE_URL`, `OVERPASS_API_URL` and `NOMINATIM_API_URL`.
+
+Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
+
+Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim admission remains denied. Real checkout enablement and live provider verification remain part of their respective delivery slices.
+
+## Verification
+
+```sh
+npm run build
+node --test apps/api/test/runtime-config.test.mjs
+npm test --workspace @kelana-ria/api
+```
+
+The runtime matrix uses synthetic credentials, disposable SQLite files and a loopback HTTP connection with the expected reverse-proxy metadata. It exercises invalid configuration, role isolation across restart, Secure cookies, direct route denial and redacted health without calling a live provider. Factory CI covers the remaining workspace and browser regressions.
