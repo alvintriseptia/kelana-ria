@@ -196,6 +196,12 @@ export function MissionPanel({ mission: m, visible }: { mission: MissionView; vi
 
 const destinations = ["Peta", "Kartu", "Skor"] as const;
 const symbols = ["⌖", "▱", "▥"];
+const activityLabels: Record<Exclude<MissionState, "brief">, string> = {
+  answer: "Lanjutkan misi",
+  pending: "Lihat jawaban yang sedang diperiksa",
+  rejected: "Jawaban ditolak · Lihat hasil",
+  confirmed: "Misi selesai · Lihat hasil",
+};
 
 export function ClaimExperience(props: {
   edition: string;
@@ -213,7 +219,7 @@ export function ClaimExperience(props: {
 }) {
   const { tab, mission } = props;
   const onMap = tab === "Peta" && mission.phase === "brief";
-  const showResume = tab !== "Peta" && (mission.phase === "answer" || mission.phase === "pending");
+  const activity = tab !== "Peta" && mission.phase !== "brief" ? activityLabels[mission.phase] : undefined;
   const id = useId();
   const stage = useRef<HTMLDivElement>(null);
   const score = useRef<HTMLDivElement>(null);
@@ -222,7 +228,7 @@ export function ClaimExperience(props: {
   useLayoutEffect(() => {
     if (focus.current === "standings") stage.current?.querySelector<HTMLHeadingElement>(".exp-standings h2")?.focus();
     if (focus.current === "score") score.current?.querySelector("button")?.focus();
-    if (focus.current === "mission") stage.current?.querySelector<HTMLInputElement>(".exp-mission input")?.focus();
+    if (focus.current === "mission") stage.current?.querySelector<HTMLElement>(".exp-mission input, .exp-result h2")?.focus();
     focus.current = undefined;
   }, [tab]);
   return (
@@ -244,11 +250,13 @@ export function ClaimExperience(props: {
         }} />
       </div>
       <div class="exp-stage" ref={stage}>
-        {showResume && (
+        {activity && (
           <button class="exp-resume" onClick={() => {
             focus.current = "mission";
             props.onTab("Peta");
-          }}>{mission.phase === "pending" ? "Lihat jawaban yang sedang diperiksa" : "Lanjutkan misi"} <span aria-hidden="true">›</span></button>
+          }}>
+            <span aria-live="polite">{activity}</span> <span aria-hidden="true">›</span>
+          </button>
         )}
         <div class="exp-board-panel" id={id + "-Peta"} hidden={tab !== "Peta"}>
           <div class="exp-map-space" hidden={!onMap}>

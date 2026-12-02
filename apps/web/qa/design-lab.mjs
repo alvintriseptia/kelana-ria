@@ -202,7 +202,13 @@ try {
       assert.equal(await input.inputValue(), "LITERASI");
       await input.press("Enter");
       await page.locator(".exp-mission form").dispatchEvent("submit");
-      await page.getByRole("heading", { name: "Misi selesai" }).waitFor();
+      const successHeading = page.getByRole("heading", { name: "Misi selesai" });
+      if (reduced) {
+        await button("Skor").click();
+        await button("Misi selesai · Lihat hasil").press("Enter");
+        assert.ok(await successHeading.evaluate((el) => el === document.activeElement));
+      }
+      await successHeading.waitFor();
       assert.match(await play.ariaSnapshot(), /Penemuan Taman Literasi tercatat/);
       if (reduced) assert.equal(await stamp.count(), 0);
       else {
