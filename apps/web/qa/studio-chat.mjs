@@ -94,9 +94,14 @@ try {
         await drawer.waitFor();
       };
       assert.equal(await trigger.count(), 1);
+      assert.equal(await trigger.evaluate((button) => getComputedStyle(button).position), "fixed");
       await page.fill("#ed-meta-summary", "Ringkasan yang sedang ditulis.");
       await open();
+      assert.notEqual(await drawer.evaluate((panel) => getComputedStyle(panel).backgroundColor), "rgba(0, 0, 0, 0)");
       assert.equal(await page.evaluate(() => document.activeElement.id), "st-ai-heading");
+      await page.locator("#ed-meta-summary").click();
+      assert.ok(await drawer.isVisible());
+      await drawer.getByRole("button", { name: "Minimalkan" }).focus();
       await page.keyboard.press("Escape");
       await drawer.waitFor({ state: "hidden" });
       assert.ok(await trigger.evaluate(button => document.activeElement === button));
@@ -107,29 +112,51 @@ try {
       const canvas = await mapHost.locator(".maplibregl-canvas").elementHandle();
       await mapHost.locator(".maplibregl-marker").first().waitFor();
       await open();
-      await drawer.getByRole("button", { name: "Tempel teks panduan" }).press("Enter");
-      await drawer.getByRole("textbox", { name: "Teks panduan" }).fill(guide);
-      await drawer.getByRole("button", { name: "Simpan panduan" }).press("Enter");
-      await drawer.getByText("Panduan observasi kota", { exact: false }).first().waitFor();
-
-      const upload = drawer.getByLabel("Lampirkan file PDF, TXT, atau MD");
-      await upload.setInputFiles({ name: "Rute.txt", mimeType: "text/plain", buffer: Buffer.from("Public route notes for the museum walking tour.") });
-      await drawer.getByRole("button", { name: "Hapus panduan Rute.txt" }).waitFor();
-      {
-        const ingest = "**/api/rulebooks/studio/knowledge/ingest";
-        await page.route(ingest, route => route.fulfill({ status: 422, json: { error: "pdf-no-extractable-text" } }), { times: 1 });
-        await upload.setInputFiles({ name: "Scan.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4") });
-        await drawer.getByRole("alert").filter({ hasText: "Salin-tempel teks panduan" }).waitFor();
-      }
       const composer = drawer.getByRole("textbox", { name: "Pesan untuk Asisten AI" });
+      assert.equal(await composer.getAttribute("placeholder"), "Tulis instruksi atau tempel teks panduan...");
+      assert.equal(await composer.getAttribute("maxlength"), "50000");
+      await composer.fill("x".repeat(1201));
+      assert.ok(await drawer.getByRole("button", { name: "Kirim pesan" }).isDisabled());
+      assert.ok(await drawer.getByRole("button", { name: "Simpan sebagai panduan" }).isEnabled());
+      await composer.fill(guide);
+      await drawer.getByRole("button", { name: "Simpan sebagai panduan" }).press("Enter");
+      await drawer.getByRole("status").filter({ hasText: "Panduan disimpan" }).waitFor();
+
+      const upload = drawer.locator('input[type="file"]');
+      const ingest = "**/api/rulebooks/studio/knowledge/ingest";
+      let ingests = 0;
+      page.on("request", (request) => {
+        if (request.url().endsWith("/knowledge/ingest")) ingests++;
+      });
+      await upload.setInputFiles({ name: "Rute.exe", mimeType: "application/octet-stream", buffer: Buffer.from("invalid") });
+      await drawer.getByRole("alert").getByText("Pilih file PDF, TXT, atau MD.").waitFor();
+      await upload.setInputFiles({ name: "Dihapus.txt", mimeType: "text/plain", buffer: Buffer.from("Unsent guide") });
+      await drawer.getByRole("button", { name: "Hapus lampiran", exact: true }).press("Enter");
+      assert.equal(ingests, 0);
+      await upload.setInputFiles({ name: "Rute.txt", mimeType: "text/plain", buffer: Buffer.from("Public route notes for the museum walking tour.") });
+      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
+      await composer.fill("Teks yang belum dikirim.");
+      await drawer.getByRole("button", { name: "Minimalkan" }).press("Enter");
+      await step(1).press("Enter");
+      await step(2).press("Enter");
+      await open();
+      assert.equal(await composer.inputValue(), "Teks yang belum dikirim.");
+      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
+      assert.equal(ingests, 0);
+      await page.route(ingest, route => route.fulfill({ status: 422, json: { error: "pdf-no-extractable-text" } }), { times: 1 });
+      await composer.press("Enter");
+      await drawer.getByRole("alert").getByText(/Salin-tempel teks panduan/).waitFor();
+      assert.equal(await composer.inputValue(), "Teks yang belum dikirim.");
+      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
       await composer.fill("Terjemahkan panduan observasi kota dan tambahkan lokasi serta tantangan.");
       const answered = page.waitForResponse(response => response.url().endsWith("/studio/ai-chat"));
-      await composer.press("Enter");
+      await drawer.getByRole("button", { name: "Coba lagi" }).press("Enter");
       const answer = await answered;
       const result = await answer.json();
       assert.ok(answer.ok(), JSON.stringify(result));
       assert.equal(result.mode, "template-fallback");
       assert.equal(answer.request().postDataJSON().docIds.length, 2);
+      assert.equal(ingests, 2);
       assert.ok(result.ragMetrics.docChunks > 0);
       await drawer.getByText("Mode Simulasi").waitFor();
       await drawer.getByText(/Memakai \d+ bagian relevan/).waitFor();
@@ -147,10 +174,24 @@ try {
       }
       await drawer.getByRole("region", { name: "Usulan perubahan" }).scrollIntoViewIfNeeded();
       await page.screenshot({ path: path.join(out, `assistant-${tag}-320.png`) });
+      await page.setViewportSize({ width: 390, height: 440 });
+      await composer.focus();
+      const panelBounds = await drawer.boundingBox();
+      assert.ok(panelBounds.y >= 0 && panelBounds.y + panelBounds.height <= 440);
+      assert.ok(await composer.evaluate(el => document.activeElement === el));
       await page.setViewportSize(viewports[0]);
       await page.evaluate(() => scrollTo(0, 0));
-      await drawer.evaluate(panel => { panel.parentElement.scrollTop = 0; });
-      assert.ok(!await page.locator("#st-step2-bottom").isVisible());
+      await drawer.locator(".studio-ai-content").evaluate(panel => { panel.scrollTop = 0; });
+      const footer = page.locator(".studio-map-editor > .studio-stage-actions");
+      assert.ok(await page.locator("#st-step2-bottom").isVisible());
+      assert.ok(await footer.isVisible());
+      const footerActionsClear = await footer.locator("button").evaluateAll((controls) => controls.every(button => {
+        const rect = button.getBoundingClientRect();
+        if (!rect.width || !rect.height) return true;
+        return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      }));
+      assert.ok(footerActionsClear, "Assistant leaves the Studio step footer actionable");
+      assert.equal(await drawer.evaluate(panel => getComputedStyle(panel.parentElement).position), "fixed");
       await page.screenshot({ path: path.join(out, `assistant-${tag}-1440.png`) });
 
       const [save] = await Promise.all([submitted(page, "save-draft"), drawer.getByRole("button", { name: /Terapkan \d+ Perubahan ke Draf/ }).click()]);
@@ -175,7 +216,7 @@ try {
       await drawer.getByRole("status").filter({ hasText: "perubahan tersimpan" }).waitFor();
       await step(4).press("Enter");
       assert.ok(await drawer.isVisible());
-      await drawer.getByRole("button", { name: "Tutup" }).click();
+      await drawer.getByRole("button", { name: "Minimalkan" }).click();
       await page.getByRole("region", { name: "Checklist Verifikasi Lapangan" }).getByText(museum, { exact: true }).waitFor();
       const [submission] = await Promise.all([submitted(page, "submit-draft"), page.getByRole("button", { name: "Ajukan untuk Tinjauan" }).click()]);
       assert.equal(submission.ok(), false);
@@ -189,6 +230,7 @@ try {
       assert.deepEqual(restored.snapshot.attributions, initial.snapshot.attributions);
 
       await open();
+      await drawer.getByText(/Panduan tersimpan/).click();
       await drawer.getByRole("button", { name: "Hapus panduan Rute.txt" }).press("Enter");
       await drawer.getByRole("button", { name: "Hapus panduan Rute.txt" }).waitFor({ state: "hidden" });
       const unresolved = drawer.locator(".studio-ai-unresolved").filter({ hasText: unknown });
@@ -196,6 +238,22 @@ try {
       await drawer.waitFor({ state: "hidden" });
       await page.getByText(`Ketuk posisi ${unknown} di peta.`, { exact: true }).waitFor();
       assert.equal(await page.locator('[data-map-mode="add"]').getAttribute("aria-pressed"), "true");
+
+      if (tag === "seek") {
+        await open();
+        await composer.fill("Pesan khusus draf pertama");
+        await upload.setInputFiles({ name: "Privat-draf.txt", mimeType: "text/plain", buffer: Buffer.from("Unsent old draft notes") });
+        await drawer.getByRole("button", { name: "Minimalkan" }).press("Enter");
+        await page.getByRole("button", { name: "‹ Studio", exact: true }).click();
+        await startDraft(page, format);
+        await page.locator("#st-template").selectOption("official-jakarta-compact-seek");
+        await page.fill("#st-title", "Draf kedua tanpa riwayat");
+        await page.getByRole("button", { name: "Buat draf", exact: true }).click();
+        await page.locator("#ed-meta-title").waitFor();
+        await open();
+        assert.equal(await composer.inputValue(), "");
+        assert.equal(await drawer.locator("[data-chat-turn],.studio-ai-attachment,.studio-ai-shelf").count(), 0);
+      }
     } finally {
       await context.close();
     }

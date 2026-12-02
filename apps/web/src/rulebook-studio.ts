@@ -273,6 +273,16 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   assistantDock.id = "st-ai-dock";
   assistantDock.className = "studio-ai-dock";
   assistantDock.hidden = true;
+  const assistantViewport = window.visualViewport;
+  function syncAssistantViewport() {
+    if (!assistantViewport) return;
+    root.style.setProperty("--studio-ai-viewport", assistantViewport.height + "px");
+    const inset = Math.max(0, window.innerHeight - assistantViewport.height - assistantViewport.offsetTop);
+    root.style.setProperty("--studio-ai-inset", inset + "px");
+  }
+  assistantViewport?.addEventListener("resize", syncAssistantViewport, { signal });
+  assistantViewport?.addEventListener("scroll", syncAssistantViewport, { signal });
+  syncAssistantViewport();
   const assistantOnMap = preactSignal(false);
   let assistant: ReturnType<typeof createStudioChatState> | undefined;
   let assistantKey = "";
@@ -2279,7 +2289,6 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     stopAssistant = undefined;
     assistant = undefined;
     assistantKey = "";
-    assistantDock.parentElement?.removeAttribute("data-assistant-active");
     assistantDock.hidden = true;
     assistantDock.remove();
   }
@@ -2288,15 +2297,9 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const open = assistant?.open.peek() ?? false;
     const onMap = step === 2;
     assistantOnMap.value = onMap;
-    const workspace = root.querySelector(".studio-workspace");
-    const side = onMap ? root.querySelector(".studio-map-side") : null;
-    const parent = side ?? workspace;
-    if (parent && assistantDock.parentElement !== parent) {
-      assistantDock.parentElement?.removeAttribute("data-assistant-active");
-      parent.append(assistantDock);
-    }
+    const shell = root.querySelector(".studio-shell");
+    if (assistant && shell && assistantDock.parentElement !== shell) shell.append(assistantDock);
     assistantDock.hidden = !open;
-    side?.toggleAttribute("data-assistant-active", open);
     root.querySelector('[data-action="studio-assistant"]')?.setAttribute("aria-expanded", String(open));
     updateAssistantPins();
   }
@@ -2551,7 +2554,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           : `<button type="button" class="secondary" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`}
         ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
         ${renderAccountChip(authState)}
-        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false">Asisten AI</button>' : ""}
+        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
         ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
           <summary aria-label="Alat Lanjutan">⋯</summary>
           <div class="studio-more-popover" role="menu">
