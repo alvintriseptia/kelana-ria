@@ -124,6 +124,22 @@ npm run seed:official -- --mode <preview|release|cleanup|pause|withdraw> [option
 - **Allowlisted dummy Claim cleanup (`--mode cleanup [--dry-run]`)**: Operates strictly on `official-jakarta-compact-claim` and `official-jakarta-wide-claim`. Reports `beforeCount`, `afterCount`, `deleted`, and `withdrawn` as JSON. Disposable dummy rows with zero references across orders, earnings, entitlements, passes, live rooms, pending orders, review audit, recaps, field tests, studio guide docs, and frozen team rooms are deleted; any dummy row with protected references is retained in `paused` (`obsolete-dummy-claim-withdrawn`) status with exact `protectedRefs` counts for owner review. Unrelated Hide & Seek editions, community content, accounts, payments, entitlements, and history are never touched.
 - **Recovery**: Re-run with `--dry-run` first to inspect preflight validation errors or reference counts; failed multi-bundle seeds roll back atomically without partial writes, and repeated `cleanup` or identical `preview` seeds are idempotent.
 
+### Play Rediscover Blok M locally (private unverified candidate)
+
+`apps/api/packs/official/rediscover-blok-m/v1/` is a **private desk candidate** (`stage: "private-candidate"`) with 16 provisional Blok M Core landmarks, unverified desk coordinates/prompts/walking routes, and a 120-minute working duration. It is **not** field-verified (`#339`) and **not** approved for public release (`#340`, `#278`).
+
+1. Build and start a local server using a disposable SQLite database and sandbox Email OTP:
+   ```sh
+   npm run build
+   ALLOW_SANDBOX_AUTH_OTP=1 KELANA_DATABASE_PATH=./apps/api/.data/blok-m-preview.sqlite npm start
+   ```
+2. Open `http://127.0.0.1:8787/?play=rulebook-studio`, sign in with Email OTP as the organizer (and in a second browser profile/incognito window sign in as the second team captain to copy their Account ID).
+3. Seed the private candidate draft for your organizer Account ID (`<ORGANIZER_USER_ID>`) in one command (safe to re-run; idempotent):
+   ```sh
+   npm run seed:official -- --mode preview --edition rediscover-blok-m --version 1 --organizer <ORGANIZER_USER_ID> --db ./apps/api/.data/blok-m-preview.sqlite
+   ```
+4. Reload Studio Kreator, select **Rediscover Blok M (Kandidat Privat)** under private official drafts — its walking routes, starting landmarks, and virtual challenge parameters load automatically with no manual JSON import. Paste the second captain's Account ID, click **Bekukan draf dan buat lobi**, have both captains click **Tim siap**, and click **Mulai pertandingan**.
+
 ### Prototype Claim zone geometry
 
 A legacy Claim edition (`claim-city-rulebook-v1`) can carry `GeoSnapshot.claimZonePolygons` (closed coordinate rings of 3–48 corners, up to 32 non-overlapping zones covering assigned landmarks). The optional field hashes with the snapshot and remains exercised via isolated synthetic fixtures in `apps/api/test/fixtures/legacy-claim-fixture.mjs`.

@@ -1911,7 +1911,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const teamSetup = root.querySelector<HTMLElement>("[data-studio-tabletop]");
     const teamDraft = currentLibraryRecord();
     if (teamSetup && teamDraft && isTeamDraft(teamDraft) && authState?.user) {
-      studioPanelUnmounts.push(mountClaimTabletopSetup(teamSetup, teamDraft.pack, authState.user.userId));
+      studioPanelUnmounts.push(mountClaimTabletopSetup(teamSetup, teamDraft.pack, authState.user.userId, teamDraft.tabletopPreset));
     }
     const record = currentDraft();
     if (!record) return;

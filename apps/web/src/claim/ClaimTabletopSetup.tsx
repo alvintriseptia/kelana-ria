@@ -1,14 +1,21 @@
 import { useEffect, useState } from "preact/hooks";
-import type { ClaimTeamRulebookPack } from "@kelana-ria/contracts";
+import type { ClaimTabletopManifestInput, ClaimTeamRulebookPack } from "@kelana-ria/contracts";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, TABLETOP_TEAMS, tabletopError, tabletopLink, teamName } from "./tabletop-api";
 import "./claim-tabletop.css";
 
-export function mountClaimTabletopSetup(root: HTMLElement, pack: ClaimTeamRulebookPack, accountId: string) {
-  return mountPreact(root, () => <TabletopSetup pack={pack} accountId={accountId} />);
+type TabletopPreset = ClaimTabletopManifestInput & { notes?: string };
+
+export function mountClaimTabletopSetup(
+  root: HTMLElement,
+  pack: ClaimTeamRulebookPack,
+  accountId: string,
+  preset?: TabletopPreset,
+) {
+  return mountPreact(root, () => <TabletopSetup pack={pack} accountId={accountId} preset={preset} />);
 }
 
-function TabletopSetup({ pack, accountId }: { pack: ClaimTeamRulebookPack; accountId: string }) {
+function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPack; accountId: string; preset?: TabletopPreset }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -20,9 +27,16 @@ function TabletopSetup({ pack, accountId }: { pack: ClaimTeamRulebookPack; accou
   const landmarks = pack.geography.landmarks;
   const valid = pack.session.minTeams <= 2 && pack.session.maxTeams >= 2 &&
     landmarks.length > 0 && landmarks.every(point => point.challenge);
+  const defaultRoutes = preset?.routes ? JSON.stringify(preset.routes, null, 2) : "[]";
+  const defaultChallenges = preset?.challenges?.length ? JSON.stringify(preset.challenges, null, 2) : "[]";
+  const presetStart = (teamId: string, index: number) =>
+    preset?.starts.find(item => item.teamId === teamId)?.landmarkId ?? landmarks[index]?.id ?? landmarks[0]?.id;
   return <section class="tabletop-setup" aria-labelledby="tabletop-setup-title">
     <h4 id="tabletop-setup-title">Competitive Tabletop</h4>
-    <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual, tanpa GPS. Kartu taktis belum tersedia.</p>
+    <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu taktis aktif.</p>
+    {preset && <p role="status">
+      Rute jalan dan parameter tantangan bawaan kandidat privat ini sudah dimuat otomatis (perkiraan meja, belum terverifikasi lapangan). Tidak perlu impor JSON manual.
+    </p>}
     <div class="tabletop-actions">
       <label>Tautan undangan<input readOnly value={invite} /></label>
       <button type="button" class="secondary" onClick={event => {
@@ -31,7 +45,7 @@ function TabletopSetup({ pack, accountId }: { pack: ClaimTeamRulebookPack; accou
       }}>{copied ? "Tautan disalin" : "Salin undangan"}</button>
       <a href={link}>Buka lobi</a>
     </div>
-    <details>
+    <details open={Boolean(preset)}>
       <summary>Siapkan ruang privat</summary>
       <p>Kirim undangan. Minta peserta masuk dan mengirim ID akun mereka sebelum ruang dibuat. Satu kapten cukup untuk tiap tim uji.</p>
       {!valid && <p role="status">Draf perlu mendukung dua tim dan memiliki tantangan di setiap landmark.</p>}
@@ -81,16 +95,16 @@ function TabletopSetup({ pack, accountId }: { pack: ClaimTeamRulebookPack; accou
             <label>ID akun kapten<input name={`${teamId}-captain`} defaultValue={index === 0 ? accountId : ""} required autoComplete="off" /></label>
             <label>ID anggota lain (opsional)<textarea name={`${teamId}-members`} rows={2} placeholder="Pisahkan dengan koma atau baris baru" /></label>
             <label>Landmark awal<select name={`${teamId}-start`} required>
-              {landmarks.map(point => <option key={point.id} value={point.id} selected={point.id === (landmarks[index]?.id ?? landmarks[0]?.id)}>{point.name}</option>)}
+              {landmarks.map(point => <option key={point.id} value={point.id} selected={point.id === presetStart(teamId, index)}>{point.name}</option>)}
             </select></label>
           </fieldset>)}
         </div>
         <label>Rute jalan yang telah disiapkan (JSON)
-          <textarea name="routes" rows={5} defaultValue="[]" required spellcheck={false} />
+          <textarea name="routes" rows={5} defaultValue={defaultRoutes} required spellcheck={false} />
         </label>
         <p class="tabletop-note">Gunakan daftar objek dengan from, to dan path. Path berisi koordinat latitude dan longitude. Rute berlaku dua arah.</p>
         <label>Parameter tantangan per landmark (JSON, opsional)
-          <textarea name="challenges" rows={2} defaultValue="[]" spellcheck={false} />
+          <textarea name="challenges" rows={2} defaultValue={defaultChallenges} spellcheck={false} />
         </label>
         <p class="tabletop-note">Gunakan landmarkId, durationMs dan successProbability (0–1), atau pertahankan [] untuk parameter standar.</p>
         {error && <p role="alert">{error}</p>}

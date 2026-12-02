@@ -71,9 +71,14 @@ function sanitizeOfficialTeamPack(pack: ClaimTeamRulebookPack): ClaimTeamRuleboo
   };
 }
 
-function studioRecord({ ownerHash: _ownerHash, ...record }: StoredRulebookRecord) {
+function studioRecord({ ownerHash: _ownerHash, ...record }: StoredRulebookRecord, store?: Store) {
   if (record.isOfficial && record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta && record.pack.meta.schemaVersion === "claim-city-rulebook-v2") {
-    return { ...record, pack: sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack) };
+    const tabletopPreset = store?.getOfficialTabletopPreset(record.packId, record.version);
+    return {
+      ...record,
+      pack: sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack),
+      ...(tabletopPreset ? { tabletopPreset } : {}),
+    };
   }
   return record;
 }
@@ -374,7 +379,7 @@ export function rulebookHandler(
         json(response, 200, {
           role,
           listings,
-          versions: versions.filter(record => !format || record.format === format).map(studioRecord),
+          versions: versions.filter(record => !format || record.format === format).map(record => studioRecord(record, store)),
           earnings,
           communities,
           ownedPackIds: ownership.ownedPackIds,
