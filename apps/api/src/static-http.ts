@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 
@@ -19,6 +19,17 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 const communityRoute = /^\/komunitas\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/;
+
+const documentSecurity = {
+  "Content-Security-Policy": [
+    "default-src 'none'", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'",
+    "script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
+    "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob: https:",
+    "frame-src https://www.youtube-nocookie.com", "manifest-src 'self'", "form-action 'self'",
+  ].join("; "),
+  "X-Frame-Options": "DENY",
+  "Permissions-Policy": "geolocation=(self), camera=(self), microphone=()",
+};
 
 function cacheControlFor(pathname: string): string {
   if (pathname.startsWith("/assets/")) return "public, max-age=31536000, immutable";
@@ -55,15 +66,18 @@ export function staticHandler(staticDir: string) {
     if (decodedPath.includes("\0") || decodedPath.includes("\\")) return false;
 
     const relativePath = decodedPath === "/" || decodedPath === "/catalog" || communityRoute.test(decodedPath) ? "/index.html" : decodedPath;
-    if (relativePath.split("/").some((segment) => segment === "..")) return false;
+    if (relativePath.split("/").some((segment) => segment.startsWith("."))) return false;
 
     const candidate = resolve(rootDir, `.${relativePath}`);
     if (candidate !== rootDir && !candidate.startsWith(rootDir + sep)) return false;
 
     try {
-      const info = await stat(candidate);
+      const [resolvedRoot, resolvedFile] = await Promise.all([realpath(rootDir), realpath(candidate)]);
+      if (!resolvedFile.startsWith(resolvedRoot + sep)) return false;
+      if (resolvedFile.slice(resolvedRoot.length + 1).split(sep).some(segment => segment.startsWith("."))) return false;
+      const info = await stat(resolvedFile);
       if (!info.isFile()) return false;
-      const body = request.method === "HEAD" ? undefined : await readFile(candidate);
+      const body = request.method === "HEAD" ? undefined : await readFile(resolvedFile);
       const mime = MIME_TYPES[extname(candidate).toLowerCase()] ?? "application/octet-stream";
       response.writeHead(200, {
         "Content-Type": mime,
@@ -71,6 +85,7 @@ export function staticHandler(staticDir: string) {
         "Cache-Control": cacheControlFor(decodedPath),
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "strict-origin-when-cross-origin",
+        ...(mime.startsWith("text/html") ? documentSecurity : {}),
       });
       response.end(body);
       return true;

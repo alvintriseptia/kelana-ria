@@ -129,7 +129,7 @@ try {
   } finally {
     await buyer.close();
   }
-  await verifyClaimTeamReconnect(browser);
+  await verifyClaimTeamReconnect(browser, join(root, "dist"));
   await verifyClaimTabletop(browser, join(root, "dist"), results);
   console.log("qa:rulebook-claim passed (public admission denial and authorized private team SSE reconnect)");
 } finally {

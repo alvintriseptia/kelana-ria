@@ -20,7 +20,7 @@ import { AUTH_SESSION_COOKIE, ensureAdmin } from "./auth-http.js";
 import { clearCookie, credential, hasJsonBody, isId, isObject, json, requestBody, setCredential } from "./http.js";
 import type { MidtransNotificationPayload } from "./midtrans-adapter.js";
 import type { PlaySeekCardParams } from "./seek-engine/deck-engine.js";
-import type { GeoSeedRequest } from "./seek-engine/geo-seeder.js";
+import { isValidCoordinate } from "./seek-engine/rulebook-validator.js";
 import type { RoomStreamEvent, rulebookStore, StoredRulebookRecord } from "./rulebook-store.js";
 import { createStudioAiCoCreator } from "./studio-ai-cocreator.js";
 import { createStudioAiChat } from "./studio-ai-chat.js";
@@ -34,6 +34,7 @@ const communityPath = "/api/rulebooks/communities";
 const fieldTestPath = "/api/rulebooks/field-tests";
 const fieldFeedbackPath = fieldTestPath + "/feedback";
 const privateResponse = { "Cache-Control": "private, no-store" };
+const geoSeedPath = "/api/rulebooks/seed-geo";
 
 type Store = ReturnType<typeof rulebookStore>;
 type ResolveUserFn = (request: IncomingMessage, response?: ServerResponse, currentNow?: number) => AuthUser | null;
@@ -409,7 +410,10 @@ export function rulebookHandler(
 
     if (!allowPrivateFixtures) {
       const room = /^\/api\/rulebooks\/rooms\/([^/]+)/.exec(path);
-      if (path.startsWith("/api/rulebooks/claim-team/") || (room && store.isQaRoom(normalizeRoomCode(decodeURIComponent(room[1]))))) {
+      let roomCode: string | undefined;
+      try { if (room) roomCode = normalizeRoomCode(decodeURIComponent(room[1])); }
+      catch { return json(response, 404, { error: "not-found" }, privateResponse); }
+      if (path.startsWith("/api/rulebooks/claim-team/") || (roomCode && store.isQaRoom(roomCode))) {
         return json(response, 404, { error: "not-found" }, privateResponse);
       }
       if (path === "/api/rulebooks/midtrans-notification") {
@@ -446,17 +450,23 @@ export function rulebookHandler(
       const cred = resolveReadCred(request, response, now());
       if (!cred) return json(response, 404, { error: "room-not-found" });
       const roomCode = decodeURIComponent(eventsRoute[1]);
+      const authenticated = () => {
+        if (!cred.startsWith("user:")) return true;
+        const user = resolveUser?.(request, undefined, now());
+        return Boolean(user && cred === `user:${user.userId}`);
+      };
       let closed = false;
       let keepalive: ReturnType<typeof setInterval> | undefined;
       let unsubscribe: (() => void) | undefined;
 
       const writeEvent = (event: RoomStreamEvent) => {
         if (closed || response.writableEnded || response.destroyed) return;
+        if (!authenticated()) return cleanup();
         if (event.type === "presence") {
-          response.write(`event: presence\ndata: ${JSON.stringify({ positions: event.positions, now: event.now })}\n\n`);
+          if (!response.write(`event: presence\ndata: ${JSON.stringify({ positions: event.positions, now: event.now })}\n\n`)) cleanup();
           return;
         }
-        response.write(`event: rev\ndata: ${JSON.stringify({ stateRev: event.stateRev, now: event.now })}\n\n`);
+        if (!response.write(`event: rev\ndata: ${JSON.stringify({ stateRev: event.stateRev, now: event.now })}\n\n`)) cleanup();
       };
 
       const cleanup = () => {
@@ -487,7 +497,7 @@ export function rulebookHandler(
       request.socket?.setTimeout(0);
       response.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
-        "Cache-Control": "no-cache, no-transform",
+        "Cache-Control": "private, no-store, no-transform",
         Connection: "keep-alive",
         "X-Accel-Buffering": "no",
       });
@@ -499,11 +509,11 @@ export function rulebookHandler(
       }
 
       keepalive = setInterval(() => {
-        if (closed || response.writableEnded || response.destroyed) {
+        if (closed || response.writableEnded || response.destroyed || !authenticated()) {
           cleanup();
           return;
         }
-        response.write(": keepalive\n\n");
+        if (!response.write(": keepalive\n\n")) cleanup();
       }, SSE_KEEPALIVE_MS);
       keepalive.unref?.();
 
@@ -578,10 +588,11 @@ export function rulebookHandler(
     const isStudioSuggestion = path === "/api/rulebooks/studio/ai-suggest";
     const isKnowledgeIngest = path === knowledgePath + "/ingest";
     const isStudioChat = path === chatPath;
+    const isStudioGeoSeed = path === geoSeedPath;
     const claimTeamUpload = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/submit$/.exec(path);
     const uploadSession = claimTeamUpload ? requireSignedIn(request, response, now()) : null;
     if (claimTeamUpload && !uploadSession) return;
-    const isPrivateStudioPost = isStudioSuggestion || isKnowledgeIngest || isStudioChat;
+    const isPrivateStudioPost = isStudioSuggestion || isKnowledgeIngest || isStudioChat || isStudioGeoSeed;
     const studioCreator = isPrivateStudioPost ? requireSignedIn(request, response, now()) : null;
     if (isPrivateStudioPost && !studioCreator) return;
     if (!hasJsonBody(request)) {
@@ -590,7 +601,7 @@ export function rulebookHandler(
     }
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
     const bodyLimit = path === communityPath || path === fieldTestPath || path === fieldFeedbackPath
-      ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion ? 32 * 1024 : 512 * 1024;
+      ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion || isStudioGeoSeed ? 32 * 1024 : 512 * 1024;
     const raw = await requestBody(request, claimTeamUpload ? 8 * 1024 * 1024 : photoUpload ? maxBase64Length + 1024 : bodyLimit);
     if (raw === undefined) return json(response, 413, { error: "invalid-request" });
     let body: unknown;
@@ -615,6 +626,24 @@ export function rulebookHandler(
     }
 
     if (studioCreator) {
+      if (isStudioGeoSeed) {
+        const input = studioDraftInput(body.packId, body.version);
+        const { boundaryPolygon, startPoint } = body;
+        const { id, name, accessNotes } = isObject(startPoint) ? startPoint : {};
+        if (!input || !Array.isArray(boundaryPolygon) || boundaryPolygon.length < 3 || !boundaryPolygon.every(isValidCoordinate) ||
+            typeof id !== "string" || typeof name !== "string" || typeof accessNotes !== "string" || !isValidCoordinate(startPoint)) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const draft = store.loadEditableStudioDraft(studioCreator.cred, input.packId, input.version);
+        if (!draft || draft.format !== "hide-and-seek") return json(response, 403, { error: "owner-only" }, privateResponse);
+        const point = ({ latitude, longitude }: { latitude: number; longitude: number }) => ({ latitude, longitude });
+        const snapshot = await store.seedGeoFromOfficialFixture({
+          id: draft.snapshot.id, boundaryPolygon: boundaryPolygon.map(point),
+          startPoint: { ...point(startPoint), id, name, accessNotes },
+          transitModes: [], poiCategories: [],
+        });
+        return json(response, 200, { ok: true, snapshot }, privateResponse);
+      }
       const privateValues = [
         studioCreator.user.userId,
         studioCreator.user.email,
@@ -624,7 +653,7 @@ export function rulebookHandler(
       if (isStudioChat) {
         const input = studioDraftInput(body.packId, body.version);
         if (!input) return json(response, 400, { error: "invalid-request" }, privateResponse);
-        const draft = store.loadStudioChatDraft(studioCreator.cred, input.packId, input.version);
+        const draft = store.loadEditableStudioDraft(studioCreator.cred, input.packId, input.version);
         if (!draft) return json(response, 403, { error: "owner-only" }, privateResponse);
         const retryAfter = studioAi.rateLimit(studioCreator.user.userId, now());
         if (retryAfter !== undefined) return json(response, 429, { error: "rate-limited" },
@@ -929,12 +958,6 @@ export function rulebookHandler(
       if (!resolveQaFix(body, roomCode, cred, roomTs)) return json(response, 400, { error: "invalid-qa-location" });
       const reply = store.previewSeekQuestion(roomCode, cred, body as SeekMapPreviewRequest, roomTs);
       return json(response, reply.error ? 400 : 200, reply);
-    }
-
-    if (path === "/api/rulebooks/seed-geo") {
-      const seeded = await store.seedGeoFromOfficialFixture(body as unknown as GeoSeedRequest);
-      json(response, 200, { ok: true, snapshot: seeded });
-      return;
     }
 
     if (path === "/api/rulebooks") {

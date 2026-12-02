@@ -3607,7 +3607,7 @@ export function rulebookStore(
     creatorStudio,
     communities,
     ownedStudioDraft,
-    loadStudioChatDraft: (credential: string, packId: string, version: number) => {
+    loadEditableStudioDraft: (credential: string, packId: string, version: number) => {
       const record = getRecord(packId, version);
       return record && canAuthor(record, credential) &&
         (record.status === "draft" || record.status === "changes-requested")

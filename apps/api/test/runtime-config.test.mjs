@@ -159,6 +159,10 @@ test("proxy trust derives from the socket and requires HTTPS, configured Host an
     assert.equal(otpClientAddress(forwarded(value), proxy), "127.0.0.1");
   }
   assert.equal(otpClientAddress({ ...forwarded("192.0.2.31"), socket: { remoteAddress: "192.0.2.3" } }, proxy), "192.0.2.3");
+  const browserRequest = { ...request, headers: { ...request.headers, origin: undefined, "sec-fetch-site": "same-site" } };
+  assert.equal(trustedHttpsRequest({ ...browserRequest, method: "POST" }, proxy), false);
+  assert.equal(trustedHttpsRequest({ ...browserRequest, method: "GET" }, proxy), true);
+  assert.equal(trustedHttpsRequest({ ...request, method: "POST", headers: { ...request.headers, "sec-fetch-site": "same-origin" } }, proxy), true);
   for (const [name, value] of [
     ["host", "foreign.example.test"], ["x-forwarded-proto", "https,http"], ["origin", "https://foreign.example.test"],
   ]) {
