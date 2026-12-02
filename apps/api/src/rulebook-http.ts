@@ -629,7 +629,7 @@ export function rulebookHandler(
         const retryAfter = studioAi.rateLimit(studioCreator.user.userId, now());
         if (retryAfter !== undefined) return json(response, 429, { error: "rate-limited" },
           { ...privateResponse, "Retry-After": String(retryAfter) });
-        const result = await chat(draft, body, privateValues);
+        const result = await chat(studioCreator.user.userId, draft, body, privateValues);
         return result.ok ? json(response, 200, result.data, privateResponse)
           : json(response, result.status, { error: result.error }, privateResponse);
       }

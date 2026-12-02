@@ -2,6 +2,7 @@ const privatePatterns = [
   /\b[\p{L}\p{N}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}\b/giu,
   /\b(?:set-cookie|authorization|cookie|(?:kelana_(?:session|rulebook))|(?:api|access|refresh|auth|session)[ _-]?(?:token|key)|password|room[ _-]?(?:secret|code)|found[ _-]?code)\s*["']?\s*[:=]\s*[^\n]+/gi,
   /\b(?:bearer|basic)\s+[a-z\d_.+/=-]+/gi,
+  /\b(?:kunci\s+jawaban|answer[ _-]?key|correctChoiceId|acceptedAnswers)\s*["']?\s*[:=]\s*[^\n]+/gi,
   /\b(?:RB|RC)-[a-f0-9]{6}\b/gi,
   /\b(?:latitude|longitude|lat|lng|lon)\b(?:\s*["']?\s*[:=]\s*|\s+)["']?[-+]?\d{1,3}(?:\.\d+)?/gi,
   /[-+]?\d{1,3}\.\d{2,}\s*(?:[,;/]\s*|\s+)[-+]?\d{1,3}\.\d{2,}/g,

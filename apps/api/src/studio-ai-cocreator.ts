@@ -8,13 +8,18 @@ import { parseStudioAiRequest, parseStudioAiSuggestions } from "./studio-ai-sugg
 import { studioAiTemplates } from "./studio-ai-templates.js";
 import { redactStudioKnowledge } from "./studio-knowledge-privacy.js";
 import { createStudioRagStore, type StudioDraftScope, type StudioRagQuery } from "./studio-rag-store.js";
+import { createStudioAiBudget, defaultStudioAiLimits, studioAiLimitsFromEnv, type StudioAiLimits } from "./studio-ai-budget.js";
 
 const maxBudgetMs = 15_000;
 const windowMs = 60_000;
 const maxRequests = 12;
+const maxProviderRequestBytes = 24 * 1024;
+const maxProviderResponseBytes = 128 * 1024;
+const maxCompletionTokens = 2_800;
 
 type AttemptOutcome = "accepted" | "invalid-output" | "timeout" | "network-error" | "http-error";
-type FallbackReason = "unconfigured" | Exclude<AttemptOutcome, "accepted">;
+type FallbackReason = "unconfigured" | "private-guide" | "context-too-large" | "quota" | "busy" | "budget-unavailable" |
+  Exclude<AttemptOutcome, "accepted">;
 
 export type StudioAiEvidenceEvent = {
   kind: "studio-ai-suggest" | "studio-ai-chat";
@@ -27,6 +32,8 @@ export type StudioAiEvidenceEvent = {
   durationMs: number;
   httpStatus: number | null;
   outcome: AttemptOutcome;
+  requestBytes: number;
+  maxCompletionTokens: number;
   ragMetrics: StudioRagMetrics;
   redacted: true;
 };
@@ -40,6 +47,8 @@ export type StudioAiOptions = {
   fetchImpl?: typeof fetch;
   now?: () => number;
   budgetMs?: number;
+  enabled?: boolean;
+  limits?: StudioAiLimits;
   onEvent?: (event: StudioAiEvidenceEvent) => void;
 };
 
@@ -47,6 +56,7 @@ type Generation<T> = { ok: true; data: T } | { ok: false; reason: FallbackReason
 
 type GenerationInput<T> = {
   kind: StudioAiEvidenceEvent["kind"];
+  creator: string;
   format: StudioAiEvidenceEvent["format"];
   userMessage: string;
   systemPrompt: (retry: boolean) => string;
@@ -54,6 +64,7 @@ type GenerationInput<T> = {
   ragMetrics: StudioRagMetrics;
   startedAt?: number;
   timeLimitMs?: number;
+  usesPrivateGuide?: boolean;
 };
 
 type SuggestResult =
@@ -67,6 +78,8 @@ export function studioAiOptionsFromEnv(env: NodeJS.ProcessEnv): StudioAiOptions 
     apiToken: env.CLOUDFLARE_API_TOKEN,
     model: env.CLOUDFLARE_AI_MODEL,
     baseUrl: env.CLOUDFLARE_AI_BASE_URL,
+    enabled: env.STUDIO_AI_ENABLED ? /^(?:1|true)$/i.test(env.STUDIO_AI_ENABLED.trim()) : undefined,
+    limits: studioAiLimitsFromEnv(env),
   };
 }
 
@@ -82,6 +95,33 @@ function systemPrompt(request: StudioAiSuggestRequest, context: string, retry: b
 
 class SuggestionTimeout extends Error {}
 
+async function boundedProviderJson(response: Response, signal: AbortSignal): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new SyntaxError("Missing provider response body");
+  const decoder = new TextDecoder();
+  let result = "";
+  let size = 0;
+  let done = false;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  try {
+    while (!done) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      if (done) break;
+      size += chunk.value.byteLength;
+      if (size > maxProviderResponseBytes) throw new SyntaxError("Provider response is too large");
+      result += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(result + decoder.decode());
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (!done) cancel();
+    reader.releaseLock();
+  }
+}
+
 let localKnowledge: ReturnType<typeof createStudioRagStore> | undefined;
 function retrievePlatformContext(input: StudioRagQuery) {
   localKnowledge ??= createStudioRagStore(new DatabaseSync(":memory:"));
@@ -91,6 +131,7 @@ function retrievePlatformContext(input: StudioRagQuery) {
 export function createStudioAiCoCreator(
   options: StudioAiOptions = {},
   retrieveStudioContext = retrievePlatformContext,
+  budget = createStudioAiBudget(),
 ) {
   const now = options.now ?? Date.now;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -99,12 +140,15 @@ export function createStudioAiCoCreator(
   const model = options.model?.trim() || DEFAULT_CLOUDFLARE_AI_MODEL;
   const baseUrl = (options.baseUrl?.trim() || DEFAULT_CLOUDFLARE_AI_BASE_URL).replace(/\/$/, "");
   const modelPath = model.split("/").map(encodeURIComponent).join("/");
-  const endpoint = accountId && apiToken ? `${baseUrl}/accounts/${encodeURIComponent(accountId)}/ai/run/${modelPath}` : undefined;
+  const endpoint = options.enabled !== false && accountId && apiToken
+    ? `${baseUrl}/accounts/${encodeURIComponent(accountId)}/ai/run/${modelPath}` : undefined;
   const mode = options.mode ?? "live";
+  const fixtureGuideContext = mode === "recorded-rehearsal" && options.fetchImpl !== undefined;
   const providerSecrets = [accountId ?? "", apiToken ?? ""];
   const redactedEndpoint = endpoint ? redactUrlCredentials(endpoint, providerSecrets) : "";
   const redactedModel = providerSecrets.reduce((value, secret) => secret ? value.split(secret).join("[REDACTED]") : value, model);
   const budgetMs = Math.min(maxBudgetMs, Math.max(1, options.budgetMs ?? maxBudgetMs));
+  const limits = options.limits ?? defaultStudioAiLimits;
   const windows = new Map<string, { until: number; count: number }>();
 
   const sanitizeReference = (value: string, privateValues: readonly string[] = []) =>
@@ -162,7 +206,8 @@ export function createStudioAiCoCreator(
       return result;
     }
     const generated = await generate({
-      kind: "studio-ai-suggest", format: request.format, userMessage: providerInput, ragMetrics, startedAt,
+      kind: "studio-ai-suggest", creator, format: request.format, userMessage: providerInput, ragMetrics, startedAt,
+      usesPrivateGuide: Boolean(guideContext),
       systemPrompt: retry => systemPrompt(request, platformContext, retry),
       decode: raw => reply(raw?.suggestions),
     });
@@ -171,6 +216,7 @@ export function createStudioAiCoCreator(
 
   async function generate<T>(input: GenerationInput<T>): Promise<Generation<T>> {
     if (!endpoint) return { ok: false, reason: "unconfigured" };
+    if (input.usesPrivateGuide && !fixtureGuideContext) return { ok: false, reason: "private-guide" };
 
     // A single deadline covers both attempts and response bodies, even if an injected fetch ignores abort.
     const deadline = (input.startedAt ?? now()) + Math.min(budgetMs, input.timeLimitMs ?? budgetMs);
@@ -186,30 +232,37 @@ export function createStudioAiCoCreator(
     try {
       for (let attempt = 1; attempt <= 2; attempt++) {
         if (expired()) return { ok: false, reason: "timeout" };
+        const body = JSON.stringify({
+          messages: [
+            { role: "system", content: input.systemPrompt(attempt > 1) },
+            { role: "user", content: input.userMessage },
+          ],
+          temperature: 0.2,
+          max_tokens: maxCompletionTokens,
+        });
+        const requestBytes = Buffer.byteLength(body);
+        if (requestBytes > maxProviderRequestBytes) return { ok: false, reason: "context-too-large" };
         const attemptStarted = now();
+        const reservation = budget.reserve(input.creator, attemptStarted, limits);
+        if (!reservation.ok) return { ok: false, reason: reservation.reason };
         let outcome: AttemptOutcome = "invalid-output";
         let httpStatus: number | null = null;
         let accepted: T | undefined;
         try {
+          if (expired()) throw new SuggestionTimeout();
           const response = await Promise.race([fetchImpl(endpoint, {
             method: "POST",
             redirect: "error",
             headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: `Bearer ${apiToken}` },
-            body: JSON.stringify({
-              messages: [
-                { role: "system", content: input.systemPrompt(attempt > 1) },
-                { role: "user", content: input.userMessage },
-              ],
-              temperature: 0.2,
-              max_tokens: 2_800,
-            }),
+            body,
             signal: controller.signal,
           }), timeout]);
           httpStatus = response.status;
           if (!response.ok) {
             outcome = "http-error";
+            void response.body?.cancel().catch(() => {});
           } else {
-            const raw: unknown = await Promise.race([response.json(), timeout]);
+            const raw = await Promise.race([boundedProviderJson(response, controller.signal), timeout]);
             accepted = input.decode(parseWorkersAiResult(raw), providerSecrets);
             if (accepted !== undefined) outcome = "accepted";
           }
@@ -221,9 +274,13 @@ export function createStudioAiCoCreator(
           }
         }
         if (expired()) outcome = "timeout";
+        if (outcome !== "timeout" && outcome !== "network-error") {
+          try { reservation.finish(); } catch { /* The lease remains until its bounded expiry. */ }
+        }
         options.onEvent?.({
           kind: input.kind, provider: "Cloudflare Workers AI", mode, format: input.format,
           endpoint: redactedEndpoint, model: redactedModel, attempt, httpStatus, outcome,
+          requestBytes, maxCompletionTokens,
           durationMs: Math.max(0, now() - attemptStarted), ragMetrics: input.ragMetrics, redacted: true,
         });
         if (outcome === "accepted" && accepted !== undefined) return { ok: true, data: accepted };

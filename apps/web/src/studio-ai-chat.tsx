@@ -220,6 +220,7 @@ export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }:
       </div>
       {result && <div class="studio-ai-mode">
         <span class="rb-badge">{result.mode === "live" ? "AI Langsung" : "Mode Simulasi"}</span>
+        {result.fallbackReason === "private-guide" && <small>Panduan diproses secara lokal.</small>}
         {result.ragMetrics.retrievedChunks > 0 && <span class="rb-badge">Memakai {result.ragMetrics.retrievedChunks} bagian relevan</span>}
       </div>}
       {allRows.length > 0 && <section class="studio-ai-proposals" aria-label="Usulan perubahan">

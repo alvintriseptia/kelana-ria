@@ -108,6 +108,35 @@ test("hosted database roles survive restart and reject shared or unmarked stagin
   }
 });
 
+test("hosted Studio AI requires explicit approval settings and staging caps stay in staging", async () => {
+  const settings = {
+    CLOUDFLARE_ACCOUNT_ID: "fixture-account", CLOUDFLARE_API_TOKEN: "fixture-token",
+    STUDIO_AI_ENABLED: "1", STUDIO_AI_DAILY_ATTEMPTS: "5",
+    STUDIO_AI_ACCOUNT_DAILY_ATTEMPTS: "2", STUDIO_AI_CONCURRENT_ATTEMPTS: "1",
+  };
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, STUDIO_AI_ENABLED: "1" }), /CLOUDFLARE_ACCOUNT_ID/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, ...settings, STUDIO_AI_DAILY_ATTEMPTS: "" }), /STUDIO_AI_DAILY_ATTEMPTS/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, ...settings, STUDIO_AI_CONCURRENT_ATTEMPTS: "33" }), /STUDIO_AI_CONCURRENT_ATTEMPTS/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, STUDIO_AI_DAILY_ATTEMPTS: "5" }), /STUDIO_AI_DAILY_ATTEMPTS/);
+  const scoped = Object.fromEntries(Object.entries(settings).map(([key, value]) => ["KELANA_STAGING_" + key, value]));
+  assert.equal(readRuntimeConfig({ ...stagingEnv, ...scoped }).providerEnv.STUDIO_AI_DAILY_ATTEMPTS, "5");
+
+  const app = (enabled) => listen({
+    runtimeMode: "staging", databasePath: ":memory:",
+    studioAi: { accountId: "fixture-account", apiToken: "fixture-token", enabled,
+      fetchImpl: () => assert.fail("health must not call the provider") },
+  });
+  for (const enabled of [undefined, true]) {
+    const server = await app(enabled);
+    try {
+      assert.equal((await (await request(server.url + "/api/health")).json()).studioAiMode,
+        enabled ? "live" : "template-fallback");
+    } finally {
+      await server.close();
+    }
+  }
+});
+
 test("proxy trust derives from the socket and requires HTTPS, configured Host and matching browser Origin", () => {
   const proxy = readRuntimeConfig(publicEnv).proxy;
   const request = { socket: { remoteAddress: "::ffff:127.0.0.1" }, headers: {

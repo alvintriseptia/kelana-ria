@@ -360,7 +360,9 @@ export function createSoloServer({
       rulebooks.migrateOwner(guestCredential, accountPrincipal, ts).migrated,
   });
   const studioCoCreator = createStudioAiCoCreator(
-    { ...studioAi, now: studioAi?.now ?? now }, rulebooks.studioKnowledge.retrieveStudioContext,
+    { ...studioAi, now: studioAi?.now ?? now,
+      enabled: publicRuntime || runtimeMode === "staging" ? studioAi?.enabled === true : studioAi?.enabled },
+    rulebooks.studioKnowledge.retrieveStudioContext, rulebooks.studioAiBudget,
   );
   const handleRulebooks = rulebookHandler(
     rulebooks,
@@ -475,6 +477,7 @@ if (import.meta.main) {
     const env = process.env;
     const runtime = readRuntimeConfig(env);
     const { mode, providerEnv, proxy, databasePath } = runtime;
+    const studioAi = studioAiOptionsFromEnv(providerEnv);
     if (databasePath && (mode === "public" || mode === "staging")) bindRuntimeDatabase(databasePath, mode);
     const providers = createProvidersFromEnv(providerEnv);
     const defaultWebDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
@@ -499,7 +502,7 @@ if (import.meta.main) {
         mode: env.OSM_POI_MODE === "fixture" ? "fixture" : "live",
       },
       healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },
-      studioAi: studioAiOptionsFromEnv(providerEnv),
+      studioAi,
       mapProxy: {
         geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
         geoapifyMapsBaseUrl: providerEnv.GEOAPIFY_MAPS_BASE_URL,
