@@ -3,6 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { randomBytes } from "node:crypto";
+import { createBackup, restoreBackup } from "../scripts/sqlite-recovery.mjs";
 import { test } from "node:test";
 import sharp from "sharp";
 import { createSoloServer } from "../dist/index.js";
@@ -22,7 +24,7 @@ const png = (await sharp({ create: { width: 2, height: 2, channels: 3, backgroun
 
 async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [] } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
-  const databasePath = join(directory, "claim.sqlite");
+  let databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
   let server;
   let port = 0;
@@ -104,6 +106,16 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
     accounts, send, ready, lobby, begin, view, history, action, start, submit, discover, fix, database, origin, packId, bundle, roster,
     time: () => clock,
     at(at) { assert.ok(at >= clock); clock = at; },
+    async recoverFromBackup() {
+      const revision = "8".repeat(40);
+      const key = randomBytes(32);
+      const backup = await createBackup({ database: databasePath, destination: directory, key, revision, now: clock });
+      await stopServer();
+      const target = join(directory, "restored.sqlite");
+      await restoreBackup({ archive: join(directory, backup.archiveName), target, confirm: target, key, revision, now: clock });
+      databasePath = target;
+      await startServer();
+    },
     async restart(at = clock + 1) {
       await stopServer();
       clock = at;
@@ -111,6 +123,37 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
     },
   };
 }
+
+test("C12/C13 Claim backup restores a live attempt and factual photo outcome without photo bytes or sessions", async t => {
+  const f = await fixture(t, { photo: true });
+  for (const actor of ["a", "b", "c"]) assert.equal((await f.ready(actor)).status, 200);
+  const begun = await f.begin();
+  assert.equal(begun.status, 200);
+  const deadline = begun.body.match.deadline;
+  await f.discover("a");
+  assert.equal(f.database(db => db.prepare("SELECT count(*) AS count FROM claim_team_photos").get().count), 1);
+  const active = await f.start("b", "L2");
+  assert.equal(active.status, 200);
+  const before = (await f.view("b")).body.match.attempt;
+  await f.recoverFromBackup();
+  assert.equal((await f.view("a")).status, 401);
+  for (const actor of ["a", "b", "host"]) {
+    const { client, id } = f.accounts[actor];
+    const session = await signInWithSandboxOtp(client, `${actor}@kelana.test`, actor);
+    assert.equal(session.body.user.userId, id);
+  }
+  const restored = (await f.view("b")).body.match;
+  assert.equal(restored.deadline, deadline);
+  assert.deepEqual(restored.attempt, before);
+  assert.equal(f.database(db => db.prepare("SELECT count(*) AS count FROM claim_team_photos").get().count), 0);
+  f.at(deadline);
+  const ended = (await f.view("a")).body.match;
+  assert.equal(ended.ended, true);
+  const history = await f.history("a");
+  assert.equal(history.status, 200);
+  assert.ok(history.body.events.some(event =>
+    event.activity === "challenge" && event.kind === "succeeded" && event.landmarkId === "L1" && event.photoCount === 1));
+});
 
 test("C02/C13 durable private lobby, active attempt, cooldown, captain authority, lock and frozen history", async t => {
   const f = await fixture(t);
