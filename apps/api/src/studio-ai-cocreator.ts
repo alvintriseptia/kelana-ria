@@ -9,6 +9,7 @@ import { studioAiTemplates } from "./studio-ai-templates.js";
 import { redactStudioKnowledge } from "./studio-knowledge-privacy.js";
 import { createStudioRagStore, type StudioDraftScope, type StudioRagQuery } from "./studio-rag-store.js";
 import { createStudioAiBudget, defaultStudioAiLimits, studioAiLimitsFromEnv, type StudioAiLimits } from "./studio-ai-budget.js";
+import { readBoundedJsonResponse } from "./http.js";
 
 const maxBudgetMs = 15_000;
 const windowMs = 60_000;
@@ -94,33 +95,6 @@ function systemPrompt(request: StudioAiSuggestRequest, context: string, retry: b
 }
 
 class SuggestionTimeout extends Error {}
-
-async function boundedProviderJson(response: Response, signal: AbortSignal): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new SyntaxError("Missing provider response body");
-  const decoder = new TextDecoder();
-  let result = "";
-  let size = 0;
-  let done = false;
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener("abort", cancel, { once: true });
-  if (signal.aborted) cancel();
-  try {
-    while (!done) {
-      const chunk = await reader.read();
-      done = chunk.done;
-      if (done) break;
-      size += chunk.value.byteLength;
-      if (size > maxProviderResponseBytes) throw new SyntaxError("Provider response is too large");
-      result += decoder.decode(chunk.value, { stream: true });
-    }
-    return JSON.parse(result + decoder.decode());
-  } finally {
-    signal.removeEventListener("abort", cancel);
-    if (!done) cancel();
-    reader.releaseLock();
-  }
-}
 
 let localKnowledge: ReturnType<typeof createStudioRagStore> | undefined;
 function retrievePlatformContext(input: StudioRagQuery) {
@@ -262,7 +236,7 @@ export function createStudioAiCoCreator(
             outcome = "http-error";
             void response.body?.cancel().catch(() => {});
           } else {
-            const raw = await Promise.race([boundedProviderJson(response, controller.signal), timeout]);
+            const raw = await Promise.race([readBoundedJsonResponse(response, controller.signal, maxProviderResponseBytes), timeout]);
             accepted = input.decode(parseWorkersAiResult(raw), providerSecrets);
             if (accepted !== undefined) outcome = "accepted";
           }

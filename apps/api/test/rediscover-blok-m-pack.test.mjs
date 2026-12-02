@@ -107,7 +107,7 @@ test("E15b Rediscover Blok M seeds cleanly via CLI, stays private, strips answer
   ], { cwd: repoRoot, encoding: "utf8", stdio: "pipe" }));
 
   // 4. Start API server and verify public isolation, Studio answer-key stripping, and preset Tabletop play!
-  clock += 120_000;
+  clock += 15 * 60_000; // New device sign-ins share the previous server's rolling OTP allowance.
   const server = api.createSoloServer({ databasePath: dbPath, allowSandboxAuthOtp: true, now: () => clock });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));

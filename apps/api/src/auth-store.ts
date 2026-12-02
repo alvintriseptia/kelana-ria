@@ -24,9 +24,10 @@ export function normalizeEmail(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim().toLowerCase();
   if (trimmed.length < 5 || trimmed.length > 254) return null;
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmed)) return null;
   const [local, domain] = trimmed.split("@");
-  if (!local || !domain || local.length > 64 || domain.includes("..")) return null;
+  if (!/^[\p{L}\p{N}\p{M}.!#$%&'*+/=?^_`{|}~-]+@[\p{L}\p{N}\p{M}.-]+\.[\p{L}\p{N}\p{M}-]{2,}$/u.test(trimmed) ||
+      !local || !domain || local.length > 64 || domain.includes("..")) return null;
+  if (domain.split(".").some(label => label.length > 63 || label.startsWith("-") || label.endsWith("-"))) return null;
   return trimmed;
 }
 
@@ -68,6 +69,7 @@ type ChallengeRow = {
   expires_at: number;
   attempts: number;
   consumed_at: number | null;
+  delivery_state: "pending" | "sent" | "failed";
 };
 
 function rowToUser(row: UserRow): AuthUser {
@@ -118,7 +120,9 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
-      consumed_at INTEGER
+      consumed_at INTEGER,
+      ip_hash TEXT,
+      delivery_state TEXT NOT NULL DEFAULT 'sent'
     );
     CREATE INDEX IF NOT EXISTS idx_auth_otp_email_created
       ON auth_otp_challenges (email_normalized, created_at);
@@ -131,20 +135,34 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     }
     const promote = db.prepare("UPDATE users SET role = 'admin' WHERE email_normalized = ? AND role != 'admin'");
     for (const email of adminEmails) promote.run(email);
+    const challengeColumns = db.prepare("PRAGMA table_info(auth_otp_challenges)").all();
+    if (!challengeColumns.some(column => column.name === "ip_hash")) {
+      db.exec("ALTER TABLE auth_otp_challenges ADD COLUMN ip_hash TEXT");
+    }
+    if (!challengeColumns.some(column => column.name === "delivery_state")) {
+      db.exec("ALTER TABLE auth_otp_challenges ADD COLUMN delivery_state TEXT NOT NULL DEFAULT 'sent'");
+    }
+    db.exec(`CREATE INDEX IF NOT EXISTS idx_auth_otp_ip_created ON auth_otp_challenges (ip_hash, created_at);
+      CREATE INDEX IF NOT EXISTS idx_auth_otp_created ON auth_otp_challenges (created_at);`);
   });
 
-  const ipSendLog = new Map<string, number[]>();
-
+  const pruneChallengesStmt = db.prepare("DELETE FROM auth_otp_challenges WHERE created_at <= ? AND expires_at <= ?");
   const recentEmailChallengesStmt = db.prepare(
-    "SELECT created_at FROM auth_otp_challenges WHERE email_normalized = ? AND created_at > ? ORDER BY created_at ASC",
+    "SELECT created_at, delivery_state FROM auth_otp_challenges WHERE email_normalized = ? AND created_at > ? ORDER BY created_at DESC",
+  );
+  const recentIpChallengesStmt = db.prepare(
+    "SELECT created_at FROM auth_otp_challenges WHERE ip_hash = ? AND created_at > ? ORDER BY created_at ASC",
   );
   const insertChallengeStmt = db.prepare(`
-    INSERT INTO auth_otp_challenges (challenge_id, email_normalized, code_hash, salt, created_at, expires_at, attempts, consumed_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, NULL)
+    INSERT INTO auth_otp_challenges (challenge_id, email_normalized, code_hash, salt, created_at, expires_at, ip_hash, delivery_state)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const deleteChallengeStmt = db.prepare("DELETE FROM auth_otp_challenges WHERE challenge_id = ?");
+  const confirmChallengeStmt = db.prepare(`UPDATE auth_otp_challenges SET delivery_state = 'sent'
+    WHERE challenge_id = ? AND delivery_state = 'pending' AND expires_at > ?`);
+  const rejectChallengeStmt = db.prepare(`UPDATE auth_otp_challenges SET delivery_state = 'failed', code_hash = '', salt = ''
+    WHERE challenge_id = ? AND delivery_state = 'pending'`);
   const getChallengeStmt = db.prepare(
-    "SELECT challenge_id, email_normalized, code_hash, salt, created_at, expires_at, attempts, consumed_at FROM auth_otp_challenges WHERE challenge_id = ?",
+    "SELECT * FROM auth_otp_challenges WHERE challenge_id = ?",
   );
   const bumpAttemptsStmt = db.prepare(
     "UPDATE auth_otp_challenges SET attempts = attempts + 1 WHERE challenge_id = ? AND consumed_at IS NULL",
@@ -203,18 +221,11 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     }
   }
 
-  function pruneIpLog(ipKey: string, now: number): number[] {
-    const cutoff = now - OTP_RATE_WINDOW_MS;
-    const recent = (ipSendLog.get(ipKey) ?? []).filter((ts) => ts > cutoff);
-    if (recent.length) ipSendLog.set(ipKey, recent);
-    else ipSendLog.delete(ipKey);
-    return recent;
-  }
-
   function requestOtp(input: {
     email: unknown;
     ipKey: string;
     now: number;
+    deferDelivery?: boolean;
   }):
     | {
         ok: true;
@@ -227,14 +238,16 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     | { ok: false; error: string; retryAfterMs?: number } {
     const emailNormalized = normalizeEmail(input.email);
     if (!emailNormalized) return { ok: false, error: "invalid-email" };
-    const { ipKey, now } = input;
+    const { ipKey, now, deferDelivery } = input;
+    const cutoff = now - OTP_RATE_WINDOW_MS;
+    const ipHash = sha256Hex("otp-source\0" + ipKey);
 
     return transact(() => {
-      const emailRecent = (
-        recentEmailChallengesStmt.all(emailNormalized, now - OTP_RATE_WINDOW_MS) as { created_at: number }[]
-      ).map((r) => r.created_at);
+      pruneChallengesStmt.run(cutoff, now);
+      const emailRecent = recentEmailChallengesStmt.all(emailNormalized, cutoff) as
+        { created_at: number; delivery_state: ChallengeRow["delivery_state"] }[];
 
-      const lastEmailSend = emailRecent[emailRecent.length - 1];
+      const lastEmailSend = emailRecent.find(row => row.delivery_state !== "failed")?.created_at;
       if (lastEmailSend !== undefined && now - lastEmailSend < OTP_RESEND_COOLDOWN_MS) {
         return {
           ok: false as const,
@@ -243,7 +256,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
         };
       }
       if (emailRecent.length >= OTP_MAX_SENDS_PER_WINDOW) {
-        const oldest = emailRecent[0]!;
+        const oldest = emailRecent[emailRecent.length - 1]!.created_at;
         return {
           ok: false as const,
           error: "otp-rate-limited",
@@ -251,9 +264,9 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
         };
       }
 
-      const ipRecent = pruneIpLog(ipKey, now);
+      const ipRecent = recentIpChallengesStmt.all(ipHash, cutoff) as { created_at: number }[];
       if (ipRecent.length >= OTP_MAX_SENDS_PER_WINDOW) {
-        const oldest = ipRecent[0]!;
+        const oldest = ipRecent[0]!.created_at;
         return {
           ok: false as const,
           error: "otp-rate-limited",
@@ -268,9 +281,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
       const expiresAt = now + OTP_TTL_MS;
       const resendAvailableAt = now + OTP_RESEND_COOLDOWN_MS;
 
-      insertChallengeStmt.run(challengeId, emailNormalized, codeHash, salt, now, expiresAt);
-      ipRecent.push(now);
-      ipSendLog.set(ipKey, ipRecent);
+      insertChallengeStmt.run(challengeId, emailNormalized, codeHash, salt, now, expiresAt, ipHash, deferDelivery ? "pending" : "sent");
 
       return {
         ok: true as const,
@@ -283,17 +294,12 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     });
   }
 
-  function cancelChallenge(challengeId: string, ipKey?: string, createdAt?: number) {
-    transact(() => {
-      deleteChallengeStmt.run(challengeId);
+  function finishOtpDelivery(challengeId: string, accepted: boolean, now: number): boolean {
+    return transact(() => {
+      if (accepted && Number(confirmChallengeStmt.run(challengeId, now).changes) === 1) return true;
+      rejectChallengeStmt.run(challengeId);
+      return false;
     });
-    if (ipKey && createdAt !== undefined) {
-      const list = ipSendLog.get(ipKey);
-      if (list) {
-        const idx = list.lastIndexOf(createdAt);
-        if (idx >= 0) list.splice(idx, 1);
-      }
-    }
   }
 
   function verifyOtp(input: {
@@ -304,16 +310,14 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
   }):
     | { ok: true; user: AuthUser; token: string; expiresAt: number }
     | { ok: false; error: string; remainingAttempts?: number } {
-    if (typeof input.challengeId !== "string" || !input.challengeId.trim()) {
-      return { ok: false, error: "otp-invalid" };
-    }
-    const challengeId = input.challengeId.trim();
+    const challengeId = typeof input.challengeId === "string" ? input.challengeId.trim() : "";
+    if (!/^otp_[a-f0-9]{24}$/.test(challengeId)) return { ok: false, error: "otp-invalid" };
     const cleanedCode = typeof input.code === "string" ? input.code.replace(/[\s-]+/g, "") : "";
     const { now } = input;
 
     return transact(() => {
       const row = getChallengeStmt.get(challengeId) as ChallengeRow | undefined;
-      if (!row || row.consumed_at !== null) {
+      if (!row || row.consumed_at !== null || row.delivery_state !== "sent") {
         return { ok: false as const, error: "otp-invalid" };
       }
       if (now >= row.expires_at) {
@@ -463,7 +467,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
 
   return {
     requestOtp,
-    cancelChallenge,
+    finishOtpDelivery,
     verifyOtp,
     authenticate,
     hasUser: (userId: string) => Boolean(getUserByIdStmt.get(userId)),

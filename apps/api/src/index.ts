@@ -356,6 +356,7 @@ export function createSoloServer({
     now,
     secureCookie,
     allowSandboxAuthOtp,
+    httpsProxy,
     onAuthenticated: (guestCredential, accountPrincipal, ts) =>
       rulebooks.migrateOwner(guestCredential, accountPrincipal, ts).migrated,
   });

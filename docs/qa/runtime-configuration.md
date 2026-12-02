@@ -13,6 +13,8 @@ The Node API entry point reads `KELANA_ENV` once at startup. Configuration error
 
 For public mode set `KELANA_PUBLIC_ORIGIN` to the exact origin and `KELANA_TRUSTED_PROXY_IP` to the application's immediate TCP proxy peer. The proxy terminates TLS, forwards the canonical `Host`, and overwrites `X-Forwarded-Proto` with the verified protocol. Requests require the configured peer, host and `https` value. Any browser Origin header must match. Health probes use the same proxy path. Keep the upstream listener on a private interface. HTTPS profiles set Secure cookies automatically.
 
+For OTP throttling, the trusted proxy overwrites `X-Forwarded-For` with the single verified client IP. If there is an upstream CDN, configure the proxy to verify that peer before deriving the client IP. Ignore inbound forwarding headers from direct clients. Missing or invalid client IP metadata uses the TCP peer's shared limit. See the [email OTP runbook](transactional-email-otp.md).
+
 Provision separate database directories for staging and public. Both profiles claim the database role at startup. Staging rejects an unmarked database with existing tables. Use a fresh staging database when first adopting the profile. Public can adopt an existing unmarked production database at its explicit path. The role marker guards operator mistakes across restart and applies to hosted official seeding. Keep database and provider credentials in each environment's secret store.
 
 ## Providers

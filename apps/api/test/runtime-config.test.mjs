@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createSoloServer } from "../dist/index.js";
-import { bindRuntimeDatabase, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
+import { createHttpEmailOtpAdapter, createSoloServer } from "../dist/index.js";
+import { bindRuntimeDatabase, otpClientAddress, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
 
 const origin = "https://play.example.test";
 const publicEnv = {
@@ -77,6 +77,7 @@ test("local/test defaults, staging-only credentials, and public launch requireme
     ["ALLOW_RULEBOOK_SANDBOX_CHECKOUT", "1"], ["ALLOW_OFFICIAL_PREVIEW", "1"],
     ["MIDTRANS_SERVER_KEY", "SB-Mid-server-synthetic"], ["OSM_POI_MODE", "fixture"],
     ["CLOUDFLARE_API_TOKEN", "unpaired-synthetic-token"],
+    ["EMAIL_FROM", "Display<game@example.test>"],
     ["EMAIL_API_BASE_URL", "https://synthetic-secret@example.test"],
   ]) {
     assert.throws(() => readRuntimeConfig({ ...publicEnv, [name]: value }), (error) => {
@@ -144,6 +145,13 @@ test("proxy trust derives from the socket and requires HTTPS, configured Host an
   } };
   assert.equal(trustedHttpsRequest(request, proxy), true);
   assert.equal(trustedHttpsRequest({ ...request, socket: { remoteAddress: "192.0.2.3" } }, proxy), false);
+  const forwarded = (value) => ({ ...request, headers: { ...request.headers, "x-forwarded-for": value } });
+  assert.equal(otpClientAddress(forwarded("192.0.2.31"), proxy), "192.0.2.31");
+  assert.equal(otpClientAddress(forwarded("2001:0db8:0:0:0:0:0:5"), proxy), "2001:db8::5");
+  for (const value of [undefined, "invalid", "192.0.2.31, 192.0.2.33"]) {
+    assert.equal(otpClientAddress(forwarded(value), proxy), "127.0.0.1");
+  }
+  assert.equal(otpClientAddress({ ...forwarded("192.0.2.31"), socket: { remoteAddress: "192.0.2.3" } }, proxy), "192.0.2.3");
   for (const [name, value] of [
     ["host", "foreign.example.test"], ["x-forwarded-proto", "https,http"], ["origin", "https://foreign.example.test"],
   ]) {
@@ -169,7 +177,12 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     const config = readRuntimeConfig({ ...publicEnv, KELANA_DATABASE_PATH: databasePath });
     bindRuntimeDatabase(databasePath, "public");
     assert.throws(() => createSoloServer({ runtimeMode: "public" }), /public server options/);
-    const emailAdapter = { mode: "http-transactional", sendOtp() { throw new Error("Provider must not be called"); } };
+    let deliveredCode;
+    const emailAdapter = createHttpEmailOtpAdapter({ apiKey: "fixture-provider-key", fromEmail: "game@example.test",
+      fetchImpl: async (_url, init) => {
+        deliveredCode = JSON.parse(init.body).text.match(/\b\d{6}\b/)?.[0];
+        return Response.json({ id: "fixture-receipt" });
+      } });
     server = await listen({ databasePath, runtimeMode: "public", httpsProxy: config.proxy, secureCookie: config.secureCookie, emailAdapter });
     assert.equal((await request(server.url + "/api/health")).status, 403);
     const health = await request(server.url + "/api/health", { headers });
@@ -201,6 +214,27 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
       { type: "create-free-room", ...pack, qa: true }, { type: "start-draft-playtest", ...pack },
     ]) assert.equal((await post(server.url, body, headers)).status, 403);
     assert.equal((await request(server.url + "/api/rulebooks/midtrans-notification", { method: "POST", headers })).status, 403);
+    assert.equal(deliveredCode, undefined);
+
+    const auth = (path, body, extra = {}) => request(server.url + "/api/auth/" + path, {
+      method: "POST", headers: { ...headers, "X-Forwarded-For": "192.0.2.31", "Content-Type": "application/json", ...extra },
+      body: JSON.stringify(body),
+    });
+    const challenge = await auth("request-otp", { email: "public-user@example.test" });
+    assert.equal(challenge.status, 200);
+    const issued = await challenge.json();
+    assert.equal(issued.sandboxCode, undefined);
+    assert.match(deliveredCode, /^\d{6}$/);
+    const verified = await auth("verify-otp", { challengeId: issued.challengeId, code: deliveredCode });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.headers.get("cache-control"), "no-store");
+    const sessionCookie = verified.headers.get("set-cookie");
+    for (const property of [/Path=\/api/, /HttpOnly/, /SameSite=Lax/, /; Secure/]) assert.match(sessionCookie, property);
+    const cookie = sessionCookie.split(";", 1)[0];
+    const logout = await auth("logout", {}, { Cookie: cookie });
+    assert.match(logout.headers.get("set-cookie"), /Max-Age=0; Secure/);
+    const me = await request(server.url + "/api/auth/me", { headers: { ...headers, Cookie: cookie } });
+    assert.equal((await me.json()).authenticated, false);
   } finally {
     await server?.close();
     await fixture?.close();
