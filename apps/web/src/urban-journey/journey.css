@@ -357,47 +357,6 @@
 .uj-ghost svg {
   width: 16px;
 }
-.uj-hero-marker {
-  position: absolute;
-  top: 55%;
-  left: 74%;
-  display: flex;
-  align-items: center;
-  color: var(--cream);
-  gap: 6px;
-}
-.uj-target {
-  width: 22px;
-  height: 22px;
-  border: 1px solid var(--lime);
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: #142d2340;
-}
-.uj-target::after {
-  content: "";
-  background: var(--lime);
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-}
-.uj-hero-marker span + span {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: #18392ee8;
-  padding: 5px 9px;
-  font:
-    650 11px "DM Sans",
-    sans-serif;
-  border: 1px solid #e2f1b285;
-  border-radius: 3px;
-}
-.uj-hero-marker svg {
-  width: 12px;
-  height: 12px;
-}
 .uj-hero-foot {
   position: absolute;
   bottom: 22px;
@@ -407,8 +366,7 @@
   align-items: end;
   justify-content: space-between;
 }
-.uj-hero-foot a,
-.uj-geotag {
+.uj-hero-foot a {
   display: flex;
   align-items: center;
   gap: 11px;
@@ -428,21 +386,6 @@
 .uj-hero-foot a svg {
   width: 14px;
 }
-.uj-geotag {
-  border-left: 1px solid #fff5;
-  padding-left: 16px;
-}
-.uj-geotag svg {
-  color: var(--lime);
-}
-.uj-geotag strong,
-.uj-geotag small {
-  display: block;
-}
-.uj-geotag strong {
-  font-size: 13px;
-}
-.uj-geotag small,
 .uj-index,
 .uj-trail small,
 .uj-journal-nav span {
@@ -451,9 +394,7 @@
     monospace;
   letter-spacing: 0.08em;
 }
-.uj-geotag small {
-  margin-top: 2px;
-}
+
 .uj-trail {
   padding: 10px var(--gutter);
   background: var(--forest);
@@ -1081,14 +1022,6 @@
     gap: 7px;
     font-size: 13px;
   }
-  .uj-hero-marker {
-    left: auto;
-    right: 5%;
-    top: 24%;
-  }
-  .uj-hero-marker span + span {
-    font-size: 10px;
-  }
   .uj-nav-tools {
     gap: 12px;
   }
@@ -1102,20 +1035,8 @@
     bottom: 14px;
     align-items: center;
   }
-  .uj-hero-foot a,
-  .uj-geotag strong {
+  .uj-hero-foot a {
     font-size: 10px;
-  }
-  .uj-geotag {
-    padding: 0;
-    border: 0;
-    gap: 3px;
-  }
-  .uj-geotag small {
-    font-size: 8px;
-  }
-  .uj-geotag svg {
-    width: 15px;
   }
   .uj-trail {
     padding: 5px var(--gutter);

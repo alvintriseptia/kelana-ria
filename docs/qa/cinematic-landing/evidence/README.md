@@ -2,6 +2,8 @@
 
 Tested implementation `8f3e3913bd2a374f5950b6dccbeeb3afc47193eb` against main `ec47b64755a08d03ecbe0dc02a9a68e9adad84de`. Node 24.22.1, Linux, Chromium 156.0.8078.79. All interactions and device sizes below were exercised synthetically. Physical phones, assistive-technology users and real exploration sessions remain untested.
 
+The opening screenshots and journey results reflect the later poster-style opening revision. Cold-load numbers below describe the earlier baseline build.
+
 ## Rendered chapters
 
 | Chapter | Desktop 1440 × 900 | Mobile 390 × 844 |

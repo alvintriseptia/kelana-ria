@@ -12,74 +12,9 @@ import {
 } from "./shared";
 import { Navigation, Trail } from "./Navigation";
 import { Crossroads, Mission, World } from "./Explore";
+import { Opening } from "./Opening";
 import "./journey.css";
 
-function Opening({ art }: { art: Artwork }) {
-  return (
-    <section
-      id="pembuka"
-      tabIndex={-1}
-      class="uj-opening"
-      aria-labelledby="uj-hero-title"
-    >
-      <Picture eager src={art.opening} mobile={art.openingMobile} />
-      <div
-        class="uj-miniature-exposure"
-        aria-hidden="true"
-        data-model={art.diorama}
-        data-mobile-model={art.dioramaMobile}
-      />
-      <div class="uj-hero-shade" />
-      <div class="uj-hero-copy">
-        <Lead n="01" text="Adegan pembuka" />
-        <h1 id="uj-hero-title">
-          Kota ini punya cerita. <br />
-          <em>
-            Kamu yang <br />
-            memainkannya.
-          </em>
-        </h1>
-        <p>
-          Jelajahi kota nyata lewat petualangan yang riang, seru, dan penuh
-          cerita.
-        </p>
-        <div class="uj-hero-buttons">
-          <a class="uj-btn" href="/catalog">
-            Mulai Jelajah <Icon name="arrow" />
-          </a>
-          <a class="uj-ghost" href="#misi">
-            <Icon name="play" /> Lihat Cara Bermain
-          </a>
-        </div>
-      </div>
-      <a
-        class="uj-hero-marker"
-        href="#misi"
-        aria-label="Temukan Monumen Nasional"
-      >
-        <span class="uj-target" />
-        <span>
-          Monumen Nasional <Icon name="northeast" />
-        </span>
-      </a>
-      <div class="uj-hero-foot">
-        <a href="#dunia">
-          <span>
-            <Icon name="down" />
-          </span>
-          Gulir untuk menjelajah
-        </a>
-        <div class="uj-geotag">
-          <Icon name="pin" />
-          <div>
-            <strong>Jakarta, Indonesia</strong>
-            <small>6°10′31″S &nbsp; 106°49′38″E</small>
-          </div>
-        </div>
-      </div>
-    </section>
-  );
-}
 const memories = [
   [
     "Di lorong terminal",

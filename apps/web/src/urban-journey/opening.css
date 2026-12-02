@@ -1,0 +1,269 @@
+.uj .uj-poster {
+  min-height: clamp(680px, 88svh, 940px);
+  padding-block: 112px 104px;
+}
+.uj-poster .uj-hero-shade {
+  background:
+    linear-gradient(90deg, #0b221df5 0%, #12271dc5 32%, #152c2021 72%),
+    linear-gradient(
+      0deg,
+      #0a241feb,
+      transparent 38%,
+      transparent 70%,
+      #14281c73
+    );
+}
+.uj .uj-poster .uj-hero-copy {
+  position: relative;
+  z-index: 2;
+  width: min(66%, 820px);
+}
+.uj .uj-poster-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--lime);
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.uj-poster-kicker span {
+  width: 22px;
+  height: 8px;
+  background: repeating-linear-gradient(
+    125deg,
+    transparent 0 3px,
+    var(--lime) 3px 6px
+  );
+}
+.uj .uj-poster h1 {
+  margin: 12px 0 19px;
+  font-size: clamp(58px, 7.3vw, 112px);
+  line-height: 0.91;
+  text-wrap: balance;
+}
+.uj .uj-poster h1 em {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.075em;
+  margin-block: 0.12em 0.21em;
+  color: #163d2e;
+  transform: rotate(-3deg);
+  transform-origin: left center;
+}
+.uj-poster h1 em span {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  padding: 0.018em 0.21em 0.09em 0.11em;
+}
+.uj-poster h1 em span::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--lime);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 0.13em) 100%, 0 100%);
+}
+.uj-poster h1 em span + span {
+  margin-left: 0.12em;
+}
+.uj-poster .uj-hero-buttons {
+  margin-top: 20px;
+}
+.uj .uj-poster .uj-ticket {
+  padding: 0 0 0 16px;
+  border-radius: 2px;
+  box-shadow: 4px 4px 0 #071913;
+}
+.uj-ticket span {
+  display: grid;
+  align-self: stretch;
+  place-items: center;
+  width: 45px;
+  border-left: 1px dashed #104a4077;
+}
+.uj .uj-ticket:active {
+  box-shadow: 2px 2px 0 #071913;
+}
+.uj .uj-poster .uj-ghost {
+  border-radius: 2px;
+  background: #14372bcf;
+}
+.uj-poster-map {
+  position: absolute;
+  z-index: 1;
+  inset: 11% 0 9% 37%;
+  color: var(--lime);
+  pointer-events: none;
+}
+.uj-poster-map > svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  mask-image: linear-gradient(to right, transparent, black 22%);
+}
+.uj-poster-map path,
+.uj-poster-map circle,
+.uj-poster-map ellipse {
+  vector-effect: non-scaling-stroke;
+}
+.uj-poster-path-shadow,
+.uj-poster-path {
+  fill: none;
+  stroke-linejoin: round;
+}
+.uj-poster-path-shadow {
+  stroke: #0b291e9c;
+  stroke-width: 5px;
+}
+.uj-poster-path {
+  stroke: currentColor;
+  stroke-width: 2px;
+  stroke-dasharray: 8 5;
+}
+.uj-poster-waypoints {
+  fill: #174031;
+  stroke: currentColor;
+  stroke-width: 2px;
+}
+.uj-poster-orbit {
+  stroke: currentColor;
+  stroke-width: 1px;
+  stroke-dasharray: 3 5;
+  opacity: 0.8;
+}
+.uj a.uj-poster-place {
+  position: absolute;
+  top: 64.4%;
+  left: 67.4%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  max-width: calc(100% - 20px);
+  padding: 5px 9px;
+  color: var(--cream);
+  background: #104a40;
+  border: 1px solid var(--lime);
+  box-shadow: 3px 3px 0 #0c241d;
+  pointer-events: auto;
+  transform: translate(12px, -50%);
+  font-size: 13px;
+  font-weight: 800;
+}
+.uj-poster-place:hover {
+  color: var(--lime);
+}
+.uj-poster-place small {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.uj-poster-place svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.uj-poster-compass {
+  position: absolute;
+  bottom: 0;
+  right: 8%;
+  display: grid;
+  place-items: center;
+  width: clamp(50px, 6vw, 90px);
+  aspect-ratio: 1;
+  color: var(--lime);
+  filter: drop-shadow(0 2px 4px #0b241b);
+}
+.uj-poster-compass svg {
+  width: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5px;
+}
+.uj .uj-poster .uj-hero-foot {
+  bottom: 24px;
+}
+.uj-poster .uj-hero-foot a {
+  color: var(--cream);
+}
+.uj-poster .uj-hero-foot a span {
+  border-color: var(--lime);
+  color: var(--lime);
+}
+
+@media (max-width: 760px) {
+  .uj .uj-poster {
+    justify-content: end;
+    min-height: clamp(620px, 88svh, 860px);
+    padding-block: 230px 65px;
+  }
+  .uj .uj-poster .uj-hero-copy {
+    width: 100%;
+  }
+  .uj .uj-poster h1 {
+    margin: 9px 0 14px;
+    font-size: clamp(40px, 10.5vw, 73px);
+    text-wrap: initial;
+  }
+  .uj .uj-poster h1 em {
+    margin-block: 0.17em 0.24em;
+  }
+  .uj-poster > .uj-picture img {
+    object-position: 65% 30%;
+  }
+  .uj-poster .uj-hero-shade {
+    background: linear-gradient(
+      0deg,
+      #0a241ffa 3%,
+      #112b22e8 32%,
+      #122c2359 68%,
+      #15291f31 80%,
+      #12291da6
+    );
+  }
+  .uj-poster-map {
+    inset: 9% 0 auto 0;
+    height: 32%;
+  }
+  .uj-poster-map > svg {
+    mask-image: none;
+  }
+  .uj a.uj-poster-place {
+    left: auto;
+    right: 5%;
+    transform: translateY(-42%);
+  }
+  .uj-poster-compass {
+    bottom: 0;
+    right: auto;
+    left: 6%;
+  }
+  .uj .uj-poster .uj-hero-foot {
+    bottom: 11px;
+  }
+  .uj .uj-poster .uj-ticket {
+    padding-left: 10px;
+  }
+  .uj-ticket span {
+    width: 34px;
+  }
+}
+@media (max-width: 360px) {
+  .uj .uj-poster {
+    padding-top: 190px;
+  }
+  .uj .uj-poster h1 {
+    font-size: clamp(36px, 11.8vw, 42px);
+  }
+  .uj-poster-map {
+    height: 26%;
+  }
+  .uj .uj-poster .uj-ghost {
+    padding-inline: 8px;
+  }
+}

@@ -24,7 +24,7 @@ The API listens on 8787. Vite proxies same-origin API traffic to it. A different
 
 ## A short review walk
 
-1. In the opening, follow **Monumen Nasional** directly to the example mission. Scroll from the opening to see the change from city to miniature. Use **Menu** to choose any chapter.
+1. In the opening, follow **Monas** along the route to the city diorama. **Lihat Cara Bermain** jumps to the example mission. Scroll from the opening to see the change from city to miniature. Use **Menu** to choose any chapter.
 2. Select one of the three numbered locations in the city. Read its story below the model. Try keyboard Tab and Enter as well as touch.
 3. Inspect Monas, answer the clue, and read the story. Compare both answers, try replay, or skip. Mission state is local to the mounted page. The fact about the flame is sourced from [Jakarta Tourism](https://enjoy.jakarta.go.id/article/monumen-nasional-monas).
 4. Switch between the transit and landmark paths. The available edition links come from the running catalog API. With the current official local seed, two Hide & Seek editions are listed. Rediscover Blok M remains in field verification, tracked by [#339](https://github.com/alvintriseptia/kelana-ria/issues/339).
@@ -37,7 +37,7 @@ The opening uses Monas as a visual landmark and as the first optional shortcut. 
 
 The crossroads reuses the same model-making materials at object scale. A change of format changes the miniature, map plate, description and edition destinations together. The journal gives the story a quieter photographic interval. In the workshop, an independent sketch leaf shows how observing a detail can lead to writing a mission. The final aerial view returns the visitor to the real city.
 
-The expressive profile keeps the approved forest, lime, cream, gold and navy palette with DM Sans and Barlow Condensed. The opening pairs upright cream text with italic lime text. A small geographic label supplies orientation. On phones the story sits below the monument, with one compact menu and a full chapter trail. Native document scrolling, native fragment links and native menu dialog behavior keep every chapter reachable.
+The expressive profile keeps the approved forest, lime, cream, gold and navy palette with DM Sans and Barlow Condensed. The opening uses angled lime lettering strips, a perforated ticket for the catalog link, and a dashed route laid over the city. The Monas wayfinding sign leads into the diorama. On phones the story sits below the monument, with one compact menu and a full chapter trail. Native document scrolling, native fragment links and native menu dialog behavior keep every chapter reachable.
 
 ## Implementation boundary
 

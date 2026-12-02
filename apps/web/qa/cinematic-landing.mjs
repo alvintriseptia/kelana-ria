@@ -139,7 +139,24 @@ try {
           });
         }
       }
-      await jump(page, "dunia");
+      await jump(page, "pembuka");
+      assert.equal(await page.locator("#pembuka button").count(), 0);
+      const monasLink = page.getByRole("link", {
+        name: "Lihat Monas di peta Jakarta",
+      });
+      assert.ok(
+        await monasLink.evaluate((link) => {
+          const box = link.getBoundingClientRect();
+          return box.left >= 0 && box.right <= innerWidth;
+        }),
+      );
+      await monasLink.focus();
+      await page.keyboard.press("Enter");
+      await page.waitForURL("**/#dunia");
+      assert.equal(
+        await page.locator(".uj-place-detail h3").textContent(),
+        "Monas",
+      );
       await button(page, "Jelajahi Kota Tua").focus();
       await page.keyboard.press("Enter");
       assert.equal(
@@ -215,7 +232,7 @@ try {
     }
   }
   report.passed.push(
-    "Seven chapter jumps, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
+    "Seven chapter jumps, opening Monas link, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
   );
 
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
