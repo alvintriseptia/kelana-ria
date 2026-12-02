@@ -89,8 +89,13 @@ try {
   const stream = await waitForRevision(origin, room, cookie);
   const nodeRssKiB = Number(docker("exec", active, "node", "-e", `
     const fs = require("node:fs");
-    const children = fs.readFileSync("/proc/1/task/1/children", "utf8").trim().split(/\\s+/);
-    const pid = children.find(id => fs.readFileSync("/proc/" + id + "/cmdline", "utf8").includes("apps/api/dist/index.js"));
+    const pid = fs.readdirSync("/proc").filter(id => /^\\d+$/.test(id)).find(id => {
+      try {
+        return fs.readFileSync("/proc/" + id + "/cmdline", "utf8").split("\\0")[1] === "apps/api/dist/index.js";
+      } catch {
+        return false;
+      }
+    });
     const status = fs.readFileSync("/proc/" + pid + "/status", "utf8");
     console.log(/^VmRSS:\\s+(\\d+) kB/m.exec(status)[1]);
   `));
