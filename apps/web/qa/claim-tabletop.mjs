@@ -1564,8 +1564,38 @@ async function verifyBlokMPreview({ origin, databasePath, east, west, outsider, 
   assert.equal(out.ok, true);
   assert.equal(out.results[0].status, "seeded");
 
+  // E15d: Verify /catalog hides private candidate from outsider and denies direct preview deep link.
+  await outsider.page.setViewportSize({ width: 390, height: 844 });
+  await outsider.page.goto(`${origin}/catalog`);
+  await outsider.page.getByRole("heading", { name: "Hide & Seek" }).waitFor();
+  assert.equal(await outsider.page.getByTestId("catalog-private-previews").count(), 0);
+  assert.equal(await outsider.page.getByText(/Rediscover Blok M/).count(), 0);
+  await outsider.page.goto(`${origin}/catalog?preview=official-rediscover-blok-m&version=1`);
+  await outsider.page.getByTestId("catalog-preview-unavailable").waitFor();
+  assert.equal(await outsider.page.getByText(/Rediscover Blok M/).count(), 0);
+
+  // E15d: Organizer sees unmistakable private preview section in /catalog at 390×844 & 320×640, with truthful v2 metadata and Studio entry.
   await east.page.setViewportSize({ width: 390, height: 844 });
-  await east.page.goto(`${origin}/?play=rulebook-studio`);
+  await east.page.goto(`${origin}/catalog`);
+  const previewSection = east.page.getByTestId("catalog-private-previews");
+  await previewSection.waitFor();
+  const previewCard = previewSection.locator('[data-preview-pack-id="official-rediscover-blok-m"]');
+  await previewCard.click();
+  const detail = east.page.getByTestId("catalog-preview-detail");
+  await detail.waitFor();
+  await detail.getByTestId("preview-unverified-badge").waitFor();
+  await detail.getByText(/16 lokasi · tanpa zona/).waitFor();
+  await detail.getByText(/Jalan kaki/).waitFor();
+  await detail.getByText(/120 menit/).waitFor();
+  const detailText = await detail.innerText();
+  assert.equal(/kuasai zona|Main Solo/i.test(detailText), false, `Old zone/solo copy leaked: ${detailText}`);
+  const studioBtn = detail.getByRole("button", { name: "Siapkan di Studio Kreator", exact: true });
+  assert.ok((await studioBtn.boundingBox()).height >= 44);
+  await fit(east.page);
+  await east.page.setViewportSize({ width: 320, height: 640 });
+  await fit(east.page);
+  await east.page.setViewportSize({ width: 390, height: 844 });
+  await studioBtn.click();
   await east.page.getByText("Rediscover Blok M (Kandidat Privat)").first().click();
   await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
   await east.page.getByRole("status").filter({ hasText: /dimuat otomatis/ }).waitFor();
