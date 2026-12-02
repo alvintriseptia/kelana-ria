@@ -35,7 +35,7 @@ Set `KELANA_IMAGE` to the verified image ID, `KELANA_ENV_FILE` to the protected 
 ## Stop and rollback
 
 1. Record the current image ID and validate the prior archive and its supported schema. Drain active rooms as agreed. Stop the application with `docker compose ... stop` before making a disposable storage copy. SIGTERM closes SSE and the HTTP listener, then SQLite resources. The Compose grace period is 25 seconds.
-2. Keep the original volume intact. For a compatible code rollback, pin the previous image ID and trial it with an isolated restored copy of the stopped volume. For an incompatible schema, restore a pre-upgrade backup into a separate volume and reconcile post-backup writes before promotion. Use the backup and retention procedures owned by #365 and #289.
+2. Keep the original volume intact. For a compatible code rollback, pin the previous image ID and trial it with an isolated restored copy of the stopped volume. For an incompatible schema, restore a pre-upgrade backup into a separate volume and reconcile post-backup writes before promotion. Use the [SQLite restore procedure](sqlite-recovery.md) and the approved retention policy in #289.
 3. Run readiness, static PWA, room authorization and SSE reconnect checks on the restored instance. Promote it only after the operator verifies the data and receives owner approval. Avoid overlapping running writers on the same application volume.
 
 ## Local rehearsal
