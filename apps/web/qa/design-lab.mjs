@@ -301,6 +301,7 @@ try {
       const final = play.getByRole("region", { name: "Peringkat akhir" });
       assert.equal(await final.locator("li").count(), 10);
       assert.deepEqual(await final.locator(".result-rank").allTextContents().then((ranks) => ranks.slice(0, 2)), ["#1", "#1"]);
+      assert.ok(await contrastRatio(play.locator(".result-hero-copy")) >= 4.5);
       await capture("results-shared");
       const picker = play.getByRole("group", { name: "Pilih perjalanan" });
       const journey = play.getByRole("region", { name: "Perjalanan tim" });
@@ -331,6 +332,7 @@ try {
         await openResults.click();
         await play.getByRole("heading", { name: title, exact: true }).waitFor();
         assert.equal(await final.locator("li").count(), 3);
+        assert.ok(await contrastRatio(play.locator(".result-hero-copy")) >= 4.5);
         await button("Lewati animasi hasil").press("Enter");
         assert.ok(await play.getByRole("heading", { name: title }).evaluate((el) => el === document.activeElement));
         await capture("results-" + scenario);

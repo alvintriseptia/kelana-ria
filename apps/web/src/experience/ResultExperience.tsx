@@ -91,7 +91,7 @@ export function ResultExperience({ edition, art, ownTeamId, projection, decorate
     <div class="result-scroll">
       <header class="result-hero" data-own-won={ownWon}>
         <img ref={decoration} src={art} alt="" />
-        <div>
+        <div class="result-hero-copy">
           <p>{edition}</p>
           <h1 ref={headline} tabIndex={-1}>{headlineText}</h1>
           {winnerNames.length > 0 && <p>{winners.length > 1 ? "Pemenang bersama" : "Pemenang"} · {winnerNames.join(", ")}</p>}

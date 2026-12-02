@@ -30,10 +30,15 @@
 .result-hero::after {
   z-index: -1;
   content: "";
-  background: linear-gradient(transparent, #192b35 65%);
+  background: linear-gradient(transparent, #192b3570 75%);
 }
-.result-hero[data-own-won="true"]::after {
-  background: linear-gradient(transparent, #104a40 65%);
+.result-hero-copy {
+  background: var(--exp-ink);
+  padding: 12px 14px;
+  border-inline-start: 3px solid var(--exp-lime);
+}
+.result-hero[data-own-won="true"] .result-hero-copy {
+  background: var(--exp-forest);
 }
 .result-hero h1, .result-waiting h1 {
   margin-block: 6px 8px;
