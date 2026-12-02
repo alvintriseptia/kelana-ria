@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -104,6 +104,7 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   };
   return {
     accounts, send, ready, lobby, begin, view, history, action, start, submit, discover, fix, database, origin, packId, bundle, roster,
+    get databasePath() { return databasePath; },
     time: () => clock,
     at(at) { assert.ok(at >= clock); clock = at; },
     async recoverFromBackup() {
@@ -338,10 +339,15 @@ test("C12/C13 recovery uses the durable clock for missing presence and preserves
   assert.equal((await f.view("c")).body.match.claimRight.position, 1);
 });
 
-test("C12/C13 technical photo write and discovery commit together, then bytes are purged at cutoff", async t => {
+test("C12/C13/D17 private Claim photo access, pre-submission notice, exact 24h real-time retention, backup exclusion, and erasure", async t => {
   const f = await fixture(t, { photo: true });
   for (const actor of ["a", "b", "c"]) await f.ready(actor);
   const deadline = (await f.begin()).body.match.deadline;
+  const viewBefore = (await f.view("a")).body.match;
+  assert.match(viewBefore.photoEvidenceNotice ?? "", /24 jam/);
+  assert.match(viewBefore.photoEvidenceNotice ?? "", /penyelenggara/i);
+  assert.match(viewBefore.photoEvidenceNotice ?? "", /EXIF/i);
+
   const attemptId = (await f.start("a")).body.attemptId;
   const attempt = (await f.view("a2")).body.match.attempt;
   const submit = () => f.accounts.a.client.post(`${api}/claim-team/${f.packId}/1/submit`, {
@@ -354,21 +360,142 @@ test("C12/C13 technical photo write and discovery commit together, then bytes ar
   const storedPhotos = () => f.database(db => db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total);
   assert.equal(storedPhotos(), 0);
   f.database(db => db.exec("DROP TRIGGER reject_claim_update"));
+
   const [confirmed, duplicate] = await Promise.all([submit(), submit()]);
   assert.equal(confirmed.body.ownership, "acquired");
   assert.deepEqual(duplicate.body, confirmed.body);
   assert.equal(storedPhotos(), 1);
-  await f.restart();
-  assert.equal((await submit()).body.ownership, "acquired");
-  assert.equal(storedPhotos(), 1);
+  // Pre-game-end photo listing and reads are denied (409).
+  const photoPath = `/api/rulebooks/claim-team/photos/${f.packId}/1/${attemptId}/0`;
+  assert.equal((await f.send("a", "list-claim-team-photos")).status, 409);
+  assert.equal((await f.accounts.a.client.get(photoPath)).status, 409);
   assert.equal((await f.accounts.b.client.get(`${api}/rooms/${f.packId}/photos/${attemptId}`)).status, 404);
+
+  // End game at deadline: photo retained for exactly 24 real hours (deadline + 86_400_000 ms).
+  const retentionMs = 24 * 60 * 60 * 1000;
   await f.restart(deadline);
+  assert.equal(storedPhotos(), 1);
+
+  // Authorized submitting team (a, a2) and current organizer (host) can list and read sanitized JPEG bytes with private, no-store.
+  const aList = await f.send("a", "list-claim-team-photos");
+  assert.equal(aList.status, 200);
+  assert.equal(aList.body.photos.length, 1);
+  assert.equal(aList.body.photos[0].attemptId, attemptId);
+  assert.equal(aList.body.photos[0].teamId, "A");
+  assert.equal(aList.body.photos[0].expiresAt, deadline + retentionMs);
+  assert.equal((await f.send("a2", "list-claim-team-photos")).body.photos.length, 1);
+  assert.equal((await f.send("host", "list-claim-team-photos")).body.photos.length, 1);
+
+  for (const actor of ["a", "a2", "host"]) {
+    const res = await fetch(`${f.origin}${photoPath}`, {
+      headers: { cookie: [...f.accounts[actor].client.cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ") },
+    });
+    assert.equal(res.status, 200, `${actor} must access post-game photo`);
+    assert.equal(res.headers.get("content-type"), "image/jpeg");
+    assert.match(res.headers.get("cache-control") ?? "", /private.*no-store/i);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+    const buf = Buffer.from(await res.arrayBuffer());
+    assert.equal(buf[0], 0xff);
+    assert.equal(buf[1], 0xd8); // JPEG SOI magic (EXIF-stripped re-encoded JPEG, never raw PNG)
+  }
+
+  // Rival team (b, b2), outsider, and unauthenticated/logged-out callers are strictly denied.
+  assert.deepEqual((await f.send("b", "list-claim-team-photos")).body.photos, []);
+  assert.equal((await f.accounts.b.client.get(photoPath)).status, 403);
+  assert.equal((await f.send("outsider", "list-claim-team-photos")).status, 404);
+  assert.equal((await f.accounts.outsider.client.get(photoPath)).status, 404);
+  assert.equal((await fetch(`${f.origin}${photoPath}`)).status, 401);
+  // Logout revokes a2 immediately on the next photo read.
+  await f.accounts.a2.client.post("/api/auth/logout", {});
+  assert.equal((await f.accounts.a2.client.get(photoPath)).status, 401);
+
+  // Encrypted SQLite backup (#365) excludes claim_team_photos while preserving factual history on restore.
+  const backupDir = await mkdtemp(join(tmpdir(), "kelana-d17-backup-"));
+  t.after(() => rm(backupDir, { recursive: true, force: true }));
+  const archiveDir = join(backupDir, "archive");
+  const restoredDb = join(backupDir, "restored.sqlite");
+  await mkdir(archiveDir);
+  const key = randomBytes(32);
+  const revision = "d".repeat(40);
+  const created = await createBackup({ database: f.databasePath, destination: archiveDir, key, revision, now: deadline + 1_000 });
+  await restoreBackup({
+    archive: join(archiveDir, created.archiveName),
+    target: restoredDb,
+    key,
+    revision,
+    confirm: restoredDb,
+    now: deadline + 2_000,
+  });
+  const checkRestored = new DatabaseSync(restoredDb, { readOnly: true });
+  assert.equal(checkRestored.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total, 0);
+  checkRestored.close();
+
+  // Retention survives restart right before 24h real elapsed time, then purges at exact 24h boundary.
+  await f.restart(deadline + retentionMs - 1);
+  assert.equal(storedPhotos(), 1);
+  assert.equal((await f.send("a", "list-claim-team-photos")).body.photos.length, 1);
+
+  await f.restart(deadline + retentionMs);
   assert.equal(storedPhotos(), 0);
+  assert.deepEqual((await f.send("a", "list-claim-team-photos")).body.photos, []);
+  assert.equal((await f.accounts.a.client.get(photoPath)).status, 404);
+
+  // Fail-closed orphan safeguard: a stale photo row without expires_wall_at on an ended room is purged on startup.
+  const roomKeyRow = f.database(db => db.prepare("SELECT room_key FROM claim_team_rooms LIMIT 1").get());
+  f.database(db => db.prepare(
+    "INSERT INTO claim_team_photos (room_key, attempt_id, photo_index, team_id, landmark_id, bytes, submitted_wall_at, expires_wall_at) VALUES (?, ?, 0, 'A', 'L1', ?, ?, NULL)",
+  ).run(roomKeyRow.room_key, "stale-orphan", Buffer.from([0xff, 0xd8, 0xff, 0xd9]), deadline - 1000));
+  await f.restart(deadline + retentionMs + 1);
+  assert.equal(storedPhotos(), 0);
+
+  // Factual history survives byte purge completely intact and omits photo links/bytes.
   const events = (await f.history("b2", { activity: "challenge", teamId: "A" })).body.events;
   assert.equal(events.filter(event => event.kind === "succeeded").length, 1);
   assert.equal(events.find(event => event.kind === "succeeded").photoCount, 1);
   assert.doesNotMatch(JSON.stringify(events), /photoBase64|data:|\/photos\//);
-  assert.equal((await f.view("a2")).body.match.discoveries.length, 1);
+  assert.equal((await f.view("a")).body.match.discoveries.length, 1);
+});
+
+test("D17 early photo erasure, room deletion cascade, and 24h real-time (not scaled game-time) retention", async t => {
+  const f = await fixture(t, { photo: true });
+  for (const actor of ["a", "b", "c"]) await f.ready(actor);
+  const deadline = (await f.begin()).body.match.deadline;
+  const attemptId = (await f.start("a")).body.attemptId;
+  const sub = await f.accounts.a.client.post(`${api}/claim-team/${f.packId}/1/submit`, {
+    attemptId, actionId: "photo-erase", fix: f.fix(), responses: [{ inputValue: "bridge" }, { photoBase64: png }],
+  }, { connection: "close" });
+  assert.equal(sub.status, 200);
+  await f.restart(deadline);
+  const storedPhotos = () => f.database(db => db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total);
+  assert.equal(storedPhotos(), 1);
+
+  // Rival cannot erase Team A's photo (403); submitting team member CAN erase it immediately while preserving history.
+  assert.equal((await f.send("b", "delete-claim-team-photos", { teamId: "A" })).status, 403);
+  assert.equal(storedPhotos(), 1);
+  const erased = await f.send("a2", "delete-claim-team-photos");
+  assert.equal(erased.status, 200);
+  assert.equal(erased.body.deletedCount, 1);
+  assert.equal(storedPhotos(), 0);
+  assert.equal((await f.history("a", { activity: "challenge", teamId: "A" })).body.events.find(e => e.kind === "succeeded")?.photoCount, 1);
+
+  // Verify room deletion cascades immediately to claim_team_photos and scaled 4× tabletop expiry uses real elapsed time.
+  const ft = await tabletopFixture(t, { speed: 4, teams: ["A", "B"] });
+  const tRoomKey = ft.database(db => db.prepare("SELECT room_key FROM claim_team_rooms LIMIT 1").get().room_key);
+  ft.database(db => db.prepare(
+    "INSERT INTO claim_team_photos (room_key, attempt_id, photo_index, team_id, landmark_id, bytes, submitted_wall_at, expires_wall_at) VALUES (?, 'att-4x', 0, 'A', 'L1', ?, ?, NULL)",
+  ).run(tRoomKey, Buffer.from([0xff, 0xd8, 0xff, 0xd9]), ft.anchor + 1000));
+  // Advance 4× match to deadline: game duration = deadline - anchor, so real wall duration = (deadline - anchor) / 4.
+  const endedWallAt = ft.anchor + Math.floor((ft.deadline - ft.anchor) / 4);
+  ft.gameAt(ft.deadline);
+  assert.equal((await ft.read("a")).match.ended, true);
+  const stamped = ft.database(db => db.prepare("SELECT expires_wall_at FROM claim_team_photos WHERE attempt_id = 'att-4x'").get());
+  assert.equal(stamped.expires_wall_at, endedWallAt + 24 * 60 * 60 * 1000);
+  // 6 real hours after game end (= 24h in 4× game clock!) must NOT purge yet; 24 real hours DOES purge.
+  ft.at(endedWallAt + 6 * 60 * 60 * 1000);
+  assert.equal((await ft.send("a", "list-claim-team-photos")).body.photos.length, 1);
+  // Deleting the room cascades immediately to claim_team_photos.
+  ft.database(db => db.prepare("DELETE FROM claim_team_rooms WHERE room_key = ?").run(tRoomKey));
+  assert.equal(ft.database(db => db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total), 0);
 });
 
 async function tabletopFixture(t, { speed = 2, teams = ["A", "B"], startAt = () => "L1", challenges = [], geography, links = [["L1", "L2"]] } = {}) {

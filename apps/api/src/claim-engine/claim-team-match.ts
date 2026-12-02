@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { matchesClaimInputAnswer } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_PHOTO_NOTICE, matchesClaimInputAnswer } from "@kelana-ria/contracts";
 import type {
   ClaimTeamAttemptCancellation,
   ClaimTeamCardType,
@@ -251,7 +251,10 @@ export function createClaimTeamMatch({
   // Write the batch provisionally and call canCommit before committing. Return a private, discardable receipt
   // only after successful storage. An absent receipt or a thrown error leaves no accepted batch.
   storePhotos: (
-    attemptId: string, photos: readonly Buffer[], canCommit: () => boolean,
+    attemptId: string,
+    photos: readonly Buffer[],
+    canCommit: () => boolean,
+    meta?: { teamId: string; landmarkId: string },
   ) => { discard: () => void } | undefined;
 }) {
   if (!validateClaimTeamRulebook(pack, snapshot).ok || !pack.geography.landmarks.length) {
@@ -691,6 +694,7 @@ export function createClaimTeamMatch({
         id: attempt.id, landmarkId: attempt.landmark.id, deadline: Math.min(attempt.deadline, deadline),
         steps: virtual ? [] : instructions(attempt.landmark.challenge),
       } : null,
+      photoEvidenceNotice: CLAIM_TEAM_PHOTO_NOTICE,
       landmarks: [...landmarks.values()].map(({ id, name, challenge, ...point }) => {
         const cooldown = team.cooldowns.get(id);
         const owner = queue.currentOwnership(id, at);
@@ -1271,7 +1275,7 @@ export function createClaimTeamMatch({
           approved = "attempt" in latest;
           if (!approved) rejected = "error" in latest ? latest : reject("attempt-closed");
           return approved;
-        });
+        }, { teamId: team.id, landmarkId: attempt.landmark.id });
         if (!stored) return rejected ?? reject("photo-storage-unavailable");
         if (!approved) {
           stored.discard();

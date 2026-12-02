@@ -3818,6 +3818,9 @@ export function rulebookStore(
       credential: string, packId: string, version: number, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
       roomMode?: ClaimTeamRoomMode,
     ) => claimTeamRooms.action(credential, { packId, version, roomMode }, input, stillAuthenticated),
+    readClaimTeamPhoto: (
+      credential: string, packId: string, version: number, attemptId: string, photoIndex: number, roomMode?: ClaimTeamRoomMode,
+    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode }, attemptId, photoIndex),
     subscribeClaimTeam: claimTeamRooms.subscribe,
     submitDraft,
     deleteDraft,
