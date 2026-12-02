@@ -362,7 +362,14 @@ test("C12/C13 technical photo write and discovery commit together, then bytes ar
   assert.equal((await submit()).body.ownership, "acquired");
   assert.equal(storedPhotos(), 1);
   assert.equal((await f.accounts.b.client.get(`${api}/rooms/${f.packId}/photos/${attemptId}`)).status, 404);
+  const copiedPhoto = f.database(db => db.prepare("SELECT room_key, attempt_id, bytes FROM claim_team_photos").get());
   await f.restart(deadline);
+  assert.equal(storedPhotos(), 0);
+
+  // A restored store can contain bytes from an older copy alongside an already-ended room.
+  f.database(db => db.prepare("INSERT INTO claim_team_photos VALUES (?, ?, ?)")
+    .run(copiedPhoto.room_key, copiedPhoto.attempt_id, copiedPhoto.bytes));
+  await f.restart(deadline + 1);
   assert.equal(storedPhotos(), 0);
   const events = (await f.history("b2", { activity: "challenge", teamId: "A" })).body.events;
   assert.equal(events.filter(event => event.kind === "succeeded").length, 1);

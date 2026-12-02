@@ -139,6 +139,14 @@ export function createClaimTeamRoomStore({
       PRIMARY KEY (room_key, attempt_id)
     );
   `);
+  // D17 keeps the cutoff purge until photo retention can be enforced across backup and restore.
+  db.exec(`
+    DELETE FROM claim_team_photos
+    WHERE NOT EXISTS (
+      SELECT 1 FROM claim_team_rooms
+      WHERE claim_team_rooms.room_key = claim_team_photos.room_key AND active = 1
+    );
+  `);
   const get = db.prepare("SELECT room_key, payload, revision, observed_at FROM claim_team_rooms WHERE room_key = ?");
   const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
   const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
