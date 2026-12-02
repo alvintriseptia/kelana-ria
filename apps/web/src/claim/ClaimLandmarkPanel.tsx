@@ -1,4 +1,5 @@
 import { GameMoveHeader } from "../ui/GameMoveHeader";
+import { CLAIM_TEAM_PHOTO_NOTICE } from "@kelana-ria/contracts";
 import type {
   ClaimActiveAttemptView,
   ClaimEngineRoomView,
@@ -335,7 +336,7 @@ function ClaimLeafChallenge({
               prepared={photoDraft?.prepared}
               processing={photoDraft?.processing}
               disabled={busy}
-              hintText="Ambil foto bukti langsung di lokasi (otomatis diperkecil < 2 MB)."
+              hintText={`Ambil foto bukti langsung di lokasi (otomatis diperkecil < 2 MB). ${CLAIM_TEAM_PHOTO_NOTICE}`}
               onSelectFile={(file) => onSelectPhotoFile(attempt.landmarkId, file, false)}
               onClear={() => onClearPhoto(attempt.landmarkId)}
             />

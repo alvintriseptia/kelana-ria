@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { CLAIM_TEAM_PHOTO_NOTICE, CLAIM_TEAM_PHOTO_RETENTION_MS } from "@kelana-ria/contracts";
 import type {
   ClaimTeamChallengeResponse,
   ClaimTeamHistoryEvent,
   ClaimTeamHistoryFact,
+  ClaimTeamPhotoSummary,
   ClaimTeamRoomInfo,
   ClaimTeamRoomMode,
   ClaimTeamRulebookPack,
@@ -135,27 +137,84 @@ export function createClaimTeamRoomStore({
     CREATE TABLE IF NOT EXISTS claim_team_photos (
       room_key TEXT NOT NULL REFERENCES claim_team_rooms(room_key) ON DELETE CASCADE,
       attempt_id TEXT NOT NULL,
+      photo_index INTEGER NOT NULL DEFAULT 0,
+      team_id TEXT NOT NULL DEFAULT '',
+      landmark_id TEXT NOT NULL DEFAULT '',
       bytes BLOB NOT NULL,
-      PRIMARY KEY (room_key, attempt_id)
+      submitted_wall_at INTEGER NOT NULL DEFAULT 0,
+      expires_wall_at INTEGER,
+      PRIMARY KEY (room_key, attempt_id, photo_index)
     );
   `);
-  // D17 keeps the cutoff purge until photo retention can be enforced across backup and restore.
-  db.exec(`
-    DELETE FROM claim_team_photos
-    WHERE NOT EXISTS (
-      SELECT 1 FROM claim_team_rooms
-      WHERE claim_team_rooms.room_key = claim_team_photos.room_key AND active = 1
-    );
-  `);
+  const photoCols = (db.prepare("PRAGMA table_info(claim_team_photos)").all() as { name: string }[]).map(c => c.name);
+  if (!photoCols.includes("photo_index") || !photoCols.includes("expires_wall_at")) {
+    db.exec(`
+      DROP TABLE claim_team_photos;
+      CREATE TABLE claim_team_photos (
+        room_key TEXT NOT NULL REFERENCES claim_team_rooms(room_key) ON DELETE CASCADE,
+        attempt_id TEXT NOT NULL,
+        photo_index INTEGER NOT NULL DEFAULT 0,
+        team_id TEXT NOT NULL DEFAULT '',
+        landmark_id TEXT NOT NULL DEFAULT '',
+        bytes BLOB NOT NULL,
+        submitted_wall_at INTEGER NOT NULL DEFAULT 0,
+        expires_wall_at INTEGER,
+        PRIMARY KEY (room_key, attempt_id, photo_index)
+      );
+    `);
+  }
   const get = db.prepare("SELECT room_key, payload, revision, observed_at FROM claim_team_rooms WHERE room_key = ?");
   const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
   const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
   const save = db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = ?, observed_at = ?, active = ? WHERE room_key = ?");
   const heartbeat = db.prepare("UPDATE claim_team_rooms SET observed_at = ? WHERE room_key = ?");
   const remove = db.prepare("DELETE FROM claim_team_rooms WHERE room_key = ?");
-  const insertPhoto = db.prepare("INSERT INTO claim_team_photos VALUES (?, ?, ?)");
+  const insertPhoto = db.prepare(
+    "INSERT INTO claim_team_photos (room_key, attempt_id, photo_index, team_id, landmark_id, bytes, submitted_wall_at, expires_wall_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+  );
   const discardPhoto = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ? AND attempt_id = ?");
-  const purgePhotos = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ?");
+  const stampRoomPhotoExpiry = db.prepare(
+    "UPDATE claim_team_photos SET expires_wall_at = ? WHERE room_key = ? AND expires_wall_at IS NULL",
+  );
+  const purgeExpiredStmt = db.prepare(
+    `DELETE FROM claim_team_photos
+     WHERE (expires_wall_at IS NOT NULL AND expires_wall_at <= ?)
+        OR (expires_wall_at IS NULL AND NOT EXISTS (
+          SELECT 1 FROM claim_team_rooms
+          WHERE claim_team_rooms.room_key = claim_team_photos.room_key AND active = 1
+        ))`,
+  );
+  const listRoomPhotosStmt = db.prepare(
+    `SELECT attempt_id, photo_index, team_id, landmark_id, submitted_wall_at, expires_wall_at
+     FROM claim_team_photos
+     WHERE room_key = ? AND expires_wall_at IS NOT NULL AND expires_wall_at > ?
+     ORDER BY submitted_wall_at ASC, attempt_id ASC, photo_index ASC`,
+  );
+  const readPhotoStmt = db.prepare(
+    `SELECT team_id, landmark_id, bytes, submitted_wall_at, expires_wall_at
+     FROM claim_team_photos
+     WHERE room_key = ? AND attempt_id = ? AND photo_index = ?`,
+  );
+  const deleteRoomPhotosStmt = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ?");
+  const deleteTeamPhotosStmt = db.prepare("DELETE FROM claim_team_photos WHERE room_key = ? AND team_id = ?");
+
+  function purgeExpiredPhotos(wallAt = now()) {
+    purgeExpiredStmt.run(wallAt);
+  }
+
+  function photoRetentionExpiresAt(state: Snapshot): number | undefined {
+    const endedAt = state.match?.finalResult?.endedAt;
+    if (endedAt === undefined) return undefined;
+    if (state.tabletop && state.tabletop.startedAt !== undefined) {
+      const endedWallAt = state.tabletop.startedAt +
+        Math.floor((endedAt - state.tabletop.startedAt) / state.tabletop.speed);
+      return endedWallAt + CLAIM_TEAM_PHOTO_RETENTION_MS;
+    }
+    return endedAt + CLAIM_TEAM_PHOTO_RETENTION_MS;
+  }
+
+  // Enforce D17 retention and fail-closed orphan cleanup immediately on startup.
+  purgeExpiredPhotos();
   const subscribers = new Map<string, Set<Subscriber>>();
   const needsRecovery = new Set((active.all() as { room_key: string }[]).map(row => row.room_key));
 
@@ -218,9 +277,14 @@ export function createClaimTeamRoomStore({
     function startMatch(restored?: ClaimTeamMatchState) {
       return createClaimTeamMatch({
         pack: state.pack, snapshot: state.snapshot, lobby, now: clock, restored, record, virtual,
-        storePhotos(attemptId, photos, canCommit) {
-          // One insert represents the full sanitized batch. The surrounding room transaction owns both writes.
-          insertPhoto.run(row.room_key, attemptId, Buffer.concat(photos));
+        storePhotos(attemptId, photos, canCommit, meta) {
+          const submittedAt = now();
+          const teamId = meta?.teamId ?? "";
+          const landmarkId = meta?.landmarkId ?? "";
+          // Store each sanitized photo individually inside the surrounding room transaction.
+          for (const [index, bytes] of photos.entries()) {
+            insertPhoto.run(row.room_key, attemptId, index, teamId, landmarkId, bytes, submittedAt, null);
+          }
           const discard = () => { discardPhoto.run(row.room_key, attemptId); };
           if (canCommit()) return { discard };
           discard();
@@ -240,8 +304,12 @@ export function createClaimTeamRoomStore({
       let revision = row.revision;
       if (payload !== row.payload) {
         const active = state.match !== null && state.match.finalResult === null;
-        if (state.match?.finalResult) purgePhotos.run(row.room_key);
+        const expiresAt = photoRetentionExpiresAt(state);
+        if (expiresAt !== undefined) {
+          stampRoomPhotoExpiry.run(expiresAt, row.room_key);
+        }
         save.run(payload, ++revision, observedAt, Number(active), row.room_key);
+        if (expiresAt !== undefined) purgeExpiredPhotos();
         broadcast(row.room_key, revision);
       } else if (state.match && !state.match.finalResult && row.observed_at !== observedAt) {
         heartbeat.run(observedAt, row.room_key);
@@ -263,6 +331,11 @@ export function createClaimTeamRoomStore({
   }
 
   function tick() {
+    try {
+      purgeExpiredPhotos();
+    } catch (error) {
+      onTickFailure?.(error);
+    }
     let rooms: { room_key: string }[];
     try {
       rooms = active.all() as typeof rooms;
@@ -561,6 +634,61 @@ export function createClaimTeamRoomStore({
               (teamId === undefined || ("teamId" in event && event.teamId === teamId) || ("targetTeamId" in event && event.targetTeamId === teamId))) });
             break;
           }
+          case "list-claim-team-photos": {
+            const wallAt = now();
+            purgeExpiredPhotos(wallAt);
+            if (!match?.overview().ended) {
+              reply = reject("claim-team-photos-unavailable", 409);
+              break;
+            }
+            const expiresAt = photoRetentionExpiresAt(room.state);
+            if (expiresAt !== undefined) {
+              stampRoomPhotoExpiry.run(expiresAt, id);
+              purgeExpiredPhotos(wallAt);
+            }
+            const callerTeamId = lobby.memberAuthority(actor)?.teamId;
+            if (!organizer && !callerTeamId) return unavailable;
+            const rows = listRoomPhotosStmt.all(id, wallAt) as {
+              attempt_id: string; photo_index: number; team_id: string; landmark_id: string;
+              submitted_wall_at: number; expires_wall_at: number;
+            }[];
+            const photos: ClaimTeamPhotoSummary[] = rows
+              .filter(entry => organizer || entry.team_id === callerTeamId)
+              .map(entry => ({
+                attemptId: entry.attempt_id,
+                photoIndex: entry.photo_index,
+                teamId: entry.team_id,
+                landmarkId: entry.landmark_id,
+                submittedAt: entry.submitted_wall_at,
+                expiresAt: entry.expires_wall_at,
+              }));
+            reply = accept({ photos, retentionHours: 24, notice: CLAIM_TEAM_PHOTO_NOTICE });
+            break;
+          }
+          case "delete-claim-team-photos": {
+            const callerTeamId = lobby.memberAuthority(actor)?.teamId;
+            const requestedTeamId = typeof input.teamId === "string" ? input.teamId : undefined;
+            if (organizer) {
+              if (requestedTeamId !== undefined && !lobby.teamIds.includes(requestedTeamId)) {
+                reply = reject("invalid-request");
+              } else {
+                const res = requestedTeamId
+                  ? deleteTeamPhotosStmt.run(id, requestedTeamId)
+                  : deleteRoomPhotosStmt.run(id);
+                reply = accept({ deletedCount: Number(res.changes) });
+              }
+            } else if (callerTeamId) {
+              if (requestedTeamId !== undefined && requestedTeamId !== callerTeamId) {
+                reply = reject("photo-erasure-forbidden", 403);
+              } else {
+                const res = deleteTeamPhotosStmt.run(id, callerTeamId);
+                reply = accept({ deletedCount: Number(res.changes) });
+              }
+            } else {
+              return unavailable;
+            }
+            break;
+          }
           case "claim-team-match-action": {
             if (!match) {
               reply = reject("claim-team-match-not-started");
@@ -654,8 +782,49 @@ export function createClaimTeamRoomStore({
     };
   }
 
+  function readPhoto(
+    credential: string,
+    key: RoomKey,
+    attemptId: string,
+    photoIndex: number,
+  ): { ok: true; bytes: Uint8Array; contentType: "image/jpeg" } | { ok: false; status: 403 | 404 | 409; error: string } {
+    const actor = credential.startsWith("user:") ? credential.slice(5) : "";
+    if (!actor || !hasAccount(actor) || !attemptId || !Number.isSafeInteger(photoIndex) || photoIndex < 0) {
+      return { ok: false, status: 404, error: "photo-unavailable" };
+    }
+    const id = roomKey(key);
+    return transact(() => {
+      const wallAt = now();
+      purgeExpiredPhotos(wallAt);
+      const draft = accessDraft(key, credential);
+      const row = load(id);
+      if (!draft || !row) return { ok: false, status: 404, error: "photo-unavailable" };
+      const stored = JSON.parse(row.payload) as Snapshot;
+      const memberTeam = stored.lobby.find(team => team.memberIds.includes(actor))?.teamId;
+      if (!draft.organizer && !memberTeam) return { ok: false, status: 404, error: "photo-unavailable" };
+      const room = open(row, stored);
+      room.persist();
+      if (!room.match?.overview().ended) return { ok: false, status: 409, error: "claim-team-photos-unavailable" };
+      const expiresAt = photoRetentionExpiresAt(room.state);
+      if (expiresAt !== undefined) {
+        stampRoomPhotoExpiry.run(expiresAt, id);
+        purgeExpiredPhotos(wallAt);
+      }
+      const photo = readPhotoStmt.get(id, attemptId, photoIndex) as {
+        team_id: string; landmark_id: string; bytes: Uint8Array; submitted_wall_at: number; expires_wall_at: number | null;
+      } | undefined;
+      if (!photo || photo.expires_wall_at === null || wallAt >= photo.expires_wall_at) {
+        return { ok: false, status: 404, error: "photo-unavailable" };
+      }
+      if (!draft.organizer && memberTeam !== photo.team_id) {
+        return { ok: false, status: 403, error: "photo-access-denied" };
+      }
+      return { ok: true, bytes: Uint8Array.from(photo.bytes), contentType: "image/jpeg" };
+    });
+  }
+
   return {
-    action, subscribe,
+    action, subscribe, readPhoto,
     has: (key: RoomKey) => Boolean(load(roomKey(key))),
     hasStarted(key: RoomKey) {
       const row = load(roomKey(key));

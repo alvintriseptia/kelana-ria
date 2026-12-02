@@ -48,7 +48,7 @@ The product owner approved D10.1–D10.3 on 1 December 2026. [Decision thread](h
 | Area | Open work | Affected slices |
 |---|---|---|
 | Captain recovery and presence | Verify recovery credentials, persisted authority, queue reconciliation after transfer/reconnect and usable GPS thresholds in the field | E01a/E03a/E04b/E13 |
-| Technical failure and evidence | Define infrastructure failures using trusted evidence and tests. Verify successful storage, retry races, and backup and restore enforcement of D17 before extending retention. | E02a/E04b |
+| Technical failure and evidence | Define infrastructure failures using trusted evidence and tests. Verify successful storage and retry race handling. D17 private Claim photo retention (≤24h real elapsed time after game end, submitting team and current organizer only) is backed by `#365` evidence-excluding encrypted SQLite backups (`sqlite-recovery.mjs`). | E02a/E04b |
 | FIFO and event ties | Test simultaneous Wait/expiry and other same-time transitions not settled by the deadline and scheduled-before-action rules. Resolve remaining ties in the affected slice. | E03a/E04a/E04b |
 | Card implementation | Verify remaining edge interactions, privacy boundaries, and timed instance lifecycles. Card counts are a working balance baseline. | E11–E12 |
 | Lab implementation | Verify routing provider/license, RNG implementation and test-data retention. Route estimates, speeds and success probabilities require calibration. | E05a–c/E14 |

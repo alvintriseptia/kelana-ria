@@ -446,6 +446,37 @@ export function rulebookHandler(
       });
     }
 
+    const claimTeamPhoto = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?photos\/([\w-]+)\/(\d+)\/([\w-]+)\/(\d+)$/.exec(path);
+    if (request.method === "GET" && claimTeamPhoto) {
+      const signedIn = requireSignedIn(request, response, now());
+      if (!signedIn) return;
+      const draft = studioDraftInput(claimTeamPhoto[2], Number(claimTeamPhoto[3]));
+      const photoIndex = Number(claimTeamPhoto[5]);
+      if (!draft || !Number.isSafeInteger(photoIndex) || photoIndex < 0) {
+        return json(response, 400, { error: "invalid-request" }, privateResponse);
+      }
+      const result = store.readClaimTeamPhoto(
+        signedIn.cred,
+        draft.packId,
+        draft.version,
+        claimTeamPhoto[4],
+        photoIndex,
+        claimTeamPhoto[1] ? "competitive-tabletop" : "real-gps",
+      );
+      if (!result.ok) {
+        return json(response, result.status, { ok: false, error: result.error }, privateResponse);
+      }
+      response.writeHead(200, {
+        "Content-Type": result.contentType,
+        "Content-Length": result.bytes.byteLength,
+        "Cache-Control": "private, no-store",
+        Pragma: "no-cache",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end(Buffer.from(result.bytes));
+      return;
+    }
+
     const photoRoute = /^\/api\/rulebooks\/rooms\/([\w-]+)\/photos\/([\w-]+)$/.exec(path);
     if (request.method === "GET" && photoRoute) {
       const cred = resolveReadCred(request, response, now());
@@ -1014,7 +1045,8 @@ export function rulebookHandler(
       if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
           type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "read-claim-team-match" ||
-          type === "claim-team-match-action" || type === "read-claim-team-history") {
+          type === "claim-team-match-action" || type === "read-claim-team-history" ||
+          type === "list-claim-team-photos" || type === "delete-claim-team-photos") {
         if (!allowPrivateFixtures) return json(response, 404, { error: "not-found" }, privateResponse);
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
