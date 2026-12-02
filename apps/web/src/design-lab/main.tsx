@@ -1,284 +1,195 @@
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { mountPreact } from "../ui/mount";
 import { createGameFxController } from "../game-fx-overlay";
-import { ExperienceBoard } from "../experience/ExperienceBoard";
-import {
-  ClaimExperience,
-  type Destination,
-  type MissionState,
-} from "../experience/ClaimExperience";
+import { ExperienceBoard, LandmarkDirectory } from "../experience/ExperienceBoard";
+import { ClaimExperience, type Destination, type MissionState } from "../experience/ClaimExperience";
 import { labMap } from "./city";
 import {
-  camera,
-  landmarkFixture,
-  origin,
-  ownId,
-  teamFixture,
+  answerOutcome, camera, claimEvent, landmarkFixture, missionId, missionStates,
+  observation, origin, ownId, teamFixture,
 } from "./fixtures";
-import poster from "../assets/map-tokens/literasi-pavilion.svg";
+import { previews } from "./registry";
 import "./lab.css";
 
-const stateNames: Record<MissionState, string> = {
-  brief: "Eksplorasi",
-  answer: "Jawaban",
-  pending: "Menunggu",
-  rejected: "Ditolak",
-  confirmed: "Dikonfirmasi",
-};
+type MapStatus = "ready" | "loading" | "error";
+type Metrics = "all" | "no-rank" | "no-clock" | "no-score" | "none";
 
 function Lab() {
   const [count, setCount] = useState(5);
   const [longNames, setLongNames] = useState(false);
-  const [metrics, setMetrics] = useState(true);
+  const [metrics, setMetrics] = useState<Metrics>("all");
   const [list, setList] = useState(false);
-  const [availability, setAvailability] = useState("ready");
+  const [mapStatus, setMapStatus] = useState<MapStatus>("ready");
   const [mapError, setMapError] = useState(false);
   const [phase, setPhase] = useState<MissionState>("brief");
-  const [cooldown, setCooldown] = useState(false);
-  const [claimed, setClaimed] = useState(false);
-  const [selected, setSelected] = useState("taman");
+  const [outcome, setOutcome] = useState<"rejected" | "confirmed">();
+  const [selected, setSelected] = useState(missionId);
   const [tab, setTab] = useState<Destination>("Peta");
   const [response, setResponse] = useState("");
   const timer = useRef<number | undefined>(undefined);
-  const seq = useRef(0);
+  const sequence = useRef(0);
+  const replay = useRef(0);
   const fx = useMemo(createGameFxController, []);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const motion = matchMedia("(prefers-reduced-motion: reduce)");
+    const syncMotion = () => { if (motion.matches) fx.clear(); };
+    motion.addEventListener("change", syncMotion);
+    return () => {
+      motion.removeEventListener("change", syncMotion);
       window.clearTimeout(timer.current);
       fx.destroy();
-    },
-    [fx],
-  );
+    };
+  }, [fx]);
+
   function clearPending() {
     window.clearTimeout(timer.current);
     timer.current = undefined;
   }
+  function eventKey() {
+    const fact = claimEvent(sequence.current);
+    return "fixture-ownership-" + fact.sequence;
+  }
+  function showClaimFeedback(key = eventKey()) {
+    fx.emitStamp(key, { label: "Klaim dikonfirmasi", badge: "▲", tone: "claim", xPct: 70, yPct: 63 });
+  }
   function inspect(next: MissionState) {
-    seq.current++;
+    sequence.current++;
     clearPending();
     fx.clear();
-    if (next === "confirmed") fx.seedSeen([claimEventKey()]);
-    setCooldown(next === "rejected");
-    setClaimed(next === "confirmed");
-    setSelected("taman");
+    if (next === "confirmed") fx.seedSeen([eventKey()]);
+    setOutcome(next === "rejected" || next === "confirmed" ? next : undefined);
+    setSelected(missionId);
     setTab("Peta");
     setPhase(next);
-    setResponse(
-      next === "pending" || next === "confirmed"
-        ? "LITERASI"
-        : next === "rejected"
-          ? "TAMAN"
-          : "",
-    );
+    setResponse(next === "pending" || next === "confirmed" ? "LITERASI" : next === "rejected" ? "TAMAN" : "");
   }
   function reset() {
     inspect("brief");
+    setCount(5);
+    setLongNames(false);
+    setMetrics("all");
     setList(false);
-    setAvailability("ready");
-  }
-  function claimEventKey() {
-    return "fixture-claim-" + seq.current;
-  }
-  function showClaimFeedback() {
-    fx.emitStamp(claimEventKey(), {
-      label: "Klaim dikonfirmasi",
-      badge: "▲",
-      xPct: 50,
-      yPct: 44,
-    });
-  }
-  function select(id: string) {
-    setSelected(id);
-    setList(false);
+    setMapStatus("ready");
   }
   function reconnect() {
     clearPending();
-    // The fixture restores an active attempt if the pending request never committed.
+    // An uncommitted request restores the input. A committed outcome restores state without an effect.
     if (phase === "pending") setPhase("answer");
+    if (outcome === "confirmed") fx.seedSeen([eventKey()]);
     fx.clear();
   }
   function submit() {
-    if (phase === "pending" || timer.current !== undefined || !response.trim())
-      return;
+    if (phase !== "answer" || timer.current !== undefined || !response.trim()) return;
     setPhase("pending");
     timer.current = window.setTimeout(() => {
       timer.current = undefined;
-      if (response.trim().toLocaleUpperCase("id") !== "LITERASI") {
-        setCooldown(true);
-        setPhase("rejected");
-        return;
-      }
-      setClaimed(true);
-      setPhase("confirmed");
-      showClaimFeedback();
+      const result = answerOutcome(response);
+      setOutcome(result);
+      setPhase(result);
+      if (result === "confirmed") showClaimFeedback();
     }, 550);
   }
-  const rows = teamFixture(count, claimed, longNames);
-  const teams = metrics
-    ? rows
-    : rows.map((row) => ({ ...row, standing: undefined }));
-  const own = teams.find((t) => t.id === ownId)!;
-  const points = useMemo(
-    () => landmarkFixture(claimed, cooldown),
-    [claimed, cooldown],
-  );
-  const view = useMemo(
-    () => ({
-      start: origin,
-      camera,
-      checkpoints: points,
-      selectedId: selected,
-      onSelect: select,
-      onError: () => setMapError(true),
-    }),
-    [points, selected],
-  );
+
+  const claimed = outcome === "confirmed";
+  const rows = useMemo(() => teamFixture(count, claimed, longNames), [count, claimed, longNames]);
+  const own = rows.find((team) => team.id === ownId)!;
+  const teams = rows.map((team) => ({
+    ...team,
+    standing: {
+      rank: metrics === "none" || metrics === "no-rank" ? undefined : team.standing.rank,
+      ownedLandmarks: metrics === "none" || metrics === "no-score" ? undefined : team.standing.ownedLandmarks,
+      uniqueDiscoveries: metrics === "none" || metrics === "no-score" ? undefined : team.standing.uniqueDiscoveries,
+    },
+  }));
+  const points = useMemo(() => landmarkFixture(claimed, outcome === "rejected", rows), [outcome, claimed, rows]);
+  const onMapError = useCallback(() => setMapError(true), []);
+  const view = useMemo(() => ({
+    start: origin, camera, checkpoints: points, selectedId: selected, onSelect: setSelected, onError: onMapError,
+  }), [points, selected, onMapError]);
   const landmark = points.find((point) => point.id === selected)!;
-  const failedMap = mapError || availability === "error";
-  const loadingMap = availability === "loading";
-  const fallback = list || failedMap;
-  const message =
-    phase === "rejected"
-      ? "Jawaban belum cocok. Percobaan ini selesai. Tim dapat mencoba lagi di sini setelah jeda 20 menit."
-      : phase === "pending"
-        ? "Jawaban sedang diperiksa."
-        : phase === "confirmed"
-          ? "Taman Literasi kini dikuasai tim kamu dan terlindungi selama 5 menit."
-          : "";
+  const mode = mapError || mapStatus === "error" ? "error" : mapStatus === "loading" ? "loading" : list ? "list" : "map";
+  const message = phase === "rejected"
+    ? "Jawaban belum cocok. Percobaan selesai dan tim dapat mencoba lagi di sini setelah jeda 20 menit."
+    : phase === "pending"
+      ? "Jawaban sedang diperiksa."
+      : phase === "confirmed" ? "Penemuan Taman Literasi tercatat." : "";
+
   return (
     <main class="lab-layout">
       <aside class="lab-controls" aria-label="Kontrol Design Lab">
         <h1>Design Lab</h1>
         <p>Blok M · Simulasi lokal</p>
-        <label>
-          Jumlah tim
-          <select
-            value={count}
-            onChange={(e) => setCount(Number(e.currentTarget.value))}
-          >
-            {[2, 3, 5, 6, 10].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
+        <label>Jumlah tim
+          <select value={count} onChange={(event) => setCount(Number(event.currentTarget.value))}>
+            {[2, 3, 5, 6, 10].map((size) => <option key={size}>{size}</option>)}
+          </select>
+        </label>
+        <label>Status misi
+          <select value={phase} onChange={(event) => inspect(event.currentTarget.value as MissionState)}>
+            {Object.entries(missionStates).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
         <label>
-          Status misi
-          <select
-            value={phase}
-            onChange={(e) => inspect(e.currentTarget.value as MissionState)}
-          >
-            {Object.entries(stateNames).map(([id, name]) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={longNames}
-            onChange={(e) => setLongNames(e.currentTarget.checked)}
-          />{" "}
+          <input type="checkbox" checked={longNames} onChange={(event) => setLongNames(event.currentTarget.checked)} />
           Nama tim panjang
         </label>
-        <label>
-          <input
-            type="checkbox"
-            checked={metrics}
-            onChange={(e) => setMetrics(e.currentTarget.checked)}
-          />{" "}
-          Skor dan waktu tersedia
+        <label>Data HUD
+          <select value={metrics} onChange={(event) => setMetrics(event.currentTarget.value as Metrics)}>
+            <option value="all">Lengkap</option>
+            <option value="no-rank">Tanpa peringkat</option>
+            <option value="no-clock">Tanpa waktu</option>
+            <option value="no-score">Tanpa skor</option>
+            <option value="none">Hanya identitas</option>
+          </select>
         </label>
-        <label>
-          Status peta
-          <select
-            value={availability}
-            onChange={(e) => setAvailability(e.currentTarget.value)}
-          >
+        <label>Status peta
+          <select value={mapStatus} onChange={(event) => setMapStatus(event.currentTarget.value as MapStatus)}>
             <option value="ready">Tersedia</option>
             <option value="loading">Memuat</option>
             <option value="error">Gagal</option>
           </select>
         </label>
-        <button disabled={!claimed} onClick={showClaimFeedback}>
-          Kirim ulang peristiwa klaim
-        </button>
+        <button disabled={!claimed} onClick={() => {
+          fx.clear();
+          showClaimFeedback("fixture-replay-" + ++replay.current);
+        }}>Putar ulang efek klaim</button>
+        <button disabled={!claimed} onClick={() => showClaimFeedback()}>Kirim ulang peristiwa klaim</button>
         <button onClick={reconnect}>Simulasikan sambung ulang</button>
         <button onClick={reset}>Ulangi simulasi</button>
+        <details>
+          <summary>Indeks pratinjau</summary>
+          <dl>
+            {previews.map(({ group, component, state }) => (
+              <div key={group}><dt>{group}</dt><dd><code>{component}</code><br />{state}</dd></div>
+            ))}
+          </dl>
+        </details>
       </aside>
       <ClaimExperience
         edition="Rediscover Blok M"
-        remaining={metrics ? "24:08" : undefined}
+        remaining={metrics === "none" || metrics === "no-clock" ? undefined : "24:08"}
         teams={teams}
-        own={own}
-        leader={
-          metrics
-            ? claimed
-              ? "Peringkat 1 bersama"
-              : "Jelajah memimpin"
-            : undefined
-        }
+        own={teams.find((team) => team.id === own.id)!}
+        leader={metrics === "none" || metrics === "no-rank" ? undefined : claimed ? "Peringkat 1 bersama" : rows[0].name + " memimpin"}
         tab={tab}
         onTab={setTab}
         fx={fx}
-        art={poster}
         board={
-          <div
-            class="exp-map-host"
-            inert={fallback || loadingMap}
-            aria-hidden={fallback || loadingMap}
-          >
+          <div class="exp-map-host" inert={mode !== "map"} aria-hidden={mode !== "map"}>
             <ExperienceBoard source={labMap} view={view} />
           </div>
         }
-        directory={
-          loadingMap ? (
-            <p class="exp-map-loading" role="status">
-              Menyiapkan peta…
-            </p>
-          ) : (
-            <div class={fallback ? "exp-directory is-open" : "exp-directory"}>
-              {fallback && (
-                <>
-                  <h2>Landmark</h2>
-                  {failedMap && (
-                    <p role="status">
-                      Peta tidak tersedia. Pilih lokasi dari daftar.
-                    </p>
-                  )}
-                  {points.map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => select(p.id)}
-                      aria-pressed={selected === p.id}
-                    >
-                      <strong>{p.name}</strong>
-                      <small>{p.label}</small>
-                    </button>
-                  ))}
-                </>
-              )}
-              {!failedMap && (
-                <button onClick={() => setList(!list)}>
-                  {list ? "Tutup daftar" : "☰  Daftar lokasi"}
-                </button>
-              )}
-            </div>
-          )
-        }
+        directory={<LandmarkDirectory points={points} selectedId={selected} mode={mode} onToggle={() => setList(!list)} onSelect={setSelected} />}
         inventory={<p>Belum ada kartu di tangan.</p>}
         mission={{
-          title: "Baca papan taman",
           location: landmark.name,
           status: landmark.label!,
-          phase,
-          response,
-          message,
-          prompt:
-            "Amati papan bertuliskan TAMAN LITERASI. Masukkan kata kedua pada papan.",
-          canStart:
-            !loadingMap && selected === "taman" && !claimed && !cooldown,
+          art: landmark.art,
+          preview: landmark.preview,
+          phase, response, message,
+          ownership: phase === "confirmed" ? "Klaim dikonfirmasi. Tim kamu menguasai landmark ini dan mendapat perlindungan selama 5 menit." : undefined,
+          step: phase === "answer" || phase === "pending" ? observation : undefined,
+          canStart: mode !== "loading" && Boolean(landmark.eligible),
           onStart: () => setPhase("answer"),
           onResponse: setResponse,
           onSubmit: submit,

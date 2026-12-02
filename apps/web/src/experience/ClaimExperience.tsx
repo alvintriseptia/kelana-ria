@@ -1,7 +1,8 @@
 import type { ComponentChildren } from "preact";
-import { useId, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
+import type { ClaimObservationInputPayload, ClaimTeamStanding } from "@kelana-ria/contracts";
 import { GameFxOverlay, type GameFxController } from "../game-fx-overlay";
-import type { ClaimTeamStanding } from "@kelana-ria/contracts";
+import { animateSheetIn, attachPress } from "../game-motion";
 import { GameMoveHeader } from "../ui/GameMoveHeader";
 import "./experience.css";
 
@@ -10,24 +11,22 @@ export type TeamRow = {
   name: string;
   emblem: string;
   color: string;
-  standing?: ClaimTeamStanding;
+  standing?: Partial<Pick<ClaimTeamStanding, "rank" | "ownedLandmarks" | "uniqueDiscoveries">>;
 };
-export type MissionState =
-  | "brief"
-  | "answer"
-  | "pending"
-  | "rejected"
-  | "confirmed";
+export type MissionState = "brief" | "answer" | "pending" | "rejected" | "confirmed";
 export type Destination = "Peta" | "Kartu" | "Skor";
+
 export interface MissionView {
-  title: string;
-  prompt: string;
   location: string;
   status: string;
+  art?: string;
+  preview: string;
   phase: MissionState;
   canStart: boolean;
+  step?: Pick<ClaimObservationInputPayload, "prompt" | "inputMode"> & { title: string };
   response: string;
   message: string;
+  ownership?: string;
   onStart(): void;
   onResponse(value: string): void;
   onSubmit(): void;
@@ -36,158 +35,167 @@ export interface MissionView {
 
 function Emblem({ team }: { team: TeamRow }) {
   return (
-    <span
-      class="exp-emblem"
-      aria-hidden="true"
-      style={{ "--team": team.color }}
-    >
+    <span class="exp-emblem" aria-hidden="true" style={{ "--team": team.color }}>
       {team.emblem}
     </span>
   );
 }
 
-export function ContextScore({
-  own,
-  leader,
-  onStandings,
-}: {
+export function ContextScore({ own, leader, onStandings }: {
   own: TeamRow;
   leader?: string;
   onStandings(): void;
 }) {
   return (
-    <button
-      class="exp-score"
-      onClick={onStandings}
-      aria-label={"Buka Skor · " + own.name}
-    >
+    <button class="exp-score" onClick={onStandings}>
       <Emblem team={own} />
       <span class="exp-team">
         <small>Tim kamu</small>
         <strong>{own.name}</strong>
       </span>
-      {own.standing && (
+      {own.standing?.ownedLandmarks !== undefined && (
         <span class="exp-metric">
-          <b>{own.standing.ownedLandmarks}</b> poin
+          <b>{own.standing.ownedLandmarks}</b> landmark
         </span>
       )}
-      {own.standing && <span class="exp-rank">#{own.standing.rank}</span>}
-      {leader && <span class="exp-leader">{leader} ↗</span>}
+      {own.standing?.rank !== undefined && (
+        <span class="exp-rank" aria-label={"Peringkat " + own.standing.rank}>#{own.standing.rank}</span>
+      )}
+      {leader && <span class="exp-leader">{leader}</span>}
+      <span class="exp-score-link">Skor <span aria-hidden="true">›</span></span>
     </button>
   );
 }
 
 function Standings({ teams, own }: { teams: TeamRow[]; own: TeamRow }) {
   return (
-    <section class="exp-sheet exp-standings">
-      <h2>Papan skor</h2>
+    <>
+      <h2 tabIndex={-1}>Papan skor</h2>
+      {teams.some((team) => team.standing?.uniqueDiscoveries !== undefined) && (
+        <p>Jumlah penemuan menentukan posisi saat penguasaan seri.</p>
+      )}
       <ul>
         {teams.map((team) => (
           <li key={team.id}>
-            <b>{team.standing ? "#" + team.standing.rank : "—"}</b>
+            {team.standing?.rank !== undefined
+              ? <b aria-label={"Peringkat " + team.standing.rank}>#{team.standing.rank}</b>
+              : <span />}
             <Emblem team={team} />
             <span>
               {team.name}
               {team.id === own.id && <small>Tim kamu</small>}
             </span>
-            {team.standing && (
-              <strong>{team.standing.ownedLandmarks} pt</strong>
-            )}
+            <span class="exp-standing-values">
+              {team.standing?.ownedLandmarks !== undefined && (
+                <strong>{team.standing.ownedLandmarks} landmark</strong>
+              )}
+              {team.standing?.uniqueDiscoveries !== undefined && (
+                <small>{team.standing.uniqueDiscoveries} penemuan</small>
+              )}
+            </span>
           </li>
         ))}
       </ul>
-    </section>
+    </>
   );
 }
 
-export function MissionPanel({
-  mission: m,
-  art,
-}: {
-  mission: MissionView;
-  art: string;
+function Primary({ children, onClick, disabled, type = "button" }: {
+  children: ComponentChildren;
+  onClick?: () => void;
+  disabled?: boolean;
+  type?: "button" | "submit";
 }) {
-  const title = useRef<HTMLHeadingElement>(null);
-  const field = useRef<HTMLInputElement>(null);
-  const location = useRef<HTMLHeadingElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!disabled) return attachPress(button.current);
+  }, [disabled]);
+  return <button ref={button} class="exp-primary" type={type} onClick={onClick} disabled={disabled}>{children}</button>;
+}
+
+export function MissionPanel({ mission: m, visible }: { mission: MissionView; visible: boolean }) {
+  const panel = useRef<HTMLElement>(null);
   const previous = useRef(m.phase);
   const feedbackId = useId();
   useLayoutEffect(() => {
-    if (m.phase === previous.current) return;
+    const before = previous.current;
     previous.current = m.phase;
-    if (m.phase === "answer") field.current?.focus();
-    if (m.phase === "confirmed" || m.phase === "rejected")
-      title.current?.focus();
-    if (m.phase === "brief") location.current?.focus();
-  }, [m.phase]);
+    if (!visible || m.phase === before || !panel.current) return;
+    const active = document.activeElement;
+    const section = panel.current;
+    if (active !== document.body && !section.closest(".exp-play")?.contains(active)) return;
+    if (m.phase === "answer") {
+      section.querySelector("input")?.focus();
+      if (before === "brief") {
+        const stop = animateSheetIn(section);
+        return () => {
+          stop();
+          section.style.removeProperty("transform");
+          section.style.removeProperty("opacity");
+        };
+      }
+    } else if (m.phase !== "pending") {
+      section.querySelector("h2")?.focus();
+    }
+  }, [m.phase, visible]);
   if (m.phase === "brief")
     return (
-      <section class="exp-brief">
-        <img src={art} alt="" />
+      <section ref={panel} hidden={!visible} class="exp-brief">
+        {m.art && <img src={m.art} alt="" />}
         <div>
           <small>{m.status}</small>
-          <h2 ref={location} tabIndex={-1}>
-            {m.location}
-          </h2>
+          <h2 tabIndex={-1}>{m.location}</h2>
+          {m.preview && <p>{m.preview}</p>}
         </div>
-        <button class="exp-primary" disabled={!m.canStart} onClick={m.onStart}>
-          Buka misi <span>↗</span>
-        </button>
+        {m.canStart && <Primary onClick={m.onStart}>Buka misi <span aria-hidden="true">›</span></Primary>}
       </section>
     );
   if (m.phase === "confirmed" || m.phase === "rejected")
     return (
-      <section class="exp-sheet exp-result" data-outcome={m.phase}>
-        <span class="exp-outcome-mark" aria-hidden="true">
-          {m.phase === "confirmed" ? "✓" : "×"}
-        </span>
+      <section ref={panel} hidden={!visible} class="exp-sheet exp-result" data-outcome={m.phase}>
+        <span class="exp-outcome-mark" aria-hidden="true">{m.phase === "confirmed" ? "✓" : "×"}</span>
         <small>{m.location}</small>
-        <h2 ref={title} tabIndex={-1}>
-          {m.phase === "confirmed" ? "Misi selesai" : "Belum berhasil"}
-        </h2>
-        <p role="status">{m.message}</p>
-        <button class="exp-primary" onClick={m.onReturn}>
-          Kembali ke peta →
-        </button>
+        <h2 tabIndex={-1}>{m.phase === "confirmed" ? "Misi selesai" : "Belum berhasil"}</h2>
+        <div role="status">
+          <p>{m.message}</p>
+          {m.ownership && <p class="exp-ownership">{m.ownership}</p>}
+        </div>
+        <Primary onClick={m.onReturn}>Kembali ke peta <span aria-hidden="true">›</span></Primary>
       </section>
     );
+  if (!m.step) return null;
   return (
-    <section class="exp-sheet exp-mission">
-      <div class="exp-mission-art">
-        <img src={art} alt="" />
-      </div>
-      <GameMoveHeader symbol="◎" context={m.location} title={m.title} />
-      <p>{m.prompt}</p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (m.phase !== "pending" && m.response.trim()) m.onSubmit();
-        }}
-      >
+    <section ref={panel} hidden={!visible} class="exp-sheet exp-mission">
+      {m.art && <div class="exp-mission-art"><img src={m.art} alt="" /></div>}
+      <GameMoveHeader symbol="◎" context={m.location} title={m.step.title} />
+      <p>{m.step.prompt}</p>
+      <form onSubmit={(event) => {
+        event.preventDefault();
+        if (m.phase !== "pending" && m.response.trim()) m.onSubmit();
+      }}>
         <label>
           Jawaban observasi
           <input
-            ref={field}
             value={m.response}
+            inputMode={m.step.inputMode === "number" ? "decimal" : "text"}
             readOnly={m.phase === "pending"}
             aria-describedby={feedbackId}
-            onInput={(e) => m.onResponse(e.currentTarget.value)}
+            onInput={(event) => m.onResponse(event.currentTarget.value)}
             autoComplete="off"
           />
         </label>
-        <p class="exp-feedback" role="status" id={feedbackId}>
-          {m.message}
-        </p>
-        <button
-          class="exp-primary"
-          disabled={!m.response.trim() || m.phase === "pending"}
-        >
-          {m.phase === "pending" ? "Menunggu konfirmasi…" : "Kirim jawaban →"}
-        </button>
+        <p class="exp-feedback" role="status" id={feedbackId}>{m.message}</p>
+        <Primary type="submit" disabled={!m.response.trim() || m.phase === "pending"}>
+          {m.phase === "pending" ? "Menunggu konfirmasi…" : "Kirim jawaban"}
+          {m.phase !== "pending" && <span aria-hidden="true">›</span>}
+        </Primary>
       </form>
     </section>
   );
 }
+
+const destinations = ["Peta", "Kartu", "Skor"] as const;
+const symbols = ["⌖", "▱", "▥"];
 
 export function ClaimExperience(props: {
   edition: string;
@@ -200,12 +208,23 @@ export function ClaimExperience(props: {
   board: ComponentChildren;
   directory: ComponentChildren;
   mission: MissionView;
-  art: string;
   inventory: ComponentChildren;
   fx: GameFxController;
 }) {
   const { tab, mission } = props;
   const onMap = tab === "Peta" && mission.phase === "brief";
+  const showResume = tab !== "Peta" && (mission.phase === "answer" || mission.phase === "pending");
+  const id = useId();
+  const stage = useRef<HTMLDivElement>(null);
+  const score = useRef<HTMLDivElement>(null);
+  const focus = useRef<"standings" | "score" | "mission" | undefined>(undefined);
+  const openedFromScore = useRef(false);
+  useLayoutEffect(() => {
+    if (focus.current === "standings") stage.current?.querySelector<HTMLHeadingElement>(".exp-standings h2")?.focus();
+    if (focus.current === "score") score.current?.querySelector("button")?.focus();
+    if (focus.current === "mission") stage.current?.querySelector<HTMLInputElement>(".exp-mission input")?.focus();
+    focus.current = undefined;
+  }, [tab]);
   return (
     <article class="exp-play" data-map-view={onMap} aria-label={props.edition}>
       <header class="exp-header">
@@ -214,43 +233,53 @@ export function ClaimExperience(props: {
           <h1>{props.edition}</h1>
         </div>
         {props.remaining && (
-          <div class="exp-clock">
-            <small>Sisa waktu</small>
-            <b>{props.remaining}</b>
-          </div>
+          <div class="exp-clock"><small>Sisa waktu</small><b>{props.remaining}</b></div>
         )}
       </header>
-      {onMap && (
-        <ContextScore
-          own={props.own}
-          leader={props.leader}
-          onStandings={() => props.onTab("Skor")}
-        />
-      )}
-      <div class="exp-stage">
-        <div class="exp-map-space" hidden={!onMap}>
-          {props.board}
-          {onMap && props.directory}
-        </div>
-        {tab === "Peta" && <MissionPanel mission={mission} art={props.art} />}
-        {tab === "Skor" && <Standings teams={props.teams} own={props.own} />}
-        {tab === "Kartu" && (
-          <section class="exp-sheet">
-            <h2>Kartu</h2>
-            {props.inventory}
-          </section>
+      <div ref={score} hidden={!onMap}>
+        <ContextScore own={props.own} leader={props.leader} onStandings={() => {
+          focus.current = "standings";
+          openedFromScore.current = true;
+          props.onTab("Skor");
+        }} />
+      </div>
+      <div class="exp-stage" ref={stage}>
+        {showResume && (
+          <button class="exp-resume" onClick={() => {
+            focus.current = "mission";
+            props.onTab("Peta");
+          }}>{mission.phase === "pending" ? "Lihat jawaban yang sedang diperiksa" : "Lanjutkan misi"} <span aria-hidden="true">›</span></button>
         )}
+        <div class="exp-board-panel" id={id + "-Peta"} hidden={tab !== "Peta"}>
+          <div class="exp-map-space" hidden={!onMap}>
+            {props.board}
+            {props.directory}
+          </div>
+          <MissionPanel mission={mission} visible={tab === "Peta"} />
+        </div>
+        <section class="exp-sheet exp-standings" id={id + "-Skor"} hidden={tab !== "Skor"}>
+          <Standings teams={props.teams} own={props.own} />
+        </section>
+        <section class="exp-sheet" id={id + "-Kartu"} hidden={tab !== "Kartu"}>
+          <h2>Kartu</h2>
+          {props.inventory}
+        </section>
         <GameFxOverlay controller={props.fx} />
       </div>
       <nav class="exp-dock" aria-label="Navigasi permainan">
-        {(["Peta", "Kartu", "Skor"] as const).map((name, i) => (
+        {destinations.map((name, index) => (
           <button
             key={name}
+            aria-controls={id + "-" + name}
             aria-current={tab === name ? "page" : undefined}
-            onClick={() => props.onTab(name)}
+            onClick={() => {
+              if (name === tab) return;
+              if (name === "Peta" && openedFromScore.current && mission.phase === "brief") focus.current = "score";
+              openedFromScore.current = false;
+              props.onTab(name);
+            }}
           >
-            <span aria-hidden="true">{["⌖", "▱", "▥"][i]}</span>
-            {name}
+            <span aria-hidden="true">{symbols[index]}</span>{name}
           </button>
         ))}
       </nav>

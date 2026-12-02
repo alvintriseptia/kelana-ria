@@ -48,17 +48,45 @@ body {
   border: 1px solid #547267;
   padding: 5px;
 }
-@media (min-width: 880px) {
+@media (min-width: 950px) {
   .lab-layout {
-    grid-template-columns: 230px minmax(0, 1fr);
+    grid-template-columns: minmax(230px, 1fr) 440px minmax(230px, 1fr);
     padding: 24px;
     align-items: start;
   }
   .lab-controls {
     order: 0;
+    justify-self: end;
+    width: min(100%, 280px);
   }
   .exp-play {
     height: min(calc(100dvh - 48px), 900px);
     box-shadow: 0 5px 30px #21372c22;
   }
+}
+
+.lab-controls :focus-visible {
+  outline: 3px solid #874600;
+  outline-offset: 2px;
+}
+.lab-controls button:disabled {
+  color: #425e52;
+  background: #e4e8dc;
+}
+.lab-controls summary {
+  align-content: center;
+  min-height: 44px;
+  cursor: pointer;
+  font-weight: 700;
+}
+.lab-controls dl {
+  margin-block: 0;
+}
+.lab-controls dt {
+  font-weight: 700;
+}
+.lab-controls dd {
+  font-size: 0.8rem;
+  margin: 0 0 10px;
+  overflow-wrap: anywhere;
 }
