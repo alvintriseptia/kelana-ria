@@ -108,6 +108,9 @@ try {
   stop(Boolean(previous));
   console.log(previous ? "Clean container, PWA, SSE restart and previous-image restore passed"
     : "Clean container, PWA, SSE restart and disposable snapshot restore passed");
+} catch (error) {
+  if (active) console.error(docker("logs", "--tail", "12", active));
+  throw error;
 } finally {
   if (active) docker("rm", "-f", active);
   for (const volume of volumes) docker("volume", "rm", volume);
