@@ -932,16 +932,14 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
 
 export function recordPlayerErrorDiagnostic(
   context: PlayerErrorContext,
-  details: { code?: string; status?: number; detail?: unknown },
+  details: { code?: string; status?: number },
 ): void {
   if (typeof console !== "undefined" && typeof console.debug === "function") {
     console.debug("[kelana-ria:error]", {
       surface: context.surface,
       action: context.action,
-      target: context.target,
-      code: details.code,
+      code: details.code && Object.hasOwn(ERROR_CATALOG, details.code) ? details.code : "other",
       status: details.status,
-      detail: details.detail instanceof Error ? details.detail.message : details.detail,
     });
   }
 }
@@ -988,7 +986,7 @@ export function resolvePlayerError(
     code = "server-error";
   }
 
-  recordPlayerErrorDiagnostic(context, { code: extracted.code ?? code, status, detail: extracted.detail });
+  recordPlayerErrorDiagnostic(context, { code: extracted.code ?? code, status });
 
   let entry = code ? ERROR_CATALOG[code] : undefined;
 

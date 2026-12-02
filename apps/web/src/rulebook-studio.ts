@@ -4138,7 +4138,8 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           const seeded = await apiJson<{ ok?: boolean; snapshot?: GeoSnapshot; error?: string }>(
             "/api/rulebooks/seed-geo",
             {
-              snapshotId: snap.id,
+              packId: active.packId,
+              version: active.version,
               boundaryPolygon: snap.boundaryPolygon,
               startPoint: snap.startPoint,
             },

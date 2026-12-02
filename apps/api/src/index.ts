@@ -391,6 +391,9 @@ export function createSoloServer({
         return json(response, 403, { error: "https-origin-required" }, { "Cache-Control": "no-store" });
       }
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+        response.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");
+      }
       if (request.method === "GET" && url.pathname === "/api/health") {
         json(response, 200, {
           ok: true,

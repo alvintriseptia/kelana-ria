@@ -172,8 +172,12 @@ export function otpClientAddress(request: IncomingMessage, proxy?: HttpsProxy) {
 
 export function trustedHttpsRequest(request: IncomingMessage, proxy: HttpsProxy): boolean {
   const expectedHost = new URL(proxy.origin).host;
+  const site = request.headers["sec-fetch-site"];
+  const trustedMutation = request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS" ||
+    site === undefined || site === "same-origin" || site === "none";
   return normalizePeer(request.socket.remoteAddress) === normalizePeer(proxy.peer) &&
     request.headers["x-forwarded-proto"] === "https" &&
     request.headers.host?.toLowerCase() === expectedHost &&
+    trustedMutation &&
     (request.headers.origin === undefined || request.headers.origin === proxy.origin);
 }
