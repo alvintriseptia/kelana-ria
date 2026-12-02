@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as api from "../dist/index.js";
+import { createMapBudget, parseMapDailyCredits } from "../dist/map-budget.js";
 
 const rootDir = fileURLToPath(new URL("../", import.meta.url));
 const args = process.argv.slice(2);
@@ -17,21 +18,28 @@ const outPath =
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
 const apiToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
 const geoapifyApiKey = process.env.GEOAPIFY_API_KEY?.trim();
+const databasePath = process.env.KELANA_DATABASE_PATH?.trim();
 const model = process.env.CLOUDFLARE_AI_MODEL?.trim() || api.DEFAULT_CLOUDFLARE_AI_MODEL;
 
 const missingEnv = [];
 if (!accountId) missingEnv.push("CLOUDFLARE_ACCOUNT_ID");
 if (!apiToken) missingEnv.push("CLOUDFLARE_API_TOKEN");
 if (!geoapifyApiKey) missingEnv.push("GEOAPIFY_API_KEY");
+if (!databasePath) missingEnv.push("KELANA_DATABASE_PATH");
 
-const isLive = missingEnv.length === 0;
-if (requireLive && !isLive) {
+if (requireLive && missingEnv.length) {
   console.error(
-    `Missing required live provider credentials: ${missingEnv.join(", ")}. Set them in the environment and retry.`,
+    `Missing live provider configuration: ${missingEnv.join(", ")}. Set it in the environment and retry.`,
   );
   process.exit(1);
 }
+const mapDailyCredits = requireLive ? parseMapDailyCredits(process.env.GEOAPIFY_DAILY_CREDIT_LIMIT) : 0;
+if (requireLive && (!isAbsolute(databasePath) || mapDailyCredits === 0)) {
+  console.error("Live capture requires an absolute KELANA_DATABASE_PATH and a positive GEOAPIFY_DAILY_CREDIT_LIMIT.");
+  process.exit(1);
+}
 
+const isLive = requireLive;
 const mode = isLive ? "live" : "recorded-rehearsal";
 const secretsToGuard = [accountId, apiToken, geoapifyApiKey].filter(Boolean);
 const { catalog: defaultCatalog, snapshot: defaultSnapshot } = api.getDefaultProviderAssets();
@@ -107,7 +115,9 @@ async function startRehearsalServer() {
 }
 
 const rehearsal = await startRehearsalServer();
+let mapBudget;
 try {
+  if (isLive) mapBudget = createMapBudget(databasePath, mapDailyCredits);
   const captureEvents = [];
   const aiProvider = isLive
     ? api.createWorkersAiEditionGenerator({
@@ -132,6 +142,7 @@ try {
         apiKey: geoapifyApiKey,
         baseUrl: process.env.GEOAPIFY_ROUTING_BASE_URL?.trim() || api.DEFAULT_GEOAPIFY_BASE_URL,
         mode: "live",
+        mapBudget,
         onEvent: (event) => captureEvents.push(event),
       })
     : api.createGeoapifyWalkingRouteProvider({
@@ -252,9 +263,10 @@ try {
   console.log(
     `Integration evidence written to ${outPath} (mode=${mode}, captureOk=${report.captureResult.ok}, routingCredits=${routingCreditsUsed}, outageFallback=${report.outageRehearsal.ok ? report.outageRehearsal.origin : "failed"})`,
   );
-  if (!captured.ok || !outage.ok) {
+  if (!captured.ok || !outage.ok || (requireLive && (captured.origin !== "live" || captured.routeSource !== "live"))) {
     process.exitCode = 1;
   }
 } finally {
+  mapBudget?.close();
   await rehearsal.close();
 }

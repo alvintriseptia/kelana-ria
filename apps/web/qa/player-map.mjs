@@ -39,8 +39,9 @@ const feature = (coordinates) => ({ type: "Feature", properties: {}, geometry: {
 const styleFor = (upstream, mode) => ({
   version: 8,
   name: "OSM Bright comparison fixture",
+  sprite: [{ id: "default", url: `${upstream}/v1/sprites/fixture` }],
   sources: {
-    openmaptiles: { type: "vector", url: `${upstream}/tilejson/${mode}.json` },
+    openmaptiles: { type: "vector", url: `${upstream}/v1/tilejson/${mode}.json` },
     "fixture-route": { type: "geojson", data: feature(cities[mode].walk) },
     ...(mode === "claim" && !tacticalComparison && { "fixture-territory": {
       type: "geojson",
@@ -73,14 +74,17 @@ const replyJson = (res, data) => {
 };
 let upstream, mode = "claim";
 const tileTransfers = [];
+const spriteImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN49/A0AAVbApvGu9c0AAAAAElFTkSuQmCC", "base64");
 const provider = createServer((req, res) => {
   const url = new URL(req.url, upstream);
   if (url.pathname.endsWith("/style.json")) return replyJson(res, styleFor(upstream, mode));
-  if (url.pathname.startsWith("/tilejson/")) return replyJson(res, {
+  if (url.pathname === "/v1/sprites/fixture.json") return replyJson(res, {});
+  if (url.pathname === "/v1/sprites/fixture.png") return res.writeHead(200, { "Content-Type": "image/png" }).end(spriteImage);
+  if (url.pathname.startsWith("/v1/tilejson/")) return replyJson(res, {
     tilejson: "3.0.0", minzoom: 0, maxzoom: 17, format: "pbf",
-    tiles: [`${upstream}/tiles/${mode}/{z}/{x}/{y}.pbf`],
+    tiles: [`${upstream}/v1/tiles/${mode}/{z}/{x}/{y}.pbf`],
   });
-  const tile = /^\/tiles\/(claim|seek)\/(\d+)\/(\d+)\/(\d+)\.pbf$/.exec(url.pathname);
+  const tile = /^\/v1\/tiles\/(claim|seek)\/(\d+)\/(\d+)\/(\d+)\.pbf$/.exec(url.pathname);
   if (tile) {
     const slices = Object.entries(cities[tile[1]].indexes).map(([name, index]) => [name, index.getTile(...tile.slice(2).map(Number))]);
     const bytes = fromGeojsonVt(Object.fromEntries(slices.filter(([, geoTile]) => geoTile)));
@@ -189,6 +193,7 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
         .map(([longitude, latitude]) => ({ longitude, latitude })) : undefined,
     });
     await page.locator("[data-map-ready=true]").waitFor();
+    const coldTileRequests = tileTransfers.length - tileStart;
     const loadMs = await page.evaluate(() => performance.now() - performance.getEntriesByName("map-start")[0].startTime);
     if (!offline) await page.locator(".board-map-attribution").evaluate(el => {
       el.firstChild.textContent = "Peta vektor uji · ";
@@ -217,7 +222,13 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
     }), "Unchanged map data and marker selection must preserve the camera");
     assert.ok(await canvas.evaluate(el => el === document.querySelector(".maplibregl-canvas")));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    assert.equal(await page.locator(".board-map-attribution a").count(), offline ? 3 : 4);
+    assert.deepEqual(await page.locator(".board-map-attribution a").evaluateAll(links => links.map(link => link.getAttribute("href"))), [
+      "https://www.geoapify.com/",
+      ...(offline ? [] : ["https://openmaptiles.org/"]),
+      "https://www.openstreetmap.org/copyright",
+      "https://ppid.transjakarta.co.id/informasi/berkala",
+      "/licenses/maplibre-gl.txt",
+    ]);
     assert.deepEqual(external, []);
     await page.screenshot({ path: fileURLToPath(new URL(`${label}.png`, output)) });
     const counters = await page.evaluate(() => {
@@ -257,7 +268,7 @@ async function renderFrame({ theme, width, height, zoom, offline = false }) {
     assert.deepEqual(mapErrors, [], "MapLibre reported an error");
     await page.evaluate(() => window.handle.destroy());
     assert.equal(await page.locator(".maplibregl-canvas").count(), 0);
-    report.frames.push({ label, loadMs: Math.round(loadMs), tileRequests: tileBytes.length,
+    report.frames.push({ label, loadMs: Math.round(loadMs), coldTileRequests, tileRequests: tileBytes.length,
       tileBytes: tileBytes.reduce((sum, bytes) => sum + bytes, 0), ...frames, ...counters });
   } finally {
     await page.close();
@@ -275,6 +286,9 @@ try {
   }
   const usage = await (await fetch(`${origin}/api/map/usage`)).json();
   assert.equal(usage.tileFailures, 0);
+  assert.equal(usage.tileRequests, tileTransfers.length);
+  assert.equal(usage.metadataRequests, report.frames.filter(frame => !frame.label.endsWith("-offline")).length * 4);
+  assert.equal(usage.budgetReservedCredits, (usage.tileRequests + usage.metadataRequests) / 4);
   for (const baseline of report.frames.filter(frame => frame.label.includes("-baseline-"))) {
     const after = report.frames.find(frame => frame.label === baseline.label.replace("-baseline-", "-player-"));
     assert.equal(after.tileRequests, baseline.tileRequests, `Tile request count changed in ${baseline.label}`);

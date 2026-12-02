@@ -162,15 +162,42 @@ export function absolutizeMapUrl(value: string): string {
   return `${window.location.origin}${value}`;
 }
 
+export function sameOriginMapRequest(value: string): { url: string } {
+  const url = new URL(value, window.location.origin);
+  if (url.origin !== window.location.origin) throw new Error("invalid-map-asset-origin");
+  return { url: url.href };
+}
+
+export function mapProviderUnavailable(error: object): boolean {
+  const status = "status" in error ? error.status : undefined;
+  return typeof status === "number" && (status === 0 || status === 429 || status >= 500);
+}
+
+export function mapAttributionMarkup(config: MapConfig, offlineLabel = "Peta vektor luring"): string {
+  const live = config.mode === "geoapify-vector";
+  return `<p class="board-map-attribution">
+      ${live ? "Peta vektor langsung" : offlineLabel} ·
+      <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">© Geoapify</a> ·
+      ${live ? `<a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·` : ""}
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> ·
+      <a href="https://ppid.transjakarta.co.id/informasi/berkala" target="_blank" rel="noopener noreferrer">Transjakarta GTFS (CC BY 4.0)</a> ·
+      <a href="${config.mapLibreLicenseUrl}" target="_blank" rel="noopener noreferrer">MapLibre GL JS</a>
+    </p>`;
+}
+
 export function absolutizeStyleSpec(raw: Record<string, unknown>): maplibregl.StyleSpecification {
   const cloned = structuredClone(raw);
   if (typeof cloned.sprite === "string") cloned.sprite = absolutizeMapUrl(cloned.sprite);
+  if (Array.isArray(cloned.sprite)) {
+    cloned.sprite = cloned.sprite.map(sprite => ({ ...sprite, url: absolutizeMapUrl(sprite.url) }));
+  }
   if (typeof cloned.glyphs === "string") cloned.glyphs = absolutizeMapUrl(cloned.glyphs);
   if (cloned.sources && typeof cloned.sources === "object") {
     for (const source of Object.values(cloned.sources as Record<string, unknown>)) {
       if (!source || typeof source !== "object") continue;
       const src = source as Record<string, unknown>;
       if (typeof src.url === "string") src.url = absolutizeMapUrl(src.url);
+      if (typeof src.data === "string") src.data = absolutizeMapUrl(src.data);
       if (Array.isArray(src.tiles)) {
         src.tiles = src.tiles.map((t) => (typeof t === "string" ? absolutizeMapUrl(t) : t));
       }
@@ -370,14 +397,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
   delete container.dataset.mapReady;
   container.innerHTML = `<div class="board-map-shell">
     <div class="board-map-canvas${player ? " board-map-canvas--player" : ""}" role="region" aria-label="Peta interaktif papan permainan"></div>
-    <p class="board-map-attribution">
-      ${config.mode === "geoapify-vector" ? "Peta vektor langsung" : player ? "Peta skematis luring" : "Peta vektor luring"} ·
-      <a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer">© Geoapify</a> ·
-      ${config.mode === "geoapify-vector" ? `<a href="https://openmaptiles.org/" target="_blank" rel="noopener noreferrer">© OpenMapTiles</a> ·` : ""}
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a> ·
-      Transjakarta GTFS (CC BY 4.0) ·
-      <a href="${config.mapLibreLicenseUrl}" target="_blank" rel="noopener noreferrer">MapLibre GL JS</a>
-    </p>
+    ${mapAttributionMarkup(config, player ? "Peta skematis luring" : undefined)}
   </div>`;
 
   const shell = container.querySelector<HTMLElement>(".board-map-shell")!;
@@ -1125,13 +1145,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         zoom: 12.5,
         ...camera,
         attributionControl: false,
-        transformRequest: (url) => {
-          const absolute = absolutizeMapUrl(url);
-          if (player && new URL(absolute, window.location.origin).origin !== window.location.origin) {
-            throw new Error("invalid-player-map-asset-origin");
-          }
-          return { url: absolute };
-        },
+        transformRequest: player ? sameOriginMapRequest : url => ({ url: absolutizeMapUrl(url) }),
       });
       if (padding) map.setPadding(padding);
       if (player) {
@@ -1177,8 +1191,9 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         container.dataset.mapReady = "true";
       });
 
-      map.on("error", () => {
-        if (!styleLoaded) current.onError?.("tile-load-failed");
+      map.on("error", ({ error }) => {
+        // Readiness of the style does not guarantee that later tiles are available.
+        if (!styleLoaded || mapProviderUnavailable(error)) current.onError?.("tile-load-failed");
       });
 
       syncMarkers();

@@ -1,6 +1,7 @@
 import type { GameBoard, GeoCoordinate } from "@kelana-ria/contracts";
 import { loadOfficialSeekPacks, type LoadedOfficialClaimPack, type LoadedOfficialSeekPack } from "./official-packs.js";
 import { haversineMeters } from "./seek-engine/rulebook-validator.js";
+import { DEFAULT_MAP_DAILY_CREDITS, type MapBudget } from "./map-budget.js";
 
 export const DEFAULT_CLOUDFLARE_AI_MODEL = "@cf/zai-org/glm-4.7-flash";
 export const DEFAULT_CLOUDFLARE_AI_BASE_URL = "https://api.cloudflare.com/client/v4";
@@ -9,7 +10,7 @@ export const GEOAPIFY_WALKING_ATTRIBUTION =
   "Geoapify · © OpenStreetMap contributors · Transjakarta GTFS (CC BY 4.0)";
 export const GEOAPIFY_ROUTING_CREDIT_COST = 1;
 export const GEOAPIFY_TILE_CREDIT_COST = 0.25;
-export const GEOAPIFY_FREE_DAILY_CREDITS = 3_000;
+export const GEOAPIFY_FREE_DAILY_CREDITS = DEFAULT_MAP_DAILY_CREDITS;
 export const WORKERS_AI_FREE_DAILY_NEURONS = 10_000;
 
 export type ProviderEvidenceMode = "live" | "recorded-rehearsal";
@@ -151,7 +152,7 @@ export type RedactedRouteEvidenceEvent = {
   travelMs: number | null;
   creditsUsed: number;
   attribution: string;
-  outcome: "ok" | "invalid-response" | "http-error" | "timeout" | "network-error";
+  outcome: "ok" | "invalid-response" | "http-error" | "timeout" | "network-error" | "quota-exhausted";
   errorCode?: string;
   redacted: true;
 };
@@ -696,6 +697,7 @@ export function createGeoapifyWalkingRouteProvider({
   timeoutMs = 8_000,
   fetchImpl = fetch,
   now = Date.now,
+  mapBudget,
   onEvent,
 }: {
   apiKey: string;
@@ -707,6 +709,7 @@ export function createGeoapifyWalkingRouteProvider({
   timeoutMs?: number;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  mapBudget?: Pick<MapBudget, "reserve">;
   onEvent?: (event: RedactedRouteEvidenceEvent) => void;
 }): RouteSnapshotProvider {
   const cleanBase = baseUrl.replace(/\/$/, "");
@@ -730,13 +733,25 @@ export function createGeoapifyWalkingRouteProvider({
 
       const waypoints = `${from.latitude},${from.longitude}|${to.latitude},${to.longitude}`;
       const requestUrl = `${cleanBase}/v1/routing?waypoints=${encodeURIComponent(waypoints)}&mode=walk&apiKey=${encodeURIComponent(apiKey)}`;
-      const redactedEndpoint = redactUrlCredentials(requestUrl, [apiKey]);
+      const redactedUrl = new URL(requestUrl);
+      redactedUrl.searchParams.delete("waypoints");
+      const redactedEndpoint = redactUrlCredentials(redactedUrl.toString(), [apiKey]);
       const startedAt = now();
+      if ((mode === "live" || mapBudget) && mapBudget?.reserve("routing") === undefined) {
+        onEvent?.({
+          kind: "walking-route", mode, provider: "Geoapify Routing API", board, boardVersion, fromId, toId,
+          endpoint: redactedEndpoint, requestedAt: new Date(startedAt).toISOString(), completedAt: new Date(startedAt).toISOString(),
+          durationMs: 0, httpStatus: null, distanceMeters: null, travelMs: null, creditsUsed: 0,
+          attribution: "© Geoapify · © OpenStreetMap contributors", outcome: "quota-exhausted", errorCode: "map-quota-exhausted", redacted: true,
+        });
+        throw new Error("Geoapify routing quota exhausted");
+      }
 
       let response: Response;
       try {
         response = await fetchImpl(requestUrl, {
           method: "GET",
+          redirect: "error",
           headers: { Accept: "application/json" },
           signal: AbortSignal.timeout(timeoutMs),
         });
@@ -1027,6 +1042,7 @@ export function createProvidersFromEnv(
     baseSnapshot?: WalkingRouteSnapshot;
     fetchImpl?: typeof fetch;
     now?: () => number;
+    mapBudget?: MapBudget;
     onEvent?: (event: RedactedProviderEvent) => void;
   } = {},
 ): {
@@ -1061,13 +1077,14 @@ export function createProvidersFromEnv(
         })
       : undefined;
 
-  const routeProvider = geoapifyApiKey
+  const routeProvider = geoapifyApiKey && options.mapBudget && options.mapBudget.limit > 0
     ? createGeoapifyWalkingRouteProvider({
         apiKey: geoapifyApiKey,
         baseUrl: env.GEOAPIFY_ROUTING_BASE_URL?.trim() || DEFAULT_GEOAPIFY_BASE_URL,
         catalog: options.catalog,
         baseSnapshot: options.baseSnapshot,
         mode: "live",
+        mapBudget: options.mapBudget,
         fetchImpl: options.fetchImpl,
         now: options.now,
         onEvent: record,

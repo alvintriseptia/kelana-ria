@@ -30,6 +30,7 @@ import {
   type RedactedMidtransLifecycleEvent,
 } from "./midtrans-adapter.js";
 import { mapHandler, type MapProxyOptions } from "./map-http.js";
+import { createMapBudget } from "./map-budget.js";
 import { rulebookHandler } from "./rulebook-http.js";
 import { rulebookStore } from "./rulebook-store.js";
 import { staticHandler } from "./static-http.js";
@@ -373,13 +374,16 @@ export function createSoloServer({
     allowRulebookSandboxCheckout,
     handleAuth.resolveUser,
     allowSandboxAuthOtp,
-    osmPoi,
+    runtimeMode === "public" || runtimeMode === "staging" ? { ...osmPoi, allowPublicEndpoints: false } : osmPoi,
     studioCoCreator,
     !publicRuntime,
   );
-  const handleMap = mapHandler(mapProxy);
+  const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
+    ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)
+    : undefined);
+  const handleMap = mapHandler({ ...mapProxy, budget: mapBudget });
   const handleStatic = staticDir ? staticHandler(staticDir) : undefined;
-  const mapMode = mapProxy?.geoapifyApiKey?.trim() ? "geoapify-vector" : "offline-vector";
+  const mapMode = mapProxy?.geoapifyApiKey?.trim() && mapBudget && mapBudget.limit > 0 ? "geoapify-vector" : "offline-vector";
   const resolvedDemoVideoYoutubeId = parseYoutubeVideoId(demoVideoYoutubeId);
   const server = createServer({ requestTimeout: 15_000 }, async (request, response) => {
     try {
@@ -467,6 +471,7 @@ export function createSoloServer({
     handleRulebooks.closeStreams();
     rulebooks.close();
     auth.close();
+    mapBudget?.close();
   });
   return server;
 }
@@ -480,7 +485,10 @@ if (import.meta.main) {
     const { mode, providerEnv, proxy, databasePath } = runtime;
     const studioAi = studioAiOptionsFromEnv(providerEnv);
     if (databasePath && (mode === "public" || mode === "staging")) bindRuntimeDatabase(databasePath, mode);
-    const providers = createProvidersFromEnv(providerEnv);
+    const mapBudget = providerEnv.GEOAPIFY_API_KEY
+      ? createMapBudget(databasePath ?? defaultDatabasePath, runtime.mapDailyCredits)
+      : undefined;
+    const providers = createProvidersFromEnv(providerEnv, { mapBudget });
     const defaultWebDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
     const staticDir = env.WEB_DIST_DIR || (env.SERVE_WEB === "1" ? defaultWebDist : undefined);
     const server = createSoloServer({
@@ -507,8 +515,7 @@ if (import.meta.main) {
       mapProxy: {
         geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
         geoapifyMapsBaseUrl: providerEnv.GEOAPIFY_MAPS_BASE_URL,
-        getRoutingRequestCount: () =>
-          providers.events.filter((event) => event.kind === "walking-route" && event.creditsUsed > 0).length,
+        budget: mapBudget,
       },
     });
     server.on("error", () => {

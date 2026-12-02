@@ -69,10 +69,20 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     const west = await actor("west", { width: 320, height: 640 }, "reduce");
     const member = await actor("member", { width: 390, height: 844 });
     const outsider = await actor("outsider", { width: 390, height: 844 });
+    let quotaExhausted = false;
+    const fixtureTile = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN49/A0AAVbApvGu9c0AAAAAElFTkSuQmCC", "base64");
     await west.page.route("**/api/map/config", route => route.fulfill({ json: {
-      mode: "geoapify-vector", styleUrl: "/tabletop-missing-style.json", attribution: "Synthetic",
+      mode: "geoapify-vector", styleUrl: "/tabletop-quota-style.json", attribution: "Synthetic",
+      mapLibreLicenseUrl: "/licenses/maplibre-gl.txt",
     } }));
-    await west.page.route("**/tabletop-missing-style.json", route => route.abort());
+    await west.page.route("**/tabletop-quota-style.json", route => route.fulfill({ json: {
+      version: 8,
+      sources: { fixture: { type: "raster", tileSize: 256, tiles: [`${origin}/tabletop-test-tile/{z}/{x}/{y}.png`] } },
+      layers: [{ id: "fixture", type: "raster", source: "fixture" }],
+    } }));
+    await west.page.route("**/tabletop-test-tile/**", route => quotaExhausted
+      ? route.fulfill({ status: 429, json: { error: "map-quota-exhausted" } })
+      : route.fulfill({ contentType: "image/png", body: fixtureTile }));
     const click = (page, name) => page.getByRole("button", { name, exact: true }).click();
     const fit = async page => assert.ok(await page.evaluate(() =>
       document.documentElement.scrollWidth <= window.innerWidth), `Overflow at ${page.viewportSize().width}px`);
@@ -150,6 +160,13 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.deepEqual(await standings.locator("[data-rank]").evaluateAll(rows => rows.map(row => row.dataset.rank)), ["1", "1"]);
     await click(east.page, "Peta");
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
+    const westMap = west.page.getByTestId("tabletop-map");
+    await westMap.and(west.page.locator('[data-map-ready="true"]')).waitFor();
+    quotaExhausted = true;
+    const tileDenied = west.page.waitForResponse(response =>
+      response.status() === 429 && response.url().includes("/tabletop-test-tile/"));
+    await westMap.locator(".maplibregl-ctrl-zoom-in").click();
+    await tileDenied;
     await west.page.getByText(/Peta belum dapat dibuka/).waitFor();
     const mapPin = east.page.getByTestId("tabletop-map").getByRole("button", { name: /Taman Uji Pusat/ });
     await mapPin.focus();

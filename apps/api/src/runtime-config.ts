@@ -3,6 +3,8 @@ import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeEmail } from "./auth-store.js";
+import { parseMapDailyCredits } from "./map-budget.js";
+import { isPublicOsmService } from "./osm-poi-curator.js";
 import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
 
 type Env = Record<string, string | undefined>;
@@ -21,7 +23,7 @@ const providerEndpoints = [
 ] as const;
 const providerSettings = [
   "EMAIL_API_KEY", "EMAIL_FROM", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-  "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
+  "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "GEOAPIFY_DAILY_CREDIT_LIMIT", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
   "STUDIO_AI_ENABLED", ...studioAiBudgetSettings,
 ] as const;
 
@@ -64,7 +66,10 @@ function validateUrl(value: string, key: string, https: boolean): URL {
 function validateProviders(env: Env, mode: RuntimeMode) {
   const hosted = mode === "staging" || mode === "public";
   for (const name of providerEndpoints) {
-    if (env[name]) validateUrl(env[name], name, hosted);
+    if (env[name]) {
+      const url = validateUrl(env[name], name, hosted);
+      if (hosted && (name === "NOMINATIM_API_URL" || name === "OVERPASS_API_URL") && isPublicOsmService(url)) invalid(name);
+    }
   }
   for (const name of ["EMAIL_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GEOAPIFY_API_KEY", "MIDTRANS_SERVER_KEY"]) {
     if (env[name] && (/\s/.test(env[name]) || /^replace[-_ ]?me$/i.test(env[name]))) invalid(name);
@@ -99,6 +104,7 @@ export function readRuntimeConfig(env: Env) {
   }
   const providerEnv: Env = Object.fromEntries(providerSettings.map((name) => [name, env[stage ? "KELANA_STAGING_" + name : name]?.trim()]));
   validateProviders(providerEnv, mode);
+  const mapDailyCredits = parseMapDailyCredits(providerEnv.GEOAPIFY_DAILY_CREDIT_LIMIT);
 
   const databaseKey = stage ? "KELANA_STAGING_DATABASE_PATH" : "KELANA_DATABASE_PATH";
   const databasePath = env[databaseKey]?.trim() || (!hosted ? env.SOLO_DATABASE_PATH?.trim() : undefined);
@@ -119,7 +125,7 @@ export function readRuntimeConfig(env: Env) {
   if (stage && !proxy && !["127.0.0.1", "::1", "localhost"].includes(host)) invalid("HOST", "KELANA_PUBLIC_ORIGIN");
   const development = mode === "local" && env.NODE_ENV === "development";
   return {
-    mode, providerEnv, proxy, host, port, databasePath,
+    mode, providerEnv, proxy, host, port, databasePath, mapDailyCredits,
     secureCookie: Boolean(proxy) || cookieFlag,
     allowSimulatedLocation: flags.ALLOW_SIMULATED_LOCATION || development,
     allowHideSeekQa: flags.ALLOW_HIDE_SEEK_QA,
