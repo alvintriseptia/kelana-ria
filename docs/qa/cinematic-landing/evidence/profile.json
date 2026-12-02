@@ -1,0 +1,55 @@
+{
+  "browser": "156.0.8078.79",
+  "profile": {
+    "runs": 3,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "deviceScaleFactor": 2,
+    "cpuSlowdown": 4,
+    "latencyMs": 150,
+    "downKbps": 1600,
+    "upKbps": 750,
+    "cache": "Fresh browser context for each navigation (empty storage and SW), page HTTP cache disabled",
+    "throttling": "Chromium DevTools page target"
+  },
+  "mode": "Isolated bundled internal entry, CDP encoded script transfer, no service worker",
+  "runs": [
+    {
+      "lcpMs": 1976,
+      "cls": 0.022156344110730808,
+      "artwork": [
+        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 27963
+    },
+    {
+      "lcpMs": 1912,
+      "cls": 0.022156344110730808,
+      "artwork": [
+        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 27963
+    },
+    {
+      "lcpMs": 1956,
+      "cls": 0.022156344110730808,
+      "artwork": [
+        "/assets/opening-jakarta-mobile-DovnVTX-.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 27963
+    }
+  ],
+  "median": {
+    "lcpMs": 1956,
+    "cls": 0.022156344110730808,
+    "transferredJsBytes": 27963
+  }
+}

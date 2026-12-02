@@ -1,0 +1,44 @@
+{
+  "browser": "156.0.8078.79",
+  "mode": "Synthetic Chromium, local in-memory API",
+  "viewports": [
+    {
+      "width": 320,
+      "height": 640,
+      "chapters": 7,
+      "overflow": 0
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "chapters": 7,
+      "overflow": 0
+    },
+    {
+      "width": 430,
+      "height": 932,
+      "chapters": 7,
+      "overflow": 0
+    },
+    {
+      "width": 768,
+      "height": 1024,
+      "chapters": 7,
+      "overflow": 0
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "chapters": 7,
+      "overflow": 0
+    }
+  ],
+  "passed": [
+    "Seven chapter jumps, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
+    "Install capability event, about dialog, history destination and primary CTA contrast",
+    "Catalog to real local lobby, guest join by code, resume, dismissal, Studio, account, invalid join and focus restoration",
+    "Opt-in video and offline close, offline mission, reconnect, failed artwork with hotspots, catalog retry",
+    "Motion unmount and public manifest, sourcemaps, worker isolation"
+  ],
+  "primaryContrast": 8.12
+}
