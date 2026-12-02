@@ -1,8 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AuthUser } from "@kelana-ria/contracts";
 import { clearCookie, credential, hasJsonBody, isObject, json, requestBody, setCredential } from "./http.js";
-import type { authStore } from "./auth-store.js";
+import { OTP_TTL_MS, type authStore } from "./auth-store.js";
 import type { EmailOtpAdapter } from "./email-adapter.js";
+import { otpClientAddress, type HttpsProxy } from "./runtime-config.js";
 
 export const AUTH_SESSION_COOKIE = "kelana_session";
 const GUEST_RULEBOOK_COOKIE = "kelana_rulebook";
@@ -16,6 +17,7 @@ export type AuthHandlerOptions = {
   now: () => number;
   secureCookie?: boolean;
   allowSandboxAuthOtp?: boolean;
+  httpsProxy?: HttpsProxy;
   onAuthenticated?: (guestCredential: string, accountPrincipal: string, now: number) => boolean;
 };
 
@@ -38,8 +40,10 @@ export function authHandler(options: AuthHandlerOptions) {
     now,
     secureCookie = false,
     allowSandboxAuthOtp = false,
+    httpsProxy,
     onAuthenticated,
   } = options;
+  const sandboxOtp = allowSandboxAuthOtp && emailAdapter.mode === "recorded-sandbox";
 
   function resolveUser(request: IncomingMessage, response?: ServerResponse, currentNow = now()): AuthUser | null {
     const token = credential(request, AUTH_SESSION_COOKIE);
@@ -71,7 +75,7 @@ export function authHandler(options: AuthHandlerOptions) {
       json(response, 200, {
         authenticated: Boolean(user),
         user,
-        allowSandboxOtp: Boolean(allowSandboxAuthOtp),
+        allowSandboxOtp: sandboxOtp,
       });
       return;
     }
@@ -125,8 +129,9 @@ export function authHandler(options: AuthHandlerOptions) {
     }
 
     if (path === "/api/auth/request-otp") {
-      const ipKey = request.socket?.remoteAddress || "local";
-      const created = auth.requestOtp({ email: body.email, ipKey, now: ts });
+      const attemptAt = now();
+      const ipKey = otpClientAddress(request, httpsProxy);
+      const created = auth.requestOtp({ email: body.email, ipKey, now: attemptAt, deferDelivery: true });
       if (!created.ok) {
         const status = created.error === "otp-rate-limited" ? 429 : 400;
         const headers =
@@ -141,12 +146,11 @@ export function authHandler(options: AuthHandlerOptions) {
         toEmail: created.emailNormalized,
         code: created.code,
         challengeId: created.challengeId,
-        expiresInMinutes: 10,
-        at: ts,
-      });
-      if (!delivered.ok) {
-        auth.cancelChallenge(created.challengeId, ipKey, ts);
-        json(response, 503, { ok: false, error: delivered.error });
+        expiresInMinutes: OTP_TTL_MS / 60_000,
+        at: attemptAt,
+      }).catch(() => ({ ok: false as const }));
+      if (!auth.finishOtpDelivery(created.challengeId, delivered.ok, now())) {
+        json(response, 503, { ok: false, error: "email-delivery-failed" });
         return;
       }
 
@@ -155,17 +159,18 @@ export function authHandler(options: AuthHandlerOptions) {
         challengeId: created.challengeId,
         expiresAt: created.expiresAt,
         resendAvailableAt: created.resendAvailableAt,
-        ...(allowSandboxAuthOtp ? { sandboxCode: created.code } : {}),
+        ...(sandboxOtp ? { sandboxCode: created.code } : {}),
       });
       return;
     }
 
     if (path === "/api/auth/verify-otp") {
+      const verifiedAt = now();
       const verified = auth.verifyOtp({
         challengeId: body.challengeId,
         code: body.code,
         displayName: body.displayName,
-        now: ts,
+        now: verifiedAt,
       });
       if (!verified.ok) {
         json(response, 400, verified);
@@ -186,7 +191,7 @@ export function authHandler(options: AuthHandlerOptions) {
       let migrated = false;
       const guestToken = credential(request, GUEST_RULEBOOK_COOKIE);
       if (guestToken && onAuthenticated) {
-        migrated = onAuthenticated(guestToken, `user:${verified.user.userId}`, ts);
+        migrated = onAuthenticated(guestToken, `user:${verified.user.userId}`, verifiedAt);
         clearCookie(request, response, GUEST_RULEBOOK_COOKIE, "/api", secureCookie, "Strict");
       }
 

@@ -219,6 +219,15 @@ try {
     await auth.waitFor();
     assert.match(await auth.innerText(), /paket tersimpan permanen di akunmu/i);
     await page.fill("#auth-email-input", "errors-buyer@kelana.test");
+    await page.route("**/api/auth/request-otp", route => route.fulfill({
+      status: 503, json: { ok: false, error: "email-delivery-failed" },
+    }), { times: 1 });
+    await page.getByTestId("auth-send-otp").click();
+    const emailError = page.getByTestId("player-toast").filter({ hasText: "Email kode masuk belum bisa dikirim" });
+    await emailError.waitFor();
+    assertNoRawErrorLeaks(await emailError.innerText(), "OTP delivery fallback toast");
+    assert.equal(await page.locator("#auth-email-input").inputValue(), "errors-buyer@kelana.test");
+    assert.equal(await page.getByTestId("auth-sandbox-code").count(), 0);
     await page.getByTestId("auth-send-otp").click();
     const otp = (await page.getByTestId("auth-sandbox-code").innerText()).trim();
     assert.match(otp, /^\d{6}$/);

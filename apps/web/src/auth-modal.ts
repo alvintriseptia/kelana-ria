@@ -6,7 +6,7 @@ import type {
   AuthVerifyOtpReply,
 } from "@kelana-ria/contracts";
 import { escapeText } from "./escape-text";
-import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
+import { ApiTransportError, fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
 import { createPlayerToast, renderInlineAlert } from "./player-toast";
 import "./auth-modal.css";
 
@@ -301,7 +301,11 @@ export function openAuthModal(options: OpenAuthModalOptions = {}) {
         });
       }
     } catch (error) {
-      if (!signal.aborted) showAuthError(error, "request-otp");
+      if (!signal.aborted) {
+        const failure = error instanceof ApiTransportError && error.status === 503 && error.detail === "email-delivery-failed"
+          ? "email-delivery-failed" : error;
+        showAuthError(failure, "request-otp");
+      }
     } finally {
       if (!signal.aborted) {
         busy = false;

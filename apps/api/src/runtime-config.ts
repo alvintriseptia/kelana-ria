@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { normalizeEmail } from "./auth-store.js";
 import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
 
 type Env = Record<string, string | undefined>;
@@ -76,7 +77,7 @@ function validateProviders(env: Env, mode: RuntimeMode) {
   }
   studioAiLimitsFromEnv(env);
   if (Boolean(env.EMAIL_API_KEY) !== Boolean(env.EMAIL_FROM) || (mode === "public" && !env.EMAIL_API_KEY)) invalid("EMAIL_API_KEY", "EMAIL_FROM");
-  if (env.EMAIL_FROM && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(env.EMAIL_FROM)) invalid("EMAIL_FROM");
+  if (env.EMAIL_FROM && !normalizeEmail(env.EMAIL_FROM)) invalid("EMAIL_FROM");
   if (env.MIDTRANS_SERVER_KEY && (!env.MIDTRANS_SERVER_KEY.startsWith("SB-Mid-server-") || mode === "public")) invalid("MIDTRANS_SERVER_KEY");
 }
 
@@ -150,6 +151,17 @@ export function bindRuntimeDatabase(path: string, mode: HostedMode) {
 
 function normalizePeer(addr: string | undefined) {
   return addr?.toLowerCase().replace(/^::ffff:(?=\d+\.)/, "");
+}
+
+export function otpClientAddress(request: IncomingMessage, proxy?: HttpsProxy) {
+  const peer = normalizePeer(request.socket.remoteAddress) ?? "local";
+  const forwarded = request.headers["x-forwarded-for"];
+  if (!proxy || peer !== normalizePeer(proxy.peer) || typeof forwarded !== "string") return peer;
+  const address = forwarded.trim();
+  if (address.includes("%") || !isIP(address)) return peer;
+  const normalized = normalizePeer(address)!;
+  // Collapse textual variants of a single IPv6 address into one throttle bucket.
+  return isIP(normalized) === 6 ? new URL(`http://[${normalized}]`).hostname.slice(1, -1) : normalized;
 }
 
 export function trustedHttpsRequest(request: IncomingMessage, proxy: HttpsProxy): boolean {
