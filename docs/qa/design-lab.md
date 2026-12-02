@@ -41,3 +41,11 @@ Use **Pratinjau lobi tim** to inspect team tiles, member roles and the current p
 Select **Kesiapan sesi** and open **Pratinjau persiapan**. **Sudah siap** goes directly to the board. In the slow scenario, **Lewati animasi** settles the composition while the board is still pending. In the failure scenario, **Coba lagi** retries the board while keeping the session ready. **Papan siap dalam simulasi** supplies the readiness signal. **Simulasikan koneksi ruang** exercises recovery without replay or a clock change.
 
 The browser suite captures the roster, preparation and retry states at the same three phone sizes. This uses a fixture signal and simulated reconnect. Physical-device evidence and owner acceptance remain under [#388](https://github.com/alvintriseptia/kelana-ria/issues/388).
+
+## Final standings and journeys
+
+Choose **Keadaan hasil**, then **Pratinjau hasil akhir**. Confirmed fixtures show a win, shared win, or respectful completion from the declared result. **Data HUD** can omit numerical fields. Standings keep their projected ranking order and tie positions. The finish accent leaves all information available and can be skipped.
+
+Under **Perjalanan tim**, switch between available teams. **Cakupan riwayat** supplies the authorized fixture scope, including a team with no records and an unavailable history. Journey rows represent only recorded discoveries and ownership actions. They expose no route, location fix, or evidence file. **Simulasikan sambung ulang hasil** keeps the selected journey and settles the accent. In **Gagal**, **Coba lagi** restores pending and **Konfirmasi hasil simulasi** supplies the result.
+
+The three phone profiles capture confirmed, pending recovery and selectable journey states. This uses synthetic result and history projections. Physical-device checks and owner acceptance remain under [#388](https://github.com/alvintriseptia/kelana-ria/issues/388).

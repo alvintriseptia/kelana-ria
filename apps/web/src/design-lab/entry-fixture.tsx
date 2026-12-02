@@ -41,7 +41,7 @@ function projectedRoom(teams: TeamRow[], roster: "full" | "own" | "empty"): Entr
   };
 }
 
-export function useEntryPreview(teams: TeamRow[]) {
+export function useEntryPreview(teams: TeamRow[], onOpen: () => void) {
   const [surface, setSurface] = useState<"board" | "lobby" | "prep">("board");
   const [scenario, setScenario] = useState<Scenario>("instant");
   const [roster, setRoster] = useState<"full" | "own" | "empty">("full");
@@ -50,6 +50,7 @@ export function useEntryPreview(teams: TeamRow[]) {
   const [tasks, setTasks] = useState<PreparationTask[]>([]);
 
   function start(next: Scenario) {
+    onOpen();
     setScenario(next);
     setConnected(true);
     const boardStatus = next === "instant" ? "ready" : next === "failed" ? "failed" : "waiting";
@@ -69,7 +70,7 @@ export function useEntryPreview(teams: TeamRow[]) {
         <option value="full">Semua tim</option><option value="own">Tim kamu</option><option value="empty">Kosong</option>
       </select>
     </label>
-    <button type="button" onClick={() => { setConnected(true); setSurface("lobby"); }}>Pratinjau lobi tim</button>
+    <button type="button" onClick={() => { onOpen(); setConnected(true); setSurface("lobby"); }}>Pratinjau lobi tim</button>
     <label>Kesiapan sesi
       <select value={scenario} onChange={(event) => setScenario(event.currentTarget.value as Scenario)}>
         <option value="instant">Sudah siap</option><option value="slow">Masih memuat</option><option value="failed">Peta gagal</option>
