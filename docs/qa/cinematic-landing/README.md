@@ -2,7 +2,7 @@
 
 **Review route** `/design-lab/landing/`
 **Review boundary** Internal Design Lab, awaiting visual acceptance.
-**Baseline** `8513ac6de0d2eb4c1d99d0c2ae07fe8f84160341`, the DS02 map-to-mission landing on main. The existing Lab links to this journey under **Indeks pratinjau**.
+**Baseline** `ec47b64755a08d03ecbe0dc02a9a68e9adad84de`. The review branch includes the current entry/results Lab and runtime-profile decisions. The existing Lab links to this journey under **Indeks pratinjau**.
 
 ## Launch
 
@@ -11,7 +11,7 @@ Use the Node version in `.nvmrc` and run these commands from the repository root
 ```sh
 npm ci
 npm run build
-KELANA_DATABASE_PATH=:memory: npm start --workspace @kelana-ria/api
+KELANA_ENV=local KELANA_DATABASE_PATH=:memory: npm start --workspace @kelana-ria/api
 ```
 
 In another terminal start Vite and open [the internal preview](http://localhost:3000/design-lab/landing/).
