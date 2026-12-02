@@ -289,8 +289,14 @@ export function createClaimTeamTacticalDeck(
     return accepted;
   }
 
+  function hasDrawable(exclude: readonly string[] = []) {
+    const excluded = new Set(exclude);
+    return state.cards.some(card =>
+      (card.location.kind === "draw" || card.location.kind === "discard") && !excluded.has(card.instanceId));
+  }
+
   return {
-    reserve, resolve, pay, finishActive, recycle, recyclable,
+    reserve, resolve, pay, finishActive, recycle, recyclable, hasDrawable,
     release: (teamId: string, reservationId: string, reason?: "released" | "expired") =>
       resolve(teamId, { reservationId, keep: [], replace: [] }, reason),
     reserved: (teamId: string, reservationId: string) =>

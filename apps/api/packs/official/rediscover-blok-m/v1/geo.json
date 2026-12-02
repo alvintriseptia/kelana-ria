@@ -1,0 +1,223 @@
+{
+  "id": "official-rediscover-blok-m-v1-geo",
+  "cityLabel": "Blok M, Jakarta Selatan",
+  "generatedAt": "2026-12-02T00:00:00.000Z",
+  "boundaryPolygon": [
+    {
+      "latitude": -6.2315,
+      "longitude": 106.7875
+    },
+    {
+      "latitude": -6.2315,
+      "longitude": 106.8075
+    },
+    {
+      "latitude": -6.2505,
+      "longitude": 106.8075
+    },
+    {
+      "latitude": -6.2505,
+      "longitude": 106.7875
+    }
+  ],
+  "startPoint": {
+    "id": "bm-start-taman-literasi",
+    "name": "Taman Literasi Martha Christina Tiahahu (Kandidat Titik Mulai Opsi A)",
+    "latitude": -6.2442,
+    "longitude": 106.7988,
+    "accessNotes": "Kandidat meja Opsi A (belum terverifikasi lapangan #339): plaza terbuka dekat MRT Blok M BCA, jalur landai publik."
+  },
+  "stations": [
+    {
+      "id": "mrt-blok-m-bca",
+      "name": "MRT Blok M BCA",
+      "latitude": -6.24438,
+      "longitude": 106.79812,
+      "modes": [
+        "mrt",
+        "walk"
+      ]
+    },
+    {
+      "id": "mrt-asean",
+      "name": "MRT ASEAN",
+      "latitude": -6.23874,
+      "longitude": 106.79844,
+      "modes": [
+        "mrt",
+        "walk"
+      ]
+    },
+    {
+      "id": "tj-blok-m",
+      "name": "Halte TJ Blok M",
+      "latitude": -6.24354,
+      "longitude": 106.80172,
+      "modes": [
+        "transjakarta",
+        "walk"
+      ]
+    },
+    {
+      "id": "tj-csw-asean",
+      "name": "Halte TJ CSW / ASEAN",
+      "latitude": -6.23831,
+      "longitude": 106.79889,
+      "modes": [
+        "transjakarta",
+        "walk"
+      ]
+    }
+  ],
+  "pois": [
+    {
+      "id": "bm-taman-literasi",
+      "name": "Taman Literasi Martha Christina Tiahahu",
+      "latitude": -6.2442,
+      "longitude": 106.7988,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-m-bloc",
+      "name": "M Bloc Space",
+      "latitude": -6.24645,
+      "longitude": 106.7979,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-csw-asean",
+      "name": "Kawasan Integrasi CSW–ASEAN",
+      "latitude": -6.2389,
+      "longitude": 106.79855,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-blok-m-plaza",
+      "name": "Blok M Plaza & Akses MRT Blok M BCA",
+      "latitude": -6.24435,
+      "longitude": 106.7975,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-terminal-blok-m",
+      "name": "Kawasan Terminal & Halte Blok M",
+      "latitude": -6.24355,
+      "longitude": 106.80155,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-blok-m-square",
+      "name": "Blok M Square (Koridor Luar)",
+      "latitude": -6.24455,
+      "longitude": 106.8005,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-little-tokyo",
+      "name": "Koridor Melawai (\"Little Tokyo\")",
+      "latitude": -6.24585,
+      "longitude": 106.8014,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-gor-bulungan",
+      "name": "GOR Bulungan",
+      "latitude": -6.24395,
+      "longitude": 106.79555,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-taman-bendera-pusaka-ayodya",
+      "name": "Taman Bendera Pusaka — Sisi Barito / Ayodya",
+      "latitude": -6.24525,
+      "longitude": 106.79385,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-taman-bendera-pusaka-langsat",
+      "name": "Taman Bendera Pusaka — Sisi Langsat",
+      "latitude": -6.2447,
+      "longitude": 106.7913,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-pasar-mayestik",
+      "name": "Pasar Mayestik (Fasad Eksterior)",
+      "latitude": -6.2414,
+      "longitude": 106.7905,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-taman-puring",
+      "name": "Taman Puring",
+      "latitude": -6.24085,
+      "longitude": 106.79305,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-masjid-al-azhar",
+      "name": "Masjid Agung Al-Azhar (Halaman Depan Publik)",
+      "latitude": -6.23535,
+      "longitude": 106.79905,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-sekretariat-asean",
+      "name": "Koridor Sekretariat ASEAN",
+      "latitude": -6.2371,
+      "longitude": 106.7988,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-museum-polri",
+      "name": "Museum Polri (Fasad Jalan Trunojoyo)",
+      "latitude": -6.23895,
+      "longitude": 106.80165,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    },
+    {
+      "id": "bm-taman-mataram",
+      "name": "Taman Mataram",
+      "latitude": -6.23675,
+      "longitude": 106.8031,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Desk draft — belum terverifikasi lapangan (#339)"
+    }
+  ],
+  "attributions": [
+    "OpenStreetMap contributors (ODbL) — station anchor reference via apps/api/data/jakarta-transit.json",
+    "Kelana Ria Originals #001 — Rediscover Blok M unverified desk candidate (docs/qa/rediscover-blok-m-candidate-board.md)"
+  ],
+  "hash": "8c6a02807ce9d10040af0f3e331a885d645cc24295029244b64ae40ea2ba5fe5"
+}

@@ -76,7 +76,9 @@ import {
   OBSOLETE_OFFICIAL_CLAIM_ID_SET,
   computeOfficialBundleHash,
   loadOfficialSeekPacks,
+  loadVersionedOfficialClaimBundles,
   type LoadedOfficialClaimBundle,
+  type OfficialClaimTabletopPreset,
 } from "./official-packs.js";
 import { createRoomActivity } from "./rulebook-activity.js";
 import { createStudioRagStore } from "./studio-rag-store.js";
@@ -3566,11 +3568,22 @@ export function rulebookStore(
     };
   }
 
+  function getOfficialTabletopPreset(packId: string, version: number): OfficialClaimTabletopPreset | undefined {
+    try {
+      const bundles = loadVersionedOfficialClaimBundles(options.officialPacksDir);
+      const match = bundles.find(bundle => bundle.manifest.packId === packId && bundle.manifest.version === version);
+      return match?.manifest.tabletopPreset ? structuredClone(match.manifest.tabletopPreset) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   return {
     seedOfficialClaimBundle,
     seedOfficialClaimBundles,
     setOfficialEditionAvailability,
     cleanupObsoleteOfficialClaim,
+    getOfficialTabletopPreset,
     listPublicListings,
     listActiveRooms,
     listEntitlements,

@@ -319,6 +319,7 @@ function Board({ room, board, act, busy, events }: {
           action("activate-second-chance", { instanceId, landmarkId, expectedCooldownUntil })}
         onExtraDraw={instanceId => action("activate-extra-draw", { instanceId })}
         onRecycle={(instanceId, targetInstanceId) => action("activate-recycle", { instanceId, targetInstanceId })}
+        onFilteringCard={selection => action("activate-filtering-card", selection)}
         onEspionageCard={selection => action("activate-espionage-card", selection)}
         onCurseCard={selection => action("activate-curse-card", selection)} />
     </section>}

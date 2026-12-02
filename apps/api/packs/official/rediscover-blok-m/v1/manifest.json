@@ -1,0 +1,543 @@
+{
+  "schemaVersion": "official-claim-bundle-v1",
+  "packId": "official-rediscover-blok-m",
+  "version": 1,
+  "edition": "rediscover-blok-m",
+  "stage": "private-candidate",
+  "contentHash": "a218ba1e9cac5f0e4ce6cd758d611488006cd326ea35f68a7a60b608ba81a9c6",
+  "provenance": {
+    "author": "Kelana Ria Desk Preparation (#338 / #359)",
+    "source": "docs/qa/rediscover-blok-m-candidate-board.md, docs/qa/rediscover-blok-m-mission-drafts.md",
+    "createdAt": "2026-12-02T00:00:00.000Z",
+    "notes": "Unverified desk candidate with synthetic stand-in objective prompts and walking route estimates. Not field-verified (#339) and not approved for public release (#340, #278)."
+  },
+  "tabletopPreset": {
+    "starts": [
+      {
+        "teamId": "east",
+        "landmarkId": "bm-taman-literasi"
+      },
+      {
+        "teamId": "west",
+        "landmarkId": "bm-taman-bendera-pusaka-ayodya"
+      }
+    ],
+    "routes": [
+      {
+        "from": "bm-taman-literasi",
+        "to": "bm-blok-m-plaza",
+        "path": [
+          {
+            "latitude": -6.2442,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.24428,
+            "longitude": 106.79815
+          },
+          {
+            "latitude": -6.24435,
+            "longitude": 106.7975
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-literasi",
+        "to": "bm-m-bloc",
+        "path": [
+          {
+            "latitude": -6.2442,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.24533,
+            "longitude": 106.79835
+          },
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-literasi",
+        "to": "bm-blok-m-square",
+        "path": [
+          {
+            "latitude": -6.2442,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.24437,
+            "longitude": 106.79965
+          },
+          {
+            "latitude": -6.24455,
+            "longitude": 106.8005
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-literasi",
+        "to": "bm-csw-asean",
+        "path": [
+          {
+            "latitude": -6.2442,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.24155,
+            "longitude": 106.79868
+          },
+          {
+            "latitude": -6.2389,
+            "longitude": 106.79855
+          }
+        ]
+      },
+      {
+        "from": "bm-blok-m-plaza",
+        "to": "bm-m-bloc",
+        "path": [
+          {
+            "latitude": -6.24435,
+            "longitude": 106.7975
+          },
+          {
+            "latitude": -6.2454,
+            "longitude": 106.7977
+          },
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          }
+        ]
+      },
+      {
+        "from": "bm-blok-m-plaza",
+        "to": "bm-gor-bulungan",
+        "path": [
+          {
+            "latitude": -6.24435,
+            "longitude": 106.7975
+          },
+          {
+            "latitude": -6.24415,
+            "longitude": 106.79653
+          },
+          {
+            "latitude": -6.24395,
+            "longitude": 106.79555
+          }
+        ]
+      },
+      {
+        "from": "bm-m-bloc",
+        "to": "bm-little-tokyo",
+        "path": [
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          },
+          {
+            "latitude": -6.24615,
+            "longitude": 106.79965
+          },
+          {
+            "latitude": -6.24585,
+            "longitude": 106.8014
+          }
+        ]
+      },
+      {
+        "from": "bm-blok-m-square",
+        "to": "bm-terminal-blok-m",
+        "path": [
+          {
+            "latitude": -6.24455,
+            "longitude": 106.8005
+          },
+          {
+            "latitude": -6.24405,
+            "longitude": 106.80103
+          },
+          {
+            "latitude": -6.24355,
+            "longitude": 106.80155
+          }
+        ]
+      },
+      {
+        "from": "bm-blok-m-square",
+        "to": "bm-little-tokyo",
+        "path": [
+          {
+            "latitude": -6.24455,
+            "longitude": 106.8005
+          },
+          {
+            "latitude": -6.2452,
+            "longitude": 106.80095
+          },
+          {
+            "latitude": -6.24585,
+            "longitude": 106.8014
+          }
+        ]
+      },
+      {
+        "from": "bm-terminal-blok-m",
+        "to": "bm-little-tokyo",
+        "path": [
+          {
+            "latitude": -6.24355,
+            "longitude": 106.80155
+          },
+          {
+            "latitude": -6.2447,
+            "longitude": 106.80148
+          },
+          {
+            "latitude": -6.24585,
+            "longitude": 106.8014
+          }
+        ]
+      },
+      {
+        "from": "bm-terminal-blok-m",
+        "to": "bm-museum-polri",
+        "path": [
+          {
+            "latitude": -6.24355,
+            "longitude": 106.80155
+          },
+          {
+            "latitude": -6.24125,
+            "longitude": 106.8016
+          },
+          {
+            "latitude": -6.23895,
+            "longitude": 106.80165
+          }
+        ]
+      },
+      {
+        "from": "bm-gor-bulungan",
+        "to": "bm-taman-bendera-pusaka-ayodya",
+        "path": [
+          {
+            "latitude": -6.24395,
+            "longitude": 106.79555
+          },
+          {
+            "latitude": -6.2446,
+            "longitude": 106.7947
+          },
+          {
+            "latitude": -6.24525,
+            "longitude": 106.79385
+          }
+        ]
+      },
+      {
+        "from": "bm-gor-bulungan",
+        "to": "bm-csw-asean",
+        "path": [
+          {
+            "latitude": -6.24395,
+            "longitude": 106.79555
+          },
+          {
+            "latitude": -6.24142,
+            "longitude": 106.79705
+          },
+          {
+            "latitude": -6.2389,
+            "longitude": 106.79855
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-bendera-pusaka-ayodya",
+        "to": "bm-taman-bendera-pusaka-langsat",
+        "path": [
+          {
+            "latitude": -6.24525,
+            "longitude": 106.79385
+          },
+          {
+            "latitude": -6.24498,
+            "longitude": 106.79257
+          },
+          {
+            "latitude": -6.2447,
+            "longitude": 106.7913
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-bendera-pusaka-ayodya",
+        "to": "bm-taman-puring",
+        "path": [
+          {
+            "latitude": -6.24525,
+            "longitude": 106.79385
+          },
+          {
+            "latitude": -6.24305,
+            "longitude": 106.79345
+          },
+          {
+            "latitude": -6.24085,
+            "longitude": 106.79305
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-bendera-pusaka-langsat",
+        "to": "bm-pasar-mayestik",
+        "path": [
+          {
+            "latitude": -6.2447,
+            "longitude": 106.7913
+          },
+          {
+            "latitude": -6.24305,
+            "longitude": 106.7909
+          },
+          {
+            "latitude": -6.2414,
+            "longitude": 106.7905
+          }
+        ]
+      },
+      {
+        "from": "bm-pasar-mayestik",
+        "to": "bm-taman-puring",
+        "path": [
+          {
+            "latitude": -6.2414,
+            "longitude": 106.7905
+          },
+          {
+            "latitude": -6.24113,
+            "longitude": 106.79178
+          },
+          {
+            "latitude": -6.24085,
+            "longitude": 106.79305
+          }
+        ]
+      },
+      {
+        "from": "bm-taman-puring",
+        "to": "bm-csw-asean",
+        "path": [
+          {
+            "latitude": -6.24085,
+            "longitude": 106.79305
+          },
+          {
+            "latitude": -6.23987,
+            "longitude": 106.7958
+          },
+          {
+            "latitude": -6.2389,
+            "longitude": 106.79855
+          }
+        ]
+      },
+      {
+        "from": "bm-csw-asean",
+        "to": "bm-sekretariat-asean",
+        "path": [
+          {
+            "latitude": -6.2389,
+            "longitude": 106.79855
+          },
+          {
+            "latitude": -6.238,
+            "longitude": 106.79868
+          },
+          {
+            "latitude": -6.2371,
+            "longitude": 106.7988
+          }
+        ]
+      },
+      {
+        "from": "bm-csw-asean",
+        "to": "bm-museum-polri",
+        "path": [
+          {
+            "latitude": -6.2389,
+            "longitude": 106.79855
+          },
+          {
+            "latitude": -6.23893,
+            "longitude": 106.8001
+          },
+          {
+            "latitude": -6.23895,
+            "longitude": 106.80165
+          }
+        ]
+      },
+      {
+        "from": "bm-sekretariat-asean",
+        "to": "bm-masjid-al-azhar",
+        "path": [
+          {
+            "latitude": -6.2371,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.23623,
+            "longitude": 106.79892
+          },
+          {
+            "latitude": -6.23535,
+            "longitude": 106.79905
+          }
+        ]
+      },
+      {
+        "from": "bm-masjid-al-azhar",
+        "to": "bm-taman-mataram",
+        "path": [
+          {
+            "latitude": -6.23535,
+            "longitude": 106.79905
+          },
+          {
+            "latitude": -6.23605,
+            "longitude": 106.80107
+          },
+          {
+            "latitude": -6.23675,
+            "longitude": 106.8031
+          }
+        ]
+      },
+      {
+        "from": "bm-museum-polri",
+        "to": "bm-taman-mataram",
+        "path": [
+          {
+            "latitude": -6.23895,
+            "longitude": 106.80165
+          },
+          {
+            "latitude": -6.23785,
+            "longitude": 106.80237
+          },
+          {
+            "latitude": -6.23675,
+            "longitude": 106.8031
+          }
+        ]
+      },
+      {
+        "from": "bm-sekretariat-asean",
+        "to": "bm-taman-mataram",
+        "path": [
+          {
+            "latitude": -6.2371,
+            "longitude": 106.7988
+          },
+          {
+            "latitude": -6.23692,
+            "longitude": 106.80095
+          },
+          {
+            "latitude": -6.23675,
+            "longitude": 106.8031
+          }
+        ]
+      }
+    ],
+    "challenges": [
+      {
+        "landmarkId": "bm-taman-literasi",
+        "durationMs": 90000,
+        "successProbability": 0.85
+      },
+      {
+        "landmarkId": "bm-m-bloc",
+        "durationMs": 150000,
+        "successProbability": 0.8
+      },
+      {
+        "landmarkId": "bm-csw-asean",
+        "durationMs": 180000,
+        "successProbability": 0.8
+      },
+      {
+        "landmarkId": "bm-blok-m-plaza",
+        "durationMs": 120000,
+        "successProbability": 0.85
+      },
+      {
+        "landmarkId": "bm-terminal-blok-m",
+        "durationMs": 150000,
+        "successProbability": 0.8
+      },
+      {
+        "landmarkId": "bm-blok-m-square",
+        "durationMs": 210000,
+        "successProbability": 0.75
+      },
+      {
+        "landmarkId": "bm-little-tokyo",
+        "durationMs": 240000,
+        "successProbability": 0.75
+      },
+      {
+        "landmarkId": "bm-gor-bulungan",
+        "durationMs": 180000,
+        "successProbability": 0.8
+      },
+      {
+        "landmarkId": "bm-taman-bendera-pusaka-ayodya",
+        "durationMs": 210000,
+        "successProbability": 0.75
+      },
+      {
+        "landmarkId": "bm-taman-bendera-pusaka-langsat",
+        "durationMs": 270000,
+        "successProbability": 0.7
+      },
+      {
+        "landmarkId": "bm-pasar-mayestik",
+        "durationMs": 300000,
+        "successProbability": 0.7
+      },
+      {
+        "landmarkId": "bm-taman-puring",
+        "durationMs": 150000,
+        "successProbability": 0.8
+      },
+      {
+        "landmarkId": "bm-masjid-al-azhar",
+        "durationMs": 240000,
+        "successProbability": 0.75
+      },
+      {
+        "landmarkId": "bm-sekretariat-asean",
+        "durationMs": 90000,
+        "successProbability": 0.85
+      },
+      {
+        "landmarkId": "bm-museum-polri",
+        "durationMs": 270000,
+        "successProbability": 0.7
+      },
+      {
+        "landmarkId": "bm-taman-mataram",
+        "durationMs": 120000,
+        "successProbability": 0.85
+      }
+    ],
+    "notes": "Unverified desk walking-route graph and challenge sampling assumptions for private Competitive Tabletop playtests only."
+  }
+}

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { createClaimTeamTacticalDeck } from "../../api/dist/claim-engine/claim-team-tactical-deck.js";
 import { createSoloServer } from "../../api/dist/index.js";
 import { signInQaContext } from "./studio-navigation.mjs";
@@ -366,6 +368,10 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyDecoyAndStakeout(curseFixture);
     await verifyDoubleAgent(curseFixture);
     await verifyRecycle(curseFixture);
+    await verifyEmptyPocket(curseFixture);
+    await verifyFiltering(curseFixture);
+    await verifyWiretap(curseFixture);
+    await verifyBlokMPreview({ ...curseFixture, outsider });
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1148,4 +1154,243 @@ async function verifyRecycle(fixture) {
   await inventory(observer).getByText("Shield", { exact: true }).waitFor();
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyEmptyPocket(fixture) {
+  const { results, advance, cards, click, fit, offer } = fixture;
+  // Seed "00" first 3 cards: ['empty-pocket', 'recycle', 'fortune'].
+  const { a, b, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "empty-pocket", "00");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A earns Empty Pocket + Recycle (sacrifice) from garden (effort 7 -> draw 3, keep 2).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Empty Pocket", "Recycle"]);
+
+  // Cast Empty Pocket on Tim Barat at phone width (390×844) with 44px controls & zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Empty Pocket");
+  const epPanel = panel(a, "Empty Pocket");
+  const targetBtn = epPanel.getByRole("group", { name: "Target Empty Pocket" }).getByRole("button", { name: "Tim Barat", exact: true });
+  await targetBtn.click();
+  assert.ok((await targetBtn.boundingBox()).height >= 44);
+  const sacBtn = epPanel.getByRole("group", { name: "Kartu tambahan untuk dibuang" }).getByRole("button", { name: "Recycle", exact: true });
+  await sacBtn.click();
+  assert.ok((await sacBtn.boundingBox()).height >= 44);
+  await fit(a.page);
+  const confirm = epPanel.getByRole("button", { name: "Gunakan Empty Pocket", exact: true });
+  assert.ok((await confirm.boundingBox()).height >= 44);
+  await confirm.press("Enter");
+  await status(a, "Empty Pocket digunakan.").waitFor();
+
+  // Team B (320×640 reduced-motion viewport) sees active Empty Pocket restriction in CurseStatus.
+  await b.page.getByText(/Empty Pocket · Hadiah penemuan berikutnya dibatasi maksimal simpan 1 kartu/).waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-empty-pocket-320.png"), fullPage: true });
+
+  // Team B solves hall (effort 7 -> normally draw 3, keep 2) and is capped to simpan hingga 1; Curse clears immediately on issuance.
+  await start(b, hall);
+  advance(4_000);
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await cards(b.page);
+  const hallOffer = offer(b.page, hall.name);
+  await hallOffer.getByText(/3 kartu tersedia · simpan hingga 1/).waitFor();
+  const choices = hallOffer.getByLabel("Kartu yang ditawarkan", { exact: true }).getByRole("button");
+  await choices.nth(0).click();
+  assert.equal(await choices.nth(1).isDisabled(), true, "Second card must be disabled under Empty Pocket keep-1 cap");
+  await click(hallOffer, "Simpan pilihan");
+  await b.page.getByText(`${hall.name} · Kartu disimpan`, { exact: true }).waitFor();
+  assert.equal((await b.send("read-claim-team-match")).match.curse.active, null);
+  await fit(b.page);
+
+  await observer.page.reload();
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyFiltering(fixture) {
+  const { results, advance, cards, click, fit, offer, walkTo } = fixture;
+  // Seed "1d" first 3 cards: ['fortune', 'extra-draw', 'trade-off']; next 4: ['double-agent', 'double-agent', 'shield', 'broken-signal'].
+  const { a, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "filtering", "1d");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A earns Fortune and Trade-off from garden (effort 7 -> draw 3, keep 2).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Fortune", "Trade-off"]);
+
+  // Cast Fortune at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Fortune");
+  const fortPanel = panel(a, "Fortune");
+  const confirmFort = fortPanel.getByRole("button", { name: "Gunakan 1 Fortune", exact: true });
+  assert.ok((await confirmFort.boundingBox()).height >= 44);
+  await fit(a.page);
+  await confirmFort.press("Enter");
+  await status(a, "Fortune digunakan.").waitFor();
+
+  // Fortune issues a 4-card, keep-1 offer and consumes the shared filtering limit (blocking Trade-off).
+  const fortOffer = offer(a.page, "Fortune");
+  await fortOffer.getByText(/4 kartu tersedia · simpan hingga 1/).waitFor();
+  await click(a.page, "Pilih Trade-off");
+  const blockedTradePanel = panel(a, "Trade-off");
+  await blockedTradePanel.getByText(/Batas aktivasi filter sudah terpakai/).waitFor();
+  assert.equal(await blockedTradePanel.getByRole("button", { name: "Gunakan 1 Trade-off", exact: true }).isDisabled(), true);
+  await click(blockedTradePanel, "Batal");
+
+  // Keep Shield from Fortune offer (ordinary card for Trade-off sacrifice); verify second selection is disabled.
+  await click(fortOffer, "Shield");
+  assert.equal(await fortOffer.getByRole("button", { name: "Broken Signal", exact: true }).isDisabled(), true);
+  await click(fortOffer, "Simpan pilihan");
+  await a.page.getByText("Fortune · Kartu disimpan", { exact: true }).waitFor();
+  await a.page.screenshot({ path: join(results, "claim-tabletop-filtering-390.png"), fullPage: true });
+
+  // Solve a second unique landmark (hall) to reset the shared filtering limit and leave its discovery offer pending.
+  await click(a.page, "Peta");
+  await walkTo(a, hall.name);
+  await start(a, hall);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+
+  // Cast Trade-off paying Shield at 320×640 reduced-motion; verify independent pending discovery + Trade-off offers.
+  await a.page.emulateMedia({ reducedMotion: "reduce" });
+  await a.page.setViewportSize({ width: 320, height: 640 });
+  await cards(a.page);
+  await click(a.page, "Pilih Trade-off");
+  const tradePanel = panel(a, "Trade-off");
+  const sacBtn = tradePanel.getByRole("group", { name: "Kartu tambahan untuk Trade-off" }).getByRole("button", { name: "Shield", exact: true });
+  await sacBtn.click();
+  assert.ok((await sacBtn.boundingBox()).height >= 44);
+  const confirmTrade = tradePanel.getByRole("button", { name: "Gunakan 1 Trade-off", exact: true });
+  assert.ok((await confirmTrade.boundingBox()).height >= 44);
+  await confirmTrade.click();
+  await status(a, "Trade-off digunakan.").waitFor();
+
+  // Both Balai Uji Barat and Trade-off offers are independently pending; select Trade-off and keep 2 cards.
+  await a.page.getByLabel("Pilih penawaran hadiah", { exact: true }).getByRole("button", { name: /Trade-off ·/ }).click();
+  const tradeOffer = offer(a.page, "Trade-off");
+  await tradeOffer.getByText(/3 kartu tersedia · simpan hingga 2/).waitFor();
+  const tradeChoices = tradeOffer.getByLabel("Kartu yang ditawarkan", { exact: true }).getByRole("button");
+  await tradeChoices.nth(0).click();
+  await tradeChoices.nth(1).click();
+  await click(tradeOffer, "Simpan pilihan");
+  await a.page.getByText("Trade-off · Kartu disimpan", { exact: true }).waitFor();
+  await fit(a.page);
+
+  // Observer sees updated hand in read-only mode after reload; MapLibre canvas stays mounted on Peta.
+  await observer.page.reload();
+  await cards(observer.page);
+  assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
+  assert.equal((await a.send("read-claim-team-match")).match.hand.length, 2);
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyWiretap(fixture) {
+  const { results, advance, cards, click, fit } = fixture;
+  // Seed "21" first 3 cards: ['wiretap', 'silent-hand', 'double-agent']; next 3: ['undercover', 'memory', 'double-agent'].
+  const { a, b, observer, garden, hall, start, keep, panel, status } =
+    await openTacticalTestRoom(fixture, "wiretap", "21");
+  const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
+
+  // Team A solves garden first (gets Wiretap), then Team B solves hall (gets Undercover + Double Agent).
+  await start(a, garden);
+  advance(4_000);
+  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await keep(a, garden, ["Wiretap"]);
+
+  await start(b, hall);
+  advance(4_000);
+  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await keep(b, hall, ["Undercover", "Double Agent"]);
+
+  // Team A activates Wiretap on Tim Barat at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.
+  await a.page.setViewportSize({ width: 390, height: 844 });
+  await click(a.page, "Pilih Wiretap");
+  const wtPanel = panel(a, "Wiretap");
+  const targetBtn = wtPanel.getByRole("group", { name: "Target Wiretap" }).getByRole("button", { name: "Tim Barat", exact: true });
+  await targetBtn.click();
+  assert.ok((await targetBtn.boundingBox()).height >= 44);
+  const confirmWt = wtPanel.getByRole("button", { name: "Gunakan 1 Wiretap", exact: true });
+  assert.ok((await confirmWt.boundingBox()).height >= 44);
+  await fit(a.page);
+  await confirmWt.press("Enter");
+  await status(a, "Wiretap digunakan.").waitFor();
+  await a.page.getByRole("status").filter({ hasText: /Wiretap aktif · Tim Barat/ }).waitFor();
+
+  // Team B casts Double Agent querying Shield on Tim Timur, then Undercover.
+  await click(b.page, "Pilih Double Agent");
+  const daPanel = panel(b, "Double Agent");
+  await daPanel.getByRole("group", { name: "Target Double Agent" }).getByRole("button", { name: "Tim Timur", exact: true }).click();
+  await daPanel.getByLabel("Jenis kartu").selectOption("shield");
+  await click(daPanel, "Gunakan 1 Double Agent");
+  await status(b, "Double Agent digunakan.").waitFor();
+
+  await click(b.page, "Pilih Undercover");
+  const ucPanel = panel(b, "Undercover");
+  await click(ucPanel, "Gunakan 1 Undercover");
+  await status(b, "Undercover digunakan.").waitFor();
+
+  // Team A sees strictly allowlisted Intel Wiretap (no queried card name, no yes/no result, no target for Undercover).
+  const intel = actor => actor.page.getByRole("region", { name: "Intel Wiretap" });
+  await intel(a).getByText("Tim Barat menggunakan Double Agent pada Tim Timur", { exact: true }).waitFor();
+  await intel(a).getByText("Tim Barat menggunakan Undercover", { exact: true }).waitFor();
+  const intelText = await intel(a).textContent();
+  assert.equal(intelText.includes("Shield"), false, `Wiretap leaked queried card: ${intelText}`);
+  assert.equal(await intel(b).count(), 0);
+  await a.page.screenshot({ path: join(results, "claim-tabletop-wiretap-390.png"), fullPage: true });
+
+  // Reduced-motion 320×640 check + observer reload deduplication.
+  await a.page.emulateMedia({ reducedMotion: "reduce" });
+  await a.page.setViewportSize({ width: 320, height: 640 });
+  await fit(a.page);
+  await observer.page.reload();
+  await cards(observer.page);
+  assert.equal(await intel(observer).getByRole("listitem").count(), 2);
+  await intel(observer).getByText("Tim Barat menggunakan Double Agent pada Tim Timur", { exact: true }).waitFor();
+  await intel(observer).getByText("Tim Barat menggunakan Undercover", { exact: true }).waitFor();
+  assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
+  await click(a.page, "Peta");
+  assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyBlokMPreview({ origin, databasePath, east, west, outsider, click, fit, results }) {
+  const seedScript = fileURLToPath(new URL("../../api/scripts/seed-official.mjs", import.meta.url));
+  const out = JSON.parse(execFileSync("node", [
+    seedScript, "--mode", "preview", "--edition", "rediscover-blok-m", "--version", "1",
+    "--organizer", east.user.userId, "--db", databasePath,
+  ], { encoding: "utf8" }));
+  assert.equal(out.ok, true);
+  assert.equal(out.results[0].status, "seeded");
+
+  await east.page.setViewportSize({ width: 390, height: 844 });
+  await east.page.goto(`${origin}/?play=rulebook-studio`);
+  await east.page.getByText("Rediscover Blok M (Kandidat Privat)").first().click();
+  await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
+  await east.page.getByRole("status").filter({ hasText: /dimuat otomatis/ }).waitFor();
+  await fit(east.page);
+
+  // Fill only the second captain ID — routes & challenges are preloaded with zero manual JSON import.
+  await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
+  const blokMLink = `${origin}/?play=claim-tabletop&pack=official-rediscover-blok-m&version=1`;
+  await Promise.all([
+    east.page.waitForURL(blokMLink),
+    click(east.page, "Bekukan draf dan buat lobi"),
+  ]);
+
+  await west.page.goto(blokMLink);
+  await outsider.page.goto(blokMLink);
+  await outsider.page.getByRole("alert").getByText(/Ruang belum tersedia/).waitFor();
+  await click(east.page, "Tim siap");
+  await click(west.page, "Tim siap");
+  await click(east.page, "Mulai pertandingan");
+  await east.page.getByTestId("tabletop-map").locator("canvas").waitFor();
+  await east.page.getByLabel("Daftar landmark").getByRole("button", { name: /Taman Literasi Martha Christina Tiahahu/ }).waitFor();
+  assert.equal(await east.page.getByLabel("Daftar landmark").getByRole("button").count(), 16);
+  await fit(east.page);
+  await east.page.screenshot({ path: join(results, "claim-tabletop-blok-m-390.png"), fullPage: true });
 }

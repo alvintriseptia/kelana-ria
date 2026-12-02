@@ -698,9 +698,17 @@ export const CLAIM_TEAM_HAND_CAP = 5;
 
 export type ClaimTeamCardInstance = { instanceId: string; cardType: ClaimTeamCardType };
 
+export type ClaimTeamFilteringCard = "fortune" | "trade-off";
+
+export type ClaimTeamFilteringSelection =
+  | { instanceId: string; cardType: "fortune" }
+  | { instanceId: string; cardType: "trade-off"; sacrificeId: string };
+export type ClaimTeamFilteringAction = ClaimTeamFilteringSelection & { actionId: string };
+
 export type ClaimTeamRewardOffer = {
   id: string;
-  landmarkId: string;
+  landmarkId?: string;
+  source?: "discovery" | ClaimTeamFilteringCard;
   issuedAt: number;
   expiresAt: number;
   drawLimit: number;
@@ -718,7 +726,7 @@ export type ClaimTeamRewardSelection = {
   replace: string[];
 };
 
-export type ClaimTeamMinorCurse = "broken-signal" | "fog" | "fragile-shield" | "memory" | "open-hand" | "silent-hand";
+export type ClaimTeamMinorCurse = "broken-signal" | "empty-pocket" | "fog" | "fragile-shield" | "memory" | "open-hand" | "silent-hand";
 export type ClaimTeamCurseCard = ClaimTeamMinorCurse | "detour";
 export type ClaimTeamCurseSelection =
   | { instanceId: string; cardType: ClaimTeamMinorCurse; targetTeamId: string; sacrificeId: string }
@@ -730,7 +738,18 @@ export type ClaimTeamEspionageSelection = { instanceId: string } & (
   | { cardType: "undercover" }
   | { cardType: "decoy" | "stakeout"; landmarkId: string }
   | { cardType: "double-agent"; targetTeamId: string; queriedCardType: ClaimTeamCardType }
+  | { cardType: "wiretap"; targetTeamId: string }
 );
+
+export type ClaimTeamWiretapCardType = Exclude<ClaimTeamCardType, "sacrifice-master">;
+
+export type ClaimTeamWiretapEvent = {
+  sequence: number;
+  cardType: ClaimTeamWiretapCardType;
+  activatingTeamId: string;
+  at: number;
+  targetTeamId?: string;
+};
 
 export type ClaimTeamEspionageAction = ClaimTeamEspionageSelection & { actionId: string };
 
@@ -771,9 +790,9 @@ export type ClaimTeamHistoryFact = { at: number } & (
   | { activity: "ownership"; kind: "acquired" | "locked" | "right-offered" | "queued" | "presence-unverified" | "presence-verified";
       teamId: string; landmarkId: string }
   | { activity: "ownership"; kind: "protection-extended"; teamId: string; landmarkId: string; protectedUntil: number }
-  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | "second-chance" | "extra-draw" | "recycle";
+  | { activity: "tactical"; kind: "activated"; teamId: string; cardType: ClaimTeamCurseAction["cardType"] | ClaimTeamEspionageAction["cardType"] | ClaimTeamFilteringCard | "second-chance" | "extra-draw" | "recycle";
       targetTeamId?: string; landmarkId?: string; expiresAt?: number }
-  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "extra-draw";
+  | { activity: "tactical"; kind: "ended"; teamId: string; cardType: ClaimTeamCurseCard | "safe-passage" | "undercover" | "decoy" | "stakeout" | "wiretap" | "extra-draw";
       targetTeamId?: string; landmarkId?: string; outcome: "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen" }
   | { activity: "ownership"; kind: "right-closed"; teamId: string; landmarkId: string; reason: ClaimTeamClaimRightOutcome["reason"] }
 );
@@ -792,10 +811,13 @@ export type ClaimTeamChallengeView = {
   recyclableCards: ClaimTeamCardInstance[];
   undercoverUntil: number | null;
   extraDrawPending: boolean;
+  filteringAvailable: boolean;
   decoy: { landmarkId: string; expiresAt: number } | null;
   stakeout: { landmarkId: string; expiresAt: number } | null;
   stakeoutSignal: { teamId: string; landmarkId: string } | null;
   doubleAgentResult: { targetTeamId: string; cardType: ClaimTeamCardType; held: boolean } | null;
+  wiretap: { targetTeamId: string; expiresAt: number } | null;
+  wiretapEvents: ClaimTeamWiretapEvent[];
   activeChallenges: { teamId: string; landmarkId: string }[];
   revealedOpponentHands: { teamId: string; cards: { cardType: ClaimTeamCardType; count: number }[] }[];
   curse: ClaimTeamCurseView;

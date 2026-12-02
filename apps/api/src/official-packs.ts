@@ -4,12 +4,14 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type {
   ClaimRulebookPack,
+  ClaimTabletopManifestInput,
   ClaimTeamRulebookPack,
   ClaimZonePolygon,
   GeoSnapshot,
   HideSeekRulebookPack,
 } from "@kelana-ria/contracts";
 import { validateClaimRulebook } from "./claim-engine/claim-rulebook-validator.js";
+import { freezeTabletopManifest } from "./claim-engine/claim-tabletop-manifest.js";
 import { validateClaimTeamRulebook } from "./claim-engine/claim-team-validator.js";
 import { computeGeoSnapshotHash, validateHideSeekRulebook } from "./seek-engine/rulebook-validator.js";
 
@@ -41,6 +43,10 @@ export type OfficialClaimReleaseApproval = {
   contentHash: string;
 };
 
+export type OfficialClaimTabletopPreset = ClaimTabletopManifestInput & {
+  notes?: string;
+};
+
 export type OfficialClaimBundleManifest = {
   schemaVersion: "official-claim-bundle-v1";
   packId: string;
@@ -54,6 +60,7 @@ export type OfficialClaimBundleManifest = {
     createdAt: string;
     notes?: string;
   };
+  tabletopPreset?: OfficialClaimTabletopPreset;
   releaseApproval?: OfficialClaimReleaseApproval;
 };
 
@@ -241,6 +248,14 @@ export function loadVersionedOfficialClaimBundles(
         throw new Error(
           `Bundle "${edition}/${versionDir}" contentHash mismatch: manifest=${manifest.contentHash}, actual=${contentHash}.`,
         );
+      }
+      if (manifest.tabletopPreset !== undefined) {
+        const teamIds = Array.isArray(manifest.tabletopPreset?.starts)
+          ? manifest.tabletopPreset.starts.map(start => start?.teamId).filter((id): id is string => typeof id === "string")
+          : [];
+        if (teamIds.length < 2 || !freezeTabletopManifest(manifest.tabletopPreset, pack, snapshot, teamIds)) {
+          throw new Error(`Bundle "${edition}/${versionDir}" has an invalid tabletopPreset manifest.`);
+        }
       }
       loaded.push({ pack, snapshot, manifest, contentHash, bundleDir, validation });
     }

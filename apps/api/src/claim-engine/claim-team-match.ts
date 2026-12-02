@@ -16,6 +16,8 @@ import type {
   ClaimTeamDiscovery,
   ClaimTeamEspionageAction,
   ClaimTeamExtraDrawAction,
+  ClaimTeamFilteringAction,
+  ClaimTeamFilteringCard,
   ClaimTeamHistoryFact,
   ClaimTeamLandmarkDefinition,
   ClaimTeamLandmarkOwnership,
@@ -32,6 +34,8 @@ import type {
   ClaimTeamSecondChanceAction,
   ClaimTeamShieldAction,
   ClaimTeamStanding,
+  ClaimTeamWiretapCardType,
+  ClaimTeamWiretapEvent,
   GeoSnapshot,
   LocationFix,
 } from "@kelana-ria/contracts";
@@ -47,6 +51,7 @@ const cooldownMs = 20 * 60_000;
 const shieldExtensionMs = 120_000;
 const curseCards = {
   "broken-signal": { durationMs: 5 * 60_000, sacrifices: 1 },
+  "empty-pocket": { durationMs: 10 * 60_000, sacrifices: 1 },
   fog: { durationMs: 8 * 60_000, sacrifices: 1 },
   memory: { durationMs: 6 * 60_000, sacrifices: 1 },
   "open-hand": { durationMs: 4 * 60_000, sacrifices: 1 },
@@ -56,8 +61,22 @@ const curseCards = {
 } satisfies Record<ClaimTeamCurseCard, { durationMs: number; sacrifices: number }>;
 const safePassageMs = 5 * 60_000;
 const espionageDurations = {
-  undercover: 5 * 60_000, decoy: 3 * 60_000, stakeout: 15 * 60_000,
+  undercover: 5 * 60_000, decoy: 3 * 60_000, stakeout: 15 * 60_000, wiretap: 10 * 60_000,
 } satisfies Record<Exclude<ClaimTeamEspionageAction["cardType"], "double-agent">, number>;
+const wiretapAllowTargetTeam: ReadonlySet<ClaimTeamWiretapCardType> = new Set([
+  "fog", "detour", "empty-pocket", "silent-hand", "fragile-shield", "memory", "broken-signal", "open-hand",
+  "double-agent", "wiretap",
+]);
+const wiretapAllowedCards: ReadonlySet<ClaimTeamWiretapCardType> = new Set([
+  ...wiretapAllowTargetTeam,
+  "shield", "counter", "safe-passage",
+  "fortune", "trade-off", "extra-draw", "recycle", "second-chance",
+  "undercover", "decoy", "stakeout",
+]);
+const filteringCards = {
+  fortune: { draw: 4, keep: 1, sacrifices: 0 },
+  "trade-off": { draw: 3, keep: 2, sacrifices: 1 },
+} satisfies Record<ClaimTeamFilteringCard, { draw: number; keep: number; sacrifices: number }>;
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
@@ -87,6 +106,7 @@ type RewardOffer = Omit<ClaimTeamRewardOffer, "status"> & (
 type ActiveCard = { sourceTeamId: string; instanceId: string; activationId: string };
 type TimedCard = ActiveCard & { startedAt: number; expiresAt: number };
 type LandmarkEffect = TimedCard & { landmarkId: string };
+type TargetTeamEffect = TimedCard & { targetTeamId: string };
 type Curse = TimedCard & ({ cardType: ClaimTeamMinorCurse } | { cardType: "detour"; landmarkId: string }) &
   { endedAt?: number; endReason?: EffectEnd; immunityReleased?: boolean };
 type EffectEnd = "expired" | "countered" | "game-ended" | "discovered-elsewhere" | "next-discovery" | "signal-seen";
@@ -107,7 +127,11 @@ type Team = {
   stakeout?: LandmarkEffect;
   stakeoutSignal?: NonNullable<ClaimTeamChallengeView["stakeoutSignal"]>;
   doubleAgentResult?: NonNullable<ClaimTeamChallengeView["doubleAgentResult"]>;
+  wiretap?: TargetTeamEffect;
+  wiretapSequence?: number;
+  wiretapEvents?: ClaimTeamWiretapEvent[];
   extraDraw?: ActiveCard;
+  filteringUsed?: boolean;
   permanentLockToken: ClaimTeamPermanentLockToken;
   attemptCancellations: ClaimTeamAttemptCancellation[];
 };
@@ -272,7 +296,11 @@ export function createClaimTeamMatch({
       ...(previous?.stakeout ? { stakeout: previous.stakeout } : {}),
       ...(previous?.stakeoutSignal ? { stakeoutSignal: previous.stakeoutSignal } : {}),
       ...(previous?.doubleAgentResult ? { doubleAgentResult: previous.doubleAgentResult } : {}),
+      ...(previous?.wiretap ? { wiretap: previous.wiretap } : {}),
+      ...(previous?.wiretapSequence ? { wiretapSequence: previous.wiretapSequence } : {}),
+      ...(previous?.wiretapEvents?.length ? { wiretapEvents: previous.wiretapEvents } : {}),
       ...(previous?.extraDraw ? { extraDraw: previous.extraDraw } : {}),
+      ...(previous?.filteringUsed ? { filteringUsed: true } : {}),
     });
   }
   const ownership = new Map<string, ClaimTeamOwnership>();
@@ -384,19 +412,35 @@ export function createClaimTeamMatch({
   }
 
   function finishEffect(team: Team, effect: ActiveCard, cardType: ClaimTeamCurseCard | "safe-passage" | keyof typeof espionageDurations | "extra-draw", at: number, outcome: EffectEnd,
-    landmarkId?: string) {
+    landmarkId?: string, targetTeamId?: string) {
     if (!tacticalDeck.finishActive(effect.sourceTeamId, effect.instanceId, effect.activationId).ok) {
       throw new Error("Missing active Claim tactical instance");
     }
+    const recordedTarget = targetTeamId ?? (team.id !== effect.sourceTeamId ? team.id : undefined);
     record({
       activity: "tactical", kind: "ended", teamId: effect.sourceTeamId, cardType, at, outcome,
-      ...(team.id !== effect.sourceTeamId ? { targetTeamId: team.id } : {}),
+      ...(recordedTarget ? { targetTeamId: recordedTarget } : {}),
       ...(landmarkId ? { landmarkId } : {}),
     });
   }
 
-  function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd) {
-    finishEffect(team, curse, curse.cardType, at, outcome, curse.cardType === "detour" ? curse.landmarkId : undefined);
+  function emitWiretapEvent(source: Team, cardType: ClaimTeamWiretapCardType, at: number, targetTeamId?: string) {
+    if (at >= deadline || !wiretapAllowedCards.has(cardType)) return;
+    const includeTarget = wiretapAllowTargetTeam.has(cardType) && typeof targetTeamId === "string" && teams.has(targetTeamId);
+    for (const observer of teams.values()) {
+      const wiretap = observer.wiretap;
+      if (observer === source || !wiretap || wiretap.targetTeamId !== source.id || wiretap.expiresAt <= at) continue;
+      const sequence = (observer.wiretapSequence ?? 0) + 1;
+      observer.wiretapSequence = sequence;
+      const event: ClaimTeamWiretapEvent = includeTarget
+        ? { sequence, cardType, activatingTeamId: source.id, at, targetTeamId }
+        : { sequence, cardType, activatingTeamId: source.id, at };
+      (observer.wiretapEvents ??= []).push(event);
+    }
+  }
+
+  function endCurse(team: Team, curse: Curse, at: number, outcome: EffectEnd, landmarkId?: string) {
+    finishEffect(team, curse, curse.cardType, at, outcome, landmarkId ?? (curse.cardType === "detour" ? curse.landmarkId : undefined));
     curse.endedAt = at;
     curse.endReason = outcome;
   }
@@ -431,15 +475,21 @@ export function createClaimTeamMatch({
         delete team[cardType];
       }
     }
+    const wiretap = team.wiretap;
+    if (wiretap && (outcome === "game-ended" || wiretap.expiresAt <= at)) {
+      finishEffect(team, wiretap, "wiretap", at, outcome, undefined, wiretap.targetTeamId);
+      delete team.wiretap;
+    }
   }
 
   function nextScheduledAt() {
     let due = Math.min(queue.nextEventAt(), virtual?.nextArrivalAt() ?? Infinity);
     for (const team of teams.values()) {
-      const { attempt, rewardOffers, safePassage, undercover, decoy, stakeout } = team;
+      const { attempt, rewardOffers, safePassage, undercover, decoy, stakeout, wiretap } = team;
       const immunityEndsAt = team.curse && !team.curse.immunityReleased ? curseImmunityUntil(team) : Infinity;
       due = Math.min(due, activeCurse(team)?.expiresAt ?? Infinity, safePassage?.expiresAt ?? Infinity,
-        undercover?.expiresAt ?? Infinity, decoy?.expiresAt ?? Infinity, stakeout?.expiresAt ?? Infinity, immunityEndsAt);
+        undercover?.expiresAt ?? Infinity, decoy?.expiresAt ?? Infinity, stakeout?.expiresAt ?? Infinity,
+        wiretap?.expiresAt ?? Infinity, immunityEndsAt);
       if (attempt) due = Math.min(due, attempt.deadline);
       for (const offer of rewardOffers) {
         if (offer.status === "pending") due = Math.min(due, offer.expiresAt);
@@ -616,16 +666,22 @@ export function createClaimTeamMatch({
       activeChallenges: activeChallenges(team),
       undercoverUntil: team.undercover ? Math.min(team.undercover.expiresAt, deadline) : null,
       extraDrawPending: Boolean(team.extraDraw),
+      filteringAvailable: at < deadline && !team.filteringUsed,
       decoy: landmarkEffectView(team.decoy),
       stakeout: landmarkEffectView(team.stakeout),
       stakeoutSignal: team.stakeoutSignal ? { ...team.stakeoutSignal } : null,
       doubleAgentResult: team.doubleAgentResult ? { ...team.doubleAgentResult } : null,
+      wiretap: team.wiretap ? { targetTeamId: team.wiretap.targetTeamId, expiresAt: Math.min(team.wiretap.expiresAt, deadline) } : null,
+      wiretapEvents: (team.wiretapEvents ?? []).map(event => ({ ...event })),
       revealedOpponentHands: revealedOpponentHands(team),
       curse: curseView(team, at, authority.isCaptain),
       rewardOffers: team.rewardOffers.map(offer => {
         if (offer.status === "pending") return { ...offer, cards: tacticalDeck.reserved(team.id, offer.id) };
-        const { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
-        return { id, landmarkId, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt };
+        const { id, landmarkId, source, issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt } = offer;
+        return {
+          id, ...(landmarkId !== undefined ? { landmarkId } : {}), ...(source !== undefined ? { source } : {}),
+          issuedAt, expiresAt, drawLimit, drawCount, keepLimit, status, resolvedAt,
+        };
       }),
       permanentLockToken: { ...team.permanentLockToken },
       lastAttemptCancellation: cancellation ? { ...cancellation } : null,
@@ -852,6 +908,7 @@ export function createClaimTeamMatch({
       record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at });
       endCurse(team, curse!, at, "countered");
     }
+    emitWiretapEvent(team, cardType, at, attacking ? target.id : undefined);
     return payment;
   }
 
@@ -886,6 +943,7 @@ export function createClaimTeamMatch({
     owner.shieldUsed = true;
     owner.protectedUntil += shieldExtensionMs;
     record({ activity: "ownership", kind: "protection-extended", teamId: team.id, landmarkId, at, protectedUntil: owner.protectedUntil });
+    emitWiretapEvent(team, "shield", at);
     return payment;
   }
 
@@ -900,24 +958,29 @@ export function createClaimTeamMatch({
     if (activeCurse(team)?.cardType === "broken-signal") return reject("broken-signal-active");
     if (cardType !== "double-agent" && team[cardType]) return reject(`${cardType}-active`);
     const landmarkId = "landmarkId" in input ? input.landmarkId : undefined;
+    const targetTeamId = "targetTeamId" in input ? input.targetTeamId : undefined;
     if ((input.cardType === "decoy" || input.cardType === "stakeout") && !landmarks.has(input.landmarkId)) return reject("invalid-request");
     if (input.cardType === "decoy" && !decoyEligible(team, input.landmarkId)) return reject("decoy-target-unavailable");
+    if ((input.cardType === "double-agent" || input.cardType === "wiretap") && (!teams.has(input.targetTeamId) || input.targetTeamId === team.id)) {
+      return reject("invalid-request");
+    }
     if (!tacticalDeck.hand(team.id).some(card => card.instanceId === instanceId && card.cardType === cardType)) {
       return reject("card-unavailable");
     }
 
     if (input.cardType === "double-agent") {
-      const { targetTeamId, queriedCardType } = input;
-      if (!teams.has(targetTeamId) || targetTeamId === team.id || !isClaimTeamCardType(queriedCardType)) return reject("invalid-request");
+      const { queriedCardType } = input;
+      if (!isClaimTeamCardType(queriedCardType)) return reject("invalid-request");
       const payment = tacticalDeck.pay(team.id, {
         activationId: actionId, played: instanceId, requiredDiscards: 0, discards: [], disposition: "discard",
       });
       if (!payment.ok) return payment;
       team.doubleAgentResult = {
-        targetTeamId, cardType: queriedCardType,
-        held: tacticalDeck.hand(targetTeamId).some(card => card.cardType === queriedCardType),
+        targetTeamId: input.targetTeamId, cardType: queriedCardType,
+        held: tacticalDeck.hand(input.targetTeamId).some(card => card.cardType === queriedCardType),
       };
       record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: input.cardType, at });
+      emitWiretapEvent(team, "double-agent", at, input.targetTeamId);
       return payment;
     }
 
@@ -929,12 +992,16 @@ export function createClaimTeamMatch({
     const expiresAt = at + espionageDurations[input.cardType];
     const effect = { sourceTeamId: team.id, instanceId, activationId: actionId, startedAt: at, expiresAt };
     if (input.cardType === "undercover") team.undercover = effect;
-    else {
+    else if (input.cardType === "wiretap") {
+      team.wiretap = { ...effect, targetTeamId: input.targetTeamId };
+      delete team.wiretapEvents;
+    } else {
       team[input.cardType] = { ...effect, landmarkId: input.landmarkId };
       if (input.cardType === "stakeout") delete team.stakeoutSignal;
     }
     record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at, expiresAt: Math.min(expiresAt, deadline),
-      ...(landmarkId ? { landmarkId } : {}) });
+      ...(targetTeamId ? { targetTeamId } : {}), ...(landmarkId ? { landmarkId } : {}) });
+    emitWiretapEvent(team, input.cardType, at, targetTeamId);
     if (cardType === "decoy") notifyNewActivity(team, before, at);
     return payment;
   }
@@ -957,6 +1024,7 @@ export function createClaimTeamMatch({
     if (!payment.ok) return payment;
     team.extraDraw = { sourceTeamId: team.id, instanceId, activationId: actionId };
     record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "extra-draw", at });
+    emitWiretapEvent(team, "extra-draw", at);
     return payment;
   }
 
@@ -988,6 +1056,7 @@ export function createClaimTeamMatch({
     cooldown.until = at;
     team.secondChanceUsed.add(landmarkId);
     record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "second-chance", landmarkId, at });
+    emitWiretapEvent(team, "second-chance", at);
     return payment;
   }
 
@@ -1005,7 +1074,59 @@ export function createClaimTeamMatch({
     });
     if (!result.ok) return result;
     record({ activity: "tactical", kind: "activated", teamId: team.id, cardType: "recycle", at });
+    emitWiretapEvent(team, "recycle", at);
     return result;
+  }
+
+  function activateFilteringCard(actor: string, input: ClaimTeamFilteringAction) {
+    const captain = captainAt(actor);
+    if (!captain) return reject("captain-only");
+    const { team, at } = captain;
+    if (at >= deadline) return reject("game-ended");
+    const { actionId, instanceId, cardType } = input;
+    if (!isActionId(actionId) || !isActionId(instanceId) || !Object.hasOwn(filteringCards, cardType)) {
+      return reject("invalid-request");
+    }
+    if (input.cardType === "trade-off" && !isActionId(input.sacrificeId)) return reject("invalid-request");
+    if (team.filteringUsed) return reject("filtering-limit-reached");
+
+    const hand = tacticalDeck.hand(team.id);
+    if (!hand.some(card => card.instanceId === instanceId && card.cardType === cardType)) return reject("card-unavailable");
+    const spec = filteringCards[cardType];
+    const discards = input.cardType === "trade-off" ? [input.sacrificeId] : [];
+    if (discards.length > 0) {
+      const sacrifice = hand.find(card => card.instanceId === discards[0]);
+      if (!sacrifice || sacrifice.instanceId === instanceId || sacrifice.cardType === "sacrifice-master") {
+        return reject("invalid-payment");
+      }
+    }
+    // D15: Reject atomically when zero eligible cards can be drawn (no payment, consumption, offer, or limit change).
+    const exclude = [instanceId, ...discards];
+    if (!tacticalDeck.hasDrawable(exclude)) return reject("no-cards-available");
+
+    const payment = tacticalDeck.pay(team.id, {
+      activationId: actionId, played: instanceId, requiredDiscards: spec.sacrifices,
+      discards, allowSacrificeMaster: false, disposition: "discard",
+    });
+    if (!payment.ok) return payment;
+
+    const offerId = randomUUID();
+    const drawn = tacticalDeck.reserve(team.id, { reservationId: offerId, count: spec.draw, exclude });
+    if (!drawn.ok || !drawn.cards.length) throw new Error("Missing Claim filtering reservation");
+    team.rewardOffers.push({
+      id: offerId,
+      source: cardType,
+      issuedAt: at,
+      expiresAt: Math.min(deadline, at + rewardTimeMs),
+      drawLimit: spec.draw,
+      drawCount: drawn.cards.length,
+      keepLimit: Math.min(spec.keep, drawn.cards.length),
+      status: "pending",
+    });
+    team.filteringUsed = true;
+    record({ activity: "tactical", kind: "activated", teamId: team.id, cardType, at });
+    emitWiretapEvent(team, cardType, at);
+    return payment;
   }
 
   function resolveReward(actor: string, input: ClaimTeamRewardSelection) {
@@ -1041,15 +1162,19 @@ export function createClaimTeamMatch({
     const tier = rewardTiers.find(({ through }) => attempt.landmark.challenge.effortMinutes <= through);
     if (!tier) throw new Error("Missing Claim reward tier");
     const drawLimit = team.extraDraw ? Math.min(tier.draw + 1, 4) : tier.draw;
+    const curse = activeCurse(team);
+    const emptyPocket = curse?.cardType === "empty-pocket" ? curse : undefined;
     const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: drawLimit });
     if (!result.ok) throw new Error("Duplicate Claim reward reservation");
+    const keepLimit = emptyPocket ? Math.min(tier.keep, 1, result.cards.length) : tier.keep;
     team.rewardOffers.push({
       id: attempt.id, landmarkId: attempt.landmark.id, issuedAt: at, expiresAt: Math.min(deadline, at + rewardTimeMs),
-      drawLimit, drawCount: result.cards.length, keepLimit: tier.keep,
+      drawLimit, drawCount: result.cards.length, keepLimit,
       ...(result.cards.length ? { status: "pending" } : { status: "empty", resolvedAt: at }),
     });
-    // The active instance is excluded until the triggering offer is recorded, even for an empty draw (D12).
+    // Active instances stay excluded until the triggering offer is recorded, even for an empty draw (D12, D14).
     finishExtraDraw(team, at, "next-discovery", attempt.landmark.id);
+    if (emptyPocket) endCurse(team, emptyPocket, at, "next-discovery", attempt.landmark.id);
   }
 
   function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
@@ -1064,6 +1189,7 @@ export function createClaimTeamMatch({
       answers: answerKey(challenge),
       learningExplanation: challenge.learningExplanation,
     });
+    delete team.filteringUsed;
     team.attempt = undefined;
     const result = { ok: true as const, ownership: resolution } satisfies Completed["result"];
     team.completions.set(attempt.id, { actionId, result });
@@ -1184,7 +1310,7 @@ export function createClaimTeamMatch({
 
   return {
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),

@@ -72,6 +72,7 @@ const curseFields = ["actionId", "instanceId", "cardType", "targetTeamId", "sacr
 const shieldFields = ["landmarkId", "actionId", "instanceId", "expectedProtectedUntil"];
 const secondChanceFields = ["landmarkId", "actionId", "instanceId", "expectedCooldownUntil"];
 const recycleFields = ["actionId", "instanceId", "targetInstanceId"];
+const filteringFields = ["actionId", "instanceId", "cardType", "sacrificeId"];
 const actionFields: Record<string, readonly string[]> = {
   "resolve-reward": rewardFields,
   "activate-shield": [...shieldFields, "fix"],
@@ -80,6 +81,7 @@ const actionFields: Record<string, readonly string[]> = {
   "activate-extra-draw": extraDrawFields,
   "activate-second-chance": secondChanceFields,
   "activate-recycle": recycleFields,
+  "activate-filtering-card": filteringFields,
   start: ["landmarkId", "actionId", "fix"],
   submit: ["attemptId", "actionId", "fix", "responses"],
   abandon: ["attemptId"],
@@ -97,6 +99,7 @@ const tabletopActionFields: Record<string, readonly string[]> = {
   "activate-extra-draw": extraDrawFields,
   "activate-second-chance": secondChanceFields,
   "activate-recycle": recycleFields,
+  "activate-filtering-card": filteringFields,
   "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
   "cancel-travel": ["actionId"],
@@ -299,7 +302,8 @@ export function createClaimTeamRoomStore({
     }
     if (landmarkId !== undefined || sacrificeIds !== undefined) return reject("invalid-request");
     if ((cardType === "fog" || cardType === "memory" || cardType === "fragile-shield" ||
-         cardType === "open-hand" || cardType === "silent-hand" || cardType === "broken-signal") &&
+         cardType === "open-hand" || cardType === "silent-hand" || cardType === "broken-signal" ||
+         cardType === "empty-pocket") &&
         typeof targetTeamId === "string" && typeof sacrificeId === "string") {
       return match.activateCurseCard(actor, { actionId, instanceId, cardType, targetTeamId, sacrificeId });
     }
@@ -320,6 +324,9 @@ export function createClaimTeamRoomStore({
     if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
     if (cardType === "double-agent" && landmarkId === undefined && typeof targetTeamId === "string" && isClaimTeamCardType(queriedCardType)) {
       return match.activateEspionageCard(actor, { actionId, instanceId, cardType, targetTeamId, queriedCardType });
+    }
+    if (cardType === "wiretap" && landmarkId === undefined && queriedCardType === undefined && typeof targetTeamId === "string") {
+      return match.activateEspionageCard(actor, { actionId, instanceId, cardType, targetTeamId });
     }
     if (targetTeamId !== undefined || queriedCardType !== undefined) return reject("invalid-request");
     if (cardType === "undercover" && landmarkId === undefined) return match.activateEspionageCard(actor, { actionId, instanceId, cardType });
@@ -351,6 +358,18 @@ export function createClaimTeamRoomStore({
     return match.activateRecycle(actor, { actionId, instanceId, targetInstanceId });
   }
 
+  function filteringActivation(match: Match, actor: string, input: Record<string, unknown>) {
+    const { actionId, instanceId, cardType, sacrificeId } = input;
+    if (typeof actionId !== "string" || typeof instanceId !== "string") return reject("invalid-request");
+    if (cardType === "fortune" && sacrificeId === undefined) {
+      return match.activateFilteringCard(actor, { actionId, instanceId, cardType });
+    }
+    if (cardType === "trade-off" && typeof sacrificeId === "string") {
+      return match.activateFilteringCard(actor, { actionId, instanceId, cardType, sacrificeId });
+    }
+    return reject("invalid-request");
+  }
+
   function actionInTabletop(match: Match, room: OpenRoom, actor: string, input: unknown) {
     if (!isRecord(input)) return reject("invalid-request");
     const { type, actionId, landmarkId, rightId, attemptId } = input;
@@ -365,6 +384,7 @@ export function createClaimTeamRoomStore({
     if (type === "activate-extra-draw") return mutationReply(extraDrawActivation(match, actor, input));
     if (type === "activate-second-chance") return mutationReply(secondChanceActivation(match, actor, input));
     if (type === "activate-recycle") return mutationReply(recycleActivation(match, actor, input));
+    if (type === "activate-filtering-card") return mutationReply(filteringActivation(match, actor, input));
     if (type === "travel" || type === "cancel-travel") {
       if (team.ended) return reject("game-ended");
       if (typeof actionId !== "string" || (type === "travel" && typeof landmarkId !== "string") || !room.travel) {
@@ -407,6 +427,8 @@ export function createClaimTeamRoomStore({
         return secondChanceActivation(match, actor, input);
       case "activate-recycle":
         return recycleActivation(match, actor, input);
+      case "activate-filtering-card":
+        return filteringActivation(match, actor, input);
       case "activate-shield":
         return shieldActivation(match, actor, input, fix);
       case "resolve-reward":

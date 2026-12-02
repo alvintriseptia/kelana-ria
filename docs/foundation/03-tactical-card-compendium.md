@@ -68,6 +68,14 @@ A Minor Curse may use one ordinary held sacrifice or one Sacrifice Master credit
 
 The next unique successful discovery consumes the pending Extra Draw even when the reward is already draw four or the deck offers zero cards. Add one to the authored draw limit up to four, keep the authored keep limit and record the actual draw, including a short or empty offer. Keep the Extra Draw instance active through all intervening reshuffles and the triggering reservation. Record the offer first, then finish the effect and move the instance to played discard in the same success transaction. Later eligible reshuffles may draw it. A failed challenge leaves the modifier pending. Cutoff ends it without a reward. Existing offers remain independent, and the current four-card ceiling still applies. [Owner approval in #326](https://github.com/alvintriseptia/kelana-ria/issues/326)
 
+### Empty Pocket next-reward restriction (D14)
+
+Empty Pocket is legal against any otherwise eligible target team even if its next discovery would already keep only one card. It is consumed on the target's next unique successful discovery's reward issuance (not selection or resolution), including keep-1, short, and zero-card outcomes. The triggering offer's keep limit is `min(authored keep, 1, actual available cards)`, leaving draw count unchanged except for independently applicable Extra Draw. Failed attempts do not consume Empty Pocket, and earlier offers (including filtering offers) remain unaffected. Declining or letting the triggering offer expire does not restore the Curse or extend its lifetime. While active, keep the played instance excluded from all intervening and triggering draws/reshuffles; reserve and record the triggering offer (including a zero-card outcome) first, then end the Curse and move the played instance to played discard in the same success transaction. Counter or the 10-game-minute expiry before issuance removes the restriction; after issuance there is no retroactive modification. Cutoff ends pending Empty Pocket without a new reward, and shared Curse immunity rules remain unchanged. [Owner approval in #331](https://github.com/alvintriseptia/kelana-ria/issues/331)
+
+### Fortune and Trade-off shared filtering limit (D15)
+
+Fortune and Trade-off share one successful filtering activation per team per discovery interval, including the initial interval before the first discovery provided the team already holds the card legitimately (no starter grants or new acquisition paths). Only a new unique successful landmark discovery resets filtering eligibility; failed attempts, ordinary ownership changes, offer resolution, decline, expiry, and reconnect do not. Fortune draws up to 4 and keeps at most 1 with no additional discard; Trade-off draws up to 3 and keeps up to 2 while paying one distinct additional held ordinary discard (Sacrifice Master is not a valid Trade-off sacrifice). Both the played and paid instances are excluded from this draw, including across eligible discard reshuffles. When the remaining eligible deck is short, offer the actual available cards with keep bounded by actual draw; if zero eligible cards can be drawn, reject the entire activation atomically with no payment, consumption, offer, or filtering-limit change. A valid activation consumes the shared limit at issuance even if the offer is subsequently declined or expires. Filtering offers follow the existing independent 60-game-second-or-cutoff expiry, private reservation, hand cap, and explicit replacement/decline rules without modifying other offers, and are unaffected by Empty Pocket or Extra Draw. [Owner approval in #332](https://github.com/alvintriseptia/kelana-ria/issues/332)
+
 ## Espionage integrity
 
 Undercover and Decoy may combine. At most one false landmark indicator per team. The actual challenge indicator remains visible unless Undercover hides it. Wiretap can expose permitted use information, including activation of Undercover, without exposing a hidden location. Enforce these effects in server projections, feeds and SSE. Preserve real ownership, queue, score, GPS, safety and organizer data. Private authorized post-game history shows actual significant events.
@@ -78,6 +86,21 @@ Decoy may select an existing landmark that is unlocked and is distinct from the 
 
 Stakeout watches a selected existing landmark for one newly visible opponent indicator after activation, for up to fifteen game minutes. Existing visible activity at activation does not trigger. A newly visible Decoy or a still-running challenge revealed when Undercover expires qualifies. Hidden activity and refresh or reconnect do not trigger. Settle once in authoritative event order. Send the team and landmark identifiers privately to the watching team. Preserve real challenge, navigation, ownership, score, queue and factual history. [Owner approval in #328](https://github.com/alvintriseptia/kelana-ria/issues/328)
 
+### Wiretap authorized tactical intelligence (D16)
+
+Wiretap requires no additional discard and observes one opponent team's successful tactical card activations forward-only for ten game minutes (or until cutoff, whichever comes first). Broken Signal blocks new Wiretap activations while leaving an already active Wiretap intact per O07. Wiretap does not stack with an already active Wiretap by the same observing team.
+
+Every Wiretap notification is constructed through an explicit server-side allowlist keyed by card type and delivered privately only to the observing team in authoritative sequence order with deduplicated reconnect:
+
+| Card group / type | Allowed Wiretap fields | Explicitly omitted |
+|---|---|---|
+| All 8 Curses (`fog`, `detour`, `empty-pocket`, `silent-hand`, `fragile-shield`, `memory`, `broken-signal`, `open-hand`) | `sequence`, `cardType`, `activatingTeamId`, `at`, `targetTeamId` | Landmark IDs (including Detour), sacrifice/payment details, instance IDs, player identity, GPS |
+| `double-agent`, `wiretap` | `sequence`, `cardType`, `activatingTeamId`, `at`, `targetTeamId` | Queried card type, yes/no result, instance IDs, recursive intel |
+| `shield`, `counter`, `safe-passage`, `fortune`, `trade-off`, `extra-draw`, `recycle`, `second-chance`, `undercover`, `decoy`, `stakeout` | `sequence`, `cardType`, `activatingTeamId`, `at` | Any target team or landmark, hidden/fake activity location, Recycle recovered card, offer contents, sacrifices, cancellation/expiry/result notifications |
+| `sacrifice-master` | Never emitted (payment only, not an activation) | All fields |
+
+Counter emits only its own card-use notification; failed attempts, effect cancellations, expiries, sacrifices, and outcome notifications are never emitted. No retrospective events are sent, no new events are emitted at or after expiry or cutoff, and Wiretap adds no new private history retention beyond existing factual match history. [Owner approval in #333](https://github.com/alvintriseptia/kelana-ria/issues/333)
+
 ## Remaining questions
 
-Resolve filtering before first success, exact Wiretap payload, target/no-op edges such as Empty Pocket on keep-1 and expiry/cancellation provenance in the relevant [delivery slices](05-decision-log.md#remaining-technical-and-field-questions). Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
+Scope evidence access and retention separately. Test comprehension, fairness, bluffing, camping and card balance with humans.
