@@ -71,12 +71,12 @@ const locations = [
   { id: "pelataran", name: "Pelataran Selatan", east: -4.8, north: -4.5, preview: "Tim kamu sudah menemukan landmark ini." },
 ] as const;
 
-export function landmarkFixture(claimed: boolean, cooldown: boolean, teams: TeamRow[]): (BoardMapPoint & { art?: string; preview: string })[] {
+export function landmarkFixture(claimed: boolean, protectionActive: boolean, cooldown: boolean, teams: TeamRow[]): (BoardMapPoint & { art?: string; preview: string })[] {
   return locations.map((location) => {
     const objective = location.id === missionId;
     const owner = teams.find(({ id }) => id === (objective ? (claimed ? ownId : undefined) : ownedBy[location.id]));
     const locked = location.id === "galeri";
-    const protectedClaim = objective && claimed;
+    const protectedClaim = objective && claimed && protectionActive;
     const eligible = objective && !claimed && !cooldown;
     const mine = owner?.id === ownId;
     return {
@@ -87,7 +87,7 @@ export function landmarkFixture(claimed: boolean, cooldown: boolean, teams: Team
       markerKind: "landmark",
       landmarkArt: "landmarkArt" in location ? location.landmarkArt : undefined,
       art: "art" in location ? location.art : undefined,
-      preview: eligible || !objective ? location.preview : settledPreview(protectedClaim),
+      preview: eligible || !objective ? location.preview : settledPreview(claimed),
       statusTag: locked ? "locked" : protectedClaim ? "shielded" : owner ? "claimed" : "unclaimed",
       label: locked ? "Terkunci · " + owner?.name
         : protectedClaim ? "Tim kamu · terlindungi"

@@ -11,23 +11,28 @@ export const previews = [
   },
   {
     group: "Objek permainan",
-    component: "ExperienceBoard, LandmarkDirectory",
-    state: "Landmark bebas, dikuasai, terlindungi, terkunci, dipilih; peta memuat dan gagal",
+    component: "ExperienceBoard, LandmarkDirectory, ExperienceCards, TabletopCardFace",
+    state: "Landmark bebas, dikuasai, terlindungi, terkunci, dipilih; kartu hadiah, inventaris dan rincian Shield",
   },
   {
     group: "Gerak dan efek visual",
-    component: "game-motion, GameFxOverlay",
-    state: "Tekan, buka misi, klaim terkonfirmasi, putar ulang dan gerak dikurangi",
+    component: "RewardDrawCard, game-motion, GameFxOverlay",
+    state: "Pilih, buka, simpan kartu; dampak klaim dan Shield; putar ulang dan gerak dikurangi",
+  },
+  {
+    group: "Bunyi dan getaran",
+    component: "cues.ts",
+    state: "Bunyi pendek dan getaran terpisah, aktif atas pilihan pemain, tanpa dukungan tetap dapat dimainkan",
   },
   {
     group: "Tema edisi",
-    component: "experience.css, literasi-pavilion.svg",
-    state: "Rediscover Blok M dalam peta skematis",
+    component: "experience.css, experience-cards.css, literasi-pavilion.svg",
+    state: "Rediscover Blok M dan tema Kota Arunika; warna semantik dan tim tetap terbaca",
   },
   {
     group: "Pengalaman",
     component: "ClaimExperience",
-    state: "Peta → misi observasi → penemuan dan klaim; ditolak dan sambung ulang",
+    state: "Peta → misi observasi → klaim → hadiah → Shield → Skor; penuh, kedaluwarsa, ditolak dan sambung ulang",
   },
   {
     group: "Masuk permainan",

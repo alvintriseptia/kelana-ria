@@ -15,6 +15,7 @@ export type TeamRow = {
 };
 export type MissionState = "brief" | "answer" | "pending" | "rejected" | "confirmed";
 export type Destination = "Peta" | "Kartu" | "Skor";
+export type ExperienceNotice = { kind: "direct" | "momentum" | "ambient"; text: string };
 
 export interface MissionView {
   location: string;
@@ -31,6 +32,7 @@ export interface MissionView {
   onResponse(value: string): void;
   onSubmit(): void;
   onReturn(): void;
+  onReward?(): void;
 }
 
 function Emblem({ team }: { team: TeamRow }) {
@@ -67,7 +69,8 @@ export function ContextScore({ own, leader, onStandings }: {
   );
 }
 
-function Standings({ teams, own }: { teams: TeamRow[]; own: TeamRow }) {
+function Standings({ teams, own, notices }: { teams: TeamRow[]; own: TeamRow; notices?: ExperienceNotice[] }) {
+  const kinds = { direct: "Efek kartu", momentum: "Perkembangan tim", ambient: "Papan kota" };
   return (
     <>
       <h2 tabIndex={-1}>Papan skor</h2>
@@ -96,6 +99,9 @@ function Standings({ teams, own }: { teams: TeamRow[]; own: TeamRow }) {
           </li>
         ))}
       </ul>
+      {notices && notices.length > 0 && <div class="exp-notices" aria-label="Kabar pertandingan">
+        {notices.map(notice => <p key={notice.kind} data-kind={notice.kind}><strong>{kinds[notice.kind]}</strong> {notice.text}</p>)}
+      </div>}
     </>
   );
 }
@@ -160,6 +166,7 @@ export function MissionPanel({ mission: m, visible }: { mission: MissionView; vi
           <p>{m.message}</p>
           {m.ownership && <p class="exp-ownership">{m.ownership}</p>}
         </div>
+        {m.onReward && <button class="exp-card-quiet" type="button" onClick={m.onReward}>Lihat hadiah</button>}
         <Primary onClick={m.onReturn}>Kembali ke peta <span aria-hidden="true">›</span></Primary>
       </section>
     );
@@ -205,6 +212,7 @@ const activityLabels: Record<Exclude<MissionState, "brief">, string> = {
 
 export function ClaimExperience(props: {
   edition: string;
+  theme?: string;
   remaining?: string;
   teams: TeamRow[];
   own: TeamRow;
@@ -215,6 +223,8 @@ export function ClaimExperience(props: {
   directory: ComponentChildren;
   mission: MissionView;
   inventory: ComponentChildren;
+  hasReward?: boolean;
+  notices?: ExperienceNotice[];
   fx: GameFxController;
 }) {
   const { tab, mission } = props;
@@ -223,16 +233,17 @@ export function ClaimExperience(props: {
   const id = useId();
   const stage = useRef<HTMLDivElement>(null);
   const score = useRef<HTMLDivElement>(null);
-  const focus = useRef<"standings" | "score" | "mission" | undefined>(undefined);
+  const focus = useRef<"standings" | "score" | "mission" | "cards" | undefined>(undefined);
   const openedFromScore = useRef(false);
   useLayoutEffect(() => {
     if (focus.current === "standings") stage.current?.querySelector<HTMLHeadingElement>(".exp-standings h2")?.focus();
     if (focus.current === "score") score.current?.querySelector("button")?.focus();
     if (focus.current === "mission") stage.current?.querySelector<HTMLElement>(".exp-mission input, .exp-result h2")?.focus();
+    if (focus.current === "cards") stage.current?.querySelector<HTMLHeadingElement>(".exp-cards h2")?.focus();
     focus.current = undefined;
   }, [tab]);
   return (
-    <article class="exp-play" data-map-view={onMap} aria-label={props.edition}>
+    <article class="exp-play" data-map-view={onMap} data-theme={props.theme} aria-label={props.edition}>
       <header class="exp-header">
         <div>
           <small>Claim the City</small>
@@ -263,13 +274,16 @@ export function ClaimExperience(props: {
             {props.board}
             {props.directory}
           </div>
-          <MissionPanel mission={mission} visible={tab === "Peta"} />
+          <MissionPanel mission={{ ...mission, onReward: mission.onReward && (() => {
+            focus.current = "cards";
+            mission.onReward?.();
+          }) }} visible={tab === "Peta"} />
         </div>
         <section class="exp-sheet exp-standings" id={id + "-Skor"} hidden={tab !== "Skor"}>
-          <Standings teams={props.teams} own={props.own} />
+          <Standings teams={props.teams} own={props.own} notices={props.notices} />
         </section>
-        <section class="exp-sheet" id={id + "-Kartu"} hidden={tab !== "Kartu"}>
-          <h2>Kartu</h2>
+        <section class="exp-sheet exp-cards" id={id + "-Kartu"} hidden={tab !== "Kartu"}>
+          <h2 tabIndex={-1}>Kartu</h2>
           {props.inventory}
         </section>
         <GameFxOverlay controller={props.fx} />
@@ -279,6 +293,7 @@ export function ClaimExperience(props: {
           <button
             key={name}
             aria-controls={id + "-" + name}
+            aria-describedby={name === "Kartu" && props.hasReward ? id + "-reward-ready" : undefined}
             aria-current={tab === name ? "page" : undefined}
             onClick={() => {
               if (name === tab) return;
@@ -288,9 +303,11 @@ export function ClaimExperience(props: {
             }}
           >
             <span aria-hidden="true">{symbols[index]}</span>{name}
+            {name === "Kartu" && props.hasReward && <i class="exp-dock-reward" aria-hidden="true" />}
           </button>
         ))}
       </nav>
+      {props.hasReward && <span class="exp-sr-only" id={id + "-reward-ready"}>Hadiah siap dipilih</span>}
     </article>
   );
 }

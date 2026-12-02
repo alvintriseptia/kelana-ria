@@ -424,13 +424,14 @@
 }
 .exp-standings li {
   display: grid;
-  grid-template-columns: 2ch auto minmax(0, 1fr) auto;
+  grid-template-columns: 3ch auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
   padding: 12px 0;
   border-bottom: 1px solid #c5cabc;
   overflow-wrap: anywhere;
 }
+.exp-standings li > b { white-space: nowrap; }
 @media (max-height: 470px) {
   .exp-header {
     padding-block: max(4px, var(--exp-safe-top)) 4px;

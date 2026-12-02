@@ -84,7 +84,8 @@ try {
     await card.click();
     const detail = page.getByRole("article", { name: "Detail edisi" });
     await detail.getByRole("heading", { name: title, exact: true }).waitFor();
-    const purchase = detail.getByRole("button", { name: "Beli paket · Uji pembayaran", exact: true });
+    const purchase = detail.getByRole("button", { name: "Beli paket · Uji pembayaran", exact: true })
+      .and(page.locator("button:enabled"));
     for (const mode of ["solo", "group"]) {
       if (mode === "group") await detail.getByRole("button", { name: "Grup", exact: true }).click();
       const editionUrl = page.url();
