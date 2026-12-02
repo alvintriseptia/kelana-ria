@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 180" role="img" aria-label="Ilustrasi paviliun taman">
+  <defs><pattern id="sun" width="7" height="7" patternUnits="userSpaceOnUse"><path d="M0 1h7" stroke="#f9e59a" stroke-width="4"/></pattern></defs>
+  <path fill="#bedac7" d="M0 0h400v180H0z"/>
+  <circle fill="url(#sun)" cx="292" cy="40" r="37"/>
+  <path fill="#8ab4a0" d="M0 78h22V56h18v18h18V42h24v36h25V66h20v22h32V54h27v14h28V48h12v36h30V67h25v11h24V50h22v38h34v-9h39v65H0z"/>
+  <path fill="#3c7562" d="M0 106q40-29 71-10 45-26 76-6 61-13 94 5 46-23 93-2 26-22 66-7v54H0z"/>
+  <path fill="#a5bf82" d="M0 119l400-22v83H0z"/>
+  <path fill="#f3d597" d="M0 143l215-29 97-5-129 32 217 18v21H0z"/>
+  <g fill="#183f39"><path d="M85 79h6v46h-6zm79-6h6v43h-6zm65-3h6v39h-6zm48 2h6v31h-6z"/>
+  <path d="M59 83l60-41 126-5 61 31-78 14-76-14-70 22z"/></g>
+  <path fill="#d89c66" d="M59 83l61-44 126-5-94 31z"/>
+  <path fill="#f3c586" d="M152 65l94-31 60 31-77 12z"/>
+  <path fill="#587764" d="M77 125l163-22 58 4-170 26z"/>
+  <g fill="#245a47"><path d="M22 123V55h4v68zm322-12V30h6v81z"/><path d="M1 76l22-50 24 48-17-6 18 22-46 4 11-21zm318-21 28-49 32 44-16-3 24 22-66 8 12-19z"/></g>
+  <path fill="none" stroke="#416344" stroke-width="2" d="M1 152l123-17m173 18 84 8m-288 9 50-15"/>
+</svg>
