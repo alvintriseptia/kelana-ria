@@ -167,6 +167,7 @@ function Lab() {
         {results.controls}
         <details>
           <summary>Indeks pratinjau</summary>
+          <a href="/design-lab/landing/">Landing · Berkelana dengan Ria</a>
           <dl>
             {previews.map(({ group, component, state }) => (
               <div key={group}><dt>{group}</dt><dd><code>{component}</code><br />{state}</dd></div>
