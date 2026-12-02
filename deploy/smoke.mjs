@@ -87,12 +87,18 @@ try {
   const room = (await begin.json()).roomCode;
   const cookie = begin.headers.get("set-cookie").split(";")[0];
   const stream = await waitForRevision(origin, room, cookie);
-  const footprint = docker("stats", "--no-stream", "--format", "{{.MemUsage}}", active).split(" / ")[0];
+  const nodeRssKiB = Number(docker("exec", active, "node", "-e", `
+    const fs = require("node:fs");
+    const children = fs.readFileSync("/proc/1/task/1/children", "utf8").trim().split(/\\s+/);
+    const pid = children.find(id => fs.readFileSync("/proc/" + id + "/cmdline", "utf8").includes("apps/api/dist/index.js"));
+    const status = fs.readFileSync("/proc/" + pid + "/status", "utf8");
+    console.log(/^VmRSS:\\s+(\\d+) kB/m.exec(status)[1]);
+  `));
   const diskBytes = docker("exec", active, "du", "-sb", "/var/lib/kelana").split(/\s+/)[0];
   stop();
   assert.equal((await stream.read()).done, true, "Graceful stop closes existing SSE");
   console.log(JSON.stringify({ imageBytes: Number(docker("image", "inspect", "--format", "{{.Size}}", image)),
-    memory: footprint, activeDataBytes: Number(diskBytes) }));
+    nodeRssKiB, activeDataBytes: Number(diskBytes) }));
 
   // The source process is stopped and its WAL is closed before taking this disposable copy.
   docker("run", "--rm", "--read-only", "--entrypoint", "/bin/sh",
