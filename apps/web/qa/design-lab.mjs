@@ -252,7 +252,8 @@ try {
       await play.getByText("Kapten", { exact: true }).waitFor();
       await capture("entry-lobby");
       await play.getByRole("button", { name: /Jelajah 3 anggota/ }).press("Enter");
-      await play.getByRole("region", { name: "Anggota Jelajah" }).waitFor();
+      const rosterTitle = play.getByRole("region", { name: "Anggota Jelajah" }).getByRole("heading");
+      assert.ok(await rosterTitle.evaluate((el) => el === document.activeElement));
       await page.getByLabel("Cakupan daftar tim").selectOption("own");
       assert.match(await ownTile.innerText(), /Tim kamu/);
       await page.getByLabel("Cakupan daftar tim").selectOption("empty");

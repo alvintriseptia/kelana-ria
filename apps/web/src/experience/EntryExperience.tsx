@@ -46,11 +46,17 @@ export function TeamRosterLobby({ room, connection }: {
   connection: "connected" | "reconnecting";
 }) {
   const [selection, setSelection] = useState(room.ownTeamId);
+  const rosterTitle = useRef<HTMLHeadingElement>(null);
+  const focusRoster = useRef(false);
   const own = room.teams.find((team) => team.id === room.ownTeamId);
   const selected = room.teams.find((team) => team.id === selection) ?? own ?? room.teams[0];
   useLayoutEffect(() => {
     const nextId = selected?.id ?? null;
     if (selection !== nextId) setSelection(nextId);
+    if (focusRoster.current) {
+      focusRoster.current = false;
+      rosterTitle.current?.focus();
+    }
   }, [selection, selected?.id]);
   return <article class="exp-play entry-frame" aria-label="Lobi tim">
     <EntryHero room={room} />
@@ -65,7 +71,13 @@ export function TeamRosterLobby({ room, connection }: {
             const shown = team.members?.slice(0, 3) ?? [];
             const more = team.memberCount - shown.length;
             return <li key={team.id}>
-              <button type="button" onClick={() => setSelection(team.id)} aria-pressed={selected?.id === team.id}>
+              <button type="button" onClick={() => {
+                if (team.id === selected?.id) rosterTitle.current?.focus();
+                else {
+                  focusRoster.current = true;
+                  setSelection(team.id);
+                }
+              }} aria-pressed={selected?.id === team.id}>
                 <span class="entry-emblem" style={{ "--entry-team": team.color }} aria-hidden="true">{team.emblem}</span>
                 <strong>{team.name}</strong>
                 {team.id === room.ownTeamId && <small>Tim kamu</small>}
@@ -80,7 +92,7 @@ export function TeamRosterLobby({ room, connection }: {
         </ul>
       )}
       {selected && <section class="entry-roster" aria-label={"Anggota " + selected.name}>
-        <h3>{selected.name}</h3>
+        <h3 ref={rosterTitle} tabIndex={-1}>{selected.name}</h3>
         {selected.members?.length ? <ul>
           {selected.members.map((member) => <li key={member.id}>
             <Avatar member={member} />
