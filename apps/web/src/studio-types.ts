@@ -1,6 +1,7 @@
 import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   ClaimRulebookPack,
+  ClaimTabletopManifestInput,
   ClaimTeamGeoSnapshot,
   ClaimTeamRulebookPack,
   GeoSnapshot,
@@ -29,6 +30,7 @@ export type StudioVersionRecord = {
 export type StudioTeamDraftRecord = Omit<StudioVersionRecord, "pack" | "snapshot"> & {
   pack: ClaimTeamRulebookPack;
   snapshot: ClaimTeamGeoSnapshot;
+  tabletopPreset?: ClaimTabletopManifestInput & { notes?: string };
 };
 export type StudioLibraryRecord = StudioVersionRecord | StudioTeamDraftRecord;
 

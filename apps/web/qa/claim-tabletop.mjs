@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { createClaimTeamTacticalDeck } from "../../api/dist/claim-engine/claim-team-tactical-deck.js";
 import { createSoloServer } from "../../api/dist/index.js";
 import { signInQaContext } from "./studio-navigation.mjs";
@@ -369,6 +371,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifyEmptyPocket(curseFixture);
     await verifyFiltering(curseFixture);
     await verifyWiretap(curseFixture);
+    await verifyBlokMPreview({ ...curseFixture, outsider });
     console.log(`Competitive Tabletop passed on Chromium ${browser.version()} at 1280×900, 390×844 and 320×640 (synthetic)`);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
@@ -1353,4 +1356,41 @@ async function verifyWiretap(fixture) {
   assert.equal(await observer.page.getByRole("button", { name: /^Pilih / }).count(), 0);
   await click(a.page, "Peta");
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
+}
+
+async function verifyBlokMPreview({ origin, databasePath, east, west, outsider, click, fit, results }) {
+  const seedScript = fileURLToPath(new URL("../../api/scripts/seed-official.mjs", import.meta.url));
+  const out = JSON.parse(execFileSync("node", [
+    seedScript, "--mode", "preview", "--edition", "rediscover-blok-m", "--version", "1",
+    "--organizer", east.user.userId, "--db", databasePath,
+  ], { encoding: "utf8" }));
+  assert.equal(out.ok, true);
+  assert.equal(out.results[0].status, "seeded");
+
+  await east.page.setViewportSize({ width: 390, height: 844 });
+  await east.page.goto(`${origin}/?play=rulebook-studio`);
+  await east.page.getByText("Rediscover Blok M (Kandidat Privat)").first().click();
+  await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
+  await east.page.getByRole("status").filter({ hasText: /dimuat otomatis/ }).waitFor();
+  await fit(east.page);
+
+  // Fill only the second captain ID — routes & challenges are preloaded with zero manual JSON import.
+  await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
+  const blokMLink = `${origin}/?play=claim-tabletop&pack=official-rediscover-blok-m&version=1`;
+  await Promise.all([
+    east.page.waitForURL(blokMLink),
+    click(east.page, "Bekukan draf dan buat lobi"),
+  ]);
+
+  await west.page.goto(blokMLink);
+  await outsider.page.goto(blokMLink);
+  await outsider.page.getByRole("alert").getByText(/Ruang belum tersedia/).waitFor();
+  await click(east.page, "Tim siap");
+  await click(west.page, "Tim siap");
+  await click(east.page, "Mulai pertandingan");
+  await east.page.getByTestId("tabletop-map").locator("canvas").waitFor();
+  await east.page.getByLabel("Daftar landmark").getByRole("button", { name: /Taman Literasi Martha Christina Tiahahu/ }).waitFor();
+  assert.equal(await east.page.getByLabel("Daftar landmark").getByRole("button").count(), 16);
+  await fit(east.page);
+  await east.page.screenshot({ path: join(results, "claim-tabletop-blok-m-390.png"), fullPage: true });
 }
