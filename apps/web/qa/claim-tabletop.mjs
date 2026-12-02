@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -145,6 +145,9 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     const canvas = await east.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
     seedDeck(databasePath, packId, "a");
     await click(east.page, "Skor");
+    const standings = east.page.getByRole("list", { name: "Klasemen tim" });
+    await standings.getByText("Tim kamu", { exact: true }).waitFor();
+    assert.deepEqual(await standings.locator("[data-rank]").evaluateAll(rows => rows.map(row => row.dataset.rank)), ["1", "1"]);
     await click(east.page, "Peta");
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
     await west.page.getByText(/Peta belum dapat dibuka/).waitFor();
@@ -217,6 +220,8 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await cards(west.page);
     const westOffer = offer(west.page, garden.name);
     await westOffer.waitFor();
+    assert.ok(await westOffer.getByLabel("Kartu yang ditawarkan").locator(".tabletop-card-kind").count() > 0);
+    assert.equal(await westOffer.locator("[data-game-motion]").count(), 0);
     const queueButton = await west.page.getByRole("button", { name: "Ikut antrean" }).boundingBox();
     const rewardPanel = await westOffer.boundingBox();
     assert.ok(queueButton.height >= 44 && queueButton.y < rewardPanel.y);
@@ -261,13 +266,41 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await westPlace.getByText(/Antrean tim · Posisi 1/).waitFor();
 
     await cards(east.page);
-    await chooseCard(offer(east.page, garden.name), 0);
+    const normalOffer = offer(east.page, garden.name);
+    await chooseCard(normalOffer, 0);
+    await member.page.reload();
+    await cards(member.page);
+    const restoredOffer = offer(member.page, garden.name);
+    await restoredOffer.getByLabel("Kartu yang ditawarkan").getByRole("button").first().waitFor();
+    assert.equal(await restoredOffer.locator("[data-game-motion]").count(), 0);
+    assert.equal(await restoredOffer.getByRole("button", { name: "Simpan pilihan" }).count(), 0);
+    await setTabletopTabHidden(member.page, true);
     await click(east.page, "Peta");
     await shortSuccess(east, rewardStops[0]);
+    await setTabletopTabHidden(member.page, false);
+    await member.page.getByRole("button", { name: /^Pos Hadiah 1 ·/ }).click();
+    const resumedOffer = offer(member.page, rewardStops[0].name);
+    await resumedOffer.getByLabel("Kartu yang ditawarkan").getByRole("button").first().waitFor();
+    assert.equal(await resumedOffer.locator("[data-game-motion]").count(), 0);
     await east.page.getByRole("button", { name: "Kartu (2)", exact: true }).click();
     const firstReward = offer(east.page, garden.name);
     const secondReward = offer(east.page, rewardStops[0].name);
     await east.page.getByRole("button", { name: /^Pos Hadiah 1 ·/ }).click();
+    const dealing = secondReward.locator('[data-game-motion^="draw:"]');
+    await dealing.first().waitFor({ state: "attached" });
+    const dealtCount = await dealing.count();
+    const dealElements = await dealing.elementHandles();
+    const settleCards = await east.page.waitForFunction(elements => elements.every(element =>
+      Number(getComputedStyle(element.querySelector(".sg-offer-face")).opacity) > 0.95), dealElements);
+    assert.equal(await settleCards.jsonValue(), true);
+    await east.page.screenshot({ path: join(results, "claim-tabletop-reward-390.png"), fullPage: true });
+    await click(east.page, "Skor");
+    await cards(east.page);
+    assert.equal(await dealing.count(), 0);
+    await writeFile(join(results, "claim-tabletop-motion.json"), JSON.stringify({
+      newOfferCardsAnimated: dealtCount, replayedAfterTabReturn: 0, restoredOfferCardsAnimated: 0,
+      resumedOfferCardsAnimated: 0, reducedMotionOfferCardsAnimated: 0,
+    }, null, 2));
     await chooseCard(secondReward, 0);
     await chooseCard(secondReward, 1);
     await click(secondReward, "Simpan pilihan");
@@ -287,8 +320,12 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await east.page.emulateMedia({ reducedMotion: "reduce" });
     await cards(east.page);
     const pickShield = east.page.getByRole("button", { name: "Pilih Shield" });
-    await pickShield.first().click();
+    await pickShield.first().press("Enter");
     const panel = east.page.getByRole("region", { name: "Aktivasi Shield" });
+    await panel.getByRole("heading", { name: "Shield" }).and(east.page.locator(":focus")).waitFor();
+    await panel.getByRole("button", { name: "Batal" }).press("Enter");
+    await pickShield.first().and(east.page.locator(":focus")).waitFor();
+    await pickShield.first().press("Enter");
     const confirm = panel.getByRole("button", { name: "Gunakan 1 Shield" });
     assert.ok(await confirm.isDisabled());
     const targets = panel.getByLabel("Target Shield").getByRole("button");
@@ -404,7 +441,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     assert.deepEqual(frozen.match.result.winnerTeamIds, ["east"]);
     assert.equal(frozen.match.lastAttemptCancellation.reason, "game-ended");
     await click(east.page, "Buka riwayat virtual");
-    await east.page.getByRole("heading", { name: "Riwayat virtual" }).waitFor();
+    await east.page.getByRole("heading", { name: "Riwayat virtual" }).and(east.page.locator(":focus")).waitFor();
     assert.equal(await east.page.getByText(/Perlindungan diperpanjang 2 menit/).count(), 1);
     await east.page.getByRole("combobox", { name: /Aktivitas/ }).selectOption("challenge");
     await east.page.getByText(/Hasil tantangan virtual gagal/).waitFor();
@@ -415,6 +452,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
       click, fit, place, advance, cards, offer, walkTo, shortSuccess,
     };
     await verifyChallengeAbandonment(curseFixture);
+    await verifySharedFinish(curseFixture);
     await verifyCurseCards(curseFixture);
     await verifyChallengeRestrictions(curseFixture);
     await verifyInformationCurses(curseFixture);
@@ -436,6 +474,34 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await stopServer();
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+async function setTabletopTabHidden(page, hidden) {
+  await page.evaluate(value => {
+    Object.defineProperty(document, "hidden", { configurable: true, value });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+}
+
+async function verifySharedFinish(fixture) {
+  const { click, advance, results } = fixture;
+  const { a, b, observer } = await openTacticalTestRoom(fixture, "shared-finish", "a");
+  const { match } = await a.send("read-claim-team-match");
+  advance(match.deadline - match.now);
+  await a.page.getByRole("heading", { name: "Menang bersama" }).waitFor();
+  await b.page.getByRole("heading", { name: "Menang bersama" }).waitFor();
+  const result = (await observer.send("read-claim-team-match")).match.result;
+  assert.deepEqual(result.winnerTeamIds, ["east", "west"]);
+  const ranks = a.page.getByRole("list", { name: "Klasemen tim" }).locator("[data-rank]");
+  assert.deepEqual(await ranks.evaluateAll(rows => rows.map(row => row.dataset.rank)), ["1", "1"]);
+  await b.page.reload();
+  await b.page.getByRole("heading", { name: "Menang bersama" }).waitFor();
+  await click(b.page, "Buka riwayat virtual");
+  await b.page.getByRole("combobox", { name: "Aktivitas" }).selectOption("tactical");
+  await b.page.getByText("Belum ada catatan yang cocok.").waitFor();
+  await click(b.page, "Tampilkan semua catatan");
+  await b.page.getByText("Belum ada catatan yang cocok.").waitFor({ state: "hidden" });
+  await b.page.screenshot({ path: join(results, "claim-tabletop-tied-results-320.png"), fullPage: true });
 }
 
 async function verifyChallengeAbandonment(fixture) {
@@ -805,15 +871,18 @@ async function verifyInformationCurses(fixture) {
     return route.continue();
   };
   await b.page.route("**/api/rulebooks", queueWhileSelecting);
+  const queueContext = b.page.getByRole("button", { name: "Lihat landmark antrean" });
   try {
     await click(reward, "Simpan pilihan");
     await b.page.getByRole("status").getByText("Menunggu konfirmasi kartu…").waitFor();
     await click(b.page, "Ikut antrean");
+    await queueContext.focus();
   } finally {
     releaseSelection();
     await b.page.unroute("**/api/rulebooks", queueWhileSelecting);
   }
   await reward.waitFor({ state: "hidden" });
+  await queueContext.and(b.page.locator(":focus")).waitFor();
   await b.page.getByText(/Posisi antrean 1/).waitFor();
   const first = (await b.send("read-claim-team-match")).match;
   assert.equal(first.rewardOffers.find(item => item.landmarkId === garden.id).status, "confirmed");
@@ -1021,7 +1090,14 @@ async function verifySacrificeMaster(fixture) {
   const inventory = actor => actor.page.getByRole("list", { name: "Inventaris tim" });
   await cards(observer.page);
   await inventory(observer).getByText(/Sacrifice Master · Pembayaran Curse/).waitFor();
-  assert.equal(await inventory(observer).getByRole("button").count(), 0);
+  assert.equal(await inventory(observer).getByRole("button", { name: /^Pilih/ }).count(), 0);
+  const readOnlyMaster = inventory(observer).getByRole("button", { name: "Rincian Sacrifice Master", exact: true });
+  await readOnlyMaster.press("Enter");
+  const masterInfo = observer.page.getByRole("region", { name: "Rincian Sacrifice Master" });
+  await masterInfo.getByText(/sebagai pembayaran/).waitFor();
+  assert.equal(await masterInfo.getByRole("button", { name: /^Gunakan/ }).count(), 0);
+  await masterInfo.getByRole("heading", { name: "Sacrifice Master" }).press("Escape");
+  await readOnlyMaster.and(observer.page.locator(":focus")).waitFor();
   assert.equal(await inventory(a).getByRole("button", { name: "Pilih Sacrifice Master" }).count(), 0);
 
   await a.page.setViewportSize({ width: 390, height: 844 });
