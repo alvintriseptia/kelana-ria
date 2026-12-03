@@ -94,12 +94,21 @@ export type MapUsageSummary = {
   estimatedRoutingCredits: number;
   totalEstimatedCredits: number;
   freeDailyCredits: number;
+  budgetDay?: string;
+  budgetDailyCreditLimit: number;
+  budgetReservedCredits?: number;
+  metadataRequests?: number;
 };
 
 export type * from "./rulebook.js";
 export type * from "./rulebook-seek.js";
 export type * from "./rulebook-claim.js";
-export { CLAIM_TEAM_HAND_CAP, isClaimTeamRulebook } from "./rulebook-claim.js";
+export {
+  CLAIM_TEAM_HAND_CAP,
+  CLAIM_TEAM_PHOTO_NOTICE,
+  CLAIM_TEAM_PHOTO_RETENTION_MS,
+  isClaimTeamRulebook,
+} from "./rulebook-claim.js";
 export { matchesClaimInputAnswer } from "./claim-answer.js";
 export type * from "./rulebook-recap.js";
 export * from "./rulebook-activity.js";

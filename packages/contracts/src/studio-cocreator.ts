@@ -172,7 +172,7 @@ export type StudioChatResponse = {
   proposals: StudioChatProposal[];
   unresolvedPlaces: StudioResolvedPinpoint[];
   ingestedDoc?: StudioKnowledgeDocSummary;
-  mode: "live" | "template-fallback";
+  mode: "live" | "recorded-rehearsal" | "template-fallback";
   fallbackReason?: string;
   attribution?: GeoAttribution;
   ragMetrics: StudioRagMetrics;

@@ -10,6 +10,18 @@ const node = (id, latitude, longitude, tags = {}) => ({
   type: "node", id, lat: latitude, lon: longitude, tags: { name: `Local place ${id}`, leisure: "park", ...tags },
 });
 
+test("hosted curation uses the prepared fallback when no approved Overpass URL is configured", async () => {
+  let providerCalls = 0;
+  const fetchImpl = async () => { providerCalls++; return Response.json({ elements: [] }); };
+  for (const overpassApiUrl of [undefined, "https://overpass-api.de/api/interpreter"]) {
+    const service = createOsmPoiCurator({ allowPublicEndpoints: false, overpassApiUrl, fetchImpl });
+    const result = await service.curate("creator", request);
+    assert.equal(result.data.mode, "local-fallback");
+    assert.equal(result.data.fallbackReason, "overpass-unavailable");
+  }
+  assert.equal(providerCalls, 0);
+});
+
 test("Overpass candidates are point-in-polygon filtered, normalized, deduplicated and attributed", async () => {
   const calls = [];
   const service = createOsmPoiCurator({

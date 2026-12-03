@@ -8,7 +8,7 @@ RUN export npm_config_cache=/tmp/kelana-npm && \
     mkdir -p /release/apps/api/scripts /release/apps/web /release/packages/contracts && \
     mv node_modules /release/ && \
     mv apps/api/package.json apps/api/dist apps/api/data apps/api/packs /release/apps/api/ && \
-    mv apps/api/scripts/seed-official.mjs /release/apps/api/scripts/ && \
+    mv apps/api/scripts/seed-official.mjs apps/api/scripts/sqlite-recovery.mjs /release/apps/api/scripts/ && \
     mv apps/web/package.json apps/web/dist /release/apps/web/ && \
     mv packages/contracts/package.json packages/contracts/dist /release/packages/contracts/ && \
     chmod -R a+rX /release && \

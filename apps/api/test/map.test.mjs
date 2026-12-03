@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import * as api from "../dist/index.js";
+import { createMapBudget } from "../dist/map-budget.js";
 
 const SECRET_KEY = "geoapify-secret-map-key-9999";
 
@@ -36,21 +40,21 @@ test("map endpoints stay in offline-vector mode without credentials and never ex
 
 test("Geoapify vector map proxy rewrites URLs, keeps apiKey server-side, blocks SSRF, and tracks tile+routing credits (§8)", async (context) => {
   let failTile = false;
-  let mockOrigin = "";
+  let mockBaseUrl = "";
   const upstream = createServer((req, res) => {
     const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
     assert.equal(reqUrl.searchParams.get("apiKey"), SECRET_KEY);
-    if (reqUrl.pathname === "/v1/styles/osm-bright/style.json") {
+    if (reqUrl.pathname === "/maps/v1/styles/osm-bright/style.json") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
           version: 8,
-          sprite: `${mockOrigin}/v1/styles/osm-bright/sprite?apiKey=${SECRET_KEY}`,
-          glyphs: `${mockOrigin}/v1/styles/osm-bright/fonts/{fontstack}/{range}.pbf?apiKey=${SECRET_KEY}`,
+          sprite: `${mockBaseUrl}/v1/styles/osm-bright/sprite?apiKey=${SECRET_KEY}`,
+          glyphs: `${mockBaseUrl}/v1/styles/osm-bright/fonts/{fontstack}/{range}.pbf?apiKey=${SECRET_KEY}`,
           sources: {
             openmaptiles: {
               type: "vector",
-              url: `${mockOrigin}/v1/tilejson/openmaptiles.json?apiKey=${SECRET_KEY}`,
+              url: `${mockBaseUrl}/v1/tilejson/openmaptiles.json?apiKey=${SECRET_KEY}`,
             },
           },
           layers: [],
@@ -58,16 +62,16 @@ test("Geoapify vector map proxy rewrites URLs, keeps apiKey server-side, blocks 
       );
       return;
     }
-    if (reqUrl.pathname === "/v1/tilejson/openmaptiles.json") {
+    if (reqUrl.pathname === "/maps/v1/tilejson/openmaptiles.json") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
-          tiles: [`${mockOrigin}/v1/tile/14/13054/8467.pbf?apiKey=${SECRET_KEY}`],
+          tiles: [`${mockBaseUrl}/v1/tile/14/13054/8467.pbf?apiKey=${SECRET_KEY}`],
         }),
       );
       return;
     }
-    if (reqUrl.pathname === "/v1/styles/osm-bright/sprite@2x.json") {
+    if (reqUrl.pathname === "/maps/v1/styles/osm-bright/sprite@2x.json") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({}));
       return;
@@ -85,7 +89,7 @@ test("Geoapify vector map proxy rewrites URLs, keeps apiKey server-side, blocks 
     res.writeHead(404);
     res.end();
   });
-  mockOrigin = await listen(context, upstream);
+  mockBaseUrl = `${await listen(context, upstream)}/maps`;
 
   const apiUrl = await listen(
     context,
@@ -93,7 +97,7 @@ test("Geoapify vector map proxy rewrites URLs, keeps apiKey server-side, blocks 
       databasePath: ":memory:",
       mapProxy: {
         geoapifyApiKey: SECRET_KEY,
-        geoapifyMapsBaseUrl: mockOrigin,
+        geoapifyMapsBaseUrl: mockBaseUrl,
         getRoutingRequestCount: () => 13,
       },
     }),
@@ -147,4 +151,95 @@ test("Geoapify vector map proxy rewrites URLs, keeps apiKey server-side, blocks 
   assert.equal(usage.estimatedRoutingCredits, 13);
   assert.equal(usage.totalEstimatedCredits, 13.5);
   assert.equal(usage.freeDailyCredits, 3000);
+});
+
+test("map credits cap concurrent attempts across servers and restart, then reset on the UTC day", async (context) => {
+  const directory = await mkdtemp(join(tmpdir(), "kelana-map-budget-"));
+  const databasePath = join(directory, "game.sqlite");
+  let now = Date.UTC(2026, 11, 2, 23, 59, 59);
+  let providerCalls = 0;
+  const options = {
+    databasePath,
+    now: () => now,
+    mapProxy: {
+      geoapifyApiKey: SECRET_KEY,
+      dailyCreditLimit: 1,
+      fetchImpl: async () => {
+        providerCalls++;
+        return new Response(new Uint8Array([0x1a, 0x00]), { headers: { "Content-Type": "application/x-protobuf" } });
+      },
+    },
+  };
+  const first = api.createSoloServer(options);
+  const second = api.createSoloServer(options);
+  const firstUrl = await listen(context, first);
+  const secondUrl = await listen(context, second);
+  context.after(() => rm(directory, { force: true, recursive: true }));
+  const path = "/api/map/asset?u=" + encodeURIComponent("https://maps.geoapify.com/v1/tile/14/13054/8467.pbf");
+  const responses = await Promise.all([firstUrl, secondUrl, firstUrl, secondUrl, firstUrl].map(url => fetch(url + path)));
+  assert.deepEqual(responses.map(reply => reply.status).sort(), [200, 200, 200, 200, 429]);
+  const blocked = responses.find(reply => reply.status === 429);
+  assert.deepEqual(await blocked.json(), { error: "map-quota-exhausted" });
+  assert.equal(blocked.headers.get("retry-after"), "1");
+  assert.equal(providerCalls, 4);
+  const routeBudget = createMapBudget(databasePath, 1, () => now);
+  try {
+    const events = [];
+    const routeProvider = api.createGeoapifyWalkingRouteProvider({
+      apiKey: SECRET_KEY, mapBudget: routeBudget, now: () => now,
+      fetchImpl: async () => { providerCalls++; return Response.json({}); },
+      onEvent: event => events.push(event),
+    });
+    const prepared = await api.prepareProviderEdition({ routeProvider });
+    assert.equal(prepared.ok, true);
+    assert.equal(prepared.edition.routes.source, "snapshot");
+    assert.equal(events[0].outcome, "quota-exhausted");
+    assert.doesNotMatch(JSON.stringify(events), /geoapify-secret|waypoints/);
+    assert.equal(providerCalls, 4);
+  } finally {
+    routeBudget.close();
+  }
+  const usage = await (await fetch(firstUrl + "/api/map/usage")).json();
+  assert.equal(usage.tileRequests, 4);
+  assert.equal(usage.budgetReservedCredits, 1);
+  assert.doesNotMatch(JSON.stringify(usage), /geoapify-secret|13054|8467/);
+  await new Promise(resolve => first.close(resolve));
+  const restarted = await listen(context, api.createSoloServer(options));
+  assert.equal((await fetch(restarted + path)).status, 429);
+  now += 1_000;
+  assert.equal((await fetch(restarted + path)).status, 200);
+  assert.equal(providerCalls, 5);
+});
+
+test("map provider failure charges attempted assets and keeps untrusted metadata out of the response", async (context) => {
+  let providerCalls = 0;
+  let style = { version: 8, sources: {}, layers: [], metadata: { private: SECRET_KEY } };
+  const url = await listen(context, api.createSoloServer({ databasePath: ":memory:", mapProxy: {
+    geoapifyApiKey: SECRET_KEY,
+    dailyCreditLimit: 2,
+    fetchImpl: async (input, options) => {
+      providerCalls++;
+      assert.equal(options.redirect, "error");
+      if (new URL(input).pathname.endsWith(".pbf")) throw new DOMException("fixture timeout", "TimeoutError");
+      return Response.json(style);
+    },
+  } }));
+  const unsupported = await fetch(url + "/api/map/asset?u=" + encodeURIComponent("https://maps.geoapify.com/v1/routing"));
+  assert.equal(unsupported.status, 400);
+  assert.equal(providerCalls, 0);
+  const secretStyle = await fetch(url + "/api/map/style.json");
+  assert.equal(secretStyle.status, 502);
+  assert.doesNotMatch(await secretStyle.text(), /geoapify-secret/);
+  style = { version: 8, layers: [], sources: { fixture: { type: "video", urls: ["https://example.test/map.mp4"] } } };
+  const videoStyle = await fetch(url + "/api/map/style.json");
+  assert.equal(videoStyle.status, 502);
+  assert.doesNotMatch(await videoStyle.text(), /example\.test/);
+  const tile = await fetch(url + "/api/map/asset?u=" + encodeURIComponent("https://maps.geoapify.com/v1/tile/14/13054/8467.pbf"));
+  assert.equal(tile.status, 502);
+  const usage = await (await fetch(url + "/api/map/usage")).json();
+  assert.equal(usage.budgetReservedCredits, 0.75);
+  assert.equal(usage.metadataRequests, 2);
+  assert.equal(usage.tileRequests, 1);
+  assert.equal(usage.tileFailures, 1);
+  assert.equal(providerCalls, 3);
 });

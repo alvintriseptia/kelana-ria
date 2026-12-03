@@ -2,7 +2,7 @@ import { openedZoneRing, studioZoneShapes, type StudioZonePreview } from "./stud
 import { BOUNDARY_NUDGE_STEP, MAX_BOUNDARY_VERTICES, midpointOf, roundCoord, type StudioBoundaryPreview } from "./studio-boundary-editor";
 import * as maplibregl from "maplibre-gl";
 import { MAX_CLAIM_ZONE_POLYGONS, type GeoCoordinate, type MapConfig, type StudioPoiCandidate } from "@kelana-ria/contracts";
-import { absolutizeMapUrl, absolutizeStyleSpec, circlePolygon } from "./board-map";
+import { absolutizeMapUrl, absolutizeStyleSpec, circlePolygon, mapAttributionMarkup, mapProviderUnavailable, sameOriginMapRequest } from "./board-map";
 import type { StudioVersionRecord } from "./studio-types";
 import { isClaimStudioPack } from "./studio-types";
 
@@ -354,9 +354,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
 
   container.innerHTML = `<div class="board-map-shell">
     <div class="board-map-canvas" role="region" aria-label="Editor peta interaktif Studio Kreator"></div>
-    <p class="board-map-attribution">
-      ${config.mode === "geoapify-vector" ? "Peta vektor langsung" : "Peta vektor luring"} · © Geoapify · © OpenStreetMap contributors · Data Halte Transjakarta
-    </p>
+    ${mapAttributionMarkup(config)}
   </div>`;
 
   const canvasHost = container.querySelector<HTMLElement>(".board-map-canvas")!;
@@ -777,7 +775,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
         center: [current.record.snapshot.startPoint.longitude, current.record.snapshot.startPoint.latitude],
         zoom: 12.5,
         attributionControl: false,
-        transformRequest: (url) => ({ url: absolutizeMapUrl(url) }),
+        transformRequest: sameOriginMapRequest,
       });
       map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
@@ -856,8 +854,8 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
         });
       });
 
-      map.on("error", () => {
-        if (!styleLoaded) onError();
+      map.on("error", ({ error }) => {
+        if (!styleLoaded || mapProviderUnavailable(error)) onError();
       });
 
       syncMarkers();

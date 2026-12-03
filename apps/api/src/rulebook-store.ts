@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { isClaimTeamRulebook } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_HAND_CAP, isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   ActiveRulebookRoomSummary,
   AuthUser,
@@ -64,6 +64,7 @@ import {
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
 import { createFieldMetricsStore } from "./field-metrics-store.js";
+import { createStudioAiBudget } from "./studio-ai-budget.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
 import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
 import { createCommunityFieldStore, readFieldIterationPlan, readFieldTestReadiness } from "./community-field-store.js";
@@ -202,6 +203,8 @@ export type ClaimPublicListing = {
   packId: string;
   version: number;
   format: "claim-the-city";
+  schemaVersion?: "claim-city-rulebook-v1" | "claim-city-rulebook-v2";
+  zoneFree?: boolean;
   isOfficial: boolean;
   status: "published";
   community?: CommunityBrand;
@@ -213,7 +216,12 @@ export type ClaimPublicListing = {
   priceIdr: number;
   minPlayers: number;
   maxPlayers: number;
+  minTeams?: number;
+  maxTeams?: number;
+  minTeamSize?: number;
+  maxTeamSize?: number;
   teamMode: string;
+  allowedTransitModes?: ClaimRulebookPack["geography"]["allowedTransitModes"];
   durationMinutes: number;
   durationMs: number;
   checkInRadiusMeters: number;
@@ -227,6 +235,41 @@ export type ClaimPublicListing = {
   tacticalDeckSummary: Pick<ClaimRulebookPack["tacticalDeck"], "enabled" | "maxHandSize" | "claimRewardDrawCount" | "drawTriggers"> & { totalCards: number };
   cardExamples: PublicCardExample[];
   publishedAt: number;
+};
+
+export type ClaimTeamPreviewListing = {
+  packId: string;
+  version: number;
+  edition: string;
+  stage: "private-candidate" | "synthetic-fixture";
+  format: "claim-the-city";
+  schemaVersion: "claim-city-rulebook-v2";
+  isOfficial: true;
+  zoneFree: true;
+  teamMode: "teams";
+  title: string;
+  byline: string;
+  cityLabel: string;
+  difficulty: ClaimTeamRulebookPack["meta"]["difficulty"];
+  priceIdr: number;
+  durationMinutes: number;
+  durationMs: number;
+  minTeams: number;
+  maxTeams: number;
+  minTeamSize: number;
+  maxTeamSize: number;
+  minPlayers: number;
+  maxPlayers: number;
+  checkInRadiusMeters: number;
+  allowedTransitModes: ClaimTeamRulebookPack["geography"]["allowedTransitModes"];
+  startName: string;
+  landmarkCount: number;
+  challengePrimitives: string[];
+  tacticalDeckSummary: { enabled: true; totalCards: number; maxHandSize: number };
+  hasTabletopPreset: boolean;
+  unverifiedLabel: string;
+  studioHref: string;
+  tabletopHref: string;
 };
 
 export type RulebookPublicListing = HideSeekPublicListing | ClaimPublicListing;
@@ -384,8 +427,56 @@ export function toPublicSeekListing(record: StoredRulebookRecord): HideSeekPubli
 }
 
 export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicListing {
-  const pack = record.pack as ClaimRulebookPack;
   const { snapshot } = record;
+  if (isClaimTeamRulebook(record.pack)) {
+    const pack = record.pack;
+    const primitives = new Set<string>();
+    for (const landmark of pack.geography.landmarks) {
+      for (const step of landmark.challenge?.steps ?? []) primitives.add(step.primitive);
+    }
+    return {
+      packId: record.packId,
+      version: record.version,
+      format: "claim-the-city",
+      schemaVersion: "claim-city-rulebook-v2",
+      zoneFree: true,
+      isOfficial: record.isOfficial,
+      status: "published",
+      title: pack.meta.title,
+      byline: pack.meta.byline,
+      summary: pack.meta.summary ?? "",
+      cityLabel: pack.meta.cityLabel,
+      difficulty: pack.meta.difficulty,
+      priceIdr: pack.meta.priceIdr,
+      minPlayers: pack.session.minTeams * pack.session.minTeamSize,
+      maxPlayers: pack.session.maxTeams * pack.session.maxTeamSize,
+      minTeams: pack.session.minTeams,
+      maxTeams: pack.session.maxTeams,
+      minTeamSize: pack.session.minTeamSize,
+      maxTeamSize: pack.session.maxTeamSize,
+      teamMode: "teams",
+      allowedTransitModes: [...pack.geography.allowedTransitModes],
+      durationMinutes: Math.round(pack.session.durationMs / 60_000),
+      durationMs: pack.session.durationMs,
+      checkInRadiusMeters: pack.geography.checkInRadiusMeters,
+      claimWeight: 0,
+      lockWeight: 0,
+      soloTargets: null,
+      startName: snapshot.startPoint.name,
+      zones: [],
+      landmarkCount: pack.geography.landmarks.length,
+      challengePrimitives: [...primitives].sort(),
+      tacticalDeckSummary: {
+        enabled: true,
+        totalCards: 60,
+        maxHandSize: CLAIM_TEAM_HAND_CAP,
+        drawTriggers: { onLock: false, onSteal: false, onBoldChallenge: false },
+      },
+      cardExamples: [],
+      publishedAt: record.publishedAt ?? record.updatedAt,
+    };
+  }
+  const pack = record.pack as ClaimRulebookPack;
   const primitives = new Set<string>();
   for (const list of Object.values(pack.challenges.landmarkChallenges)) {
     for (const item of list) primitives.add(item.payload.primitive);
@@ -407,6 +498,7 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
     packId: record.packId,
     version: record.version,
     format: "claim-the-city",
+    schemaVersion: "claim-city-rulebook-v1",
     isOfficial: record.isOfficial,
     status: "published",
     title: pack.meta.title,
@@ -418,6 +510,7 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
     minPlayers: pack.session.minPlayers,
     maxPlayers: pack.session.maxPlayers,
     teamMode: pack.session.teamMode,
+    allowedTransitModes: [...pack.geography.allowedTransitModes],
     durationMinutes: Math.round(pack.session.durationMs / 60_000),
     durationMs: pack.session.durationMs,
     checkInRadiusMeters: pack.geography.checkInRadiusMeters,
@@ -442,7 +535,16 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
 
 export function rulebookStore(
   databasePath: string,
-  options: { midtrans?: MidtransAdapter; officialPacksDir?: string; now?: () => number; hasAccount?: (id: string) => boolean } = {},
+  options: {
+    midtrans?: MidtransAdapter;
+    officialPacksDir?: string;
+    now?: () => number;
+    hasAccount?: (id: string) => boolean;
+    onClaimRoomRecovered?: () => void;
+    onClaimTickFailure?: (error: unknown) => void;
+    onClaimStorageError?: (error: unknown) => void;
+    onPaymentReconciliationFailure?: () => void;
+  } = {},
 ) {
   if (databasePath !== ":memory:") mkdirSync(dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath, { timeout: 5000 });
@@ -453,6 +555,7 @@ export function rulebookStore(
     PRAGMA foreign_keys = ON;
   `);
   const recaps = rulebookRecapStore(db);
+  const studioAiBudget = createStudioAiBudget(db);
   const midtrans = options.midtrans ?? createMidtransAdapterFromEnv();
 
   db.exec(`
@@ -763,6 +866,9 @@ export function rulebookStore(
   const initNow = (options.now ?? Date.now)();
   const claimTeamRooms = createClaimTeamRoomStore({
     db, transact, onCommit, now: options.now ?? Date.now, hasAccount: options.hasAccount ?? (() => false),
+    onRecovered: options.onClaimRoomRecovered,
+    onTickFailure: options.onClaimTickFailure,
+    onStorageError: options.onClaimStorageError,
     accessDraft({ packId, version }, credential) {
       const record = getRecord(packId, version);
       if (!record || !isClaimTeamRulebook(record.pack) ||
@@ -2179,9 +2285,11 @@ export function rulebookStore(
     try {
       status = await midtrans.fetchTransactionStatus(orderId);
     } catch {
+      options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
     if (status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR") {
+      options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "amount-or-currency-mismatch" };
     }
     const isSettled = status.transactionStatus === "settlement" ||
@@ -3272,7 +3380,7 @@ export function rulebookStore(
     onEvent: (event: RoomStreamEvent) => void,
     onClose?: () => void,
   ):
-    | { ok: true; stateRev: number; now: number; presence?: ClaimPresenceEvent; unsubscribe: () => void }
+    | { ok: true; format: RulebookFormat; stateRev: number; now: number; presence?: ClaimPresenceEvent; unsubscribe: () => void }
     | { ok: false; error: "room-not-found" | "not-a-member" } {
     const session = liveRooms.get(roomCode);
     if (!session) return { ok: false, error: "room-not-found" };
@@ -3307,7 +3415,7 @@ export function rulebookStore(
       effectiveOpponentTracking(session.match).mode !== "off"
         ? { positions: [...session.seatPositions.values()], now: roomNow }
         : undefined;
-    return { ok: true, stateRev: session.stateRev, now: roomNow, ...(presence ? { presence } : {}), unsubscribe };
+    return { ok: true, format: session.format, stateRev: session.stateRev, now: roomNow, ...(presence ? { presence } : {}), unsubscribe };
   }
 
   async function seedGeoFromOfficialFixture(request: GeoSeedRequest): Promise<GeoSnapshot> {
@@ -3582,12 +3690,87 @@ export function rulebookStore(
     }
   }
 
+  function listAuthorizedClaimPreviews(
+    credential: string,
+    env: NodeJS.ProcessEnv = process.env,
+  ): ClaimTeamPreviewListing[] {
+    const isProd = (env.NODE_ENV ?? "").toLowerCase() === "production" ||
+      (env.KELANA_ENV ?? "").toLowerCase() === "production" ||
+      (env.KELANA_ENV ?? "").toLowerCase() === "public";
+    if (isProd || !credential.startsWith("user:")) return [];
+    let bundles: LoadedOfficialClaimBundle[];
+    try {
+      bundles = loadVersionedOfficialClaimBundles(options.officialPacksDir);
+    } catch {
+      return [];
+    }
+    const bundleByKey = new Map<string, LoadedOfficialClaimBundle>();
+    for (const bundle of bundles) {
+      if (bundle.manifest.stage === "private-candidate" || bundle.manifest.stage === "synthetic-fixture") {
+        bundleByKey.set(`${bundle.manifest.packId}@${bundle.manifest.version}`, bundle);
+      }
+    }
+    const previews: ClaimTeamPreviewListing[] = [];
+    const callerHash = digest(credential);
+    for (const record of allRecords()) {
+      if (!record.isOfficial || record.status !== "draft" || !isClaimTeamRulebook(record.pack)) continue;
+      if (record.ownerHash !== callerHash) continue;
+      const registered = bundleByKey.get(`${record.packId}@${record.version}`);
+      if (!registered) continue;
+      const stage = registered.manifest.stage;
+      if (stage !== "private-candidate" && stage !== "synthetic-fixture") continue;
+      const pack = record.pack;
+      const primitives = new Set<string>();
+      for (const lm of pack.geography.landmarks) {
+        for (const step of lm.challenge?.steps ?? []) primitives.add(step.primitive);
+      }
+      previews.push({
+        packId: record.packId,
+        version: record.version,
+        edition: registered.manifest.edition,
+        stage,
+        format: "claim-the-city",
+        schemaVersion: "claim-city-rulebook-v2",
+        isOfficial: true,
+        zoneFree: true,
+        teamMode: "teams",
+        title: pack.meta.title,
+        byline: pack.meta.byline,
+        cityLabel: pack.meta.cityLabel,
+        difficulty: pack.meta.difficulty,
+        priceIdr: pack.meta.priceIdr,
+        durationMinutes: Math.round(pack.session.durationMs / 60_000),
+        durationMs: pack.session.durationMs,
+        minTeams: pack.session.minTeams,
+        maxTeams: pack.session.maxTeams,
+        minTeamSize: pack.session.minTeamSize,
+        maxTeamSize: pack.session.maxTeamSize,
+        minPlayers: pack.session.minTeams * pack.session.minTeamSize,
+        maxPlayers: pack.session.maxTeams * pack.session.maxTeamSize,
+        checkInRadiusMeters: pack.geography.checkInRadiusMeters,
+        allowedTransitModes: [...pack.geography.allowedTransitModes],
+        startName: record.snapshot.startPoint.name,
+        landmarkCount: pack.geography.landmarks.length,
+        challengePrimitives: [...primitives].sort(),
+        tacticalDeckSummary: { enabled: true, totalCards: 60, maxHandSize: CLAIM_TEAM_HAND_CAP },
+        hasTabletopPreset: Boolean(registered.manifest.tabletopPreset),
+        unverifiedLabel: stage === "synthetic-fixture"
+          ? "Fikstur sintetis lokal · Hanya untuk uji otomatis"
+          : "Kandidat privat · Belum terverifikasi lapangan",
+        studioHref: "/?play=rulebook-studio",
+        tabletopHref: `/?play=claim-tabletop&pack=${encodeURIComponent(record.packId)}&version=${record.version}`,
+      });
+    }
+    return previews;
+  }
+
   return {
     seedOfficialClaimBundle,
     seedOfficialClaimBundles,
     setOfficialEditionAvailability,
     cleanupObsoleteOfficialClaim,
     getOfficialTabletopPreset,
+    listAuthorizedClaimPreviews,
     listPublicListings,
     listActiveRooms,
     listEntitlements,
@@ -3605,13 +3788,14 @@ export function rulebookStore(
     creatorStudio,
     communities,
     ownedStudioDraft,
-    loadStudioChatDraft: (credential: string, packId: string, version: number) => {
+    loadEditableStudioDraft: (credential: string, packId: string, version: number) => {
       const record = getRecord(packId, version);
       return record && canAuthor(record, credential) &&
         (record.status === "draft" || record.status === "changes-requested")
         ? record : undefined;
     },
     studioKnowledge,
+    studioAiBudget,
     ingestStudioDoc: (credential: string, packId: string, version: number, input: Parameters<typeof studioKnowledge.ingestStudioDoc>[1]) =>
       transact(() => {
         const scope = ownedStudioDraft(credential, packId, version);
@@ -3634,6 +3818,9 @@ export function rulebookStore(
       credential: string, packId: string, version: number, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
       roomMode?: ClaimTeamRoomMode,
     ) => claimTeamRooms.action(credential, { packId, version, roomMode }, input, stillAuthenticated),
+    readClaimTeamPhoto: (
+      credential: string, packId: string, version: number, attemptId: string, photoIndex: number, roomMode?: ClaimTeamRoomMode,
+    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode }, attemptId, photoIndex),
     subscribeClaimTeam: claimTeamRooms.subscribe,
     submitDraft,
     deleteDraft,

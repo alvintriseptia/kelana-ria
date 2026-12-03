@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { createSoloServer } from "../dist/index.js";
-import { bindRuntimeDatabase, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
+import { createHttpEmailOtpAdapter, createSoloServer } from "../dist/index.js";
+import { bindRuntimeDatabase, otpClientAddress, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
 
 const origin = "https://play.example.test";
 const publicEnv = {
@@ -67,6 +67,15 @@ test("local/test defaults, staging-only credentials, and public launch requireme
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_DATABASE_PATH: "/generic.sqlite" }), /KELANA_DATABASE_PATH/);
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, HOST: "0.0.0.0" }), /HOST/);
   assert.equal(readRuntimeConfig(publicEnv).secureCookie, true);
+  assert.equal(readRuntimeConfig({ ...publicEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "0" }).mapDailyCredits, 0);
+  assert.equal(readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }).mapDailyCredits, 250);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, GEOAPIFY_DAILY_CREDIT_LIMIT: "250" }), /GEOAPIFY_DAILY_CREDIT_LIMIT/);
+  const opsToken = "synthetic-staging-ops-credential-value";
+  assert.equal(readRuntimeConfig(stagingEnv).opsMetricsToken, undefined);
+  assert.equal(readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_OPS_METRICS_TOKEN: opsToken }).opsMetricsToken, opsToken);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_OPS_METRICS_TOKEN: opsToken }), /KELANA_OPS_METRICS_TOKEN/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, KELANA_STAGING_OPS_METRICS_TOKEN: "invalid" }), /KELANA_STAGING_OPS_METRICS_TOKEN/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_OPS_METRICS_TOKEN: "short-value" }), /^Error: Invalid runtime configuration: KELANA_OPS_METRICS_TOKEN$/);
   assert.equal(readRuntimeConfig({ ...publicEnv, KELANA_ENV: "production" }).mode, "public");
   assert.throws(() => readRuntimeConfig({ NODE_ENV: "production", KELANA_ENV: "local" }), /NODE_ENV/);
   assert.throws(() => readRuntimeConfig({ ...publicEnv, KELANA_ENV: "unknown" }), /KELANA_ENV/);
@@ -77,6 +86,11 @@ test("local/test defaults, staging-only credentials, and public launch requireme
     ["ALLOW_RULEBOOK_SANDBOX_CHECKOUT", "1"], ["ALLOW_OFFICIAL_PREVIEW", "1"],
     ["MIDTRANS_SERVER_KEY", "SB-Mid-server-synthetic"], ["OSM_POI_MODE", "fixture"],
     ["CLOUDFLARE_API_TOKEN", "unpaired-synthetic-token"],
+    ["EMAIL_FROM", "Display<game@example.test>"],
+    ["GEOAPIFY_DAILY_CREDIT_LIMIT", "-1"], ["GEOAPIFY_DAILY_CREDIT_LIMIT", "1.25"],
+    ["NOMINATIM_API_URL", "https://nominatim.openstreetmap.org/search"],
+    ["OVERPASS_API_URL", "https://overpass-api.de/api/interpreter"],
+    ["OVERPASS_API_URL", "https://overpass.private.coffee/api/interpreter"],
     ["EMAIL_API_BASE_URL", "https://synthetic-secret@example.test"],
   ]) {
     assert.throws(() => readRuntimeConfig({ ...publicEnv, [name]: value }), (error) => {
@@ -108,6 +122,35 @@ test("hosted database roles survive restart and reject shared or unmarked stagin
   }
 });
 
+test("hosted Studio AI requires explicit approval settings and staging caps stay in staging", async () => {
+  const settings = {
+    CLOUDFLARE_ACCOUNT_ID: "fixture-account", CLOUDFLARE_API_TOKEN: "fixture-token",
+    STUDIO_AI_ENABLED: "1", STUDIO_AI_DAILY_ATTEMPTS: "5",
+    STUDIO_AI_ACCOUNT_DAILY_ATTEMPTS: "2", STUDIO_AI_CONCURRENT_ATTEMPTS: "1",
+  };
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, STUDIO_AI_ENABLED: "1" }), /CLOUDFLARE_ACCOUNT_ID/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, ...settings, STUDIO_AI_DAILY_ATTEMPTS: "" }), /STUDIO_AI_DAILY_ATTEMPTS/);
+  assert.throws(() => readRuntimeConfig({ ...publicEnv, ...settings, STUDIO_AI_CONCURRENT_ATTEMPTS: "33" }), /STUDIO_AI_CONCURRENT_ATTEMPTS/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, STUDIO_AI_DAILY_ATTEMPTS: "5" }), /STUDIO_AI_DAILY_ATTEMPTS/);
+  const scoped = Object.fromEntries(Object.entries(settings).map(([key, value]) => ["KELANA_STAGING_" + key, value]));
+  assert.equal(readRuntimeConfig({ ...stagingEnv, ...scoped }).providerEnv.STUDIO_AI_DAILY_ATTEMPTS, "5");
+
+  const app = (enabled) => listen({
+    runtimeMode: "staging", databasePath: ":memory:",
+    studioAi: { accountId: "fixture-account", apiToken: "fixture-token", enabled,
+      fetchImpl: () => assert.fail("health must not call the provider") },
+  });
+  for (const enabled of [undefined, true]) {
+    const server = await app(enabled);
+    try {
+      assert.equal((await (await request(server.url + "/api/health")).json()).studioAiMode,
+        enabled ? "live" : "template-fallback");
+    } finally {
+      await server.close();
+    }
+  }
+});
+
 test("proxy trust derives from the socket and requires HTTPS, configured Host and matching browser Origin", () => {
   const proxy = readRuntimeConfig(publicEnv).proxy;
   const request = { socket: { remoteAddress: "::ffff:127.0.0.1" }, headers: {
@@ -115,6 +158,17 @@ test("proxy trust derives from the socket and requires HTTPS, configured Host an
   } };
   assert.equal(trustedHttpsRequest(request, proxy), true);
   assert.equal(trustedHttpsRequest({ ...request, socket: { remoteAddress: "192.0.2.3" } }, proxy), false);
+  const forwarded = (value) => ({ ...request, headers: { ...request.headers, "x-forwarded-for": value } });
+  assert.equal(otpClientAddress(forwarded("192.0.2.31"), proxy), "192.0.2.31");
+  assert.equal(otpClientAddress(forwarded("2001:0db8:0:0:0:0:0:5"), proxy), "2001:db8::5");
+  for (const value of [undefined, "invalid", "192.0.2.31, 192.0.2.33"]) {
+    assert.equal(otpClientAddress(forwarded(value), proxy), "127.0.0.1");
+  }
+  assert.equal(otpClientAddress({ ...forwarded("192.0.2.31"), socket: { remoteAddress: "192.0.2.3" } }, proxy), "192.0.2.3");
+  const browserRequest = { ...request, headers: { ...request.headers, origin: undefined, "sec-fetch-site": "same-site" } };
+  assert.equal(trustedHttpsRequest({ ...browserRequest, method: "POST" }, proxy), false);
+  assert.equal(trustedHttpsRequest({ ...browserRequest, method: "GET" }, proxy), true);
+  assert.equal(trustedHttpsRequest({ ...request, method: "POST", headers: { ...request.headers, "sec-fetch-site": "same-origin" } }, proxy), true);
   for (const [name, value] of [
     ["host", "foreign.example.test"], ["x-forwarded-proto", "https,http"], ["origin", "https://foreign.example.test"],
   ]) {
@@ -140,7 +194,12 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     const config = readRuntimeConfig({ ...publicEnv, KELANA_DATABASE_PATH: databasePath });
     bindRuntimeDatabase(databasePath, "public");
     assert.throws(() => createSoloServer({ runtimeMode: "public" }), /public server options/);
-    const emailAdapter = { mode: "http-transactional", sendOtp() { throw new Error("Provider must not be called"); } };
+    let deliveredCode;
+    const emailAdapter = createHttpEmailOtpAdapter({ apiKey: "fixture-provider-key", fromEmail: "game@example.test",
+      fetchImpl: async (_url, init) => {
+        deliveredCode = JSON.parse(init.body).text.match(/\b\d{6}\b/)?.[0];
+        return Response.json({ id: "fixture-receipt" });
+      } });
     server = await listen({ databasePath, runtimeMode: "public", httpsProxy: config.proxy, secureCookie: config.secureCookie, emailAdapter });
     assert.equal((await request(server.url + "/api/health")).status, 403);
     const health = await request(server.url + "/api/health", { headers });
@@ -172,6 +231,27 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
       { type: "create-free-room", ...pack, qa: true }, { type: "start-draft-playtest", ...pack },
     ]) assert.equal((await post(server.url, body, headers)).status, 403);
     assert.equal((await request(server.url + "/api/rulebooks/midtrans-notification", { method: "POST", headers })).status, 403);
+    assert.equal(deliveredCode, undefined);
+
+    const auth = (path, body, extra = {}) => request(server.url + "/api/auth/" + path, {
+      method: "POST", headers: { ...headers, "X-Forwarded-For": "192.0.2.31", "Content-Type": "application/json", ...extra },
+      body: JSON.stringify(body),
+    });
+    const challenge = await auth("request-otp", { email: "public-user@example.test" });
+    assert.equal(challenge.status, 200);
+    const issued = await challenge.json();
+    assert.equal(issued.sandboxCode, undefined);
+    assert.match(deliveredCode, /^\d{6}$/);
+    const verified = await auth("verify-otp", { challengeId: issued.challengeId, code: deliveredCode });
+    assert.equal(verified.status, 200);
+    assert.equal(verified.headers.get("cache-control"), "no-store");
+    const sessionCookie = verified.headers.get("set-cookie");
+    for (const property of [/Path=\/api/, /HttpOnly/, /SameSite=Lax/, /; Secure/]) assert.match(sessionCookie, property);
+    const cookie = sessionCookie.split(";", 1)[0];
+    const logout = await auth("logout", {}, { Cookie: cookie });
+    assert.match(logout.headers.get("set-cookie"), /Max-Age=0; Secure/);
+    const me = await request(server.url + "/api/auth/me", { headers: { ...headers, Cookie: cookie } });
+    assert.equal((await me.json()).authenticated, false);
   } finally {
     await server?.close();
     await fixture?.close();

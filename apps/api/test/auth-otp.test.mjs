@@ -161,12 +161,15 @@ test("Production HTTP email adapter hides sandboxCode, redacts secrets/OTP in ev
   let failOnce = true;
   let capturedOtp = "";
   let seenAuthHeader = "";
+  const sentKeys = [];
   const emailAdapter = api.createHttpEmailOtpAdapter({
     apiKey: secretApiKey,
     fromEmail: "noreply@kelanaria.id",
     apiBaseUrl: "https://mail.sandbox.test",
     fetchImpl: async (_url, init) => {
       seenAuthHeader = String(init?.headers?.Authorization ?? "");
+      sentKeys.push(init.headers["Idempotency-Key"]);
+      assert.equal(init.redirect, "error");
       const payload = JSON.parse(String(init?.body ?? "{}"));
       const match = String(payload.text ?? "").match(/\b(\d{6})\b/);
       if (match) capturedOtp = match[1];
@@ -182,7 +185,7 @@ test("Production HTTP email adapter hides sandboxCode, redacts secrets/OTP in ev
     databasePath: ":memory:",
     now: () => clock.now,
     emailAdapter,
-    allowSandboxAuthOtp: false,
+    allowSandboxAuthOtp: true,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -192,7 +195,7 @@ test("Production HTTP email adapter hides sandboxCode, redacts secrets/OTP in ev
   const me = await client.get("/api/auth/me");
   assert.equal(me.body.allowSandboxOtp, false);
 
-  // First send hits simulated provider outage -> 503 and rolls back cooldown so immediate retry works
+  // A delivery failure permits retry within the retained rolling allowance.
   const failed = await client.post("/api/auth/request-otp", { email: "prod@example.com" });
   assert.equal(failed.status, 503);
   assert.equal(failed.body.error, "email-delivery-failed");
@@ -201,6 +204,8 @@ test("Production HTTP email adapter hides sandboxCode, redacts secrets/OTP in ev
   const retry = await client.post("/api/auth/request-otp", { email: "prod@example.com" });
   assert.equal(retry.status, 200);
   assert.equal(retry.body.sandboxCode, undefined, "Production mode must never expose sandboxCode");
+  assert.equal(sentKeys[1], retry.body.challengeId);
+  assert.notEqual(sentKeys[0], sentKeys[1]);
   assert.equal(seenAuthHeader, `Bearer ${secretApiKey}`);
   assert.match(capturedOtp, /^\d{6}$/);
 
@@ -219,6 +224,89 @@ test("Production HTTP email adapter hides sandboxCode, redacts secrets/OTP in ev
   });
   assert.equal(verified.status, 200);
   assert.equal(verified.body.user.email, "prod@example.com");
+
+  clock.now += 60_000;
+  const known = await client.post("/api/auth/request-otp", { email: "PROD@example.com" });
+  const unknown = await client.post("/api/auth/request-otp", { email: "new@example.com" });
+  for (const response of [known, unknown]) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Object.keys(response.body).sort(), ["challengeId", "expiresAt", "ok", "resendAvailableAt"]);
+  }
+  assert.equal(known.body.expiresAt, unknown.body.expiresAt);
+  assert.equal(known.body.resendAvailableAt, unknown.body.resendAvailableAt);
+});
+
+test("delivery failure consumes the rolling allowance and pending codes cannot authenticate", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "kelana-auth-send-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const databasePath = join(dir, "auth.sqlite");
+  const otp = api.authStore(databasePath);
+  try {
+    for (let i = 0; i < 5; i++) {
+      const attempted = otp.requestOtp({ email: `person${i}@example.test`, ipKey: "fixture-source", now: T0, deferDelivery: true });
+      assert.equal(attempted.ok, true);
+      assert.equal(otp.verifyOtp({ challengeId: attempted.challengeId, code: attempted.code, now: T0 }).ok, false);
+      assert.equal(otp.finishOtpDelivery(attempted.challengeId, false, T0), false);
+      assert.equal(otp.verifyOtp({ challengeId: attempted.challengeId, code: attempted.code, now: T0 }).ok, false);
+    }
+  } finally {
+    otp.close();
+  }
+  const restarted = api.authStore(databasePath);
+  try {
+    const email = "retry@example.test";
+    const ipKey = "fixture-source";
+    assert.equal(restarted.requestOtp({ email, ipKey, now: T0 + 15 * 60_000 - 1 }).error, "otp-rate-limited");
+    const newSend = restarted.requestOtp({ email, ipKey, now: T0 + 15 * 60_000, deferDelivery: true });
+    assert.equal(newSend.ok, true);
+    assert.equal(restarted.finishOtpDelivery(newSend.challengeId, true, newSend.expiresAt), false);
+    assert.equal(restarted.verifyOtp({ ...newSend, now: newSend.expiresAt }).ok, false);
+    for (let i = 0; i < 5; i++) {
+      const attempted = restarted.requestOtp({ email: "same@example.test", ipKey: `other-source-${i}`, now: T0 + 15 * 60_000, deferDelivery: true });
+      assert.equal(attempted.ok, true);
+      assert.equal(restarted.finishOtpDelivery(attempted.challengeId, false, T0 + 15 * 60_000), false);
+    }
+    assert.equal(restarted.requestOtp({ email: "SAME@example.test", ipKey: "other-source-new", now: T0 + 15 * 60_000 }).error, "otp-rate-limited");
+    const db = new DatabaseSync(databasePath);
+    try {
+      const rows = db.prepare("SELECT * FROM auth_otp_challenges").all();
+      assert.equal(rows.length, 6);
+      assert.ok(rows.every(row => row.delivery_state === "failed" && !row.code_hash && !row.salt));
+      assert.doesNotMatch(JSON.stringify(rows), /fixture-source|other-source/);
+    } finally {
+      db.close();
+    }
+  } finally {
+    restarted.close();
+  }
+});
+
+test("transactional provider rejects stalled, malformed and oversized receipts within one bounded attempt", async () => {
+  const input = { toEmail: "fixture-address@example.test", code: "918273", challengeId: "otp_fixture_private", expiresInMinutes: 10, at: T0 };
+  for (const [outcome, respond] of [
+    ["timeout", () => new Promise(() => {})],
+    ["timeout", () => new Response(new ReadableStream({}))],
+    ["invalid-response", () => Response.json({ status: "success" })],
+    ["invalid-response", () => new Response("x".repeat(16 * 1024 + 1))],
+    ["http-error", () => new Response("upstream quota", { status: 429 })],
+  ]) {
+    let signal;
+    const email = api.createHttpEmailOtpAdapter({ apiKey: "fixture-key", fromEmail: "game@example.test", timeoutMs: 25,
+      fetchImpl: async (_url, init) => { signal = init.signal; return respond(); } });
+    const start = performance.now();
+    assert.deepEqual(await email.sendOtp(input), { ok: false, error: "email-delivery-failed" });
+    assert.ok(performance.now() - start < 1000);
+    assert.ok(signal.aborted);
+    assert.equal(email.events.length, 1);
+    assert.equal(email.events[0].outcome, outcome);
+    assert.doesNotMatch(JSON.stringify(email.events), /fixture-address|fixture-key|otp_fixture_private|918273|upstream quota/);
+  }
+  const email = api.createHttpEmailOtpAdapter({ apiKey: "fixture-key", fromEmail: "game@example.test",
+    fetchImpl: async () => Response.json({ id: "private-message-identifier" }) });
+  for (let i = 0; i < 130; i++) assert.equal((await email.sendOtp(input)).ok, true);
+  assert.equal(email.events.length, 128);
+  assert.doesNotMatch(JSON.stringify(email.events), /private-message-identifier/);
 });
 
 test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap migration, and cross-device ownership across restarts", async (t) => {

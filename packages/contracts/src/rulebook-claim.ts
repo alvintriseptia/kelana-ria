@@ -695,6 +695,18 @@ export type ClaimTeamCardType =
   | "undercover" | "decoy" | "double-agent" | "wiretap" | "stakeout";
 
 export const CLAIM_TEAM_HAND_CAP = 5;
+export const CLAIM_TEAM_PHOTO_RETENTION_MS = 24 * 60 * 60 * 1000;
+export const CLAIM_TEAM_PHOTO_NOTICE =
+  "Foto yang diterima hanya dapat dilihat oleh anggota tim pengirim dan penyelenggara ruang saat ini untuk diskusi setelah permainan, tanpa metadata EXIF, dan dihapus otomatis paling lambat 24 jam waktu nyata setelah permainan berakhir.";
+
+export type ClaimTeamPhotoSummary = {
+  attemptId: string;
+  photoIndex: number;
+  teamId: string;
+  landmarkId: string;
+  submittedAt: number;
+  expiresAt: number;
+};
 
 export type ClaimTeamCardInstance = { instanceId: string; cardType: ClaimTeamCardType };
 
@@ -836,6 +848,7 @@ export type ClaimTeamChallengeView = {
       | Pick<ClaimPhotoProofPayload, "primitive" | "prompt">
     )[];
   } | null;
+  photoEvidenceNotice?: string;
   landmarks: {
     id: string;
     name: string;

@@ -90,6 +90,33 @@ export function json(
   response.end(payload);
 }
 
+export async function readBoundedJsonResponse(response: Response, signal: AbortSignal, byteLimit: number): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new SyntaxError("Missing response body");
+  const decoder = new TextDecoder();
+  let result = "";
+  let size = 0;
+  let done = false;
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  try {
+    while (!done) {
+      const chunk = await reader.read();
+      done = chunk.done;
+      if (done) break;
+      size += chunk.value.byteLength;
+      if (size > byteLimit) throw new SyntaxError("Response body is too large");
+      result += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(result + decoder.decode());
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    if (!done) cancel();
+    reader.releaseLock();
+  }
+}
+
 export function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

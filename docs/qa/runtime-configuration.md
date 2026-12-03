@@ -13,11 +13,19 @@ The Node API entry point reads `KELANA_ENV` once at startup. Configuration error
 
 For public mode set `KELANA_PUBLIC_ORIGIN` to the exact origin and `KELANA_TRUSTED_PROXY_IP` to the application's immediate TCP proxy peer. The proxy terminates TLS, forwards the canonical `Host`, and overwrites `X-Forwarded-Proto` with the verified protocol. Requests require the configured peer, host and `https` value. Any browser Origin header must match. Health probes use the same proxy path. Keep the upstream listener on a private interface. HTTPS profiles set Secure cookies automatically.
 
+For OTP throttling, the trusted proxy overwrites `X-Forwarded-For` with the single verified client IP. If there is an upstream CDN, configure the proxy to verify that peer before deriving the client IP. Ignore inbound forwarding headers from direct clients. Missing or invalid client IP metadata uses the TCP peer's shared limit. See the [email OTP runbook](transactional-email-otp.md).
+
 Provision separate database directories for staging and public. Both profiles claim the database role at startup. Staging rejects an unmarked database with existing tables. Use a fresh staging database when first adopting the profile. Public can adopt an existing unmarked production database at its explicit path. The role marker guards operator mistakes across restart and applies to hosted official seeding. Keep database and provider credentials in each environment's secret store.
 
 ## Providers
 
 Public requires `EMAIL_API_KEY` and `EMAIL_FROM`. Hosted URL overrides require HTTPS and exclude user information, query strings and fragments. Cloudflare needs both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` when enabled. Optional provider fields include `EMAIL_API_BASE_URL`, `CLOUDFLARE_AI_MODEL`, `CLOUDFLARE_AI_BASE_URL`, `GEOAPIFY_API_KEY`, `GEOAPIFY_MAPS_BASE_URL`, `GEOAPIFY_ROUTING_BASE_URL`, `OVERPASS_API_URL` and `NOMINATIM_API_URL`.
+
+Hosted Studio uses templates until the operator supplies `STUDIO_AI_ENABLED=1` and explicit attempt and concurrency caps. Staging prefixes those settings and the Cloudflare credentials with `KELANA_STAGING_`. See the [Studio AI budget and evaluation procedure](studio-ai-evaluation.md).
+
+Geoapify assets and route preparation share `GEOAPIFY_DAILY_CREDIT_LIMIT` on the configured database. Set it to `0` for offline operation. Hosted Overpass and Nominatim require configured endpoints approved for curation. See the [map provider and outage procedure](map-provider-boundary.md).
+
+Private operational metrics are off by default. For an authorized scraper set `KELANA_OPS_METRICS_TOKEN` or the staging-only `KELANA_STAGING_OPS_METRICS_TOKEN` in the secret store. See the [monitoring and capacity runbook](operational-monitoring.md).
 
 Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
 

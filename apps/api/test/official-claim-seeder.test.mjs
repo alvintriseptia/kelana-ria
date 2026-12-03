@@ -196,8 +196,8 @@ test("preview seeding isolates official bundles from public catalog, strips serv
   store.close();
   auth.close();
 
-  // Reopen server on same SQLite: Hide & Seek intact, official preview NOT in public catalog, answer keys stripped in Studio.
-  server = api.createSoloServer({ databasePath: dbPath, now: () => T0 + 120_000, allowSandboxAuthOtp: true });
+  // Use fresh device sessions after the rolling send window. The OTP allowance persists across restart.
+  server = api.createSoloServer({ databasePath: dbPath, now: () => T0 + 15 * 60_000, allowSandboxAuthOtp: true });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const origin2 = `http://127.0.0.1:${server.address().port}`;

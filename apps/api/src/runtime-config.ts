@@ -2,6 +2,11 @@ import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
 import { isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { normalizeEmail } from "./auth-store.js";
+import { parseMapDailyCredits } from "./map-budget.js";
+import { readOpsMetricsToken } from "./operational-metrics.js";
+import { isPublicOsmService } from "./osm-poi-curator.js";
+import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
 
 type Env = Record<string, string | undefined>;
 export type RuntimeMode = "local" | "test" | "staging" | "public";
@@ -19,7 +24,8 @@ const providerEndpoints = [
 ] as const;
 const providerSettings = [
   "EMAIL_API_KEY", "EMAIL_FROM", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-  "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
+  "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "GEOAPIFY_DAILY_CREDIT_LIMIT", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
+  "STUDIO_AI_ENABLED", ...studioAiBudgetSettings,
 ] as const;
 
 function invalid(...keys: string[]): never {
@@ -61,14 +67,23 @@ function validateUrl(value: string, key: string, https: boolean): URL {
 function validateProviders(env: Env, mode: RuntimeMode) {
   const hosted = mode === "staging" || mode === "public";
   for (const name of providerEndpoints) {
-    if (env[name]) validateUrl(env[name], name, hosted);
+    if (env[name]) {
+      const url = validateUrl(env[name], name, hosted);
+      if (hosted && (name === "NOMINATIM_API_URL" || name === "OVERPASS_API_URL") && isPublicOsmService(url)) invalid(name);
+    }
   }
   for (const name of ["EMAIL_API_KEY", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "GEOAPIFY_API_KEY", "MIDTRANS_SERVER_KEY"]) {
     if (env[name] && (/\s/.test(env[name]) || /^replace[-_ ]?me$/i.test(env[name]))) invalid(name);
   }
   if (Boolean(env.CLOUDFLARE_ACCOUNT_ID) !== Boolean(env.CLOUDFLARE_API_TOKEN)) invalid("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
+  if (flag(env, "STUDIO_AI_ENABLED")) {
+    if (!env.CLOUDFLARE_ACCOUNT_ID) invalid("STUDIO_AI_ENABLED", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
+    const missing = hosted ? studioAiBudgetSettings.filter(name => !env[name]) : [];
+    if (missing.length) invalid(...missing);
+  }
+  studioAiLimitsFromEnv(env);
   if (Boolean(env.EMAIL_API_KEY) !== Boolean(env.EMAIL_FROM) || (mode === "public" && !env.EMAIL_API_KEY)) invalid("EMAIL_API_KEY", "EMAIL_FROM");
-  if (env.EMAIL_FROM && !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(env.EMAIL_FROM)) invalid("EMAIL_FROM");
+  if (env.EMAIL_FROM && !normalizeEmail(env.EMAIL_FROM)) invalid("EMAIL_FROM");
   if (env.MIDTRANS_SERVER_KEY && (!env.MIDTRANS_SERVER_KEY.startsWith("SB-Mid-server-") || mode === "public")) invalid("MIDTRANS_SERVER_KEY");
 }
 
@@ -85,11 +100,14 @@ export function readRuntimeConfig(env: Env) {
     if (env.MIDTRANS_SANDBOX_SNAP_URL || env.MIDTRANS_SANDBOX_API_URL) invalid("MIDTRANS_SANDBOX_SNAP_URL", "MIDTRANS_SANDBOX_API_URL");
   }
   if (stage) {
-    const unscoped = ["KELANA_DATABASE_PATH", "RULEBOOK_DB_PATH", "SOLO_DATABASE_PATH", ...providerSettings].filter((name) => env[name]?.trim());
+    const unscoped = ["KELANA_DATABASE_PATH", "RULEBOOK_DB_PATH", "SOLO_DATABASE_PATH", "KELANA_OPS_METRICS_TOKEN", ...providerSettings].filter((name) => env[name]?.trim());
     if (unscoped.length) invalid(...unscoped);
   }
   const providerEnv: Env = Object.fromEntries(providerSettings.map((name) => [name, env[stage ? "KELANA_STAGING_" + name : name]?.trim()]));
   validateProviders(providerEnv, mode);
+  const mapDailyCredits = parseMapDailyCredits(providerEnv.GEOAPIFY_DAILY_CREDIT_LIMIT);
+  const opsSetting = stage ? "KELANA_STAGING_OPS_METRICS_TOKEN" : "KELANA_OPS_METRICS_TOKEN";
+  const opsMetricsToken = readOpsMetricsToken(env[opsSetting], opsSetting);
 
   const databaseKey = stage ? "KELANA_STAGING_DATABASE_PATH" : "KELANA_DATABASE_PATH";
   const databasePath = env[databaseKey]?.trim() || (!hosted ? env.SOLO_DATABASE_PATH?.trim() : undefined);
@@ -110,7 +128,7 @@ export function readRuntimeConfig(env: Env) {
   if (stage && !proxy && !["127.0.0.1", "::1", "localhost"].includes(host)) invalid("HOST", "KELANA_PUBLIC_ORIGIN");
   const development = mode === "local" && env.NODE_ENV === "development";
   return {
-    mode, providerEnv, proxy, host, port, databasePath,
+    mode, providerEnv, proxy, host, port, databasePath, mapDailyCredits, opsMetricsToken,
     secureCookie: Boolean(proxy) || cookieFlag,
     allowSimulatedLocation: flags.ALLOW_SIMULATED_LOCATION || development,
     allowHideSeekQa: flags.ALLOW_HIDE_SEEK_QA,
@@ -144,10 +162,25 @@ function normalizePeer(addr: string | undefined) {
   return addr?.toLowerCase().replace(/^::ffff:(?=\d+\.)/, "");
 }
 
+export function otpClientAddress(request: IncomingMessage, proxy?: HttpsProxy) {
+  const peer = normalizePeer(request.socket.remoteAddress) ?? "local";
+  const forwarded = request.headers["x-forwarded-for"];
+  if (!proxy || peer !== normalizePeer(proxy.peer) || typeof forwarded !== "string") return peer;
+  const address = forwarded.trim();
+  if (address.includes("%") || !isIP(address)) return peer;
+  const normalized = normalizePeer(address)!;
+  // Collapse textual variants of a single IPv6 address into one throttle bucket.
+  return isIP(normalized) === 6 ? new URL(`http://[${normalized}]`).hostname.slice(1, -1) : normalized;
+}
+
 export function trustedHttpsRequest(request: IncomingMessage, proxy: HttpsProxy): boolean {
   const expectedHost = new URL(proxy.origin).host;
+  const site = request.headers["sec-fetch-site"];
+  const trustedMutation = request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS" ||
+    site === undefined || site === "same-origin" || site === "none";
   return normalizePeer(request.socket.remoteAddress) === normalizePeer(proxy.peer) &&
     request.headers["x-forwarded-proto"] === "https" &&
     request.headers.host?.toLowerCase() === expectedHost &&
+    trustedMutation &&
     (request.headers.origin === undefined || request.headers.origin === proxy.origin);
 }

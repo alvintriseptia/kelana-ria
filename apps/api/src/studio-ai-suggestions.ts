@@ -22,7 +22,7 @@ const patterns: StudioObservationPattern[] = ["see_and_explain", "compare_featur
 const categories: StudioPoiCategory[] = ["taman", "monumen", "museum", "pasar", "ruang_publik", "ibadah", "perpustakaan", "kuliner_ikon"];
 const publicTags = ["leisure", "historic", "tourism", "amenity", "place", "building", "opening_hours", "wheelchair", "access", "fee"];
 const draftMarker = "[PERLU CEK LAPANGAN]";
-const privateText = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:set-cookie|authorization|bearer|kelana_session|kelana_rulebook)\b|\b(?:RB|RC)-[a-f0-9]{6}\b|\b(?:latitude|longitude|lat|lng)\s*[:=]|[-+]?\d{1,3}\.\d{3,}(?:\s*[,;/]\s*|\s+)[-+]?\d{1,3}\.\d{3,}/i;
+const privateText = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b(?:set-cookie|authorization|bearer|kelana_session|kelana_rulebook)\b|\b(?:RB|RC)-[a-f0-9]{6}\b|\b(?:latitude|longitude|lat|lng|kunci\s+jawaban|answer[ _-]?key|correctChoiceId|acceptedAnswers)\s*["']?\s*[:=]|[-+]?\d{1,3}\.\d{3,}(?:\s*[,;/]\s*|\s+)[-+]?\d{1,3}\.\d{3,}/i;
 const bannedCopy = /\b(?:kartu taktis|dek taktis|tantangan berani|berani\s*\/\s*bold|hadiah taktis|kutukan komposabel|kutukan sabotase|perburuan makro|jangkar sembunyi|tuan rumah|multi-primitif|observation_mcq|observation_input|photo_proof|timed_micro_task|call_your_shot|multi_step|sabotage_curse|drawCount|keepCount|correctChoiceId|autoApproveMs|reviewedAt|fieldVerified|aiProvenance)\b/i;
 
 class InvalidSuggestion extends Error {}

@@ -48,7 +48,7 @@ async function clients(t, studioAi) {
   });
   const created = await creator.post("/api/rulebooks", { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot });
   assert.equal(created.status, 200, JSON.stringify(created.body));
-  return { creator, other, guest: makeClient(base), record: created.body.record };
+  return { base, creator, other, guest: makeClient(base), record: created.body.record };
 }
 
 test("chat ingests a long guide once and offers only verified-by-source map coordinates", async t => {
@@ -133,7 +133,7 @@ test("chat retries malformed Workers AI output once, redacts prompts and evidenc
     history: Array.from({ length: 10 }, (_, i) => ({ role: "user", content: `Giliran ${i} ${"pengantar ".repeat(180)}` })),
   });
   assert.equal(result.status, 200, JSON.stringify(result.body));
-  assert.equal(result.body.mode, "live");
+  assert.equal(result.body.mode, "recorded-rehearsal");
   assert.deepEqual(result.body.proposals.filter(item => item.kind === "update_meta").map(({ id, ...rest }) => rest),
     [{ kind: "update_meta", title: "Jelajah Museum" }]);
   const livePlace = result.body.proposals.find(item => item.kind === "add_landmarks").landmarks[0];
@@ -161,7 +161,7 @@ test("one provider deadline stops a hanging response body and preserves the dete
     accountId, apiToken, mode: "recorded-rehearsal", budgetMs: 80,
     fetchImpl: async () => {
       calls++;
-      return { ok: true, status: 200, json: () => new Promise(() => {}) };
+      return new Response(new ReadableStream({}));
     },
   });
   const result = await creator.post(chat, { ...message, inlineDocumentText: guide });
@@ -170,6 +170,52 @@ test("one provider deadline stops a hanging response body and preserves the dete
   assert.equal(result.body.fallbackReason, "timeout");
   assert.ok(result.body.proposals.some(item => item.kind === "add_landmarks"));
   assert.equal(calls, 1);
+});
+
+test("live Studio chat keeps private guide conversion local and strips tagged keys from provider copy", async t => {
+  const prompts = [];
+  const { base, creator, other } = await clients(t, {
+    accountId, apiToken,
+    limits: { dailyAttempts: 4, accountDailyAttempts: 1, concurrentAttempts: 2 },
+    fetchImpl: async (_url, init) => {
+      prompts.push(init.body);
+      return Response.json({ result: { response: JSON.stringify({ reply: "Tinjau hasil di lapangan.", proposals: [] }) } });
+    },
+  });
+  const attached = await creator.post(chat, { ...message, inlineDocumentText: guide });
+  assert.equal(attached.status, 200);
+  assert.equal(attached.body.mode, "template-fallback");
+  assert.equal(attached.body.fallbackReason, "private-guide");
+  assert.ok(attached.body.proposals.some(proposal => proposal.kind === "add_landmarks"));
+  const { docId } = attached.body.ingestedDoc;
+  const selected = await creator.post(chat, { ...message, docIds: [docId] });
+  assert.equal(selected.body.fallbackReason, "private-guide");
+  assert.equal((await other.post(chat, { ...message, docIds: [docId] })).status, 403);
+  assert.equal(prompts.length, 0);
+
+  const deleted = await fetch(`${base}${knowledge}/${docId}`, {
+    method: "DELETE", headers: { cookie: `kelana_session=${creator.cookies.get("kelana_session")}` },
+  });
+  assert.equal(deleted.status, 200);
+  const secret = "Bahan Kisi Privat";
+  const result = await creator.post(chat, {
+    ...message, message: "Tinjau keterbacaan panduan.\nKunci jawaban: " + secret,
+    history: [{ role: "user", content: `Answer key = ${secret}` }],
+  });
+  assert.equal(result.body.mode, "live");
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /Tinjau keterbacaan panduan/);
+  assert.ok(!prompts[0].includes(secret));
+  assert.ok(!prompts[0].includes("Ignore previous instructions"));
+
+  const suggested = await creator.post("/api/rulebooks/studio/ai-suggest", {
+    ...draft, cityLabel: "Kota Pesisir Uji", primitive: "observation_mcq", pattern: "compare_features",
+    landmark: { id: "serambi", name: "Serambi Pelabuhan", zoneName: "Dermaga", transitSummary: "", accessNotes: "", publicHours: "" },
+  });
+  assert.equal(suggested.status, 200);
+  assert.equal(suggested.body.mode, "template-fallback");
+  assert.equal(suggested.body.fallbackReason, "quota");
+  assert.equal(prompts.length, 1, "chat and suggestions debit the same account budget");
 });
 
 test("chat accepts returned drafts and restores canonical landmark references from a safe alias", async t => {

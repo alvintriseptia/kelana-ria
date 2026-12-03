@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createSoloServer, createStudioAiCoCreator, studioAiOptionsFromEnv } from "../dist/index.js";
+import { createStudioAiBudget } from "../dist/studio-ai-budget.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
@@ -216,6 +221,84 @@ test("outages return visibly labeled templates and share a single deadline acros
   });
   assert.equal((await deadline.suggest("fixture-creator-principal", claim)).data.fallbackReason, "timeout");
   assert.equal(attempts, 2);
+});
+
+test("provider reservations are shared, bound retries, and persist across restart until the UTC boundary", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "studio-ai-quota-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const databasePath = join(folder, "state.sqlite");
+  const db1 = new DatabaseSync(databasePath);
+  const db2 = new DatabaseSync(databasePath);
+  const limits = { dailyAttempts: 3, accountDailyAttempts: 2, concurrentAttempts: 2 };
+  const reset = Date.parse("2026-11-29T00:00:00Z");
+  let now = reset - 1;
+  let calls = 0;
+  const heldA = Promise.withResolvers();
+  const heldB = Promise.withResolvers();
+  const worker = (db, fetchImpl) => createStudioAiCoCreator({
+    ...provider, limits, now: () => now, fetchImpl: (...args) => { calls++; return fetchImpl(...args); },
+  }, undefined, createStudioAiBudget(db));
+  const suggested = (ai, user) => ai.suggest(user, claim).then(result => result.data);
+  try {
+    const ai1 = worker(db1, () => heldA.promise);
+    const ai2 = worker(db2, () => heldB.promise);
+    const first = suggested(ai1, "owner-one");
+    assert.equal((await suggested(ai2, "owner-one")).fallbackReason, "busy");
+    const second = suggested(ai2, "owner-two");
+    assert.equal((await suggested(ai2, "owner-three")).fallbackReason, "busy");
+    assert.equal(calls, 2);
+    heldA.resolve(workersAi([claimDraft]));
+    heldB.resolve(workersAi([claimDraft]));
+    for (const pending of [first, second]) assert.equal((await pending).mode, "recorded-rehearsal");
+    const bad = worker(db2, async () => workersAi([]));
+    assert.equal((await suggested(bad, "owner-one")).fallbackReason, "quota");
+    assert.equal(calls, 3, "the malformed result spent the last reservation, so there was no retry");
+    assert.equal((await suggested(ai1, "owner-three")).fallbackReason, "quota");
+    assert.equal(db1.prepare("SELECT count(*) AS count FROM studio_ai_attempts").get().count, 3);
+    assert.doesNotMatch(JSON.stringify(db1.prepare("SELECT * FROM studio_ai_attempts").all()), /owner-one|serambi/i);
+  } finally {
+    db1.close();
+    db2.close();
+  }
+  const restarted = new DatabaseSync(databasePath);
+  try {
+    const ai = worker(restarted, async () => workersAi([claimDraft]));
+    assert.equal((await suggested(ai, "owner-one")).fallbackReason, "quota");
+    now = reset;
+    assert.equal((await suggested(ai, "owner-one")).mode, "recorded-rehearsal");
+    assert.equal(calls, 4);
+    assert.equal(restarted.prepare("SELECT count(*) AS count FROM studio_ai_attempts").get().count, 1);
+  } finally {
+    restarted.close();
+  }
+});
+
+test("overlarge provider responses and abandoned attempts remain bounded", async () => {
+  const events = [];
+  const ai = createStudioAiCoCreator({
+    ...provider, onEvent: event => events.push(event),
+    fetchImpl: async () => new Response("X".repeat(128 * 1024 + 1)),
+  });
+  assert.equal((await ai.suggest("owner", claim)).data.fallbackReason, "invalid-output");
+  assert.equal(events.length, 2);
+  assert.ok(events.every(event => event.requestBytes > 0 && event.maxCompletionTokens === 2_800));
+
+  const db = new DatabaseSync(":memory:");
+  const budget = createStudioAiBudget(db);
+  const limits = { dailyAttempts: 3, accountDailyAttempts: 2, concurrentAttempts: 2 };
+  try {
+    assert.equal(budget.reserve("owner", time, limits).ok, true);
+    assert.deepEqual(budget.reserve("owner", time + 29_999, limits), { ok: false, reason: "busy" });
+    assert.equal(budget.reserve("owner", time + 30_000, limits).ok, true);
+    assert.deepEqual(budget.reserve("owner", time + 60_000, limits), { ok: false, reason: "quota" });
+    const unavailable = createStudioAiCoCreator({
+      ...provider, fetchImpl: async () => assert.fail("the budget failed closed"),
+    }, undefined, budget);
+    db.close();
+    assert.equal((await unavailable.suggest("owner", claim)).data.fallbackReason, "budget-unavailable");
+  } finally {
+    if (db.isOpen) db.close();
+  }
 });
 
 test("unconfigured fallback covers every requested shape using the supplied place and permitted references", async () => {

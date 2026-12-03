@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -86,7 +86,8 @@ test("parseYoutubeVideoId and /api/health strictly parse DEMO_VIDEO_YOUTUBE_ID",
 });
 
 test("single-origin staticDir serves built PWA files on / and /catalog with cache headers and blocks path traversal", async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), "kelana-static-"));
+  const fixtureRoot = await mkdtemp(join(tmpdir(), "kelana-static-"));
+  const dir = join(fixtureRoot, "public");
   await mkdir(join(dir, "assets"), { recursive: true });
   await mkdir(join(dir, "licenses"), { recursive: true });
   await writeFile(join(dir, "index.html"), "<!doctype html><title>Kelana Ria</title>");
@@ -94,7 +95,10 @@ test("single-origin staticDir serves built PWA files on / and /catalog with cach
   await writeFile(join(dir, "manifest.webmanifest"), '{"name":"Kelana Ria","start_url":"/catalog"}');
   await writeFile(join(dir, "assets", "app-abc123.js"), "console.log('ok');");
   await writeFile(join(dir, "licenses", "maplibre-gl.txt"), "BSD-3-Clause");
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, ".internal.txt"), "private configuration fixture");
+  await writeFile(join(fixtureRoot, "internal.txt"), "private sibling fixture");
+  await symlink(join(fixtureRoot, "internal.txt"), join(dir, "assets", "internal.txt"));
+  t.after(() => rm(fixtureRoot, { recursive: true, force: true }));
 
   const server = createSoloServer({ databasePath: ":memory:", staticDir: dir });
   server.listen(0, "127.0.0.1");
@@ -111,6 +115,12 @@ test("single-origin staticDir serves built PWA files on / and /catalog with cach
     assert.equal(res.status, 200, `Expected 200 for ${spaPath}`);
     assert.match(res.headers.get("content-type") ?? "", /text\/html/);
     assert.equal(res.headers.get("cache-control"), "no-cache");
+    const policy = res.headers.get("content-security-policy");
+    assert.match(policy, /script-src 'self'/);
+    assert.match(policy, /frame-ancestors 'none'/);
+    assert.match(policy, /connect-src 'self'/);
+    assert.equal(res.headers.get("x-frame-options"), "DENY");
+    assert.match(res.headers.get("permissions-policy"), /geolocation=\(self\)/);
     assert.match(await res.text(), /Kelana Ria/);
   }
 
@@ -141,6 +151,11 @@ test("single-origin staticDir serves built PWA files on / and /catalog with cach
 
   const apiUnknown = await fetch(`${base}/api/does-not-exist`);
   assert.equal(apiUnknown.status, 404);
+  assert.match(apiUnknown.headers.get("content-security-policy"), /\bsandbox\b/);
+  for (const asset of ["/.internal.txt", "/assets/internal.txt"]) {
+    const result = await fetch(base + asset);
+    assert.equal(result.status, 404);
+  }
 
   // Verify the committed PWA manifest launches installed users straight into /catalog
   const webManifestPath = fileURLToPath(new URL("../../web/public/manifest.webmanifest", import.meta.url));

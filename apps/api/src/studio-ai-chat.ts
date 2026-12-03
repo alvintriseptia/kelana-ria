@@ -121,7 +121,7 @@ function mapProposals(
 }
 
 export function createStudioAiChat(ai: CoCreator, knowledge: Knowledge, osmOptions: OsmPoiCuratorOptions, now: () => number) {
-  return async (draft: StoredRulebookRecord, input: Record<string, unknown>, privateValues: string[]): Promise<ChatResult> => {
+  return async (creator: string, draft: StoredRulebookRecord, input: Record<string, unknown>, privateValues: string[]): Promise<ChatResult> => {
     const startedAt = now();
     const deadline = performance.now() + chatBudgetMs;
     const sanitize = (value: unknown) => typeof value === "string" ? ai.sanitizeReference(value, privateValues) : "";
@@ -210,7 +210,8 @@ export function createStudioAiChat(ai: CoCreator, knowledge: Knowledge, osmOptio
     const context = { format, cityLabel, zones, landmarks, pois, places: extracted, now: startedAt,
       secrets: privateValues, maxPlaces: geocodeLimit, model: ai.model, mode: ai.providerMode };
     const generation = await ai.generate({
-      kind: "studio-ai-chat", format, ragMetrics: metrics,
+      kind: "studio-ai-chat", creator, format, ragMetrics: metrics,
+      usesPrivateGuide: Boolean(docIds?.length || extracted.length || ragMetrics.docChunks),
       timeLimitMs: Math.max(0, Math.min(10_000, deadline - performance.now() - 3_000)),
       systemPrompt: promptRules, userMessage: quotePrompt(userInput),
       decode: (raw, providerSecrets) => parseStudioChatOutput(raw, { ...context, secrets: [...privateValues, ...providerSecrets] }),
@@ -273,7 +274,7 @@ export function createStudioAiChat(ai: CoCreator, knowledge: Knowledge, osmOptio
     return { ok: true, data: {
       ok: true, reply: generation.ok ? generation.data.reply : fallbackReply,
       proposals: [...map, ...proposals], unresolvedPlaces, ingestedDoc, ragMetrics: metrics,
-      mode: generation.ok ? "live" : "template-fallback",
+      mode: generation.ok ? ai.providerMode : "template-fallback",
       fallbackReason: generation.ok ? undefined : generation.reason,
       attribution: resolved.some(place => place.osmId) ? osmPlaceNameAttribution(now(), osmOptions) : undefined,
     } };

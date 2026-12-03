@@ -3,6 +3,7 @@ import http from "node:http";
 import { test } from "node:test";
 import sharp from "sharp";
 import * as api from "../dist/index.js";
+import { makeClient as makeAuthClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
 const compactSeek = api.loadOfficialSeekPacks()
@@ -20,6 +21,7 @@ async function startServer(clockRef) {
     midtrans: api.createRecordedMidtransAdapter(),
     allowRulebookSandboxCheckout: true,
     allowHideSeekQa: true,
+    allowSandboxAuthOtp: true,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
@@ -224,7 +226,7 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
     try {
       assert.equal(hostStream.status, 200);
       assert.match(hostStream.headers["content-type"] ?? "", /^text\/event-stream/i);
-      assert.equal(hostStream.headers["cache-control"], "no-cache, no-transform");
+      assert.equal(hostStream.headers["cache-control"], "private, no-store, no-transform");
       assert.equal(hostStream.headers["connection"], "keep-alive");
       assert.equal(hostStream.headers["x-accel-buffering"], "no");
       const initial = await hostStream.waitForEvent((ev) => ev.event === "rev");
@@ -235,6 +237,35 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
     }
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("a signed-in room stream stops before delivering updates after logout", { timeout: 5000 }, async () => {
+  const { server, port, baseUrl } = await startServer({ now: T0 });
+  try {
+    const host = makeAuthClient(baseUrl);
+    await signInWithSandboxOtp(host, "stream-host@kelana.test");
+    const created = await host.post("/api/rulebooks", {
+      type: "create-free-room", packId: compactSeek.packId, version: compactSeek.version, mode: "group",
+    });
+    assert.equal(created.status, 200);
+    const { roomCode } = created.body;
+    const stream = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`,
+      `kelana_session=${host.cookies.get("kelana_session")}`);
+    try {
+      assert.equal(stream.status, 200);
+      await stream.waitForEvent(event => event.event === "rev");
+      const before = stream.events.length;
+      assert.equal((await host.post("/api/auth/logout", {})).status, 200);
+      const joined = await makeAuthClient(baseUrl).post("/api/rulebooks", { type: "join-room", roomCode, name: "Guest" });
+      assert.equal(joined.status, 200);
+      await stream.endedPromise;
+      assert.equal(stream.events.length, before);
+    } finally {
+      stream.close();
+    }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 });
 

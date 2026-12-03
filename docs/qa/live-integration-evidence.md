@@ -54,6 +54,7 @@ Once external provider credentials are provisioned in the runtime environment (n
 export CLOUDFLARE_ACCOUNT_ID="..."
 export CLOUDFLARE_API_TOKEN="..."
 export GEOAPIFY_API_KEY="..."
+export KELANA_DATABASE_PATH="/approved/isolated/game.sqlite"
 npm run capture:integration --workspace @kelana-ria/api -- --require-live
 ```
 

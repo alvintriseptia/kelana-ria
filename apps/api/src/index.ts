@@ -30,6 +30,8 @@ import {
   type RedactedMidtransLifecycleEvent,
 } from "./midtrans-adapter.js";
 import { mapHandler, type MapProxyOptions } from "./map-http.js";
+import { createMapBudget } from "./map-budget.js";
+import { createOpsMetrics, opsMetricsPath, readOpsMetricsToken } from "./operational-metrics.js";
 import { rulebookHandler } from "./rulebook-http.js";
 import { rulebookStore } from "./rulebook-store.js";
 import { staticHandler } from "./static-http.js";
@@ -251,6 +253,7 @@ export {
   toPublicSeekListing,
   type AnyRulebookPack,
   type ClaimPublicListing,
+  type ClaimTeamPreviewListing,
   type HideSeekPublicListing,
   type RulebookPublicListing,
   type RulebookRoomPass,
@@ -318,6 +321,7 @@ export type GameServerOptions = {
   demoVideoYoutubeId?: string | null;
   osmPoi?: OsmPoiCuratorOptions;
   studioAi?: StudioAiOptions;
+  opsMetricsToken?: string;
 };
 
 export function createSoloServer({
@@ -339,6 +343,7 @@ export function createSoloServer({
   demoVideoYoutubeId = null,
   osmPoi,
   studioAi,
+  opsMetricsToken,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
   if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
@@ -346,21 +351,43 @@ export function createSoloServer({
       osmPoi?.mode === "fixture" || (studioAi?.mode && studioAi.mode !== "live"))) {
     throw new Error("Invalid runtime configuration: public server options");
   }
+  const token = readOpsMetricsToken(opsMetricsToken);
+  const ops = token ? createOpsMetrics(token, databasePath) : undefined;
   const auth = authStore(databasePath, { adminEmails });
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
-  const rulebooks = rulebookStore(databasePath, { midtrans, now, hasAccount: auth.hasUser });
+  const rulebooks = rulebookStore(databasePath, {
+    midtrans, now, hasAccount: auth.hasUser,
+    onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
+    onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
+    onClaimStorageError: ops?.sqliteError,
+    onPaymentReconciliationFailure: ops && (() => ops.count("paymentReconciliationFailures")),
+  });
   const handleAuth = authHandler({
     auth,
     emailAdapter: resolvedEmailAdapter,
     now,
     secureCookie,
     allowSandboxAuthOtp,
+    httpsProxy,
     onAuthenticated: (guestCredential, accountPrincipal, ts) =>
       rulebooks.migrateOwner(guestCredential, accountPrincipal, ts).migrated,
   });
   const studioCoCreator = createStudioAiCoCreator(
-    { ...studioAi, now: studioAi?.now ?? now }, rulebooks.studioKnowledge.retrieveStudioContext,
+    { ...studioAi, now: studioAi?.now ?? now,
+      enabled: publicRuntime || runtimeMode === "staging" ? studioAi?.enabled === true : studioAi?.enabled,
+      onEvent: ops ? event => {
+        if (event.outcome !== "accepted") ops.count("studioProviderFailures");
+        studioAi?.onEvent?.(event);
+      } : studioAi?.onEvent },
+    rulebooks.studioKnowledge.retrieveStudioContext,
+    ops ? {
+      reserve(...args: Parameters<typeof rulebooks.studioAiBudget.reserve>) {
+        const result = rulebooks.studioAiBudget.reserve(...args);
+        if (!result.ok) ops.count(result.reason === "quota" ? "studioQuota" : result.reason === "busy" ? "studioBusy" : "studioBudgetFailures");
+        return result;
+      },
+    } : rulebooks.studioAiBudget,
   );
   const handleRulebooks = rulebookHandler(
     rulebooks,
@@ -370,13 +397,21 @@ export function createSoloServer({
     allowRulebookSandboxCheckout,
     handleAuth.resolveUser,
     allowSandboxAuthOtp,
-    osmPoi,
+    runtimeMode === "public" || runtimeMode === "staging" ? { ...osmPoi, allowPublicEndpoints: false } : osmPoi,
     studioCoCreator,
     !publicRuntime,
+    ops?.trackStream,
   );
-  const handleMap = mapHandler(mapProxy);
+  const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
+    ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)
+    : undefined);
+  const handleMap = mapHandler({
+    ...mapProxy, budget: mapBudget,
+    onStorageError: ops?.sqliteError,
+    onRequestFailure: ops && (reason => ops.count(reason === "quota" ? "mapQuota" : "mapFailures")),
+  });
   const handleStatic = staticDir ? staticHandler(staticDir) : undefined;
-  const mapMode = mapProxy?.geoapifyApiKey?.trim() ? "geoapify-vector" : "offline-vector";
+  const mapMode = mapProxy?.geoapifyApiKey?.trim() && mapBudget && mapBudget.limit > 0 ? "geoapify-vector" : "offline-vector";
   const resolvedDemoVideoYoutubeId = parseYoutubeVideoId(demoVideoYoutubeId);
   const server = createServer({ requestTimeout: 15_000 }, async (request, response) => {
     try {
@@ -384,6 +419,14 @@ export function createSoloServer({
         return json(response, 403, { error: "https-origin-required" }, { "Cache-Control": "no-store" });
       }
       const url = new URL(request.url ?? "/", "http://localhost");
+      if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
+        response.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");
+      }
+      if (url.pathname === opsMetricsPath) {
+        return ops ? ops.handle(request, response, mapBudget)
+          : json(response, 404, { error: "not-found" }, { "Cache-Control": "no-store" });
+      }
+      ops?.trackResponse(url.pathname, response);
       if (request.method === "GET" && url.pathname === "/api/health") {
         json(response, 200, {
           ok: true,
@@ -395,7 +438,7 @@ export function createSoloServer({
           staticWeb: Boolean(handleStatic),
           allowSimulatedLocation: Boolean(allowSimulatedLocation),
           demoVideoYoutubeId: resolvedDemoVideoYoutubeId,
-        });
+        }, { "Cache-Control": "no-store" });
         return;
       }
       if (url.pathname === "/api/auth" || url.pathname.startsWith("/api/auth/")) {
@@ -449,7 +492,8 @@ export function createSoloServer({
       json(response, 404, { error: "not-found" });
     } catch (error) {
       if (request.aborted) return;
-      if (publicRuntime || runtimeMode === "staging") console.error("Game API request failed");
+      ops?.sqliteError(error);
+      if (publicRuntime || runtimeMode === "staging") console.error(JSON.stringify({ event: "game-api-request-failed" }));
       else console.error("Game API request failed", error);
       json(response, 500, { error: "server-error" });
     }
@@ -464,6 +508,7 @@ export function createSoloServer({
     handleRulebooks.closeStreams();
     rulebooks.close();
     auth.close();
+    mapBudget?.close();
   });
   return server;
 }
@@ -475,8 +520,12 @@ if (import.meta.main) {
     const env = process.env;
     const runtime = readRuntimeConfig(env);
     const { mode, providerEnv, proxy, databasePath } = runtime;
+    const studioAi = studioAiOptionsFromEnv(providerEnv);
     if (databasePath && (mode === "public" || mode === "staging")) bindRuntimeDatabase(databasePath, mode);
-    const providers = createProvidersFromEnv(providerEnv);
+    const mapBudget = providerEnv.GEOAPIFY_API_KEY
+      ? createMapBudget(databasePath ?? defaultDatabasePath, runtime.mapDailyCredits)
+      : undefined;
+    const providers = createProvidersFromEnv(providerEnv, { mapBudget });
     const defaultWebDist = fileURLToPath(new URL("../../web/dist", import.meta.url));
     const staticDir = env.WEB_DIST_DIR || (env.SERVE_WEB === "1" ? defaultWebDist : undefined);
     const server = createSoloServer({
@@ -499,12 +548,12 @@ if (import.meta.main) {
         mode: env.OSM_POI_MODE === "fixture" ? "fixture" : "live",
       },
       healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },
-      studioAi: studioAiOptionsFromEnv(providerEnv),
+      studioAi,
+      opsMetricsToken: runtime.opsMetricsToken,
       mapProxy: {
         geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
         geoapifyMapsBaseUrl: providerEnv.GEOAPIFY_MAPS_BASE_URL,
-        getRoutingRequestCount: () =>
-          providers.events.filter((event) => event.kind === "walking-route" && event.creditsUsed > 0).length,
+        budget: mapBudget,
       },
     });
     server.on("error", () => {

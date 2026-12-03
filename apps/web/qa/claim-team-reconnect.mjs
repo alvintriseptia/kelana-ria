@@ -6,7 +6,7 @@ import { createSoloServer } from "../../api/dist/index.js";
 import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
-export async function verifyClaimTeamReconnect(browser) {
+export async function verifyClaimTeamReconnect(browser, staticDir) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-browser-claim-"));
   const databasePath = join(directory, "claim.sqlite");
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
@@ -15,7 +15,7 @@ export async function verifyClaimTeamReconnect(browser) {
   let server;
   let port = 0;
   async function startServer() {
-    server = createSoloServer({ databasePath, allowSandboxAuthOtp: true, now: () => clock });
+    server = createSoloServer({ databasePath, staticDir, allowSandboxAuthOtp: true, now: () => clock });
     await new Promise(resolve => server.listen(port, "127.0.0.1", resolve));
     port = server.address().port;
   }
@@ -64,7 +64,7 @@ export async function verifyClaimTeamReconnect(browser) {
     const outsider = await accounts.outsider.context.request.get(origin + path);
     assert.equal(outsider.status(), 404);
     const page = await context.newPage();
-    await page.goto(origin + "/api/health");
+    await page.goto(origin + "/catalog");
     await page.evaluate(path => {
       window.claimTeamFeed = { revisions: [], openings: 0 };
       const source = new EventSource(path);
