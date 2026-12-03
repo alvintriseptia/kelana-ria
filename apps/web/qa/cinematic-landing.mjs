@@ -159,10 +159,10 @@ export async function exerciseCinematicLanding(browser, origin) {
       await page.getByRole("link", { name: "Lewati misi" }).click();
       assert.equal(new URL(page.url()).hash, "#jalur");
       await page.locator(".uj-paths button").last().click();
-      assert.match(
-        await page.locator(".uj-path-detail").textContent(),
-        /verifikasi lapangan/,
-      );
+      const claimFormatText = await page.locator(".uj-path-detail").innerText();
+      assert.match(claimFormatText, /landmark bersama tim/i);
+      assert.doesNotMatch(claimFormatText, /Solo\s*\/\s*Grup|Tim Dinamis|Klaim Zona|kuasai zona|Kunci zona/i);
+      assert.match(claimFormatText, /verifikasi lapangan/);
       assert.equal(
         await page.locator(".uj-path-detail a[href*='edition=']").count(),
         0,

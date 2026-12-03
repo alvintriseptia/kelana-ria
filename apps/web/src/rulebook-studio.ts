@@ -228,6 +228,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let packIdManual = false;
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let jsonBuffer = "";
+  let importCommunitySlug = "";
   let versions: StudioLibraryRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
@@ -444,6 +445,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     packIdManual = false;
     closeDeleteDraftDialog();
     jsonBuffer = "";
+    importCommunitySlug = "";
     validationErrors = errors;
     validationWarnings = [];
     saveFailed = false;
@@ -1245,6 +1247,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function handleStudioAuthRequired() {
     closeDeleteDraftDialog();
     clearStagedMapEdits();
+    importCommunitySlug = "";
     refreshSeq++;
     authRequired = true;
     authState = {
@@ -1566,11 +1569,20 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       </button>`).join("")}
     </div>`;
     if (view === "template") return renderCloneCard(templates.filter(item => item.format === format));
-    if (view === "import") return `<div class="rb-card" data-testid="json-tools-card">
+    if (view === "import") {
+      const ownedCommunities = communities.filter(community => community.role === "owner");
+      return `<div class="rb-card" data-testid="json-tools-card">
+      ${ownedCommunities.length ? `<label class="rb-field"><span>Pemilik draf</span>
+        <select id="st-import-community"><option value="">Pribadi</option>
+          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}"${community.slug === importCommunitySlug ? " selected" : ""}>${escapeText(community.name)}</option>`).join("")}
+        </select>
+        <small>Pilihan pemilik berlaku untuk ID paket baru. Edisi komunitas tersedia gratis (Rp0).</small>
+      </label>` : ""}
       <label class="rb-field"><span>Pilih Berkas JSON</span><input id="st-json-file" type="file" accept="application/json,.json"></label>
       <label class="rb-field"><span>JSON Bundel</span><textarea id="st-json-text" class="rb-json-area" placeholder='{"pack": {}, "snapshot": {}}'>${escapeText(jsonBuffer)}</textarea></label>
       <button type="button" class="primary" data-action="import-json" ${busy ? "disabled" : ""}>Impor &amp; Validasi JSON</button>
     </div>`;
+    }
     return `<div class="studio-home-stack">
       <div class="rb-card studio-home">
         <div class="studio-library-heading">
@@ -1606,7 +1618,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           <div class="studio-empty-quickstarts">
             <button type="button" class="studio-quickstart-btn" data-quickstart-format="claim-the-city" data-testid="studio-quickstart-claim">
               <span class="studio-quickstart-art">${formatHeroCardSvg("claim-the-city")}</span>
-              <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Templat prototipe</small></span>
+              <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Draf tim tanpa zona &amp; uji meja</small></span>
             </button>
             <button type="button" class="studio-quickstart-btn" data-quickstart-format="hide-and-seek" data-testid="studio-quickstart-seek">
               <span class="studio-quickstart-art">${formatHeroCardSvg("hide-and-seek")}</span>
@@ -1920,7 +1932,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
     const teamSetup = root.querySelector<HTMLElement>("[data-studio-tabletop]");
     const teamDraft = currentLibraryRecord();
-    if (teamSetup && teamDraft && isTeamDraft(teamDraft) && authState?.user) {
+    if (teamSetup && teamDraft && isTeamDraft(teamDraft) && (canManageDraft(teamDraft) || Boolean(teamDraft.isOfficial)) && authState?.user) {
       studioPanelUnmounts.push(mountClaimTabletopSetup(teamSetup, teamDraft.pack, authState.user.userId, teamDraft.tabletopPreset));
     }
     const record = currentDraft();
@@ -2565,13 +2577,16 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       </div>
       <div class="studio-titlebar">
         <div class="studio-draft-ident">
-          ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>` : ""}
+          ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>`
+            : teamDraft ? `<span class="studio-format-mark">${formatHeroCardSvg(teamDraft.format)}</span>` : ""}
           <div><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
           ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}${active.communitySlug ? ` · ${escapeText(draftCommunity(active)?.name ?? active.communitySlug)}` : ""}</p>`
+            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(draftCommunity(teamDraft)?.name ?? teamDraft.communitySlug)}` : ""}</p>`
             : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}</div>
         </div>
         ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
-        ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
+        ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>`
+          : teamDraft ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(teamDraft.status)}">${escapeText(statusLabel(teamDraft.status))}</span></div>` : ""}
       </div>
       ${!editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : ""}
     </header>`;
@@ -2596,21 +2611,28 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
 
     if (teamDraft) {
-      const { minTeams, maxTeams, minTeamSize, maxTeamSize } = teamDraft.pack.session;
+      const { minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs } = teamDraft.pack.session;
       const landmarkCount = teamDraft.pack.geography.landmarks.length;
+      const durationMinutes = Math.round(durationMs / 60_000);
       const officialPreview = Boolean(teamDraft.isOfficial);
+      const canStageTabletop = isEditable(teamDraft) && (canManageDraft(teamDraft) || officialPreview);
+      const communityName = teamDraft.communitySlug ? (draftCommunity(teamDraft)?.name ?? teamDraft.communitySlug) : "";
       bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
         <h3>${officialPreview ? "Pratinjau Edisi Resmi (Privat)" : "Draf tim"}</h3>
-        <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${landmarkCount} landmark</p>
-        <p>Kapten mewakili tim.</p>
+        <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${durationMinutes} menit · ${landmarkCount} landmark · tanpa zona</p>
+        <p>Kapten mewakili tim · Dek 60 kartu (maks 5 di tangan)${communityName ? ` · Komunitas ${escapeText(communityName)}` : ""}.</p>
         ${officialPreview
-          ? "<p>Bundel pratinjau resmi bersifat privat bagi koordinator; kunci jawaban tetap tersimpan di server.</p>"
-          : `<p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark.</p>
+          ? "<p>Bundel pratinjau resmi bersifat privat bagi koordinator; kunci jawaban tetap tersimpan di server. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>"
+          : `<p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>
         <div class="rb-actions">
           <button type="button" class="secondary" data-action="export-json">Ekspor bundel</button>
           <button type="button" class="primary" data-studio-view="import">Impor bundel</button>
         </div>`}
-        ${isEditable(teamDraft) ? '<div data-studio-tabletop></div>' : ""}
+        ${canStageTabletop
+          ? '<div data-studio-tabletop></div>'
+          : isEditable(teamDraft)
+            ? '<p data-testid="studio-claim-editor-note">Hanya pemilik komunitas yang dapat menyiapkan atau memulai ruang Uji Meja.</p>'
+            : ""}
       </section>`;
       return;
     }
@@ -2902,6 +2924,10 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   }, { signal });
 
   root.addEventListener("change", (event) => {
+    if (event.target instanceof HTMLSelectElement && event.target.id === "st-import-community") {
+      importCommunitySlug = event.target.value;
+      return;
+    }
     if (event.target instanceof HTMLSelectElement && event.target.matches("[data-zone-vertex]")) {
       selectZoneVertex(event.target.value === "" ? null : Number(event.target.value));
       return;
@@ -4259,6 +4285,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           pack: parsed.bundle.pack,
           snapshot: parsed.bundle.snapshot,
           rehashSnapshot: true,
+          ...(importCommunitySlug ? { communitySlug: importCommunitySlug } : {}),
         });
         if (res.ok && res.record) {
           const message = res.validation?.ok
@@ -4268,6 +4295,8 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
         } else {
           errorMsg = res.error === "validation-failed" ? "Aturan tim atau landmark belum valid."
             : res.error === "claim-team-lobby-exists" ? "Tutup lobi tim sebelum mengubah draf."
+            : res.error === "community-paid-disabled" ? "Edisi komunitas saat ini hanya tersedia gratis (harga Rp0)."
+            : res.error === "community-owner-only" ? "Hanya pemilik komunitas yang dapat membuat draf atas nama komunitas."
             : res.error ?? "Gagal mengimpor JSON.";
           if (res.validation?.errors.length) {
             validationErrors = res.validation.errors;
@@ -4472,6 +4501,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     if (accountChanged) {
       closeDeleteDraftDialog();
       clearStagedMapEdits();
+      importCommunitySlug = "";
     }
     if (accountChanged || next.user?.role !== "admin") {
       isAdmin = false;

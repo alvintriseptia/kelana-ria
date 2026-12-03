@@ -172,23 +172,10 @@ function EditionPracticeView({
   const range = claim?.checkInRadiusMeters
     ? `dalam radius ${claim.checkInRadiusMeters} meter`
     : "dalam radius landmark";
-  const players =
-    mode === "solo"
-      ? "1 pemain · Solo"
-      : playerRange(Math.max(2, edition.minPlayers), edition.maxPlayers);
+  const players = playerRange(Math.max(2, edition.minPlayers), edition.maxPlayers);
   const duration = claim ? formatTime(claim.durationMs ?? claim.durationMinutes * 60_000) : "";
-  const goal =
-    claim && mode === "solo" && claim.soloTargets
-      ? `Kunci ${claim.soloTargets.lockedLandmarks} landmark di setidaknya ${claim.soloTargets.distinctZones} zona dalam ${duration}.`
-      : `Kuasai zona terbanyak dalam ${duration}. Jika seri, bandingkan landmark terkunci lalu total landmark.`;
-  const weights =
-    claim?.claimWeight !== undefined && claim.lockWeight !== undefined
-      ? ` Klaim berbobot ${claim.claimWeight} dan kunci berbobot ${claim.lockWeight}.`
-      : "";
-  const claimResultText =
-    mode === "solo"
-      ? "Landmark ini menambah progresmu."
-      : `Tim dengan bobot landmark tertinggi menguasai zona.${weights}`;
+  const goal = `Kuasai landmark terbanyak dalam ${duration}. Jika seri, bandingkan jumlah penemuan unik tim.`;
+  const claimResultText = "Landmark ini dicatat sebagai penemuan unik dan menambah kepemilikan timmu.";
 
   const family = familySig.value;
   const clue = family ? clues[family] : undefined;
@@ -318,8 +305,8 @@ function EditionPracticeView({
         label: "Kirim jawaban",
       },
       {
-        title: "Landmark terkunci!",
-        text: `Jawaban tepat. Landmark ini jadi milikmu hingga ronde selesai. ${claimResultText}`,
+        title: "Landmark dikuasai!",
+        text: `Jawaban tepat. ${claimResultText}`,
         ...boardAction,
       },
     ];
@@ -595,12 +582,12 @@ function EditionPracticeView({
   useEffect(() => {
     if (inDeck) return;
     const overlay = boardRef.current?.querySelector<HTMLElement>(".ep-overlay");
-    const lockedPin = boardRef.current?.querySelector<HTMLElement>(".ep-pin-visual.locked");
+    const claimedPin = boardRef.current?.querySelector<HTMLElement>(".ep-pin-visual.claimed");
     const stopOverlay = overlay
       ? animatePop(overlay, { fromScale: 0.92, preset: "tactile" })
       : () => undefined;
-    const stopPin = lockedPin
-      ? animatePop(lockedPin, { fromScale: 0.72, preset: "bouncy" })
+    const stopPin = claimedPin
+      ? animatePop(claimedPin, { fromScale: 0.72, preset: "bouncy" })
       : () => undefined;
     return () => {
       stopOverlay();
@@ -740,11 +727,11 @@ function EditionPracticeView({
                   <span aria-hidden="true">◆</span>
                 </button>
               ) : (
-                <span class={`ep-pin-visual ${finished ? "locked" : ""}`} aria-hidden="true">
+                <span class={`ep-pin-visual ${finished ? "claimed" : ""}`} aria-hidden="true">
                   {finished ? "■" : "◆"}
                 </span>
               )}
-              <span class="ep-pin-caption">{finished ? "Terkunci" : "Landmark latihan"}</span>
+              <span class="ep-pin-caption">{finished ? "Dikuasai" : "Landmark latihan"}</span>
             </div>
           ) : (
             <span class="ep-point ep-reference" aria-hidden="true">
@@ -782,9 +769,7 @@ function EditionPracticeView({
           </>
         ) : claim && step === 3 ? (
           <p class="ep-score" role="status">
-            {mode === "solo" && claim.soloTargets
-              ? `1/${claim.soloTargets.lockedLandmarks} landmark terkunci · 1/${claim.soloTargets.distinctZones} zona`
-              : "1 zona dikuasai · 1 landmark terkunci"}
+            1 landmark dikuasai · 1 penemuan unik
           </p>
         ) : seek && family === "photo" && (step === 4 || step === 5) ? (
           <>

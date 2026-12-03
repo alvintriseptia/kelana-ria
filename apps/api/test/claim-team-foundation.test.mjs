@@ -123,3 +123,110 @@ test("E01a draft validation and authenticated lobby stay outside Claim gameplay 
   assert.equal((await send(organizer, "close-claim-team-lobby")).status, 200);
   assert.equal((await send(captain, "read-claim-team-lobby")).status, 404);
 });
+
+test("E11b community owner and editor permissions on zone-free Claim team drafts", async t => {
+  let now = 1_800_100_000_000;
+  const server = createSoloServer({ databasePath: ":memory:", allowSandboxAuthOtp: true, now: () => now });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const api = "/api/rulebooks";
+  const communities = "/api/rulebooks/communities";
+
+  async function account(name) {
+    now += 16 * 60_000;
+    const client = makeClient(origin);
+    const response = await signInWithSandboxOtp(client, `${name}@kelana.test`, name);
+    return { client, id: response.body.user.userId };
+  }
+  const owner = await account("comm-owner");
+  const editor = await account("comm-editor");
+  const playerB = await account("comm-player-b");
+  const slug = "komunitas-blok-m";
+
+  assert.equal((await owner.client.post(communities, {
+    type: "create",
+    slug,
+    name: "Komunitas Blok M",
+    description: "Uji draf tim komunitas.",
+    isPublic: false,
+  })).status, 200);
+  const invited = await owner.client.post(communities, {
+    type: "invite", slug, email: "comm-editor@kelana.test", role: "editor",
+  });
+  assert.equal(invited.status, 200);
+  assert.equal((await editor.client.post(communities, { type: "accept", token: invited.body.invite.token })).status, 200);
+
+  const packId = "comm-team-draft";
+  const paidBundle = claimTeamDraft(packId);
+  paidBundle.pack.meta.priceIdr = 25_000;
+  const paidAttempt = await owner.client.post(api, {
+    type: "save-draft", ...paidBundle, rehashSnapshot: true, communitySlug: slug,
+  });
+  assert.equal(paidAttempt.status, 400);
+  assert.equal(paidAttempt.body.error, "community-paid-disabled");
+
+  const freeBundle = claimTeamDraft(packId);
+  freeBundle.pack.meta.priceIdr = 0;
+  const editorCreate = await editor.client.post(api, {
+    type: "save-draft", ...freeBundle, rehashSnapshot: true, communitySlug: slug,
+  });
+  assert.equal(editorCreate.status, 400);
+  assert.equal(editorCreate.body.error, "community-owner-only");
+
+  const saved = await owner.client.post(api, {
+    type: "save-draft", ...freeBundle, rehashSnapshot: true, communitySlug: slug,
+  });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.equal(saved.body.record.communitySlug, slug);
+
+  // Community editor sees the draft in Studio and can save updates, but cannot stage tabletop rooms or delete it.
+  const editorStudio = await editor.client.get(`${api}?role=writer`);
+  assert.equal(editorStudio.status, 200);
+  assert.ok(editorStudio.body.versions.some(v => v.packId === packId && v.communitySlug === slug));
+
+  const editorUpdated = structuredClone(freeBundle);
+  editorUpdated.pack.meta.title = "Draf Tim Komunitas Revisi";
+  assert.equal((await editor.client.post(api, {
+    type: "save-draft", ...editorUpdated, rehashSnapshot: true,
+  })).status, 200);
+
+  const roster = [
+    { teamId: "tim-1", memberIds: [owner.id], captainId: owner.id },
+    { teamId: "tim-2", memberIds: [playerB.id], captainId: playerB.id },
+  ];
+  const lmId = freeBundle.pack.geography.landmarks[0].id;
+  const manifest = {
+    starts: [{ teamId: "tim-1", landmarkId: lmId }, { teamId: "tim-2", landmarkId: lmId }],
+    routes: [],
+    challenges: [],
+  };
+  const editorStage = await editor.client.post(api, {
+    type: "create-claim-team-lobby",
+    packId,
+    version: 1,
+    roomMode: "competitive-tabletop",
+    roster,
+    speed: 2,
+    manifest,
+  });
+  assert.equal(editorStage.status, 404);
+
+  const editorDelete = await editor.client.post(api, { type: "delete-draft", packId, version: 1 });
+  assert.equal(editorDelete.status, 403);
+
+  // Community owner can stage a private Competitive Tabletop room; public admission & submission stay closed.
+  const ownerStage = await owner.client.post(api, {
+    type: "create-claim-team-lobby",
+    packId,
+    version: 1,
+    roomMode: "competitive-tabletop",
+    roster,
+    speed: 2,
+    manifest,
+  });
+  assert.equal(ownerStage.status, 200, JSON.stringify(ownerStage.body));
+  assert.equal((await owner.client.post(api, { type: "submit-draft", packId, version: 1 })).body.error, "pack-unavailable");
+  assert.equal((await owner.client.post(api, { type: "create-free-room", packId, version: 1, mode: "group" })).body.error, "pack-unavailable");
+  assert.equal((await owner.client.post(api, { type: "close-claim-team-lobby", packId, version: 1, roomMode: "competitive-tabletop" })).status, 200);
+});

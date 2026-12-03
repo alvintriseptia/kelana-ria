@@ -32,7 +32,7 @@ const CUE_META: Record<PhaseCueKey, { icon: string; text: string }> = {
   },
   "claim-active": {
     icon: "◆",
-    text: "Pilih landmark di peta → Masuk radius & Check-in → Selesaikan tantangan untuk kuasai zona.",
+    text: "Pilih landmark di peta → Masuk radius & mulai tantangan → Rebut atau kunci landmark tim.",
   },
   "seek-lobby": {
     icon: "◎",
@@ -112,40 +112,24 @@ function guideSpec(ctx: QuickGuideContext): {
   steps: GuideStep[];
 } {
   if (ctx.format === "claim-the-city") {
-    const isSolo = ctx.mode === "solo";
     return {
       formatBadge: "◆ Claim the City",
-      roleBadge: isSolo ? "Solo" : "Grup",
-      heading: isSolo ? "Panduan Cepat · Claim Solo" : "Panduan Cepat · Claim Grup",
-      steps: isSolo
-        ? [
-            {
-              title: "Datangi & Check-in Landmark",
-              body: "Ketuk landmark di peta, jalan hingga masuk radius GPS, lalu ketuk Check-in Landmark.",
-            },
-            {
-              title: "Kunci Target Zona",
-              body: "Selesaikan tantangan lapangan untuk mengunci landmark sebelum waktu habis.",
-            },
-            {
-              title: "Gunakan Kartu Taktis",
-              body: "Buka tab Kartu untuk memakai kartu bonus yang kamu tarik saat mengunci titik.",
-            },
-          ]
-        : [
-            {
-              title: "Check-in & Rebut Landmark",
-              body: "Datangi titik di peta dan selesaikan tantangan untuk klaim atau merebutnya dari tim lawan.",
-            },
-            {
-              title: "Kuasai Zona Terbanyak",
-              body: "Tim dengan bobot landmark tertinggi di tiap zona unggul saat ronde berakhir.",
-            },
-            {
-              title: "Mainkan Kartu Taktis",
-              body: "Pasang perisai, gandakan bobot landmark, atau kirim kutukan ke tim lawan lewat tab Kartu.",
-            },
-          ],
+      roleBadge: "Tim",
+      heading: "Panduan Cepat · Claim Tim",
+      steps: [
+        {
+          title: "Jelajahi & Selesaikan Tantangan",
+          body: "Kapten tim mendatangi landmark di peta, memulai tantangan di lokasi, dan mencatat penemuan unik tim.",
+        },
+        {
+          title: "Kuasai Landmark Terbanyak",
+          body: "Skor dihitung dari jumlah landmark yang dikuasai saat waktu habis, dengan penemuan unik sebagai penentu seri.",
+        },
+        {
+          title: "Mainkan Kartu di Tab Kartu",
+          body: "Gunakan kartu pertahanan, penguatan, intel, atau gangguan langsung dari tab Kartu, serta 1 Token Kunci permanen saat di lokasi.",
+        },
+      ],
     };
   }
 
@@ -250,11 +234,11 @@ async function resolvePracticeEdition(ctx: QuickGuideContext): Promise<CatalogEd
       byline: "",
       priceIdr: 0,
       startName: "",
-      minPlayers: ctx.mode === "solo" ? 1 : 2,
-      maxPlayers: 4,
+      minPlayers: 4,
+      maxPlayers: 12,
       durationMinutes: 90,
       checkInRadiusMeters: 100,
-      soloTargets: ctx.mode === "solo" ? { lockedLandmarks: 4, distinctZones: 2 } : null,
+      soloTargets: null,
     };
   }
   return {

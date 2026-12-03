@@ -62,7 +62,7 @@
   background: #f1c76e; color: #18372f; box-shadow: 0 2px 5px #143d35ab;
 }
 .ep-pin-visual { margin: 7px; }
-.ep-pin-visual.locked { background: #0b5b4d; color: #f4ffed; border-radius: 7px; }
+.ep-pin-visual.claimed { background: #0b5b4d; color: #f4ffed; border-radius: 7px; }
 .ep-pin-caption {
   position: absolute; top: calc(100% + 1px); left: 50%; transform: translateX(-50%);
   background: #fafff6; padding: 2px 5px; border-radius: 4px; font-size: .72rem; font-weight: 750; white-space: nowrap;
