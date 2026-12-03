@@ -405,3 +405,17 @@ test("verified cancellation allows a fresh checkout and reconciles contradictory
   assert.deepEqual(fixture.paymentRows().counts, [0, 0, 0]);
   assert.deepEqual(fixture.paymentRows().exceptions.map(row => row.reason), ["closed-order-settlement"]);
 });
+
+test("a verified reversal with missing currency keeps a pending purchase in operator reconciliation", async t => {
+  const fixture = checkoutFixture(t);
+  await fixture.start();
+  const buyer = await fixture.signIn("fixture-reversal-buyer");
+  const attempt = "fixture-reversal-0001";
+  const { body: { order } } = await fixture.checkout("buy", attempt, buyer);
+  fixture.status.set(order.orderId, { transaction_status: "chargeback", currency: undefined });
+  assert.equal((await fixture.checkout("check-payment", attempt, buyer)).body.error, "payment-reconciliation-required");
+  fixture.status.set(order.orderId, { transaction_status: "settlement" });
+  assert.equal((await fixture.checkout("check-payment", attempt, buyer)).body.error, "payment-reconciliation-required");
+  assert.deepEqual(fixture.paymentRows().counts, [0, 0, 0]);
+  assert.deepEqual(fixture.paymentRows().exceptions.map(row => row.reason), ["amount-or-currency-mismatch", "provider-reversal"]);
+});

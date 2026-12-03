@@ -2256,13 +2256,14 @@ export function rulebookStore(
       sandbox: !production,
     };
     if (merchantScope) {
-      const reserved = transact(() => {
-        if (getOrderStmt.get(orderId) || pendingProductionPurchase.get(buyerHash, rec.packId, merchantScope, now)) return false;
+      const reservationError = transact(() => {
+        if (!approvedProductionProduct(getRecord(rec.packId, rec.version))) return "checkout-unavailable";
+        if (getEntitlementByOwnerPackStmt.get(buyerHash, rec.packId)) return "pack-already-owned";
+        if (getOrderStmt.get(orderId) || pendingProductionPurchase.get(buyerHash, rec.packId, merchantScope, now)) return "payment-pending";
         upsertOrderStmt.run(orderId, buyerHash, rec.packId, rec.version, JSON.stringify(order));
         reserveProductionOrder.run(orderId, merchantScope);
-        return true;
       });
-      if (!reserved) return { ok: false, error: "payment-pending" };
+      if (reservationError) return { ok: false, error: reservationError };
     }
 
     try {
@@ -2382,7 +2383,9 @@ export function rulebookStore(
       options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
-    if (status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR") {
+    const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
+    const amountOrCurrencyMismatch = status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR";
+    if (amountOrCurrencyMismatch && !reversal) {
       options.onPaymentReconciliationFailure?.();
       if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
       return { ok: false, error: "amount-or-currency-mismatch" };
@@ -2393,7 +2396,6 @@ export function rulebookStore(
         : status.transactionStatus === "capture" && status.fraudStatus === "accept")
       : status.transactionStatus === "settlement" ||
         (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
-    const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
     if (!production && !isSettled) return {
       ok: false,
       error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
@@ -2416,6 +2418,10 @@ export function rulebookStore(
         onCommit(() => pendingOrderRecords.delete(orderId));
       };
       if (reversal) {
+        if (amountOrCurrencyMismatch) {
+          options.onPaymentReconciliationFailure?.();
+          insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
+        }
         closePendingOrder();
         return queueException("provider-reversal");
       }
