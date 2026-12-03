@@ -93,6 +93,11 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
     if (session.tacticalDeckPreset !== undefined && session.tacticalDeckPreset !== "standard" && session.tacticalDeckPreset !== "no-fog-or-shields") {
       add("invalid-tactical-deck-preset", "session.tacticalDeckPreset", "Choose a supported tactical deck preset.");
     }
+    if (session.startPolicy !== undefined &&
+        (session.startPolicy !== "dispersed" || session.ownershipPolicy !== "first-claim" || session.durationMs !== 480 * 60_000 ||
+         session.maxTeams > 4 || session.maxTeamSize > 3)) {
+      add("invalid-dispersed-session", "session.startPolicy", "Dispersed starts require first-claim rules, eight hours, at most four teams and at most three players per team.");
+    }
   }
 
   const boundary = snapshot?.boundaryPolygon;
@@ -148,6 +153,9 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
       }
       ids.add(landmark.id);
       if (Object.hasOwn(landmark, "zoneId")) add("unsupported-claim-zone", `${path}.zoneId`, "Team Claim has no zones.");
+      if (landmark.district !== undefined && (!text(landmark.district, 1) || landmark.district.length > 100)) {
+        add("invalid-district", `${path}.district`, "Use a district label up to 100 characters.");
+      }
       if (landmark.interactionRadiusMeters !== undefined && (!positive(landmark.interactionRadiusMeters) ||
           landmark.interactionRadiusMeters < 10 || landmark.interactionRadiusMeters > 500)) {
         add("invalid-interaction-radius", `${path}.interactionRadiusMeters`, "Use a landmark radius between 10 and 500 meters.");

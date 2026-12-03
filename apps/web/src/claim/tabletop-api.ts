@@ -1,13 +1,13 @@
 import type {
   ClaimPlaytestReport, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
-  ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo,
+  ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo, ClaimTeamRoomMode,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
-export type TabletopKey = { packId: string; version: number; roomMode?: "competitive-tabletop" | "sandbox" };
-export type TabletopMatch = { map: ClaimTabletopMap } & (
-  | { scope: "team"; match: ClaimTeamChallengeView; movement: ClaimTabletopMovement }
-  | { scope: "organizer"; match: ClaimTeamMatchOverview; movement: null }
+export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode };
+export type TabletopMatch = { map: ClaimTabletopMap; movement: ClaimTabletopMovement | null } & (
+  | { scope: "team"; match: ClaimTeamChallengeView }
+  | { scope: "organizer"; match: ClaimTeamMatchOverview }
 );
 export type TabletopReply = {
   ok?: boolean;
@@ -15,21 +15,23 @@ export type TabletopReply = {
   revision?: number;
   started?: boolean;
   lobby?: ClaimTeamLobbyView;
-  room?: Exclude<ClaimTeamRoomInfo, { mode: "real-gps" }>;
+  room?: ClaimTeamRoomInfo;
+  field?: { map: ClaimTabletopMap };
   sandbox?: ClaimSandboxView;
   sandboxAudit?: ClaimSandboxAuditEntry[];
   report?: ClaimPlaytestReport;
   events?: ClaimTeamHistoryEvent[];
 } & ({
   scope: "team"; match: ClaimTeamChallengeView;
-  tabletop: { map: ClaimTabletopMap; movement: ClaimTabletopMovement };
+  tabletop?: { map: ClaimTabletopMap; movement: ClaimTabletopMovement };
 } | {
   scope: "organizer"; match: ClaimTeamMatchOverview;
-  tabletop: { map: ClaimTabletopMap; movement: null };
+  tabletop?: { map: ClaimTabletopMap; movement: null };
 } | { scope?: undefined });
 
 export function tabletopLink({ packId, version, roomMode }: TabletopKey) {
-  return "/?" + new URLSearchParams({ play: roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop", pack: packId, version: String(version) });
+  const play = roomMode === "real-gps" ? "claim-field-preview" : roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop";
+  return "/?" + new URLSearchParams({ play, pack: packId, version: String(version) });
 }
 
 export function sendTabletop(key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal) {
@@ -60,6 +62,11 @@ const errors: Record<string, string> = {
   "team-busy": "Selesaikan aktivitas tim yang sedang berlangsung terlebih dahulu.",
   "game-ended": "Waktu permainan sudah habis. Lihat hasil akhir.",
   "outside-radius": "Tim harus sudah tiba di landmark untuk melakukan aksi ini.",
+  "stale-fix": "Lokasi sudah kedaluwarsa. Coba lagi setelah berhenti di landmark.",
+  "wrong-answer": "Jawaban belum tepat. Lihat waktu tunggu di landmark ini atau pilih landmark lain.",
+  "invalid-photo": "Foto tidak dapat dibaca. Pilih foto lain dan kirim kembali.",
+  "photo-processing-failed": "Foto belum dapat diproses. Coba kirim kembali sebelum waktu habis.",
+  "photo-storage-unavailable": "Foto belum tersimpan. Coba kirim kembali sebelum waktu habis.",
   "not-landmark-owner": "Tim sudah tidak menguasai landmark ini.",
   "protection-ended": "Perlindungan landmark sudah berakhir. Kartu tetap di inventaris.",
   "protection-changed": "Perlindungan berubah. Periksa target dan pilih lagi.",
@@ -108,7 +115,8 @@ export function tabletopError(code?: string) {
 }
 
 export const TABLETOP_TEAMS = ["east", "west"] as const;
-export const teamName = (id: string) => id === "east" ? "Tim Timur" : id === "west" ? "Tim Barat" : id === "central" ? "Tim Tengah" : id;
+const teamNames = new Map([["east", "Tim Timur"], ["west", "Tim Barat"], ["central", "Tim Tengah"], ["north", "Tim Utara"]]);
+export const teamName = (id: string) => teamNames.get(id) ?? id;
 
 export function copyTabletopText(text: string, field: HTMLInputElement, done: () => void) {
   field.focus();

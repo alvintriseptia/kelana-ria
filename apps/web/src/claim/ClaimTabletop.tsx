@@ -3,9 +3,11 @@ import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
   AuthMeReply, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
+  ClaimTeamChallengeResponse, ClaimTeamRoomMode,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
+import { getLocation, LocationError } from "../device-location";
 import { fetchMapConfig } from "../map-config";
 import { createRoomEventBridge } from "../room-events";
 import { MapHost } from "../ui/MapHost";
@@ -19,8 +21,7 @@ import "./claim-tabletop.css";
 
 type Room = {
   lobby: ClaimTeamLobbyView;
-  speed: ClaimTeamRoomInfo["speed"];
-  ownershipPolicy?: ClaimTeamRoomInfo["ownershipPolicy"];
+  info: ClaimTeamRoomInfo;
   board: TabletopMatch | null;
   received: number;
   restored: boolean;
@@ -32,6 +33,7 @@ const duration = (ms: number) => {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 };
+const requiresLocation = new Set(["start", "submit", "wait", "activate-shield", "permanent-lock"]);
 
 export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const params = new URLSearchParams(location.search);
@@ -41,8 +43,11 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     return mountPreact(root, () => <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
   }
   const sandboxMode = params.get("play") === "claim-sandbox";
-  const title = sandboxMode ? "Sandbox fasilitator" : "Competitive Tabletop";
-  const key = { packId, version, roomMode: sandboxMode ? "sandbox" as const : "competitive-tabletop" as const };
+  const fieldMode = params.get("play") === "claim-field-preview";
+  const title = fieldMode ? "Uji lapangan privat" : sandboxMode ? "Sandbox fasilitator" : "Competitive Tabletop";
+  const roomMode: ClaimTeamRoomMode = fieldMode ? "real-gps" : sandboxMode ? "sandbox" : "competitive-tabletop";
+  const key = { packId, version, roomMode };
+  const eventPath = fieldMode ? "" : sandboxMode ? "sandbox/" : "tabletop/";
   const controller = new AbortController();
   const { signal: lifetime } = controller;
   const auth = signal<AuthMeReply | null>(null);
@@ -63,7 +68,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
 
   const bridge = createRoomEventBridge({
     signal: lifetime,
-    revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${sandboxMode ? "sandbox" : "tabletop"}/${packId}/${version}/events` },
+    revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${eventPath}${packId}/${version}/events` },
     getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: packId, stateRev: revision } : null,
     isBusy: () => busy.value,
     onSync: () => sync(),
@@ -95,6 +100,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           return;
         }
         const { lobby, room: info, started } = reply.data;
+        if (fieldMode && !info.briefing) {
+          admitted = false;
+          room.value = null;
+          error.value = "Tautan ini belum memiliki ruang uji lapangan dengan keberangkatan terpisah.";
+          return;
+        }
         let board: TabletopMatch | null = null;
         let sandbox: ClaimSandboxView | undefined;
         revision = Math.max(revision, reply.data.revision ?? 0);
@@ -112,8 +123,11 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             } else connection.value = tabletopError(data.error);
             return;
           }
-          board = data.scope === "team" ? { scope: data.scope, match: data.match, ...data.tabletop }
-            : { scope: data.scope, match: data.match, ...data.tabletop };
+          const map = fieldMode ? data.field?.map : data.tabletop?.map;
+          if (!map) throw new Error("Missing Claim room map");
+          const movement = data.tabletop?.movement ?? null;
+          board = data.scope === "team" ? { scope: data.scope, match: data.match, map, movement }
+            : { scope: data.scope, match: data.match, map, movement };
           sandbox = data.sandbox;
           revision = Math.max(revision, data.revision ?? 0);
         }
@@ -122,8 +136,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         admitted = true;
         recovering = false;
         connection.value = "";
-        room.value = { lobby, speed: info.speed, ownershipPolicy: info.ownershipPolicy,
-          board, received: performance.now(), restored, sandbox };
+        room.value = { lobby, info, board, received: performance.now(), restored, sandbox };
       } catch {
         if (current()) connection.value = "Ruang belum dapat diperbarui. Periksa koneksi lalu coba lagi.";
       } finally {
@@ -168,6 +181,11 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     error.value = "";
     try {
       if (lifetime.aborted || epoch !== accountEpoch) return;
+      if (fieldMode && action?.type && requiresLocation.has(action.type)) {
+        const fix = await getLocation();
+        if (lifetime.aborted || epoch !== accountEpoch) return;
+        fields = { ...fields, action: { ...action, fix } };
+      }
       const result = await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (!result.ok) error.value = tabletopError(result.data.error);
@@ -176,8 +194,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         audit.value = result.data.sandboxAudit ?? null;
       }
       return result.ok;
-    } catch {
-      if (!lifetime.aborted && epoch === accountEpoch) error.value = tabletopError();
+    } catch (cause) {
+      if (!lifetime.aborted && epoch === accountEpoch) error.value = cause instanceof LocationError ? cause.message : tabletopError();
     } finally {
       if (!lifetime.aborted) {
         await syncFlight;
@@ -191,7 +209,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   function TabletopRoom() {
     return <div class="claim-tabletop" data-testid="claim-tabletop">
       <header class="tabletop-header">
-        <div><h1>{title}</h1><p>Claim the City · Uji privat virtual{room.value ? ` · ${room.value.speed}×` : ""}</p></div>
+        <div><h1>{title}</h1><p>{fieldMode ? "Claim the City · GPS kapten" :
+          `Claim the City · Uji privat virtual${room.value ? ` · ${room.value.info.speed}×` : ""}`}</p></div>
         <details class="tabletop-menu">
           <summary>Lainnya</summary>
           <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
@@ -233,11 +252,20 @@ function Lobby({ room, act, busy }: { room: Room; act: Act; busy: boolean }) {
   const team = lobby.teams.find(team => team.teamId === lobby.teamId);
   return <section>
     <h2>Lobi {lobby.teams.length} tim</h2>
-    {room.ownershipPolicy === "first-claim"
+    {room.info.ownershipPolicy === "first-claim"
       ? <p>Tantangan pertama yang berhasil menguasai landmark secara permanen. Kuasai landmark terbanyak sebelum waktu habis. Jika seri, tim berbagi kemenangan.</p>
       : <p>Kuasai landmark terbanyak sebelum waktu habis. Penemuan menjadi penentu jika jumlah landmark dikuasai seri.</p>}
-    <p>Kapten memilih rute dan memulai tantangan. Perjalanan dan hasil dihitung oleh ruang virtual, tanpa GPS atau foto. Tim dapat menyimpan kartu dari tantangan yang berhasil.</p>
-    <p>Setelah sesi berakhir, penyelenggara dapat melihat ringkasan aktivitas untuk sesi dengan minimal tiga tim.</p>
+    {room.info.briefing && <section aria-label="Panduan keberangkatan">
+      <p>Tim boleh berangkat dari tempat berbeda. Waktu berjalan selama {room.info.briefing.durationMs / 3_600_000} jam sejak penyelenggara menekan Mulai pertandingan.</p>
+      <p>Rencanakan perjalanan saat terang. Cek jam buka, akses dan tarif MRT, KRL atau Transjakarta sebelum berangkat.</p>
+      <p>Berhenti di tempat aman sebelum memakai ponsel. Tim boleh beristirahat dan beribadah kapan saja. Waktu tetap berjalan.</p>
+    </section>}
+    {room.info.mode === "real-gps"
+      ? <p>Kapten memulai tantangan dan mengirim jawaban setelah tiba. Jika lokasi tutup atau sudah diklaim, pilih landmark lain.</p>
+      : <>
+        <p>Kapten memilih rute dan memulai tantangan. Perjalanan dan hasil dihitung oleh ruang virtual, tanpa GPS atau foto. Tim dapat menyimpan kartu dari tantangan yang berhasil.</p>
+        <p>Setelah sesi berakhir, penyelenggara dapat melihat ringkasan aktivitas untuk sesi dengan minimal tiga tim.</p>
+      </>}
     <ul class="tabletop-standings">
       {lobby.teams.map(item => <li key={item.teamId}>
         <strong>{teamName(item.teamId)}</strong> · {item.memberCount} pemain · {item.ready ? "Siap" : "Belum siap"}
@@ -316,6 +344,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
   audit: ClaimSandboxAuditEntry[] | null;
 }) {
   const { match, movement } = board;
+  const fieldMode = room.info.mode === "real-gps";
   const paused = room.sandbox?.paused ?? false;
   const team = board.scope === "team" ? board.match : null;
   const [tab, setTab] = useState<"map" | "score" | "cards">("map");
@@ -348,8 +377,9 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
     focusHistory.current = false;
     historyTitle.current?.focus();
   }, [events]);
-  const now = match.now + (paused ? 0 : Math.min(Math.max(0, frame - room.received), 8000) * room.speed);
+  const now = match.now + (paused ? 0 : Math.min(Math.max(0, frame - room.received), 8000) * room.info.speed);
   const point = match.landmarks.find(point => point.id === selected);
+  const placeInfo = board.map.landmarks.find(landmark => landmark.id === selected);
   const teamPoint = team?.landmarks.find(point => point.id === selected);
   const confirmingLock = Boolean(lockId && lockId === selected && teamPoint?.canRequestPermanentLock);
   useEffect(() => {
@@ -412,7 +442,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
     {room.sandbox?.facilitator && <SandboxControls
       targets={room.sandbox.facilitator} paused={paused} teams={room.lobby.teams}
       landmarks={board.map.landmarks} act={act} busy={busy || cardBusy} />}
-    {match.ended && <h2>Hasil akhir · {room.sandbox ? "Uji Sandbox" : "Uji virtual"}</h2>}
+    {match.ended && <h2>Hasil akhir · {fieldMode ? "Uji lapangan privat" : room.sandbox ? "Uji Sandbox" : "Uji virtual"}</h2>}
     {(!match.ended || team) && <nav class="tabletop-actions tabletop-tabs" aria-label="Tampilan pertandingan">
       {!match.ended && <button type="button" class="secondary" ref={mapTab} aria-pressed={tab === "map"} onClick={() => setTab("map")}>Peta</button>}
       {team && <button type="button" class="secondary" ref={cardsTab} aria-pressed={tab === "cards"} onClick={() => setTab("cards")}>
@@ -421,6 +451,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
       <button type="button" class="secondary" aria-pressed={tab === "score" || (match.ended && tab !== "cards")} onClick={() => setTab("score")}>Skor</button>
     </nav>}
     {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
+      fieldMode={fieldMode}
       progress={progress}
       onOpen={openPlace} busy={busy}
       onCancel={travel && playing ? () => action("cancel-travel") : undefined}
@@ -442,7 +473,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
     </section>}
     <section hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
       <div class={`tabletop-map-layout${point ? " tabletop-map-layout--selected" : ""}`}>
-        <TabletopMapView board={board} selected={selected} select={openPlace} />
+        <TabletopMapView board={board} selected={selected} select={openPlace} fieldMode={fieldMode} />
         {point && <section class="tabletop-place" id="tabletop-place" aria-labelledby="tabletop-place-title" onKeyDown={event => {
           if (event.key === "Escape") closePlace();
         }}>
@@ -451,9 +482,15 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
             <button type="button" class="secondary" onClick={closePlace}>Tutup detail landmark</button>
           </div>
           <p>{ownershipLabel(point)}{point.ownership.status === "protected" && ` · ${duration(point.ownership.protectedUntil - now)} perlindungan tersisa`}</p>
+          {placeInfo?.district && <p>Kecamatan {placeInfo.district}</p>}
+          {placeInfo?.publicHours && <p>Jam buka · {placeInfo.publicHours}</p>}
+          {placeInfo?.accessNotes && <p>{placeInfo.accessNotes}</p>}
           {attempt ? <div>
-            <h3>Tantangan virtual</h3>
-            <p>Server menghitung hasil tantangan. Waktu tersisa {duration(attempt.deadline - now)}.</p>
+            <h3>{fieldMode ? "Tantangan aktif" : "Tantangan virtual"}</h3>
+            <p>{!fieldMode && "Server menghitung hasil tantangan. "}Waktu tersisa {duration(attempt.deadline - now)}.</p>
+            {fieldMode && canPlay && abandonId !== attempt.id &&
+              <FieldAnswers key={attempt.id} attempt={attempt} busy={busy} notice={team.photoEvidenceNotice}
+                submit={responses => action("submit", { attemptId: attempt.id, responses })} />}
             {canPlay && (abandonId === attempt.id ? <div class="tabletop-confirm">
               <p ref={placeConfirmation} tabIndex={-1}>Jika dihentikan, tim harus menunggu 20 menit waktu permainan sebelum mencoba lagi di sini.</p>
               <div class="tabletop-actions">
@@ -484,13 +521,13 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
             {teamPoint?.cooldown && <p>Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
             {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
             {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
-            {team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
+            {!fieldMode && team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
             {team && team.permanentLockToken.status !== "unavailable" &&
               <p>Token kunci · {team.permanentLockToken.status === "available" ? "1 tersedia" : "Sudah digunakan"}</p>}
             {canPlay && !confirmingLock && <div class="tabletop-actions">
               {route && travel?.landmarkId !== point.id && <button type="button" class="primary" disabled={!playing || Boolean(team.attempt || team.claimRight)}
                 onClick={() => action("travel", { landmarkId: point.id })}>{travel ? "Ubah tujuan" : "Jalan ke sini"}</button>}
-              {movement?.atLandmarkId === point.id && !travel && <button type="button" class="primary"
+              {(fieldMode || movement?.atLandmarkId === point.id && !travel) && <button type="button" class="primary"
                 disabled={!playing || teamPoint?.eligibility !== "available"} onClick={() => action("start", { landmarkId: point.id })}>Mulai tantangan</button>}
               {teamPoint?.canRequestPermanentLock && <button type="button" class="secondary" ref={lockButton} disabled={!playing}
                 onClick={() => confirmLock(point.id)}>Kunci permanen</button>}
@@ -512,9 +549,11 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
       <div class="tabletop-landmarks" aria-label="Daftar landmark">
         {match.landmarks.map(landmark => {
           const activity = challengeActivityLabel(match.activeChallenges, landmark.id);
+          const district = board.map.landmarks.find(place => place.id === landmark.id)?.district;
           return <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
             onClick={() => openPlace(landmark.id)}>
             <strong>{landmark.name}</strong><span>{ownershipLabel(landmark)}</span>
+            {district && <span>Kecamatan {district}</span>}
             {team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === landmark.id &&
               <span>Detour · Tantangan diblokir</span>}
             {activity && <span>{activity}</span>}
@@ -548,17 +587,68 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
         : <button type="button" class="secondary" disabled={busy} onClick={async () => {
           focusHistory.current = true;
           if (!await act("read-claim-team-history")) focusHistory.current = false;
-        }}>{busy ? "Memuat riwayat…" : "Buka riwayat virtual"}</button>)}
+        }}>{busy ? "Memuat riwayat…" : fieldMode ? "Buka riwayat pertandingan" : "Buka riwayat virtual"}</button>)}
     </section>}
   </>;
 }
 
-function Activity({ team, travel, name, now, currentLandmarkId, busy, progress, onOpen, onCancel, onRight }: {
+function FieldAnswers({ attempt, busy, notice, submit }: {
+  attempt: NonNullable<ClaimTeamChallengeView["attempt"]>;
+  busy: boolean;
+  notice?: string;
+  submit: (responses: ClaimTeamChallengeResponse[]) => Promise<boolean | undefined>;
+}) {
+  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState("");
+  return <form class="tabletop-field-answers" onSubmit={async event => {
+    event.preventDefault();
+    if (busy || preparing) return;
+    const values = new FormData(event.currentTarget);
+    setPreparing(true);
+    setError("");
+    try {
+      const responses = await Promise.all(attempt.steps.map(async (step, index): Promise<ClaimTeamChallengeResponse> => {
+        const answer = values.get(String(index));
+        if (step.primitive === "observation_mcq") return { choiceId: String(answer) };
+        if (step.primitive === "observation_input") return { inputValue: String(answer) };
+        if (!(answer instanceof File) || !answer.size) throw new Error("Pilih foto sebelum mengirim jawaban.");
+        const { preparePhotoFile } = await import("../photo-capture");
+        return { photoBase64: (await preparePhotoFile(answer)).base64 };
+      }));
+      await submit(responses);
+    } catch {
+      setError("Foto belum dapat disiapkan. Pilih foto lain dan coba lagi.");
+    } finally {
+      setPreparing(false);
+    }
+  }}>
+    {attempt.steps.map((step, index) => step.primitive === "observation_mcq"
+      ? <fieldset key={index}>
+        <legend>{step.prompt}</legend>
+        {step.choices.map(choice => <label class="tabletop-field-choice" key={choice.id}>
+          <input type="radio" name={String(index)} value={choice.id} required /> {choice.label}
+        </label>)}
+      </fieldset>
+      : <label key={index}>{step.prompt}
+        {step.primitive === "photo_proof"
+          ? <input type="file" name={String(index)} accept="image/*" required />
+          : <input type="text" inputMode={step.inputMode === "number" ? "decimal" : "text"} name={String(index)} required />}
+      </label>)}
+    {notice && attempt.steps.some(step => step.primitive === "photo_proof") && <p>{notice}</p>}
+    {error && <p role="alert">{error}</p>}
+    <button type="submit" class="primary" disabled={busy || preparing}>
+      {busy || preparing ? "Mengirim jawaban…" : "Kirim jawaban"}
+    </button>
+  </form>;
+}
+
+function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, busy, progress, onOpen, onCancel, onRight }: {
   team: ClaimTeamChallengeView;
   travel: NonNullable<TabletopMatch["movement"]>["travel"] | undefined;
   name: (id: string) => string;
   now: number;
   currentLandmarkId?: string | null;
+  fieldMode: boolean;
   busy: boolean;
   progress: string;
   onOpen: (id: string) => void;
@@ -578,9 +668,10 @@ function Activity({ team, travel, name, now, currentLandmarkId, busy, progress, 
   return <aside class="tabletop-activity" aria-label="Aktivitas tim">
     <p role="status">
       {travel ? `Berjalan ke ${name(travel.landmarkId)}.`
-        : attempt ? `Tantangan virtual di ${name(attempt.landmarkId)} sedang berlangsung.`
+        : attempt ? `Tantangan${fieldMode ? "" : " virtual"} di ${name(attempt.landmarkId)} sedang berlangsung.`
         : claimRight ? `Hak klaim di ${name(claimRight.landmarkId)}.`
-        : currentLandmarkId ? `Tim berada di ${name(currentLandmarkId)}.` : "Tim berada di antara landmark."}
+        : currentLandmarkId ? `Tim berada di ${name(currentLandmarkId)}.`
+        : fieldMode ? "Pilih landmark tujuan dari peta atau daftar." : "Tim berada di antara landmark."}
     </p>
     {travel && <>
       <p>{duration(travel.arrivesAt - now)} hingga perkiraan tiba · {Math.ceil(travel.remainingMeters)} m tersisa</p>
@@ -646,7 +737,9 @@ function Activity({ team, travel, name, now, currentLandmarkId, busy, progress, 
   </aside>;
 }
 
-function TabletopMapView({ board, selected, select }: { board: TabletopMatch; selected?: string; select: (id: string) => void }) {
+function TabletopMapView({ board, selected, select, fieldMode }: {
+  board: TabletopMatch; selected?: string; select: (id: string) => void; fieldMode: boolean;
+}) {
   const handle = useRef<BoardMapHandle | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const { map, match, movement } = board;
@@ -656,12 +749,14 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
   const options: BoardMapUpdateOptions = {
     start: { ...map.start, name: "Titik awal draf", id: "start", x: 0, y: 0 },
     startSelectable: false,
+    hideStart: fieldMode,
     gameBoundary: map.boundary,
     selectedId: selected,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
       const label = [
         ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } }),
+        point.district ? `Kecamatan ${point.district}` : "",
         point.id === detourLandmarkId ? "Detour" : "",
         challengeActivityLabel(match.activeChallenges, point.id),
       ].filter(Boolean).join(" · ");
@@ -683,7 +778,7 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
   currentOptions.current = options;
   useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected]);
   return <>
-    <MapHost className="tabletop-map" ariaLabel="Peta virtual landmark" testId="tabletop-map" hidden={unavailable}
+    <MapHost className="tabletop-map" ariaLabel={fieldMode ? "Peta landmark" : "Peta virtual landmark"} testId="tabletop-map" hidden={unavailable}
       onMount={container => {
         const controller = new AbortController();
         void Promise.all([import("../board-map"), fetchMapConfig(controller.signal)]).then(([{ mountBoardMap }, config]) => {

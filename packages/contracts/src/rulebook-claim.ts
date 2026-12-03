@@ -520,6 +520,7 @@ export type ClaimTeamRules = {
   durationMs: number;
   ownershipPolicy?: ClaimTeamOwnershipPolicy;
   tacticalDeckPreset?: ClaimTeamTacticalDeckPreset;
+  startPolicy?: "dispersed";
 };
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
@@ -553,7 +554,10 @@ export type ClaimTabletopManifestInput = {
   routes: { from: string; to: string; path: GeoCoordinate[] }[];
   challenges?: { landmarkId: string; durationMs: number; successProbability: number }[];
 };
-export type ClaimTeamRoomInfo = { ownershipPolicy?: ClaimTeamOwnershipPolicy } & (
+export type ClaimTeamRoomInfo = {
+  ownershipPolicy?: ClaimTeamOwnershipPolicy;
+  briefing?: { startPolicy: "dispersed"; durationMs: number };
+} & (
   | { mode: "real-gps"; speed: 1 }
   | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
   | { mode: "sandbox"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
@@ -562,7 +566,7 @@ export type ClaimTeamRoomInfo = { ownershipPolicy?: ClaimTeamOwnershipPolicy } &
 export type ClaimTabletopMap = {
   start: GeoCoordinate;
   boundary: GeoCoordinate[];
-  landmarks: (GeoCoordinate & { id: string; name: string })[];
+  landmarks: (GeoCoordinate & { id: string; name: string; district?: string; accessNotes?: string; publicHours?: string })[];
 };
 
 export type ClaimTabletopMovement = {
@@ -623,6 +627,7 @@ export type ClaimTeamChallenge = {
 };
 
 export type ClaimTeamLandmarkDefinition = Omit<ClaimLandmarkDefinition, "zoneId"> & {
+  district?: string;
   interactionRadiusMeters?: number;
   challenge?: ClaimTeamChallenge;
 };
