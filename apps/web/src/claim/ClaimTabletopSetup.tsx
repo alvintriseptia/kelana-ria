@@ -50,7 +50,7 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
     </label>
     {roomMode === "sandbox"
       ? <p>Ruang uji terpisah. Fasilitator dapat mengatur waktu, posisi tim, kartu, dan hasil tantangan.</p>
-      : <p>Uji privat dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>}
+      : <p>Uji privat dari versi draf ini. Jalan dan tantangan virtual tanpa GPS.</p>}
     {preset && <p role="status">
       Rute jalan dan parameter tantangan bawaan kandidat privat ini sudah dimuat otomatis (perkiraan meja, belum terverifikasi lapangan). Tidak perlu impor JSON manual.
     </p>}

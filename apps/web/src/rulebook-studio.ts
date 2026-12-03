@@ -2611,7 +2611,8 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
 
     if (teamDraft) {
-      const { minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs } = teamDraft.pack.session;
+      const { minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs, tacticalDeckPreset } = teamDraft.pack.session;
+      const deckSize = tacticalDeckPreset === "no-fog-or-shields" ? 49 : 60;
       const landmarkCount = teamDraft.pack.geography.landmarks.length;
       const durationMinutes = Math.round(durationMs / 60_000);
       const officialPreview = Boolean(teamDraft.isOfficial);
@@ -2620,7 +2621,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
         <h3>${officialPreview ? "Pratinjau Edisi Resmi (Privat)" : "Draf tim"}</h3>
         <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${durationMinutes} menit · ${landmarkCount} landmark · tanpa zona</p>
-        <p>Kapten mewakili tim · Dek 60 kartu (maks 5 di tangan)${communityName ? ` · Komunitas ${escapeText(communityName)}` : ""}.</p>
+        <p>Kapten mewakili tim · Dek ${deckSize} kartu (maks 5 di tangan)${communityName ? ` · Komunitas ${escapeText(communityName)}` : ""}.</p>
         ${officialPreview
           ? "<p>Bundel pratinjau resmi bersifat privat bagi koordinator; kunci jawaban tetap tersimpan di server. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>"
           : `<p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>

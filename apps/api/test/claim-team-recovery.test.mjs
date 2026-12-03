@@ -22,7 +22,7 @@ const challenge = {
 };
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer()).toString("base64");
 
-async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [], ownershipPolicy } = {}) {
+async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [], ownershipPolicy, tacticalDeckPreset } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
   let databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
@@ -58,6 +58,7 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   const version = 1;
   const bundle = claimTeamDraft(packId);
   if (ownershipPolicy) bundle.pack.session.ownershipPolicy = ownershipPolicy;
+  if (tacticalDeckPreset) bundle.pack.session.tacticalDeckPreset = tacticalDeckPreset;
   const first = bundle.pack.geography.landmarks[0];
   Object.assign(first, { id: "L1", challenge: photo ? {
     ...challenge, steps: [...challenge.steps, { primitive: "photo_proof", prompt: "Private photo step." }],
@@ -126,15 +127,21 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   };
 }
 
-test("J01 private first-claim pins policy and commits one award and photo across racing requests and restart", async t => {
-  const f = await fixture(t, { ownershipPolicy: "first-claim", photo: true });
+test("J01/J03 private first-claim pins ownership and deck across racing requests and restart", async t => {
+  const f = await fixture(t, { ownershipPolicy: "first-claim", tacticalDeckPreset: "no-fog-or-shields", photo: true });
   assert.equal((await f.lobby("a")).body.room.ownershipPolicy, "first-claim");
   const changed = structuredClone(f.bundle);
   changed.pack.session.ownershipPolicy = "contestable";
+  changed.pack.session.tacticalDeckPreset = "standard";
   assert.equal((await f.send("host", "save-draft", changed)).body.error, "claim-team-lobby-exists");
   for (const actor of ["a", "b", "c"]) assert.equal((await f.ready(actor)).status, 200);
   assert.equal((await f.begin()).status, 200);
   assert.equal((await f.view("outsider")).status, 404);
+  for (const cardType of ["fog", "fragile-shield"]) {
+    const request = { cardType, instanceId: "absent", actionId: `excluded-${cardType}`, targetTeamId: "B", sacrificeId: "absent-payment" };
+    assert.equal((await f.action("a2", "activate-curse-card", request)).status, 403);
+    assert.equal((await f.action("a", "activate-curse-card", request)).body.error, "card-unavailable");
+  }
   const attempts = {};
   for (const actor of ["a", "b"]) {
     const started = await f.start(actor);
@@ -153,6 +160,14 @@ test("J01 private first-claim pins policy and commits one award and photo across
   assert.deepEqual(awarded.landmarks[0].ownership, { status: "claimed", ownerTeamId: winner.toUpperCase() });
   assert.equal(awarded.discoveries.length, 1);
   assert.equal(awarded.rewardOffers.length, 1);
+  const shield = { landmarkId: "L1", instanceId: "absent", actionId: "excluded-shield", expectedProtectedUntil: f.time(), fix: f.fix() };
+  assert.equal((await f.action(winner, "activate-shield", shield)).body.error, "shield-unavailable");
+  const deck = f.database(db => {
+    const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
+    return JSON.parse(payload).match.tacticalDeck;
+  });
+  assert.equal(deck.cards.length, 49);
+  assert.ok(deck.cards.every(card => !["fog", "fragile-shield", "shield"].includes(card.cardType)));
   assert.equal(cancelled.lastAttemptCancellation.attemptId, attempts[rival]);
   assert.equal(cancelled.landmarks[0].cooldown, undefined);
   assert.equal(cancelled.discoveries.length, 0);
@@ -1014,11 +1029,11 @@ test("C17/C19 field transport accepts the same non-location cards without GPS", 
   assert.equal(match.claimRight.status, "decision");
 });
 
-function seedDetourHand(f) {
+function seedDetourHand(f, preset) {
   return f.database(db => {
     const { payload } = db.prepare("SELECT payload FROM claim_team_rooms").get();
     const state = JSON.parse(payload);
-    const deck = createClaimTeamTacticalDeck(["A", "B", "C"], state.match.tacticalDeck);
+    const deck = createClaimTeamTacticalDeck(["A", "B", "C"], state.match.tacticalDeck, undefined, preset);
     const reservationId = "test-detour";
     const { cards } = deck.reserve("A", { reservationId, count: 60 });
     const played = cards.find(card => card.cardType === "detour");
@@ -1030,6 +1045,22 @@ function seedDetourHand(f) {
       sacrificeIds: sacrifices.map(card => card.instanceId) };
   });
 }
+
+test("J03 Detour targets only available landmarks in a first-claim room with the reduced deck", async t => {
+  const preset = "no-fog-or-shields";
+  const f = await fixture(t, { ownershipPolicy: "first-claim", tacticalDeckPreset: preset, extraOffsets: [0.003] });
+  for (const actor of ["a", "b", "c"]) assert.equal((await f.ready(actor)).status, 200);
+  assert.equal((await f.begin()).status, 200);
+  const request = seedDetourHand(f, preset);
+  await f.discover("c", "L1");
+  const view = async () => (await f.view("a")).body.match;
+  const before = await view();
+  assert.deepEqual(before.curse.targets.find(target => target.teamId === "B").detourLandmarkIds, ["L2", "L3"]);
+  const rejected = await f.action("a", "activate-curse-card", { ...request, landmarkId: "L1" });
+  assert.equal(rejected.body.error, "detour-target-unavailable");
+  assert.deepEqual((await view()).hand, before.hand);
+  assert.equal((await f.action("a", "activate-curse-card", { ...request, landmarkId: "L2" })).status, 200);
+});
 
 test("D10.2 Detour rejects an unreachable target or a reachable target with only unreachable alternatives", async t => {
   const f = await tabletopFixture(t, {

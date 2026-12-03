@@ -20,7 +20,7 @@ function reserve(deck, team, reservationId, count, exclude) {
 function conserve(deck, all) {
   const { cards, drawOrder } = deck.snapshot();
   assert.deepEqual(new Set(ids(cards)), new Set(all));
-  assert.equal(cards.length, 60);
+  assert.equal(cards.length, all.length);
   const byLocation = Object.groupBy(cards, card => card.location.kind);
   assert.equal(new Set(drawOrder).size, drawOrder.length);
   assert.deepEqual(new Set(drawOrder), new Set(ids(byLocation.draw ?? [])));
@@ -83,6 +83,30 @@ test("C16 reservation, full hand, replacement and release conserve instances acr
   const grouped = conserve(restored, original);
   assert.equal(grouped.hand.length, 5);
   assert.equal(grouped.discard.length, 5);
+});
+
+test("J03 the reduced deck conserves exactly the supported 49 instances through reshuffle and restore", () => {
+  const preset = "no-fog-or-shields";
+  const deck = createClaimTeamTacticalDeck(teams, undefined, seed, preset);
+  const { cards } = deck.snapshot();
+  const expected = makeDeck().snapshot().cards.filter(card => !["fog", "fragile-shield", "shield"].includes(card.cardType));
+  assert.deepEqual(cards, expected);
+  assert.equal(cards.length, 49);
+  assert.equal(new Set(cards.map(card => card.cardType)).size, 19);
+  const original = ids(cards);
+  const first = reserve(deck, "A", "all", 49);
+  assert.equal(first.length, 49);
+  assert.equal(deck.resolve("A", { reservationId: "all", keep: first.slice(0, 5), replace: [] }).ok, true);
+  const saved = deck.snapshot();
+  assert.throws(() => createClaimTeamTacticalDeck(teams, saved), /Invalid saved Claim tactical deck/);
+  const restored = createClaimTeamTacticalDeck(teams, saved, seed, preset);
+  for (const current of [deck, restored]) {
+    assert.equal(reserve(current, "B", "reshuffle", 49).length, 44);
+    const groups = conserve(current, original);
+    assert.equal(groups.reserved.length, 44);
+    assert.equal(groups.hand.length, 5);
+  }
+  assert.deepEqual(restored.snapshot(), deck.snapshot());
 });
 
 test("C16/C17 atomic payment and finish keep played provenance while reshuffle only draws eligible discard", () => {

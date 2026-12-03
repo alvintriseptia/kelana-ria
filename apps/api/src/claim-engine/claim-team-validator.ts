@@ -90,6 +90,9 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
     if (session.ownershipPolicy !== undefined && session.ownershipPolicy !== "contestable" && session.ownershipPolicy !== "first-claim") {
       add("invalid-ownership-policy", "session.ownershipPolicy", "Choose contestable or first-claim ownership.");
     }
+    if (session.tacticalDeckPreset !== undefined && session.tacticalDeckPreset !== "standard" && session.tacticalDeckPreset !== "no-fog-or-shields") {
+      add("invalid-tactical-deck-preset", "session.tacticalDeckPreset", "Choose a supported tactical deck preset.");
+    }
   }
 
   const boundary = snapshot?.boundaryPolygon;
