@@ -336,7 +336,7 @@ export async function exerciseCinematicLanding(browser, origin) {
   await page.goBack();
   assert.equal(await page.getByLabel("Jawaban observasi").inputValue(), "Api");
   const excluded =
-    /design-lab\/landing/;
+    /landing/;
   for (const f of [
     ".vite/manifest.json",
     "sw.js",
@@ -354,7 +354,7 @@ export async function exerciseCinematicLanding(browser, origin) {
     await readFile(join(root, "dist/sw.js"), "utf8"),
     /landing-page|festival-friends|landing-gsap|jakarta-print|blok-m-print/,
   );
-  assert.equal((await fetch(origin + "/design-lab/landing/")).status, 404);
+  assert.equal((await fetch(origin + "/landing/")).status, 404);
   report.passed.push("Landing unmount, chapter history, deep links and service worker isolation");
   console.log(JSON.stringify(report, null, 2));
   await writeFile(join(output, "journeys.json"), JSON.stringify(report, null, 2) + "\n");

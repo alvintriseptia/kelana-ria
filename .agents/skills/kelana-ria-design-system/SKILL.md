@@ -5,7 +5,7 @@ description: Use for substantial player or Studio visual design, motion, and vis
 
 # Design for exploration, not a generic dashboard
 
-Use the [canonical foundations](../../../docs/design-system/README.md#foundations) for visual roles and Studio/platform profiles. Load only the [gameplay](../../../docs/design-system/README.md#gameplay), [lifecycle](../../../docs/design-system/README.md#lifecycle), [motion](../../../docs/design-system/README.md#motion-and-feedback) or [Lab delivery](../../../docs/design-system/README.md#design-lab-and-delivery) section needed for the task. Find existing components in the [reuse inventory](../../../docs/design-system/reuse.md). Use earlier prototypes for regression examples. Follow [mobile QA](../mobile-pwa/SKILL.md) and [interaction behavior](../mobile-pwa/game-ui.md). Studio retains its [workspace concept](../../../docs/qa/studio-concept/README.md).
+Use the [canonical foundations](../../../docs/design-system/README.md#foundations) for visual roles and Studio/platform profiles. Load only the [gameplay](../../../docs/design-system/README.md#gameplay), [lifecycle](../../../docs/design-system/README.md#lifecycle), [motion](../../../docs/design-system/README.md#motion-and-feedback) section needed for the task. Find existing components in the [reuse inventory](../../../docs/design-system/reuse.md). Use earlier prototypes for regression examples. Follow [mobile QA](../mobile-pwa/SKILL.md) and [interaction behavior](../mobile-pwa/game-ui.md). Studio retains its [workspace concept](../../../docs/qa/studio-concept/README.md).
 
 For substantial behavior changes, resolve the task, navigation, states and
 recovery using [product design and UX](../product-design-and-ux/SKILL.md) before
