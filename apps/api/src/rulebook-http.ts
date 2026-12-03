@@ -1113,7 +1113,7 @@ export function rulebookHandler(
           type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "read-claim-team-match" ||
           type === "claim-team-match-action" || type === "claim-sandbox-control" || type === "read-claim-team-history" ||
-          type === "list-claim-team-photos" || type === "delete-claim-team-photos") {
+          type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos") {
         if (!allowPrivateFixtures) return json(response, 404, { error: "not-found" }, privateResponse);
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;

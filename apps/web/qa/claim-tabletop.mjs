@@ -472,6 +472,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
       click, fit, place, advance, cards, offer, walkTo, shortSuccess,
     };
     await verifySandboxControls(curseFixture);
+    await verifyPlaytestReports(curseFixture);
     await verifyChallengeAbandonment(curseFixture);
     await verifySharedFinish(curseFixture);
     await verifyFirstClaim(curseFixture);
@@ -496,6 +497,66 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await stopServer();
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+async function verifyPlaytestReports({ origin, version, draft, routes, east, west, member, click, fit, results }) {
+  async function openStudio(packId) {
+    await east.page.goto(`${origin}/?play=rulebook-studio`);
+    await east.page.locator(`button[data-draft="${packId}@${version}"]`).click();
+  }
+
+  await openStudio(draft.pack.meta.packId);
+  await click(east.page, "Lihat laporan uji privat");
+  await east.page.getByRole("status").getByText(/kurang dari 3 tim/).waitFor();
+
+  const bundle = structuredClone(draft);
+  const packId = "qa-studio-playtest-report";
+  bundle.pack.meta.packId = packId;
+  await east.send("save-draft", { ...bundle, rehashSnapshot: true });
+  await openStudio(packId);
+  await click(east.page, "Lihat laporan uji privat");
+  await east.page.getByRole("status").getByText("Belum ada sesi dimulai untuk mode ini.").waitFor();
+  await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
+  await east.page.getByText("Siapkan ruang privat", { exact: true }).click();
+  await east.page.getByLabel("Jumlah tim uji").selectOption("3");
+  await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
+  await east.page.getByRole("group", { name: "Tim Tengah" }).getByLabel("ID akun kapten").fill(member.user.userId);
+  await east.page.getByLabel("Rute jalan yang telah disiapkan").fill(JSON.stringify(routes));
+  const link = `${origin}/?play=claim-sandbox&pack=${packId}&version=${version}`;
+  await Promise.all([east.page.waitForURL(link), click(east.page, "Bekukan draf dan buat lobi")]);
+
+  const send = (actor, type, fields = {}, expected = 200) =>
+    actor.send(type, { packId, roomMode: "sandbox", ...fields }, expected);
+  for (const actor of [east, west, member]) await send(actor, "set-claim-team-ready", { ready: true });
+  await send(east, "start-claim-team-match");
+  const control = (type, fields = {}) => send(east, "claim-sandbox-control", {
+    actionId: `report-${type}`, action: { type, ...fields },
+  });
+  await control("pause");
+  const challenge = await send(east, "claim-team-match-action", {
+    action: { type: "start", landmarkId: bundle.pack.geography.landmarks[0].id, actionId: "report-challenge" },
+  });
+  await control("force-outcome", { teamId: "east", attemptId: challenge.attemptId, success: true });
+  await control("advance", { durationMs: bundle.pack.session.durationMs });
+  await send(member, "read-claim-playtest-report", {}, 404);
+
+  await openStudio(packId);
+  await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
+  await click(east.page, "Lihat laporan uji privat");
+  await east.page.getByRole("status").getByText("Laporan Sandbox tersedia.").waitFor();
+  const report = east.page.getByRole("region", { name: "Laporan uji privat" });
+  await report.getByText(/Kecepatan 2× · 3 tim mulai/).waitFor();
+  await report.getByText("1/1 selesai", { exact: true }).waitFor();
+  await report.getByRole("heading", { name: "Kontrol Sandbox yang diterima" }).waitFor();
+  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
+    await east.page.setViewportSize(viewport);
+    await fit(east.page);
+    await report.screenshot({ path: join(results, `claim-playtest-report-${viewport.width}.png`) });
+  }
+  await east.page.getByLabel("Mode uji privat").selectOption("competitive-tabletop");
+  await click(east.page, "Lihat laporan uji privat");
+  await east.page.getByRole("status").getByText("Belum ada sesi dimulai untuk mode ini.").waitFor();
+  assert.equal(await report.getByRole("heading", { name: "Kontrol Sandbox yang diterima" }).count(), 0);
 }
 
 async function verifySandboxControls({ origin, version, draft, routes, east, west, member, click, fit, place, results }) {

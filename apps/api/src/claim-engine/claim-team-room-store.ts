@@ -23,6 +23,7 @@ import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-mat
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 import { freezeTabletopManifest, isTabletopSpeed, type FrozenTabletopManifest } from "./claim-tabletop-manifest.js";
 import { createTabletopTravel, type TabletopTravelState } from "./claim-tabletop-travel.js";
+import { claimPlaytestReport } from "./claim-playtest-report.js";
 import { sampleTabletopChallenge } from "./claim-tabletop-sampling.js";
 
 type Edition = { pack: ClaimTeamRulebookPack; snapshot: GeoSnapshot };
@@ -673,6 +674,23 @@ export function createClaimTeamRoomStore({
           }
           insert.run(id, JSON.stringify(state), now());
           return accept({ lobby: lobbyView(lobby, key, actor, organizer), room: roomInfo(state) });
+        }
+        if (input.type === "read-claim-playtest-report") {
+          const mode = key.roomMode;
+          if (mode !== "competitive-tabletop" && mode !== "sandbox") return reject("invalid-request");
+          if (!organizer) return unavailable;
+          const state = row ? JSON.parse(row.payload) as Snapshot : undefined;
+          // Report only the committed snapshot. Reading never reconciles the clock or writes history.
+          const report = claimPlaytestReport(mode, state?.tabletop && Boolean(state.sandbox) === (mode === "sandbox")
+            ? {
+                speed: state.tabletop.speed,
+                startedAt: state.tabletop.startedAt,
+                result: state.match?.finalResult ?? null,
+                events: state.history,
+                audit: state.sandbox?.audit,
+              }
+            : undefined);
+          return accept({ report });
         }
         if (!row) return unavailable;
         const stored = JSON.parse(row.payload) as Snapshot;

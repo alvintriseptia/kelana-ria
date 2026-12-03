@@ -896,3 +896,22 @@ export type ClaimTeamChallengeView = {
   }[];
   discoveries: ClaimTeamDiscovery[];
 };
+
+export type ClaimPlaytestReport = {
+  mode: "competitive-tabletop" | "sandbox";
+  minimumTeams: number;
+} & (
+  | { state: "no-data" | "in-progress" | "insufficient-cohort" }
+  | {
+      state: "available";
+      speed: ClaimTabletopSpeed;
+      teamsStarted: number;
+      durationGameMs: number;
+      attempts: { started: number; succeeded: number; failed: number; canceled: number };
+      discoveries: number;
+      queueWait: { completedWaits: number; totalGameMs: number; acquired: number };
+      cardActivations: number;
+      result: { ownedLandmarks: number; winningTeams: number };
+      controls?: Record<ClaimSandboxAction["type"], number>;
+    }
+);
