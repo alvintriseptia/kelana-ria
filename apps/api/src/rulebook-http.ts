@@ -30,6 +30,7 @@ const cookieName = "kelana_rulebook";
 const SSE_KEEPALIVE_MS = 20_000;
 const knowledgePath = "/api/rulebooks/studio/knowledge";
 const productionNotificationPath = "/api/rulebooks/midtrans-production-notification";
+const operatorPaymentsPath = "/api/rulebooks/admin/payments";
 const chatPath = "/api/rulebooks/studio/ai-chat";
 const communityPath = "/api/rulebooks/communities";
 const fieldTestPath = "/api/rulebooks/field-tests";
@@ -227,8 +228,51 @@ export function rulebookHandler(
     return { cred: `user:${user.userId}`, user };
   }
 
+  async function operatorPayments(request: IncomingMessage, response: ServerResponse, url: URL) {
+    const admin = requireAdmin(request, response, now());
+    if (!admin) return;
+    if (!store.productionPaymentsEnabled) return json(response, 404, { error: "payment-operations-unavailable" }, privateResponse);
+    const invalid = () => json(response, 400, { error: "invalid-payment-request" }, privateResponse);
+    if (request.method === "GET") {
+      const orderId = url.searchParams.get("orderId");
+      const after = url.searchParams.get("after");
+      if (orderId === null) {
+        const queue = url.searchParams.get("queue");
+        if ((after !== null && !productionOrderIdPattern.test(after)) || (queue !== null && queue !== "exceptions")) return invalid();
+        return json(response, 200, store.operatorPaymentInventory(after ?? "", queue === "exceptions"), privateResponse);
+      }
+      const auditCursor = after === null ? 0 : Number(after);
+      if (!productionOrderIdPattern.test(orderId) || (after !== null && !/^\d{1,16}$/.test(after)) || !Number.isSafeInteger(auditCursor)) {
+        return invalid();
+      }
+      const record = store.operatorPaymentDetail(orderId, auditCursor);
+      return record ? json(response, 200, record, privateResponse) : json(response, 404, { error: "order-not-found" }, privateResponse);
+    }
+    if (request.method !== "POST") return json(response, 405, { error: "method-not-allowed" }, privateResponse);
+    if (!hasJsonBody(request)) return json(response, 415, { error: "invalid-payment-request" }, privateResponse);
+    const raw = await requestBody(request, 128 * 1024);
+    if (raw === undefined) return json(response, 413, { error: "invalid-payment-request" }, privateResponse);
+    let body: unknown;
+    try { body = JSON.parse(raw); } catch { return invalid(); }
+    if (!isObject(body) || Object.keys(body).length !== 3) return invalid();
+    const authorized = () => {
+      const user = resolveUser?.(request, undefined, now());
+      return user?.userId === admin.user.userId && user.role === "admin";
+    };
+    if (!authorized()) return json(response, 403, { error: "admin-required" }, privateResponse);
+    if (body.type === "daily-report") {
+      const report = store.operatorDailyPaymentReport(body.day, body.records);
+      return report ? json(response, "error" in report ? 422 : 200, report, privateResponse) : invalid();
+    }
+    if (body.type !== "check" || typeof body.orderId !== "string" || !productionOrderIdPattern.test(body.orderId) ||
+        typeof body.requestId !== "string" || !/^[\w-]{16,80}$/.test(body.requestId)) return invalid();
+    const result = await store.checkProductionPayment(body.orderId, admin.user.userId, body.requestId, now, authorized);
+    return json(response, result.ok ? 200 : result.status, result, privateResponse);
+  }
+
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const path = url.pathname;
+    if (path === operatorPaymentsPath) return operatorPayments(request, response, url);
     if (request.method === "GET" && path === fieldTestPath + "/compare") {
       const timestamp = now();
       const organizer = requireSignedIn(request, response, timestamp);
