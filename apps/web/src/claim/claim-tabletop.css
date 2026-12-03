@@ -87,6 +87,33 @@
   gap: 0.5rem;
 }
 
+.claim-lobby-panel {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--rb-line, #cbd9cf);
+  border-radius: 1rem;
+  background: var(--rb-surface, #fff);
+}
+.claim-invite-form { display: grid; gap: 0.75rem; max-width: 25rem; }
+.claim-invite-form > button { justify-self: start; }
+.claim-lobby-team-list, .claim-lobby-players {
+  display: grid;
+  gap: 0.55rem;
+  margin-block: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.claim-lobby-team-list > li {
+  min-width: 0;
+  padding: 0.7rem;
+  border: 1px solid var(--rb-line, #cbd9cf);
+  border-radius: 0.65rem;
+}
+.claim-lobby-team-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
+.claim-lobby-team-summary > span { font-size: 0.9rem; }
+.claim-lobby-panel > .lobby-invite-card { margin: 0; }
+.claim-lobby-panel > .lobby-invite-card .lobby-invite-code { overflow-wrap: anywhere; }
+
 .tabletop-field-answers { display: grid; gap: 0.6rem; }
 .tabletop-field-answers fieldset { min-width: 0; }
 .claim-tabletop .tabletop-field-choice {
@@ -230,8 +257,10 @@
 #tabletop-history { scroll-margin-top: 1rem; }
 .tabletop-card-inspection .tabletop-place { border-color: var(--ink); }
 .tabletop-card-feedback, .tabletop-effects {
-  border-inline-start: 3px solid var(--ink);
-  padding-inline-start: 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 0.55rem;
+  background: var(--card);
+  padding: 0.4rem 0.55rem;
 }
 .tabletop-score-feedback { animation: tabletop-settle 180ms ease-out both; }
 

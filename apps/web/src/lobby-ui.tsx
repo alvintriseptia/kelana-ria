@@ -77,6 +77,7 @@ export async function copyToClipboard(text: string): Promise<boolean> {
 export function LobbyInviteCard({
   roomCode,
   inviteUrl,
+  showInviteUrl = true,
   copiedCode,
   copiedLink,
   onCopyCode,
@@ -85,6 +86,7 @@ export function LobbyInviteCard({
 }: {
   roomCode: string;
   inviteUrl: string;
+  showInviteUrl?: boolean;
   copiedCode: boolean;
   copiedLink: boolean;
   onCopyCode: () => void;
@@ -162,11 +164,11 @@ export function LobbyInviteCard({
           Tampilkan QR
         </button>
       </div>
-      <div class="lobby-invite-url-row">
+      {showInviteUrl && <div class="lobby-invite-url-row">
         <a class="lobby-invite-url" href={inviteUrl} data-testid="invite-link">
           {inviteUrl}
         </a>
-      </div>
+      </div>}
     </section>
   );
 }

@@ -6,7 +6,7 @@ The Node API entry point reads `KELANA_ENV` once at startup. Configuration error
 | --- | --- |
 | `local` | Default, with a loopback bind and existing local SQLite path. Explicit QA flags enable the relevant tools. `NODE_ENV=development` retains the local simulated-location and OTP defaults. |
 | `test` | Explicit test profile or `NODE_ENV=test`. Supports deterministic flags and disposable data. Use `KELANA_DATABASE_PATH=:memory:` for command-line tests that need no persistence. |
-| `staging` | Requires an absolute `KELANA_STAGING_DATABASE_PATH`. Use a new staging database in a staging-only volume. The process records the database role and enforces it on restart. Serving through HTTPS uses the proxy configuration below. A stage without that configuration binds to loopback. |
+| `staging` | Requires an absolute `KELANA_STAGING_DATABASE_PATH`. Use a new staging database in a staging-only volume. The process records the database role and enforces it on restart. Jakarta Edition and Rediscover Blok M are playable from the catalog on startup. Serving through HTTPS uses the proxy configuration below. A stage without that configuration binds to loopback. |
 | `public` | Requires absolute `KELANA_DATABASE_PATH`, HTTPS origin, a trusted proxy address, and transactional email settings. `production` is a compatibility alias. `NODE_ENV=production` selects public if the application profile is absent. |
 
 ## HTTPS and data
@@ -29,7 +29,7 @@ Private operational metrics are off by default. For an authorized scraper set `K
 
 Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
 
-Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim admission remains denied. [Production Midtrans](midtrans-production.md) defaults to disabled and requires the approved merchant, channels and exact products. Live verification and activation require the approvals tracked in the production epic.
+Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim play requires an [approved release](../../README.md#official-edition-seeder-and-dummy-claim-cleanup). [Production Midtrans](midtrans-production.md) defaults to disabled and requires the approved merchant, channels and exact products. Live verification and activation require the approvals tracked in the production epic.
 
 ## Verification
 

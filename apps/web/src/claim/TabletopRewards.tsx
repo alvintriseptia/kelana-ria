@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamEspionageSelection, type ClaimTeamFilteringCard, type ClaimTeamFilteringSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
 import { animatePop } from "../game-motion";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
-import { teamName } from "./tabletop-api";
+import { ClaimTeamNames } from "./claim-team-names";
 import { cardNames, TabletopCardFace } from "./TabletopCardFace";
 import { CurseCardForm, isCurseInteractionCard } from "./TabletopCurseCards";
 
@@ -59,6 +59,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
   onCurseCard: (selection: ClaimTeamCurseSelection) => Promise<boolean | undefined>;
   onResolve: (offerId: string, keep: string[], replace: string[]) => Promise<boolean | undefined>;
 }) {
+  const teamName = useContext(ClaimTeamNames);
   const { rewardOffers, hand } = team;
   const presented = useRef<Set<string> | null>(null);
   if (!presented.current) presented.current = new Set(rewardOffers.map(offer => offer.id));

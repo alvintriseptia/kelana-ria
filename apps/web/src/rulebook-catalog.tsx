@@ -30,6 +30,8 @@ import {
 } from "./auth-modal";
 import { readRememberedGuestName } from "./guest-name";
 import { openJoinRoomModal } from "./join-room-modal";
+import { ClaimFieldSetup } from "./claim/ClaimFieldSetup";
+import { sendTabletop, tabletopError, tabletopLink } from "./claim/tabletop-api";
 import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
 import { createPlayerToast } from "./player-toast";
 import { mountPwaInstallPrompt } from "./pwa-install";
@@ -129,6 +131,9 @@ export type CatalogEdition = {
       format: "claim-the-city";
       schemaVersion?: "claim-city-rulebook-v1" | "claim-city-rulebook-v2";
       zoneFree?: boolean;
+      inviteLobby?: true;
+      ownershipPolicy?: ClaimTeamRules["ownershipPolicy"];
+      startPolicy?: ClaimTeamRules["startPolicy"];
       durationMinutes: number;
       durationMs?: number;
       checkInRadiusMeters: number;
@@ -299,6 +304,9 @@ function isJakartaCover(item: Edition) {
 function objective(item: Edition, mode: RulebookPlayMode) {
   if (item.format === "hide-and-seek") return "Waktu sembunyi akhir terlama menang.";
   if (isRedesignedClaim(item)) {
+    if (item.ownershipPolicy === "first-claim") {
+      return "Kuasai landmark terbanyak sebelum waktu habis. Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan.";
+    }
     return "Kuasai landmark terbanyak bersama tim sebelum waktu habis. Penemuan unik menjadi penentu jika seri.";
   }
   if (mode === "solo" && item.soloTargets) {
@@ -321,8 +329,8 @@ function buildFacts(item: Edition, mode: RulebookPlayMode, owned: boolean): [str
           ? `${price(item)} · Dimiliki`
           : `${price(item)} · Beli sekali`;
     return [
-      ["Titik awal", item.startName],
-      ["Tim", teamText],
+      ["Titik awal", item.startPolicy === "dispersed" ? "Berangkat dari lokasi masing-masing" : item.startName],
+      ["Tim", item.inviteLobby ? `Disarankan ${teamText}` : teamText],
       ...(item.landmarkCount ? [["Landmark", `${item.landmarkCount} lokasi · tanpa zona`] as [string, string]] : []),
       ...(travel ? [["Moda perjalanan", travel] as [string, string]] : []),
       ["Durasi ronde", `${item.durationMinutes} menit`],
@@ -501,7 +509,7 @@ function EditionCard({
       <div class="cat-card-copy">
         <h3>{editionTitle(item)}</h3>
         <p>
-          v{item.version} · {playerRange(item.minPlayers, item.maxPlayers)}
+          v{item.version} · {item.format === "claim-the-city" && item.inviteLobby ? "Tim fleksibel" : playerRange(item.minPlayers, item.maxPlayers)}
         </p>
         {item.community && <p class="cat-community-brand">{item.community.name}</p>}
         <div class="cat-card-footer">
@@ -611,7 +619,8 @@ function CatalogApp({
   const params = new URLSearchParams(location.search);
   const pack = params.get("edition");
   const previewPack = params.get("preview");
-  const version = Number(params.get("version"));
+  const requestedVersion = params.get("version");
+  const version = requestedVersion === null ? NaN : Number(requestedVersion);
 
   const initialCatalog = readStored<Catalog>(cacheKey);
   const catalogSig = useSignal<Catalog | undefined>(initialCatalog);
@@ -631,6 +640,7 @@ function CatalogApp({
   const freshSig = useSignal(false);
   const loadingSig = useSignal(true);
   const busySig = useSignal(false);
+  const claimSetupSig = useSignal<string>();
   const failedSig = useSignal(false);
   const inlineErrorSig = useSignal<{
     message: string;
@@ -647,7 +657,7 @@ function CatalogApp({
   const scrolledHashRef = useRef(false);
 
   const attemptKey = (m = modeSig.value) =>
-    `kelana-catalog-attempt:${JSON.stringify([pack, version, m])}`;
+    `kelana-catalog-attempt:${JSON.stringify([pack, selectedEdition()?.version ?? version, m])}`;
   const getAttempt = (m = modeSig.value) => {
     const attempt = attemptsRef.current.get(attemptKey(m)) ?? readStored<Attempt>(attemptKey(m));
     return attempt?.buyerAccountId && attempt.buyerAccountId !== authSig.value?.user?.userId ? undefined : attempt;
@@ -660,8 +670,12 @@ function CatalogApp({
     attemptVersionSig.value += 1;
   };
 
-  const selectedEdition = () =>
-    catalogSig.value?.editions.find((item) => item.packId === pack && item.version === version);
+  function selectedEdition() {
+    const editions = catalogSig.value?.editions;
+    if (requestedVersion !== null) return editions?.find(item => item.packId === pack && item.version === version);
+    return editions?.reduce<Edition | undefined>((latest, item) =>
+      item.packId === pack && (!latest || item.version > latest.version) ? item : latest, undefined);
+  }
   const isOwned = (packId: string) => Boolean(catalogSig.value?.ownedPackIds?.includes(packId));
   const entitlementFor = (packId: string) =>
     catalogSig.value?.entitlements?.find((entry) => entry.packId === packId);
@@ -986,6 +1000,36 @@ function CatalogApp({
       ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
     });
 
+  async function createInviteRoom(item: Edition, accountId: string) {
+    if (signal.aborted || busySig.value) return;
+    const storageKey = `kelana-claim-invite:${item.packId}:${item.version}:${accountId}`;
+    const requestId = readStored<string>(storageKey) ?? crypto.randomUUID();
+    store(storageKey, requestId);
+    const key = { packId: item.packId, version: item.version, roomMode: "real-gps" as const };
+    busySig.value = true;
+    inlineErrorSig.value = null;
+    try {
+      const { ok, status, data } = await sendTabletop(key, "create-public-claim-lobby", { requestId, setup: "invite" }, signal);
+      if (signal.aborted) return;
+      if (ok && data.publicRoom) {
+        store(storageKey, undefined);
+        options.navigate(tabletopLink({ ...key, publicRoom: data.publicRoom }, true));
+      } else if (status === 401) {
+        openAuthModal({ onSignedIn: user => void createInviteRoom(item, user.userId) });
+      } else {
+        inlineErrorSig.value = { message: tabletopError(data.error), tone: "error", area: "screen" };
+      }
+    } catch {
+      if (!signal.aborted) inlineErrorSig.value = { message: tabletopError(), tone: "error", area: "screen" };
+    } finally {
+      busySig.value = false;
+    }
+  }
+
+  function joinRoom() {
+    openJoinRoomModal({ signal, authState: authSig.value, onJoined: options.openRoom, onClaimInvite: options.navigate });
+  }
+
   const offlineNode = failedSig.value ? (
     <div class="cat-message" role="status">
       Katalog belum bisa diperbarui. Periksa koneksi.{" "}
@@ -1193,6 +1237,14 @@ function CatalogApp({
     }
 
     const entitlement = entitlementFor(item.packId);
+    const inviteLobby = item.format === "claim-the-city" && item.inviteLobby;
+    const claimEdition = !inviteLobby && item.format === "claim-the-city" && isRedesignedClaim(item) &&
+      item.minTeams && item.maxTeams && item.minTeamSize && item.maxTeamSize && item.durationMs ? {
+        packId: item.packId, version: item.version, minTeams: item.minTeams, maxTeams: item.maxTeams,
+        minTeamSize: item.minTeamSize, maxTeamSize: item.maxTeamSize, durationMs: item.durationMs,
+        ...(item.startPolicy !== "dispersed" && { startName: item.startName }),
+      } : undefined;
+    const editionKey = `${item.packId}@${item.version}`;
     const isProductionAttempt = currentAttempt?.order?.paymentMode === "midtrans-production";
     const order = !isProductionAttempt || freshSig.value ? currentAttempt?.order : undefined;
     const redirect = order?.snapRedirectUrl;
@@ -1212,6 +1264,18 @@ function CatalogApp({
           {backLink}
           <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
         </div>
+
+        {inviteLobby && <div class="cat-actions" aria-busy={busySig.value}>
+          <button type="button" class="primary" data-cat-action="play" disabled={busySig.value || !freshSig.value}
+            onClick={() => {
+              const user = authSig.value?.user;
+              if (user) void createInviteRoom(item, user.userId);
+              else openAuthModal({ reason: "Masuk dengan email untuk membuat ruang. Teman bisa bergabung sebagai tamu.",
+                onSignedIn: user => void createInviteRoom(item, user.userId) });
+            }}>{busySig.value ? "Membuat ruang…" : "Buat Ruang Gratis"}</button>
+          <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>
+          {screenAlert}
+        </div>}
         <div class={`cat-cover cat-hero ${item.format}`}>
           {isJakartaCover(item) && <img src={jakartaCover} alt="" width={800} height={550} />}
           <div class="cat-hero-copy">
@@ -1280,7 +1344,7 @@ function CatalogApp({
         </section>
 
         {offlineNode}
-        {screenAlert}
+        {!inviteLobby && screenAlert}
 
         <div class="cat-actions" aria-busy={busySig.value}>
           <button
@@ -1309,13 +1373,20 @@ function CatalogApp({
             Coba Panduan
           </button>
 
-          {item.priceIdr === 0 ? (
+          {inviteLobby ? null : item.priceIdr === 0 ? (
             <button
               type="button"
               class="primary"
               data-cat-action="play"
               disabled={busySig.value || !freshSig.value}
-              onClick={() => void submit("play", item)}
+              onClick={() => {
+                if (!claimEdition) {
+                  void submit("play", item);
+                  return;
+                }
+                claimSetupSig.value = editionKey;
+                if (!authSig.value?.authenticated) openSignIn();
+              }}
             >
               {effectiveMode === "solo" ? "Main Solo" : "Main Grup"}
             </button>
@@ -1400,6 +1471,9 @@ function CatalogApp({
           )}
         </div>
 
+        {claimEdition && claimSetupSig.value === editionKey && authSig.value?.user && freshSig.value &&
+          <ClaimFieldSetup key={`${editionKey}:${authSig.value.user.userId}`} edition={claimEdition} accountId={authSig.value.user.userId} />}
+
         <CommunityResultsStrip
           item={item}
           sharedRecaps={catalogSig.value?.sharedRecaps}
@@ -1423,13 +1497,7 @@ function CatalogApp({
             class="secondary"
             data-cat-action="open-join-modal"
             data-testid="home-join-room-btn"
-            onClick={() =>
-              openJoinRoomModal({
-                signal,
-                authState: authSig.value,
-                onJoined: options.openRoom,
-              })
-            }
+            onClick={joinRoom}
           >
             Gabung Ruang
           </button>

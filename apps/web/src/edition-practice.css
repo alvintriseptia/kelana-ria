@@ -11,7 +11,7 @@
 }
 .ep-dots { display: inline-flex; align-items: center; gap: 5px; }
 .ep-dot {
-  width: 8px; height: 8px; border-radius: 999px; background: #c3d8cb; transition: width .16s ease, background .16s ease;
+  width: 8px; height: 8px; border-radius: 999px; background: #c3d8cb; transition: background-color .16s ease;
 }
 .ep-dot.done { background: #4f8e77; }
 .ep-dot.active { width: 18px; background: #104a40; }

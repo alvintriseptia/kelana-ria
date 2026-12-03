@@ -1,6 +1,6 @@
-import { useState } from "preact/hooks";
+import { useContext, useState } from "preact/hooks";
 import type { ClaimTeamCardInstance, ClaimTeamCurseSelection, ClaimTeamCurseView } from "@kelana-ria/contracts";
-import { teamName } from "./tabletop-api";
+import { ClaimTeamNames } from "./claim-team-names";
 
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
 
@@ -65,6 +65,7 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   onPlay: (selection: ClaimTeamCurseSelection) => void;
   onCancel: () => void;
 }) {
+  const teamName = useContext(ClaimTeamNames);
   const [targetId, selectTarget] = useState("");
   const [landmarkId, selectLandmark] = useState("");
   const [sacrificeIds, selectSacrifices] = useState<string[]>([]);

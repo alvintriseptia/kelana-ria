@@ -311,7 +311,7 @@ test("preview seeding isolates official bundles from public catalog, strips serv
   authCheck.close();
 });
 
-test("release mode fails closed without owner approval or supported admission, and pause/withdraw preserves active rooms", (t) => {
+test("release mode requires owner approval and field-ready landmarks, and pause/withdraw preserves active rooms", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-release-gate-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "release.sqlite");
@@ -337,7 +337,7 @@ test("release mode fails closed without owner approval or supported admission, a
     store.seedOfficialClaimBundle({
       mode: "release", bundle: approved, env: { ALLOW_PUBLIC_CLAIM: "1", ENABLE_CLAIM: "1" },
     }).error,
-    "claim-public-admission-not-approved",
+    "claim-edition-not-ready-for-free-release",
   );
   assert.equal(store.listPublicListings("claim-the-city").length, 0);
 
@@ -360,6 +360,96 @@ test("release mode fails closed without owner approval or supported admission, a
   // Existing active room remains readable and alive.
   const activeView = store.viewRoom(activeSeek.roomCode, "host-1", T0 + 1000);
   assert.ok(activeView && activeView.room);
+});
+
+test("released Claim editions open independent public-group lobbies while keeping candidate content private", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "kelana-public-claim-"));
+  const databasePath = join(dir, "rulebooks.sqlite");
+  const packId = "official-public-claim-qa";
+  const version = 2;
+  writeOfficialBundle(dir, {
+    packId, version, stage: "approved-release", releaseApproval: "valid",
+    mutatePack(pack) {
+      // Simulate an approved asset in the disposable test database.
+      for (const landmark of pack.geography.landmarks) landmark.fieldVerified = true;
+    },
+  });
+  const [bundle] = api.loadVersionedOfficialClaimBundles(dir, { edition: "sample-official" });
+  const store = api.rulebookStore(databasePath, { now: () => T0 });
+  assert.equal(store.seedOfficialClaimBundle({ mode: "release", bundle, dryRun: true }).status, "dry-run");
+  assert.deepEqual(store.listPublicListings("claim-the-city"), []);
+  assert.equal(store.seedOfficialClaimBundle({ mode: "release", bundle }).status, "seeded");
+  assert.equal(store.seedOfficialClaimBundle({ mode: "release", bundle }).status, "noop");
+  store.close();
+
+  const server = api.createSoloServer({ databasePath, now: () => T0, allowSandboxAuthOtp: true });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const guest = makeClient(origin);
+  const players = await Promise.all(["host", "captain", "east", "west", "outsider"].map(async name => {
+    const client = makeClient(origin);
+    const { user } = (await signInWithSandboxOtp(client, `${name}@public-qa.test`)).body;
+    return { client, id: user.userId };
+  }));
+  const [host, captain, east, west, outsider] = players;
+  const catalog = await guest.get("/api/rulebooks/catalog");
+  assert.ok(catalog.body.editions.some(edition => edition.packId === "official-jakarta-compact-seek"));
+  assert.deepEqual(catalog.body.editions.filter(edition => edition.format === "claim-the-city").map(edition => [edition.packId, edition.version]),
+    [[packId, version]]);
+  assert.doesNotMatch(JSON.stringify(catalog.body), /correctChoiceId|acceptedAnswers/);
+  const endpoint = "/api/rulebooks";
+  const create = {
+    packId, version, type: "create-public-claim-lobby", requestId: "public-room-1",
+    roster: [
+      { teamId: "east", captainId: host.id, memberIds: [host.id, east.id] },
+      { teamId: "west", captainId: captain.id, memberIds: [captain.id, west.id] },
+    ],
+  };
+  assert.equal((await guest.post(endpoint, create)).status, 401);
+  assert.equal((await host.client.post(endpoint, { ...create, packId: "official-jakarta-edition", version: 1 })).status, 404);
+  const opened = await host.client.post(endpoint, create);
+  assert.equal(opened.status, 200, JSON.stringify(opened.body));
+  const publicRoom = opened.body.publicRoom;
+  assert.match(publicRoom, /^C-[a-f0-9]{32}$/);
+  assert.equal((await host.client.post(endpoint, create)).body.publicRoom, publicRoom);
+  const other = await host.client.post(endpoint, { ...create, requestId: "public-room-2" });
+  assert.equal(other.status, 200, JSON.stringify(other.body));
+  assert.notEqual(other.body.publicRoom, publicRoom);
+
+  const action = (player, type, fields = {}) =>
+    player.client.post(endpoint, { packId, version, publicRoom, type, ...fields });
+  assert.equal((await action(outsider, "read-claim-team-lobby")).status, 404);
+  assert.equal((await action(captain, "read-claim-team-lobby")).body.lobby.isOrganizer, false);
+  assert.equal((await action(captain, "start-claim-team-match")).status, 403);
+  assert.equal((await action(host, "set-claim-team-ready", { ready: true })).status, 200);
+  assert.equal((await action(captain, "set-claim-team-ready", { ready: true })).status, 200);
+  assert.equal((await action(host, "start-claim-team-match")).status, 200);
+  const playing = await action(captain, "read-claim-team-match");
+  assert.equal(playing.status, 200);
+  assert.equal(playing.body.field.map.landmarks.length, 2);
+  assert.doesNotMatch(JSON.stringify(playing.body), /correctChoiceId|acceptedAnswers/);
+  assert.equal((await action(host, "read-claim-team-lobby", { publicRoom: other.body.publicRoom })).body.started, false);
+  const streamPath = `/api/rulebooks/claim-team/${packId}/${version}/events?claimRoom=${publicRoom}`;
+  assert.equal((await outsider.client.get(streamPath)).status, 404);
+  const stream = await fetch(origin + streamPath, {
+    headers: { cookie: [...captain.client.cookies].map(([key, value]) => `${key}=${value}`).join("; ") },
+  });
+  assert.equal(stream.status, 200);
+  await stream.body.cancel();
+
+  const operator = api.rulebookStore(databasePath, { now: () => T0 });
+  try {
+    assert.ok(operator.setOfficialEditionAvailability({ packId, version, action: "pause", reason: "QA pause" }).ok);
+  } finally {
+    operator.close();
+  }
+  assert.ok(!(await guest.get("/api/rulebooks/catalog")).body.editions.some(edition => edition.packId === packId));
+  assert.equal((await host.client.post(endpoint, { ...create, requestId: "new-after-pause" })).status, 404);
+  assert.equal((await action(captain, "read-claim-team-match")).status, 200);
 });
 
 test("allowlisted dummy Claim cleanup deletes disposable rows, withdraws protected rows, and preserves unrelated data", (t) => {

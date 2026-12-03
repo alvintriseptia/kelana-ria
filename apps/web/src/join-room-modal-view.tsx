@@ -1,6 +1,7 @@
-import type { AuthMeReply, RulebookFormat } from "@kelana-ria/contracts";
+import type { AuthMeReply, ClaimRoomInvitation, RulebookFormat } from "@kelana-ria/contracts";
 import { useSignal } from "@preact/signals";
 import { useLayoutEffect, useRef } from "preact/hooks";
+import { tabletopLink } from "./claim/tabletop-api";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
 import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
 import { Dialog } from "./ui/Dialog";
@@ -10,6 +11,7 @@ export type OpenJoinRoomModalOptions = {
   signal: AbortSignal;
   authState: AuthMeReply | null;
   onJoined: (format: RulebookFormat, roomCode: string) => void;
+  onClaimInvite?: (url: string) => void;
 };
 
 const toneIcons: Record<PlayerErrorTone, string> = {
@@ -22,11 +24,13 @@ function JoinRoomModal({
   authState,
   parentSignal,
   onJoined,
+  onClaimInvite,
   onClose,
 }: {
   authState: AuthMeReply | null;
   parentSignal: AbortSignal;
   onJoined: (format: RulebookFormat, roomCode: string) => void;
+  onClaimInvite?: (url: string) => void;
   onClose: (restoreFocus?: boolean) => void;
 }) {
   const codeDraft = useSignal("");
@@ -70,6 +74,21 @@ function JoinRoomModal({
     parentSignal.addEventListener("abort", onParentAbort, { once: true });
 
     try {
+      if (normalizedCode.startsWith("C-")) {
+        const { ok, data } = await fetchApiJson<{ invitation?: ClaimRoomInvitation }>(
+          `/api/rulebooks/claim-team/invites/${encodeURIComponent(normalizedCode)}`, { signal: requestAbort.signal },
+        );
+        if (requestAbort.signal.aborted) return;
+        if (!ok || !data.invitation) {
+          modalError.value = { message: "Undangan tidak tersedia. Periksa kode atau minta tautan baru.", tone: "warn" };
+          return;
+        }
+        const href = tabletopLink(data.invitation, true);
+        onClose(false);
+        if (onClaimInvite) onClaimInvite(href);
+        else location.assign(href);
+        return;
+      }
       const { ok, status, data } = await fetchApiJson<{
         ok?: boolean;
         format?: RulebookFormat;
@@ -121,7 +140,7 @@ function JoinRoomModal({
       onClose={() => onClose(true)}
     >
       <p class="cat-modal-note">
-        Masukkan kode undangan Claim the City (RC-…) atau Hide &amp; Seek (RB-…) dari Host.
+        Masukkan kode undangan dari penyelenggara.
       </p>
       {err && (
         <p
@@ -146,7 +165,7 @@ function JoinRoomModal({
             name="roomCode"
             type="text"
             autocomplete="off"
-            placeholder="RC-XXXXXX atau RB-XXXXXX"
+            placeholder="C-…, RC-…, atau RB-…"
             value={codeDraft.value}
             required
             disabled={joining.value}
@@ -158,7 +177,7 @@ function JoinRoomModal({
             }}
           />
         </label>
-        <label class="cat-modal-field">
+        {!codeDraft.value.startsWith("C-") && <label class="cat-modal-field">
           <span>Nama Pemain</span>
           <input
             id="cat-join-name"
@@ -172,7 +191,7 @@ function JoinRoomModal({
               nameDraft.value = event.currentTarget.value;
             }}
           />
-        </label>
+        </label>}
         <div class="cat-modal-actions">
           <button
             type="button"
@@ -203,6 +222,7 @@ export function openJoinRoomModalView(options: OpenJoinRoomModalOptions): () => 
         authState={options.authState}
         parentSignal={options.signal}
         onJoined={options.onJoined}
+        onClaimInvite={options.onClaimInvite}
         onClose={close}
       />
     ),

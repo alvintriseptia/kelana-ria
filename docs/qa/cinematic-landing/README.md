@@ -49,7 +49,6 @@ The four later chapters use format-specific miniatures, a photographic journal, 
 npm run build
 npm run qa:landing --workspace @kelana-ria/web
 npm run qa --workspace @kelana-ria/web
-npm run qa:design-lab --workspace @kelana-ria/web
 node apps/web/qa/cinematic-landing.mjs
 node apps/web/qa/cinematic-profile.mjs
 python3 -m unittest discover -s factory -v

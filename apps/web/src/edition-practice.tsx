@@ -172,9 +172,10 @@ function EditionPracticeView({
   const range = claim?.checkInRadiusMeters
     ? `dalam radius ${claim.checkInRadiusMeters} meter`
     : "dalam radius landmark";
-  const players = playerRange(Math.max(2, edition.minPlayers), edition.maxPlayers);
+  const players = claim?.inviteLobby ? "Tim fleksibel" : playerRange(Math.max(2, edition.minPlayers), edition.maxPlayers);
   const duration = claim ? formatTime(claim.durationMs ?? claim.durationMinutes * 60_000) : "";
-  const goal = `Kuasai landmark terbanyak dalam ${duration}. Jika seri, bandingkan jumlah penemuan unik tim.`;
+  const goal = `Kuasai landmark terbanyak dalam ${duration}. ${claim?.ownershipPolicy === "first-claim" ?
+    "Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan." : "Jika seri, bandingkan jumlah penemuan unik tim."}`;
   const claimResultText = "Landmark ini dicatat sebagai penemuan unik dan menambah kepemilikan timmu.";
 
   const family = familySig.value;

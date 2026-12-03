@@ -365,6 +365,7 @@ export function createSoloServer({
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
   const rulebooks = rulebookStore(databasePath, {
     midtrans, productionPayments, now, hasAccount: auth.hasUser,
+    publishBundledClaimEditions: runtimeMode === "local" || runtimeMode === "staging",
     onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
     onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
     onClaimStorageError: ops?.sqliteError,

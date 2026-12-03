@@ -600,14 +600,36 @@ export type ClaimTeamRoster = {
   captainId: string;
 };
 
+export type ClaimInviteTeam = {
+  teamId: string;
+  name: string;
+  memberCount: number;
+};
+
+export type ClaimRoomInvitation = {
+  packId: string;
+  version: number;
+  publicRoom: string;
+  title: string;
+  teams: ClaimInviteTeam[];
+};
+
 export type ClaimTeamLobbyView = {
   packId: string;
   version: number;
   isOrganizer: boolean;
   teamId: string | null;
   isCaptain: boolean;
-  teams: { teamId: string; memberCount: number; ready: boolean }[];
+  teams: { teamId: string; memberCount: number; ready: boolean; name?: string }[];
   roster: ClaimTeamRoster[];
+  invite?: {
+    code: string;
+    title: string;
+    minTeams: number;
+    minTeamSize: number;
+    playerId: string | null;
+    names: Record<string, string>;
+  };
 };
 
 export function isClaimTeamRulebook(pack: { meta?: { schemaVersion?: string } } | null | undefined): pack is ClaimTeamRulebookPack {

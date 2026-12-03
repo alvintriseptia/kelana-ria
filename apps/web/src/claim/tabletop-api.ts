@@ -1,10 +1,11 @@
 import type {
-  ClaimPlaytestReport, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
+  ClaimPlaytestReport, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement,
+  ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo, ClaimTeamRoomMode,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
-export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode };
+export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string };
 export type TabletopMatch = { map: ClaimTabletopMap; movement: ClaimTabletopMovement | null } & (
   | { scope: "team"; match: ClaimTeamChallengeView }
   | { scope: "organizer"; match: ClaimTeamMatchOverview }
@@ -14,6 +15,8 @@ export type TabletopReply = {
   error?: string;
   revision?: number;
   started?: boolean;
+  publicRoom?: string;
+  invitation?: ClaimRoomInvitation;
   lobby?: ClaimTeamLobbyView;
   room?: ClaimTeamRoomInfo;
   field?: { map: ClaimTabletopMap };
@@ -29,9 +32,10 @@ export type TabletopReply = {
   tabletop?: { map: ClaimTabletopMap; movement: null };
 } | { scope?: undefined });
 
-export function tabletopLink({ packId, version, roomMode }: TabletopKey) {
-  const play = roomMode === "real-gps" ? "claim-field-preview" : roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop";
-  return "/?" + new URLSearchParams({ play, pack: packId, version: String(version) });
+export function tabletopLink({ packId, version, roomMode, publicRoom }: TabletopKey, invite = false) {
+  const play = publicRoom ? "claim-field" : roomMode === "real-gps" ? "claim-field-preview" : roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop";
+  return "/?" + new URLSearchParams({ play, pack: packId, version: String(version),
+    ...(publicRoom && { claimRoom: publicRoom }), ...(invite && { invite: "1" }) });
 }
 
 export function sendTabletop(key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal) {
@@ -43,6 +47,15 @@ export function sendTabletop(key: TabletopKey, type: string, fields: Record<stri
 }
 
 const errors: Record<string, string> = {
+  "claim-invite-closed": "Undangan sudah ditutup. Minta undangan baru dari penyelenggara.",
+  "choose-team": "Pilih tim yang tersedia.",
+  "invalid-player-name": "Isi nama pemain, maksimal 32 karakter.",
+  "duplicate-player-name": "Nama ini sudah dipakai di ruang. Pilih nama lain.",
+  "invalid-team-name": "Isi nama tim, maksimal 32 karakter.",
+  "duplicate-team-name": "Nama tim sudah dipakai. Pilih nama lain.",
+  "team-not-empty": "Pindahkan semua anggota sebelum menghapus tim.",
+  "transfer-before-moving": "Alihkan kapten kepada anggota lain sebelum pindah atau keluar dari tim.",
+  "team-needs-players": "Tambahkan pemain sebelum kapten menyatakan siap.",
   "auth-required": "Sesi masuk telah berakhir. Masuk lagi dengan akun yang diundang.",
   "claim-team-lobby-unavailable": "Ruang belum tersedia untuk akun ini. Periksa undangan atau minta kreator menambahkan ID akunmu.",
   "claim-team-lobby-exists": "Ruang untuk versi ini sudah dibuat. Buka lobi yang ada.",
@@ -115,7 +128,8 @@ export function tabletopError(code?: string) {
 }
 
 export const TABLETOP_TEAMS = ["east", "west"] as const;
-const teamNames = new Map([["east", "Tim Timur"], ["west", "Tim Barat"], ["central", "Tim Tengah"], ["north", "Tim Utara"]]);
+const teamNames = new Map([["east", "Tim Timur"], ["west", "Tim Barat"], ["central", "Tim Tengah"], ["north", "Tim Utara"],
+  ["south", "Tim Selatan"], ["extra", "Tim Enam"]]);
 export const teamName = (id: string) => teamNames.get(id) ?? id;
 
 export function copyTabletopText(text: string, field: HTMLInputElement, done: () => void) {

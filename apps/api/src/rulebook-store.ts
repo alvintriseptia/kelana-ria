@@ -211,6 +211,9 @@ export type ClaimPublicListing = {
   format: "claim-the-city";
   schemaVersion?: "claim-city-rulebook-v1" | "claim-city-rulebook-v2";
   zoneFree?: boolean;
+  inviteLobby?: true;
+  ownershipPolicy?: ClaimTeamRulebookPack["session"]["ownershipPolicy"];
+  startPolicy?: ClaimTeamRulebookPack["session"]["startPolicy"];
   isOfficial: boolean;
   status: "published";
   community?: CommunityBrand;
@@ -450,6 +453,8 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
       format: "claim-the-city",
       schemaVersion: "claim-city-rulebook-v2",
       zoneFree: true,
+      ...(pack.session.ownershipPolicy && { ownershipPolicy: pack.session.ownershipPolicy }),
+      ...(pack.session.startPolicy && { startPolicy: pack.session.startPolicy }),
       isOfficial: record.isOfficial,
       status: "published",
       title: pack.meta.title,
@@ -478,7 +483,7 @@ export function toPublicClaimListing(record: StoredRulebookRecord): ClaimPublicL
       challengePrimitives: [...primitives].sort(),
       tacticalDeckSummary: {
         enabled: true,
-        totalCards: 60,
+        totalCards: claimTeamTacticalDeckSize(pack.session.tacticalDeckPreset),
         maxHandSize: CLAIM_TEAM_HAND_CAP,
         drawTriggers: { onLock: false, onSteal: false, onBoldChallenge: false },
       },
@@ -549,6 +554,7 @@ export function rulebookStore(
     midtrans?: MidtransAdapter;
     productionPayments?: ProductionOrderPolicy;
     officialPacksDir?: string;
+    publishBundledClaimEditions?: boolean;
     now?: () => number;
     hasAccount?: (id: string) => boolean;
     onClaimRoomRecovered?: () => void;
@@ -895,11 +901,40 @@ export function rulebookStore(
   }
 
   const initNow = (options.now ?? Date.now)();
+  const bundledClaimEditions = new Map<string, StoredRulebookRecord>();
+  if (options.publishBundledClaimEditions) {
+    for (const [edition, title] of [["jakarta-edition", "Jakarta Edition"], ["rediscover-blok-m", "Rediscover Blok M"]]) {
+      const [bundle] = loadVersionedOfficialClaimBundles(options.officialPacksDir, { edition, version: 1 });
+      if (!bundle) continue;
+      const { pack, snapshot } = bundle;
+      const { packId, version } = pack.meta;
+      bundledClaimEditions.set(packId, {
+        packId, version, format: "claim-the-city", isOfficial: true, status: "published", ownerHash: "official",
+        pack: { ...pack, meta: { ...pack.meta, title } }, snapshot, updatedAt: initNow, publishedAt: initNow,
+        reviewNote: null, pausedReason: null,
+      });
+    }
+  }
+  function publicClaimEdition({ packId, version }: { packId: string; version: number }) {
+    const record = getRecord(packId, version);
+    const inviteEnabled = packId === "official-jakarta-edition";
+    if (record?.isOfficial && record.status === "published" && record.pack.meta.priceIdr === 0 &&
+        isClaimTeamRulebook(record.pack) && record.reviewNote?.startsWith("official-release:")) {
+      return { pack: record.pack, snapshot: record.snapshot, inviteEnabled };
+    }
+    const bundled = bundledClaimEditions.get(packId);
+    if (record?.status !== "paused" && bundled?.version === version && isClaimTeamRulebook(bundled.pack)) {
+      return { pack: bundled.pack, snapshot: bundled.snapshot, inviteEnabled, bundledOnly: true as const };
+    }
+  }
+
   const claimTeamRooms = createClaimTeamRoomStore({
     db, transact, onCommit, now: options.now ?? Date.now, hasAccount: options.hasAccount ?? (() => false),
     onRecovered: options.onClaimRoomRecovered,
     onTickFailure: options.onClaimTickFailure,
     onStorageError: options.onClaimStorageError,
+    allowBundledRooms: options.publishBundledClaimEditions,
+    publicEdition: publicClaimEdition,
     accessDraft({ packId, version }, credential) {
       const record = getRecord(packId, version);
       if (!record || !isClaimTeamRulebook(record.pack) ||
@@ -1162,9 +1197,16 @@ export function rulebookStore(
   function listPublicListings(format?: RulebookFormat, everyVersion = false, communitySlug?: string): RulebookPublicListing[] {
     const officialSeekIds = new Set<string>();
     const brands = new Map<string, CommunityBrand | undefined>();
-    const published = allRecords().filter(r => r.status === "published" &&
+    const stored = allRecords();
+    const published = stored.filter(r => r.status === "published" &&
       !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId) &&
       (!format || r.format === format) && (!communitySlug || r.communitySlug === communitySlug));
+    if (!communitySlug && (!format || format === "claim-the-city")) {
+      for (const bundled of bundledClaimEditions.values()) {
+        if (!stored.some(r => r.packId === bundled.packId && (r.status === "published" ||
+            (r.version === bundled.version && r.status === "paused")))) published.push(bundled);
+      }
+    }
     if (everyVersion) published.sort((a, b) => (b.publishedAt ?? b.updatedAt) - (a.publishedAt ?? a.updatedAt)
       || a.packId.localeCompare(b.packId) || b.version - a.version);
     return published
@@ -1176,6 +1218,7 @@ export function rulebookStore(
       })
       .map(r => {
         const listing = r.format === "claim-the-city" ? toPublicClaimListing(r) : toPublicSeekListing(r);
+        if (listing.format === "claim-the-city" && publicClaimEdition(r)?.inviteEnabled) listing.inviteLobby = true;
         if (!r.communitySlug) return listing;
         if (!brands.has(r.communitySlug)) brands.set(r.communitySlug, communities.publicBrand(r.communitySlug));
         const brand = brands.get(r.communitySlug);
@@ -1192,7 +1235,8 @@ export function rulebookStore(
     now: number,
   ): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string } {
     const template = allRecords().find((r) =>
-      r.packId === templatePackId && r.isOfficial && r.status === "published" && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId));
+      r.packId === templatePackId && r.isOfficial && r.status === "published" &&
+      r.format === "hide-and-seek" && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId));
     if (!template) return { ok: false, error: "template-not-found" };
     if (!overrides.packId.trim() || !overrides.title.trim() || !overrides.byline.trim()) {
       return { ok: false, error: "invalid-metadata" };
@@ -3606,7 +3650,6 @@ export function rulebookStore(
     return seedAndFreezeGeoSnapshot(request, provider);
   }
 
-  const PUBLIC_CLAIM_ADMISSION_SUPPORTED = false;
 
   function hasFrozenClaimTeamRoom(packId: string, version: number): boolean {
     const rows = db.prepare("SELECT room_key FROM claim_team_rooms").all() as { room_key: string }[];
@@ -3657,7 +3700,9 @@ export function rulebookStore(
       if (!organizer) return { ok: false, error: "organizer-required" };
       if (options.hasAccount && !options.hasAccount(organizer)) return { ok: false, error: "organizer-not-found" };
       const ownerHash = digest(`user:${organizer}`);
-      if (existing?.status === "published") return { ok: false, error: "immutable-release-exists" };
+      if (existing?.status === "published" || existing?.reviewNote?.startsWith("official-release:")) {
+        return { ok: false, error: "immutable-release-exists" };
+      }
       if (existing && existingHash !== contentHash && hasFrozenClaimTeamRoom(packId, version)) {
         return { ok: false, error: "frozen-room-exists" };
       }
@@ -3687,12 +3732,6 @@ export function rulebookStore(
       return { ok: true, status: "seeded", packId, version, contentHash, targetStatus: "draft" };
     }
 
-    if (existing?.status === "published") {
-      if (existingHash === contentHash) {
-        return { ok: true, status: "noop", packId, version, contentHash, targetStatus: "published" };
-      }
-      return { ok: false, error: "immutable-version-conflict" };
-    }
     const approval = manifest.releaseApproval;
     if (
       manifest.stage !== "approved-release" ||
@@ -3706,10 +3745,27 @@ export function rulebookStore(
     ) {
       return { ok: false, error: "release-approval-missing" };
     }
-    if (!PUBLIC_CLAIM_ADMISSION_SUPPORTED) {
-      return { ok: false, error: "claim-public-admission-not-approved" };
+    if (pack.meta.priceIdr !== 0 || pack.geography.landmarks.length === 0 ||
+        pack.geography.landmarks.some(point => point.fieldVerified !== true || !point.challenge)) {
+      return { ok: false, error: "claim-edition-not-ready-for-free-release" };
     }
-    return { ok: false, error: "claim-public-admission-not-approved" };
+    return transact(() => {
+      const record = getRecord(packId, version);
+      if (record?.reviewNote?.startsWith("official-release:") || record?.status === "published") {
+        if (record.reviewNote !== `official-release:${contentHash}`) return { ok: false, error: "immutable-version-conflict" };
+        if (record.status !== "published") return { ok: false, error: "edition-paused" };
+        return { ok: true, status: "noop", packId, version, contentHash, targetStatus: "published" };
+      }
+      if (record) return { ok: false, error: "release-requires-new-version" };
+      if (dryRun) return { ok: true, status: "dry-run", packId, version, contentHash, targetStatus: "published" };
+      const released: StoredRulebookRecord = {
+        packId, version, format: "claim-the-city", isOfficial: true, status: "published", ownerHash: "official",
+        pack: structuredClone(pack), snapshot: structuredClone(snapshot), updatedAt: nowTs, publishedAt: nowTs,
+        reviewNote: `official-release:${contentHash}`, pausedReason: null,
+      };
+      upsertVersionStmt.run(packId, version, released.format, 1, released.status, released.ownerHash, JSON.stringify(released));
+      return { ok: true, status: "seeded", packId, version, contentHash, targetStatus: "published" };
+    });
   }
 
   function seedOfficialClaimBundles(input: {
@@ -3997,14 +4053,25 @@ export function rulebookStore(
     getPassByRoomCode,
     cloneOfficialTemplate,
     saveDraft,
+    async createPublicClaimLobby(credential: string, packId: string, version: number, requestId: string, roster: unknown, setup?: "invite") {
+      const publicRoom = `C-${digest(JSON.stringify([credential, packId, version, requestId])).slice(0, 32)}`;
+      const result = await claimTeamRooms.action(credential, { packId, version, publicRoom },
+        { type: "create-claim-team-lobby", roster, setup }, undefined, true);
+      return result.ok ? { ...result, publicRoom } : result;
+    },
     claimTeamLobbyAction: (
-      credential: string, packId: string, version: number, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
-      roomMode?: ClaimTeamRoomMode,
-    ) => claimTeamRooms.action(credential, { packId, version, roomMode }, input, stillAuthenticated),
+      credential: Parameters<typeof claimTeamRooms.action>[0], packId: string, version: number, input: Record<string, unknown>,
+      stillAuthenticated?: () => boolean,
+      roomMode?: ClaimTeamRoomMode, publicRoom?: string,
+    ) => claimTeamRooms.action(credential, { packId, version, roomMode, publicRoom }, input, stillAuthenticated),
     readClaimTeamPhoto: (
-      credential: string, packId: string, version: number, attemptId: string, photoIndex: number, roomMode?: ClaimTeamRoomMode,
-    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode }, attemptId, photoIndex),
+      credential: Parameters<typeof claimTeamRooms.readPhoto>[0], packId: string, version: number, attemptId: string, photoIndex: number,
+      roomMode?: ClaimTeamRoomMode,
+      publicRoom?: string,
+    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode, publicRoom }, attemptId, photoIndex),
     subscribeClaimTeam: claimTeamRooms.subscribe,
+    findClaimInvitation: claimTeamRooms.findInvitation,
+    claimGuestPhotoAccess: claimTeamRooms.guestPhotoAccess,
     submitDraft,
     deleteDraft,
     reviewVersion,

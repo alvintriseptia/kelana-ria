@@ -27,6 +27,7 @@ import { createStudioAiChat } from "./studio-ai-chat.js";
 import { maxStudioKnowledgeBody, parseStudioDocument } from "./studio-document-parser.js";
 
 const cookieName = "kelana_rulebook";
+const claimGuestCookie = "kelana_claim_guest";
 const SSE_KEEPALIVE_MS = 20_000;
 const knowledgePath = "/api/rulebooks/studio/knowledge";
 const productionNotificationPath = "/api/rulebooks/midtrans-production-notification";
@@ -91,6 +92,10 @@ function studioDraftInput(packId: unknown, version: unknown) {
     ? { packId, version } : undefined;
 }
 
+function isPublicClaimRoom(value: unknown): value is string {
+  return typeof value === "string" && /^C-[a-f0-9]{32}$/.test(value);
+}
+
 function normalizeRoomCode(raw: unknown): string {
   return typeof raw === "string" ? raw.trim().replace(/\s+/g, "").toUpperCase() : "";
 }
@@ -121,13 +126,13 @@ export function rulebookHandler(
   const activeSseStreams = new Set<() => void>();
 
   function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: Parameters<Store["subscribeClaimTeam"]>[0]) {
-    const session = requireSignedIn(request, response, now());
+    const session = claimSession(request, response, draft.publicRoom);
     if (!session) return;
     let sentRevision = 0;
     let closed = false;
     let unsubscribe: (() => void) | undefined;
     let keepalive: ReturnType<typeof setInterval> | undefined;
-    const authenticated = () => resolveUser?.(request, undefined, now())?.userId === session.user.userId;
+    const authenticated = session.authenticated;
     function cleanup() {
       if (closed) return;
       closed = true;
@@ -220,6 +225,24 @@ export function rulebookHandler(
       return null;
     }
     return { cred: `user:${user.userId}`, user };
+  }
+
+  function claimSession(request: IncomingMessage, response: ServerResponse, publicRoom?: string | null, createGuest = false) {
+    if (publicRoom) return publicClaimSession(request, response, createGuest);
+    const session = requireSignedIn(request, response, now());
+    return session && { cred: session.cred,
+      authenticated: () => resolveUser?.(request, undefined, now())?.userId === session.user.userId };
+  }
+
+  function publicClaimSession(request: IncomingMessage, response: ServerResponse, createGuest = false) {
+    const user = resolveUser?.(request, response, now());
+    let guest = credential(request, claimGuestCookie);
+    if (!user && !guest && createGuest) {
+      guest = randomBytes(32).toString("base64url");
+      setCredential(request, response, claimGuestCookie, guest, "/api/rulebooks", secureCookie);
+    }
+    return { cred: { account: user ? `user:${user.userId}` : undefined, guest },
+      authenticated: () => !user || resolveUser?.(request, undefined, now())?.userId === user.userId };
   }
 
   function requireAdmin(request: IncomingMessage, response: ServerResponse, ts: number) {
@@ -475,12 +498,20 @@ export function rulebookHandler(
       return;
     }
 
+    const claimInviteRoute = /^\/api\/rulebooks\/claim-team\/invites\/(C-[0-9A-HJKMNP-TV-Z]{10})$/.exec(path);
+    if (request.method === "GET" && claimInviteRoute) {
+      const invite = store.findClaimInvitation(claimInviteRoute[1], publicClaimSession(request, response).cred);
+      return invite ? json(response, 200, { invitation: invite }, privateResponse)
+        : json(response, 404, { error: "claim-invite-closed" }, privateResponse);
+    }
+    const publicRoom = url.searchParams.get("claimRoom");
+    if (publicRoom !== null && !isPublicClaimRoom(publicRoom)) return json(response, 404, { error: "not-found" }, privateResponse);
     if (!allowPrivateFixtures) {
       const room = /^\/api\/rulebooks\/rooms\/([^/]+)/.exec(path);
       let roomCode: string | undefined;
       try { if (room) roomCode = normalizeRoomCode(decodeURIComponent(room[1])); }
       catch { return json(response, 404, { error: "not-found" }, privateResponse); }
-      if (path.startsWith("/api/rulebooks/claim-team/") || (roomCode && store.isQaRoom(roomCode))) {
+      if ((!publicRoom && path.startsWith("/api/rulebooks/claim-team/")) || (roomCode && store.isQaRoom(roomCode))) {
         return json(response, 404, { error: "not-found" }, privateResponse);
       }
       if (path === "/api/rulebooks/midtrans-notification") {
@@ -492,27 +523,31 @@ export function rulebookHandler(
     if (request.method === "GET" && claimTeamEvents) {
       const draft = studioDraftInput(claimTeamEvents[2], Number(claimTeamEvents[3]));
       if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+      if (publicRoom && claimTeamEvents[1]) return json(response, 404, { error: "not-found" }, privateResponse);
       return streamClaimTeam(request, response, {
         ...draft, roomMode: claimTeamEvents[1] === "tabletop" ? "competitive-tabletop" : claimTeamEvents[1] === "sandbox" ? "sandbox" : "real-gps",
+        ...(publicRoom ? { publicRoom } : {}),
       });
     }
 
     const claimTeamPhoto = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?photos\/([\w-]+)\/(\d+)\/([\w-]+)\/(\d+)$/.exec(path);
     if (request.method === "GET" && claimTeamPhoto) {
-      const signedIn = requireSignedIn(request, response, now());
-      if (!signedIn) return;
+      if (publicRoom && claimTeamPhoto[1]) return json(response, 404, { error: "not-found" }, privateResponse);
+      const session = claimSession(request, response, publicRoom);
+      if (!session) return;
       const draft = studioDraftInput(claimTeamPhoto[2], Number(claimTeamPhoto[3]));
       const photoIndex = Number(claimTeamPhoto[5]);
       if (!draft || !Number.isSafeInteger(photoIndex) || photoIndex < 0) {
         return json(response, 400, { error: "invalid-request" }, privateResponse);
       }
       const result = store.readClaimTeamPhoto(
-        signedIn.cred,
+        session.cred,
         draft.packId,
         draft.version,
         claimTeamPhoto[4],
         photoIndex,
         claimTeamPhoto[1] ? "competitive-tabletop" : "real-gps",
+        publicRoom ?? undefined,
       );
       if (!result.ok) {
         return json(response, result.status, { ok: false, error: result.error }, privateResponse);
@@ -689,8 +724,14 @@ export function rulebookHandler(
     const isStudioChat = path === chatPath;
     const isStudioGeoSeed = path === geoSeedPath;
     const claimTeamUpload = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/submit$/.exec(path);
-    const uploadSession = claimTeamUpload ? requireSignedIn(request, response, now()) : null;
+    const uploadSession = claimTeamUpload ? claimSession(request, response, publicRoom) : null;
     if (claimTeamUpload && !uploadSession) return;
+    const uploadEdition = claimTeamUpload ? studioDraftInput(claimTeamUpload[1], Number(claimTeamUpload[2])) : undefined;
+    if (claimTeamUpload && !uploadEdition) return json(response, 400, { error: "invalid-request" }, privateResponse);
+    if (publicRoom && uploadEdition && uploadSession && typeof uploadSession.cred !== "string" && !uploadSession.cred.account) {
+      const access = store.claimGuestPhotoAccess({ ...uploadEdition, publicRoom }, uploadSession.cred);
+      if (!access.ok) return json(response, access.status, access, privateResponse);
+    }
     const isPrivateStudioPost = isStudioSuggestion || isKnowledgeIngest || isStudioChat || isStudioGeoSeed;
     const studioCreator = isPrivateStudioPost ? requireSignedIn(request, response, now()) : null;
     if (isPrivateStudioPost && !studioCreator) return;
@@ -713,14 +754,12 @@ export function rulebookHandler(
     if (!allowPrivateFixtures && typeof body.roomCode === "string" && store.isQaRoom(normalizeRoomCode(body.roomCode))) {
       return json(response, 404, { error: "not-found" }, privateResponse);
     }
-    if (claimTeamUpload && uploadSession) {
-      const authenticated = () => resolveUser?.(request, undefined, now())?.userId === uploadSession.user.userId;
+    if (uploadEdition && uploadSession) {
+      const authenticated = uploadSession.authenticated;
       if (!authenticated()) return json(response, 401, { error: "auth-required" }, privateResponse);
-      const draft = studioDraftInput(claimTeamUpload[1], Number(claimTeamUpload[2]));
-      if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
-      const result = await store.claimTeamLobbyAction(uploadSession.cred, draft.packId, draft.version, {
+      const result = await store.claimTeamLobbyAction(uploadSession.cred, uploadEdition.packId, uploadEdition.version, {
         type: "claim-team-match-action", action: { ...body, type: "submit" },
-      }, authenticated);
+      }, authenticated, "real-gps", publicRoom ?? undefined);
       return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
     }
 
@@ -1077,6 +1116,17 @@ export function rulebookHandler(
 
     if (path === "/api/rulebooks") {
       const type = body.type;
+      if (type === "create-public-claim-lobby") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const edition = studioDraftInput(body.packId, body.version);
+        if (!edition || !isId(body.requestId) || (body.setup !== undefined && body.setup !== "invite")) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const result = await store.createPublicClaimLobby(signedIn.cred, edition.packId, edition.version, body.requestId, body.roster, body.setup);
+        return json(response, result.ok ? 200 : "status" in result && typeof result.status === "number" ? result.status : 400,
+          result, privateResponse);
+      }
       if (type === "publish-version" || type === "request-changes" || type === "pause-version" || type === "resume-version") {
         const admin = requireAdmin(request, response, ts);
         if (!admin) return;
@@ -1113,18 +1163,24 @@ export function rulebookHandler(
           type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "read-claim-team-match" ||
           type === "claim-team-match-action" || type === "claim-sandbox-control" || type === "read-claim-team-history" ||
-          type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos") {
-        if (!allowPrivateFixtures) return json(response, 404, { error: "not-found" }, privateResponse);
-        const signedIn = requireSignedIn(request, response, ts);
-        if (!signedIn) return;
+          type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos" ||
+          type === "read-claim-invite" || type === "join-claim-invite" || type === "save-claim-invite-team" ||
+          type === "remove-claim-invite-team" || type === "move-claim-invite-player") {
+        const room = body.publicRoom;
+        if (room !== undefined && (!isPublicClaimRoom(room) || (body.roomMode !== undefined && body.roomMode !== "real-gps"))) {
+          return json(response, 404, { error: "not-found" }, privateResponse);
+        }
+        if (!allowPrivateFixtures && !room) return json(response, 404, { error: "not-found" }, privateResponse);
+        const session = claimSession(request, response, room, type === "read-claim-invite" || type === "join-claim-invite");
+        if (!session) return;
         const draft = studioDraftInput(body.packId, body.version);
         if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
         const mode = body.roomMode;
         if (mode !== undefined && mode !== "real-gps" && mode !== "competitive-tabletop" && mode !== "sandbox") {
           return json(response, 400, { error: "invalid-request" }, privateResponse);
         }
-        const result = await store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body,
-          () => resolveUser?.(request, undefined, now())?.userId === signedIn.user.userId, mode);
+        const result = await store.claimTeamLobbyAction(session.cred, draft.packId, draft.version, body,
+          session.authenticated, mode, room);
         return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
       }
       if (type === "save-draft") {

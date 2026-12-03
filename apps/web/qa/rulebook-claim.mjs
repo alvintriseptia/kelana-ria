@@ -9,6 +9,7 @@ import { catalogUrl } from "./catalog.mjs";
 import { verifyClaimTabletop } from "./claim-tabletop.mjs";
 import { verifyClaimTeamReconnect } from "./claim-team-reconnect.mjs";
 import { verifyClaimFieldPreview } from "./claim-field-preview.mjs";
+import { verifyClaimInviteLobby } from "./claim-invite-lobby.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -20,6 +21,7 @@ const midtrans = createRecordedMidtransAdapter();
 let providerCalls = 0;
 const server = createSoloServer({
   databasePath: ":memory:",
+  runtimeMode: "local",
   now: () => 1_800_000_000_000,
   staticDir: join(root, "dist"),
   midtrans: {
@@ -132,6 +134,7 @@ try {
   }
   await verifyClaimTeamReconnect(browser, join(root, "dist"));
   await verifyClaimFieldPreview(browser, join(root, "dist"), results);
+  await verifyClaimInviteLobby(browser, origin, results);
   await verifyClaimTabletop(browser, join(root, "dist"), results);
   console.log("qa:rulebook-claim passed (public admission denial and authorized private team SSE reconnect)");
 } finally {

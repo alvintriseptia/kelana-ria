@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createHttpEmailOtpAdapter, createSoloServer } from "../dist/index.js";
+import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { bindRuntimeDatabase, otpClientAddress, readRuntimeConfig, trustedHttpsRequest } from "../dist/runtime-config.js";
 
 const origin = "https://play.example.test";
@@ -176,6 +177,46 @@ test("proxy trust derives from the socket and requires HTTPS, configured Host an
   }
 });
 
+test("staging catalog offers both bundled Claim editions and can start their team matches", async t => {
+  const folder = await mkdtemp(join(tmpdir(), "kelana-staging-claim-"));
+  const databasePath = join(folder, "staging.sqlite");
+  bindRuntimeDatabase(databasePath, "staging");
+  const server = await listen({ runtimeMode: "staging", databasePath, allowSandboxAuthOtp: true, now: () => 1_800_000_000_000 });
+  t.after(async () => {
+    await server.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+  const catalog = (await makeClient(server.url).get("/api/rulebooks/catalog")).body;
+  assert.equal(catalog.editions.filter(edition => edition.format === "hide-and-seek").length, 2);
+  const claim = catalog.editions.filter(edition => edition.format === "claim-the-city");
+  assert.deepEqual(claim.map(({ title }) => title), ["Jakarta Edition", "Rediscover Blok M"]);
+  const players = await Promise.all(["host", "captain", "east", "west"].map(async name => {
+    const client = makeClient(server.url);
+    const { user } = (await signInWithSandboxOtp(client, `${name}@staging-qa.test`)).body;
+    return { client, id: user.userId };
+  }));
+  const [host, captain, east, west] = players;
+  for (const { packId, version, durationMs } of claim) {
+    const key = { packId, version };
+    const lobby = await host.client.post("/api/rulebooks", {
+      ...key, type: "create-public-claim-lobby", requestId: "staging-start",
+      roster: [
+        { teamId: "east", captainId: host.id, memberIds: [host.id, east.id] },
+        { teamId: "west", captainId: captain.id, memberIds: [captain.id, west.id] },
+      ],
+    });
+    assert.equal(lobby.status, 200, JSON.stringify(lobby.body));
+    const room = { ...key, publicRoom: lobby.body.publicRoom };
+    for (const player of [host, captain]) {
+      assert.equal((await player.client.post("/api/rulebooks", { ...room, type: "set-claim-team-ready", ready: true })).status, 200);
+    }
+    const started = await host.client.post("/api/rulebooks", { ...room, type: "start-claim-team-match" });
+    assert.equal(started.status, 200, JSON.stringify(started.body));
+    assert.equal(started.body.match.deadline - started.body.match.now, durationMs);
+    assert.equal(started.body.field.map.landmarks.length, packId === "official-jakarta-edition" ? 13 : 16);
+  }
+});
+
 test("public runtime retains supported play, issues Secure cookies, and denies private fixture and checkout routes", async () => {
   const folder = await mkdtemp(join(tmpdir(), "kelana-public-"));
   const databasePath = join(folder, "game.sqlite");
@@ -211,7 +252,9 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
 
     const catalog = await request(server.url + "/api/rulebooks/catalog", { headers: { ...headers, Cookie: qaCookie } });
     assert.equal(catalog.status, 200);
-    assert.ok(!(await catalog.json()).activeRooms.some((room) => room.roomCode === qaRecord.roomCode));
+    const listed = await catalog.json();
+    assert.ok(!listed.activeRooms.some((room) => room.roomCode === qaRecord.roomCode));
+    assert.ok(!listed.editions.some(edition => edition.format === "claim-the-city"));
 
     const room = await post(server.url, { type: "create-free-room", ...pack }, headers);
     assert.equal(room.status, 200, await room.text());
