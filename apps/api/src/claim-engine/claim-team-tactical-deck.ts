@@ -17,6 +17,11 @@ const compositions = {
   standard: composition,
   "no-fog-or-shields": composition.filter(([type]) => !excludedFromReducedDeck.has(type)),
 } satisfies Record<ClaimTeamTacticalDeckPreset, [ClaimTeamCardType, number][]>;
+
+export function claimTeamTacticalDeckSize(preset: ClaimTeamTacticalDeckPreset = "standard") {
+  return compositions[preset].reduce((total, [, count]) => total + count, 0);
+}
+
 const recyclableCardTypes: ReadonlySet<ClaimTeamCardType> = new Set([
   "shield", "counter", "safe-passage",
   "undercover", "decoy", "double-agent", "wiretap", "stakeout",
@@ -96,7 +101,7 @@ export function createClaimTeamTacticalDeck(
 ) {
   if (!/^[0-9a-f]{64}$/.test(seed)) throw new Error("Invalid Claim tactical seed");
   const expected = compositions[preset];
-  const expectedSize = expected.reduce((total, [, count]) => total + count, 0);
+  const expectedSize = claimTeamTacticalDeckSize(preset);
   const state = restored ? structuredClone(restored) : initialState(seed, expected);
   const teams = new Set(teamIds);
   const cards = new Map(state.cards.map(card => [card.instanceId, card]));

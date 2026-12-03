@@ -2,6 +2,12 @@
 
 Desk draft, 1 December 2026. The seven-district intake contains 37 leads. This review keeps 22 candidate landmarks, holds 11 for alternate access or stronger evidence, combines 2 with another candidate, and removes 2. All 22 still need field review. Districts group browsing and route planning. Only the selected observation point, after boundary and access checks, determines each final district. [Jakarta edition rules](../foundation/09-jakarta-edition.md) · [Desk research #305](https://github.com/alvintriseptia/kelana-ria/issues/305) · [Mission drafts](jakarta-mission-drafts.md)
 
+## Version 1 private candidate
+
+The [versioned bundle](../../apps/api/packs/official/jakarta-edition/v1/) includes 13 retained sites across the seven districts. It uses existing repository transit and place coordinates as desk references. The candidate has synthetic single-point prompts, answers and straight-line virtual links. Use the links for the private tabletop rehearsal. Observation points, hours, access, fares, answer evidence and real route timings still need field verification. [Candidate delivery #360](https://github.com/alvintriseptia/kelana-ria/issues/360) · [Field verification #310](https://github.com/alvintriseptia/kelana-ria/issues/310)
+
+The initial subset holds GBK until its multi-point presence and evidence contract is approved. Other retained sites outside this version stay in the desk register for later evidence and authoring. The reference point in the snapshot orients the map. Teams choose their own departures. [Jakarta implementation gates](../foundation/09-jakarta-edition.md#open-implementation-gates)
+
 ## Candidate register
 
 **Retain** means a place with an identified story, a plausible free observation point, and a potential walking or transit approach. **Hold** means an alternate site or a material gap in access, location, distinctiveness or permission. **Combine** means one candidate and one eventual point of ownership for the related sites. **Remove** closes the desk lead for this seven-district draft. Venue policies, step-free paths, observation-point coordinates and permitted evidence still need confirmation. Where a venue sells tickets, the proposed observation point is entirely outside paid areas.
