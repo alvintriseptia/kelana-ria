@@ -45,6 +45,7 @@ export type BoardMapOptions = {
   theme?: "player";
   start: SoloPoint;
   startSelectable?: boolean;
+  hideStart?: boolean;
   startLabel?: string;
   camera?: BoardCamera;
   fitPadding?: maplibregl.PaddingOptions;
@@ -838,29 +839,28 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
       onClick: () => void;
     };
 
-    const desired: DesiredMarker[] = [
-      {
-        key: "__start__",
-        id: start.id,
-        tag: startSelectable ? "BUTTON" : "SPAN",
-        classes: [
-          "board-map-pin",
-          "board-map-pin-start",
-          player ? "board-map-token" : "",
-          start.id === selectedId ? "board-map-pin-selected" : "",
-        ].filter(Boolean),
-        token: player ? "start" : undefined,
-        role: player && !startSelectable ? "img" : undefined,
-        text: startLabel ? `${startLabel} · ${start.name}` : `A · ${start.name}`,
-        ariaLabel: `${start.name} (Titik awal)`,
-        lat: start.latitude,
-        lng: start.longitude,
-        onClick: () => {
-          if (current.onSelectStart) current.onSelectStart();
-          else current.onSelect?.(current.start.id);
-        },
+    const desired: DesiredMarker[] = [];
+    if (!current.hideStart) desired.push({
+      key: "__start__",
+      id: start.id,
+      tag: startSelectable ? "BUTTON" : "SPAN",
+      classes: [
+        "board-map-pin",
+        "board-map-pin-start",
+        player ? "board-map-token" : "",
+        start.id === selectedId ? "board-map-pin-selected" : "",
+      ].filter(Boolean),
+      token: player ? "start" : undefined,
+      role: player && !startSelectable ? "img" : undefined,
+      text: startLabel ? `${startLabel} · ${start.name}` : `A · ${start.name}`,
+      ariaLabel: `${start.name} (Titik awal)`,
+      lat: start.latitude,
+      lng: start.longitude,
+      onClick: () => {
+        if (current.onSelectStart) current.onSelectStart();
+        else current.onSelect?.(current.start.id);
       },
-    ];
+    });
 
     [...current.checkpoints, ...(current.labels ?? [])].forEach((point, index) => {
       const pointId = point.id;

@@ -106,7 +106,7 @@ async function showRoute(focusHeading = false) {
   const mode = params.get("play");
   const rulebookSeek = mode === "rulebook-seek";
   const rulebookClaim = mode === "rulebook-claim";
-  const claimTabletop = mode === "claim-tabletop" || mode === "claim-sandbox";
+  const claimTabletop = mode === "claim-tabletop" || mode === "claim-sandbox" || mode === "claim-field-preview";
   const rulebookStudio = mode === "rulebook-studio";
   const playing = rulebookSeek || rulebookClaim || claimTabletop || rulebookStudio;
   if (!playing && params.has("play")) {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ClaimTabletopManifestInput, ClaimTeamRulebookPack } from "@kelana-ria/contracts";
 import { ClaimPlaytestReport } from "./ClaimPlaytestReport";
+import { ClaimFieldSetup } from "./ClaimFieldSetup";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, TABLETOP_TEAMS, tabletopError, tabletopLink, teamName } from "./tabletop-api";
 import "./claim-tabletop.css";
@@ -13,7 +14,10 @@ export function mountClaimTabletopSetup(
   accountId: string,
   preset?: TabletopPreset,
 ) {
-  return mountPreact(root, () => <TabletopSetup pack={pack} accountId={accountId} preset={preset} />);
+  return mountPreact(root, () => <>
+    {pack.session.startPolicy === "dispersed" && <ClaimFieldSetup pack={pack} accountId={accountId} />}
+    <TabletopSetup pack={pack} accountId={accountId} preset={preset} />
+  </>);
 }
 
 function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPack; accountId: string; preset?: TabletopPreset }) {

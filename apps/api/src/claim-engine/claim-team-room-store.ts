@@ -75,6 +75,9 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
     ? { mode: state.sandbox ? "sandbox" : "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
   if (state.pack.session.ownershipPolicy === "first-claim") info.ownershipPolicy = "first-claim";
+  if (state.pack.session.startPolicy === "dispersed") {
+    info.briefing = { startPolicy: "dispersed", durationMs: state.pack.session.durationMs };
+  }
   return info;
 }
 
@@ -291,11 +294,15 @@ export function createClaimTeamRoomStore({
       return observedAt;
     };
     const record = (fact: ClaimTeamHistoryFact) => state.history.push({ sequence: state.history.length + 1, ...fact });
-    const map: ClaimTabletopMap | undefined = state.tabletop && {
+    const dispersed = state.pack.session.startPolicy === "dispersed";
+    const map: ClaimTabletopMap | undefined = (state.tabletop || dispersed) ? {
       start: { latitude: state.snapshot.startPoint.latitude, longitude: state.snapshot.startPoint.longitude },
       boundary: state.snapshot.boundaryPolygon.map(({ latitude, longitude }) => ({ latitude, longitude })),
-      landmarks: state.pack.geography.landmarks.map(({ id, name, latitude, longitude }) => ({ id, name, latitude, longitude })),
-    };
+      landmarks: state.pack.geography.landmarks.map(({ id, name, latitude, longitude, district, accessNotes, publicHours }) => ({
+        id, name, latitude, longitude,
+        ...(dispersed && { district, accessNotes, publicHours }),
+      })),
+    } : undefined;
     const travel = state.tabletop && map && createTabletopTravel(state.tabletop.manifest, map, state.tabletop.travel, record);
     const tabletop = state.tabletop;
     const virtual = travel && tabletop && {
@@ -411,9 +418,9 @@ export function createClaimTeamRoomStore({
     return {
       ...projection,
       ...(sandbox ? { sandbox } : {}),
-      ...(room.map ? {
+      ...(room.map && room.state.tabletop ? {
         tabletop: { map: room.map, movement: team ? room.travel?.view(team.teamId, team.now) ?? null : null },
-      } : {}),
+      } : room.map ? { field: { map: room.map } } : {}),
     };
   }
 
@@ -650,7 +657,7 @@ export function createClaimTeamRoomStore({
     const virtual = sandboxMode || key.roomMode === "competitive-tabletop";
     if (input.type === "claim-sandbox-control" && !sandboxMode) return reject("invalid-request");
     const creating = input.type === "create-claim-team-lobby";
-    if (["seed", "now", "clock", "startedAt", "outcome"].some(field => field in input) ||
+    if (["seed", "now", "clock", "startedAt", "durationMs", "outcome"].some(field => field in input) ||
         ((!virtual || !creating) && ("speed" in input || "manifest" in input))) return reject("invalid-request");
     try {
       const first = transact(() => {
@@ -700,7 +707,8 @@ export function createClaimTeamRoomStore({
         let reply;
         switch (input.type) {
           case "read-claim-team-lobby":
-            reply = accept({ lobby: lobbyView(lobby, key, actor, organizer), ...(virtual ? { started: Boolean(match) } : {}) });
+            reply = accept({ lobby: lobbyView(lobby, key, actor, organizer),
+              ...(virtual || stored.pack.session.startPolicy === "dispersed" ? { started: Boolean(match) } : {}) });
             break;
           case "set-claim-team-ready": {
             const error = match ? "claim-team-match-started" : lobby.setReady(actor, input.ready);

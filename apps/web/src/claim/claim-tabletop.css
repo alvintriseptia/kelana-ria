@@ -87,6 +87,19 @@
   gap: 0.5rem;
 }
 
+.tabletop-field-answers { display: grid; gap: 0.6rem; }
+.tabletop-field-answers fieldset { min-width: 0; }
+.claim-tabletop .tabletop-field-choice {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 0.5rem;
+}
+.tabletop-field-choice input[type="radio"] {
+  width: auto;
+  min-height: 0;
+}
+
 .tabletop-hud { font-weight: 700; }
 .tabletop-hud p { margin: 0; }
 

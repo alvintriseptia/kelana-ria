@@ -168,3 +168,17 @@ test("J03 validates the authored deck preset and preserves the implicit standard
     assert.ok(validation.errors.some(error => error.code === "invalid-tactical-deck-preset"));
   }
 });
+
+test("J05 uses ordered private dispersed team ranges, first-claim rules, and eight hours", () => {
+  const { pack, snapshot } = firstClaimFixture();
+  const session = { ...pack.session, startPolicy: "dispersed", durationMs: 480 * 60_000 };
+  for (const settings of [{}, { minTeams: 3 }, { maxTeams: 2, maxTeamSize: 2 }]) {
+    pack.session = { ...session, ...settings };
+    assert.ok(validateClaimTeamRulebook(pack, snapshot).ok);
+  }
+  for (const settings of [{ startPolicy: "scheduled" }, { durationMs: 60_000 }, { maxTeams: 5 },
+    { maxTeamSize: 4 }, { ownershipPolicy: "contestable" }]) {
+    pack.session = { ...session, ...settings };
+    assert.ok(validateClaimTeamRulebook(pack, snapshot).errors.some(error => error.code === "invalid-dispersed-session"));
+  }
+});
