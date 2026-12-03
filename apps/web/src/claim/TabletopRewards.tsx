@@ -91,7 +91,8 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
     item.source === "fortune" || item.source === "trade-off"
       ? cardNames[item.source]
       : item.landmarkId ? name(item.landmarkId) : "Hadiah";
-  const shield = played?.cardType === "shield" ? played : undefined;
+  const shieldUnavailable = played?.cardType === "shield" && team.ownershipPolicy === "first-claim";
+  const shield = played?.cardType === "shield" && !shieldUnavailable ? played : undefined;
   const eligibleTargets = team.landmarks.flatMap(point =>
     point.canRequestShield && point.ownership.status === "protected" && point.ownership.protectedUntil > now
       ? [{ id: point.id, name: point.name, protectedUntil: point.ownership.protectedUntil }] : []);
@@ -145,8 +146,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
   const closed = rewardOffers.filter(offer => offer.status !== "pending").sort((a, b) => b.resolvedAt - a.resolvedAt);
   const deal = !restored && offer && !presented.current.has(offer.id) ? offer.id : null;
   const inspectId = played?.instanceId;
-  const canActivate = played && isPlayable(played.cardType) && team.isCaptain && !team.ended &&
-    !(played.cardType === "shield" && team.ownershipPolicy === "first-claim");
+  const canActivate = played && isPlayable(played.cardType) && team.isCaptain && !team.ended && !shieldUnavailable;
 
   useLayoutEffect(() => {
     if (cardFeedback) return animatePop(feedback.current, { fromScale: 0.98, preset: "snappy" });
@@ -319,6 +319,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
     {played && !canActivate && <section class="tabletop-place" aria-label={`Rincian ${cardNames[played.cardType]}`}>
       <h3>{cardNames[played.cardType]}</h3>
       <TabletopCardFace type={played.cardType} />
+      {shieldUnavailable && <p>Shield tidak tersedia untuk aturan klaim pertama.</p>}
       {played.cardType === "sacrifice-master" && <p>Gunakan kartu ini sebagai pembayaran saat mengaktifkan Curse lain.</p>}
       <button type="button" class="secondary" onClick={() => selectCard(undefined)}>Tutup rincian</button>
     </section>}
