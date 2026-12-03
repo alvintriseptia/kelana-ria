@@ -38,7 +38,7 @@ const faces: Record<ClaimTeamCardType, Face> = {
   undercover: { category: "espionage", effect: "Sembunyikan indikator tantangan aktif tim." },
   decoy: { category: "espionage", effect: "Tampilkan indikator tantangan pengalih perhatian." },
   "double-agent": { category: "espionage", effect: "Periksa apakah lawan memegang jenis kartu pilihan." },
-  wiretap: { category: "espionage", effect: "Pantau penggunaan kartu taktis satu tim lawan." },
+  wiretap: { category: "espionage", effect: "Pantau penggunaan kartu satu tim lawan." },
   stakeout: { category: "espionage", effect: "Terima satu kabar aktivitas lawan yang terlihat di landmark." },
 };
 

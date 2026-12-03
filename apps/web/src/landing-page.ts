@@ -323,7 +323,7 @@ export function mountLandingPage(
             ${STEP_SVGS[2]}
             <div class="lp-step-copy">
               <h3>3. Mainkan Kartu Aksi</h3>
-              <p>Kunci zona lebih kuat atau balikkan keadaan ronde.</p>
+              <p>Lindungi landmark, ubah tempo, atau balikkan keadaan ronde.</p>
             </div>
           </li>
         </ol>
@@ -340,11 +340,11 @@ export function mountLandingPage(
               <h3>Claim the City</h3>
             </div>
             <div class="lp-format-art">${formatHeroCardSvg("claim-the-city")}</div>
-            <p class="lp-format-desc">Rebut &amp; kunci landmark nyata untuk kuasai zona kota.</p>
+            <p class="lp-format-desc">Eksplorasi tim untuk menemukan, merebut, dan mengunci landmark nyata.</p>
             <div class="lp-format-tags">
-              <span>Solo / Grup</span>
-              <span>Tim Dinamis</span>
-              <span>Klaim Zona</span>
+              <span>Permainan Tim</span>
+              <span>Kapten Tim</span>
+              <span>Klaim Landmark</span>
             </div>
             <a class="secondary lp-format-cta" href="/catalog#catalog-claim-the-city" data-landing-nav="catalog-claim" data-testid="landing-format-claim">Lihat Edisi <span aria-hidden="true">›</span></a>
           </article>

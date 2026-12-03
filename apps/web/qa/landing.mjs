@@ -79,6 +79,11 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
         assert.equal(ytReqs.length, 0, "Zero YouTube requests when unconfigured");
         assert.equal(await page.locator(".lp-step-card").count(), 3, "Expected 3 visual Cara Bermain step cards");
         assert.equal(await page.locator(".lp-format-card").count(), 2, "Expected 2 format comparison cards");
+        const claimFormatText = await page.locator(".lp-format-card--claim").innerText();
+        assert.match(claimFormatText, /Permainan Tim/);
+        assert.match(claimFormatText, /Kapten Tim/);
+        assert.match(claimFormatText, /Klaim Landmark/);
+        assert.equal(/Solo \/ Grup|Klaim Zona|kuasai zona/i.test(claimFormatText), false, `Obsolete prototype Claim copy on landing page: ${claimFormatText}`);
         await page.getByTestId("landing-open-studio").waitFor();
         await assertMinTouchTarget(page.getByTestId("landing-choose-game"), `Pilih Permainan (${viewport.width}px)`);
         await assertMinTouchTarget(page.getByTestId("landing-join-code"), `Gabung dengan Kode (${viewport.width}px)`);

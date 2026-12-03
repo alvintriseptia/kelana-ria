@@ -19,7 +19,7 @@ const espionageInstructions = {
   decoy: "Gunakan 1 Decoy untuk menampilkan satu indikator tantangan palsu kepada tim lawan selama 3 menit.",
   "double-agent": "Gunakan 1 Double Agent untuk memeriksa apakah satu tim lawan memegang jenis kartu yang kamu pilih saat ini.",
   stakeout: "Gunakan 1 Stakeout untuk mendapat satu kabar aktivitas lawan yang baru terlihat di landmark dalam 15 menit.",
-  wiretap: "Gunakan 1 Wiretap untuk memantau kartu taktis yang digunakan satu tim lawan selama 10 menit.",
+  wiretap: "Gunakan 1 Wiretap untuk memantau kartu yang digunakan satu tim lawan selama 10 menit.",
 };
 
 function isEspionage(type: ClaimTeamCardType): type is ClaimTeamEspionageSelection["cardType"] {

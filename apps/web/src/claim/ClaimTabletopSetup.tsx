@@ -33,7 +33,7 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
     preset?.starts.find(item => item.teamId === teamId)?.landmarkId ?? landmarks[index]?.id ?? landmarks[0]?.id;
   return <section class="tabletop-setup" aria-labelledby="tabletop-setup-title">
     <h4 id="tabletop-setup-title">Competitive Tabletop</h4>
-    <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu taktis aktif.</p>
+    <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>
     {preset && <p role="status">
       Rute jalan dan parameter tantangan bawaan kandidat privat ini sudah dimuat otomatis (perkiraan meja, belum terverifikasi lapangan). Tidak perlu impor JSON manual.
     </p>}

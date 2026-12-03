@@ -714,7 +714,7 @@ function History({ events, name, startedAt, headingRef }: {
         <option value="">Semua aktivitas</option><option value="match">Pertandingan</option>
         <option value="team">Tim</option><option value="movement">Perjalanan</option>
         <option value="challenge">Tantangan</option><option value="ownership">Kepemilikan</option>
-        <option value="tactical">Kartu taktis</option>
+        <option value="tactical">Kartu</option>
       </select></label>
     </div>
     {filtered.length ? <ol class="tabletop-history">{filtered.map(event => <li key={event.sequence}>

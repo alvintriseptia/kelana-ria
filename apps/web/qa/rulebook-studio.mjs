@@ -1746,13 +1746,58 @@ try {
   const teamDraftPanel = page.getByTestId("studio-claim-team-draft");
   await teamDraftPanel.waitFor();
   await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
-  assert.match(await teamDraftPanel.innerText(), /Kapten mewakili tim/);
+  const teamDraftText = await teamDraftPanel.innerText();
+  assert.match(teamDraftText, /Kapten mewakili tim/);
+  assert.match(teamDraftText, /tanpa zona/i);
+  assert.match(teamDraftText, /Dek 60 kartu/);
   assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
-  for (const viewport of [{ width: 390, height: 844 }, { width: 320, height: 640 }]) {
+  await assertCleanUiCopy(page, "Studio team draft 390x844");
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 640 }]) {
     await page.setViewportSize(viewport);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   }
   await page.screenshot({ path: path.join(results, "studio-claim-team-draft-320.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.screenshot({ path: path.join(results, "studio-claim-team-draft-1280.png") });
+
+  // E11b: Community owner imports free team draft; community editor can inspect/export without tabletop staging controls.
+  const commSlug = "studio-claim-team-comm";
+  const commCreate = await page.request.post(`${baseUrl}/api/rulebooks/communities`, {
+    data: { type: "create", slug: commSlug, name: "Tim Komunitas QA", description: "Uji draf tim.", isPublic: false },
+  });
+  assert.equal(commCreate.status(), 200);
+  const commInvite = await page.request.post(`${baseUrl}/api/rulebooks/communities`, {
+    data: { type: "invite", slug: commSlug, email: "team-comm-editor@kelana.test", role: "editor" },
+  });
+  assert.equal(commInvite.status(), 200);
+  const commToken = (await commInvite.json()).invite.token;
+  const commBundle = claimTeamDraft("pack-comm-team-qa");
+  commBundle.pack.meta.priceIdr = 0;
+  await page.goto(`${baseUrl}${studioUrl}&studio=import&format=claim-the-city`, { waitUntil: "networkidle" });
+  await page.selectOption("#st-import-community", commSlug);
+  await page.locator("#st-json-text").fill(JSON.stringify(commBundle));
+  await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
+  await page.getByTestId("studio-claim-team-draft").waitFor();
+  assert.match(await page.getByTestId("studio-claim-team-draft").innerText(), /Komunitas Tim Komunitas QA/);
+  assert.equal(await page.locator("[data-studio-tabletop]").count(), 1);
+
+  const editorCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const editorPage = await editorCtx.newPage();
+    await signInQaContext(editorCtx, baseUrl, "team-comm-editor@kelana.test");
+    const acceptRes = await editorPage.request.post(`${baseUrl}/api/rulebooks/communities`, {
+      data: { type: "accept", token: commToken },
+    });
+    assert.equal(acceptRes.status(), 200);
+    await editorPage.goto(`${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=pack-comm-team-qa&version=1`, { waitUntil: "networkidle" });
+    await editorPage.getByTestId("studio-claim-team-draft").waitFor();
+    await editorPage.getByTestId("studio-claim-editor-note").waitFor();
+    assert.equal(await editorPage.locator("[data-studio-tabletop]").count(), 0, "Community editor must not see tabletop staging controls");
+    await assertNoHorizontalOverflow(editorPage, "Community editor team draft 390x844");
+    await assertCleanUiCopy(editorPage, "Community editor team draft 390x844");
+  } finally {
+    await editorCtx.close();
+  }
   await ctx.close();
   console.log("qa:rulebook-studio passed (Studio lifecycle, OpenStreetMap curation and tile fallback, private playtests, mobile Admin moderation and access, Midtrans)");
 } finally {
