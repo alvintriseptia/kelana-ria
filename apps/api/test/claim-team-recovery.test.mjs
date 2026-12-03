@@ -22,7 +22,7 @@ const challenge = {
 };
 const png = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "blue" } }).png().toBuffer()).toString("base64");
 
-async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [] } = {}) {
+async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.002, efforts = [4, 4], extraOffsets = [], ownershipPolicy } = {}) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-claim-team-"));
   let databasePath = join(directory, "claim.sqlite");
   let clock = 1_800_000_000_000;
@@ -57,6 +57,7 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   const packId = "qa-recovery-claim";
   const version = 1;
   const bundle = claimTeamDraft(packId);
+  if (ownershipPolicy) bundle.pack.session.ownershipPolicy = ownershipPolicy;
   const first = bundle.pack.geography.landmarks[0];
   Object.assign(first, { id: "L1", challenge: photo ? {
     ...challenge, steps: [...challenge.steps, { primitive: "photo_proof", prompt: "Private photo step." }],
@@ -124,6 +125,42 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
     },
   };
 }
+
+test("J01 private first-claim pins policy and commits one award and photo across racing requests and restart", async t => {
+  const f = await fixture(t, { ownershipPolicy: "first-claim", photo: true });
+  assert.equal((await f.lobby("a")).body.room.ownershipPolicy, "first-claim");
+  const changed = structuredClone(f.bundle);
+  changed.pack.session.ownershipPolicy = "contestable";
+  assert.equal((await f.send("host", "save-draft", changed)).body.error, "claim-team-lobby-exists");
+  for (const actor of ["a", "b", "c"]) assert.equal((await f.ready(actor)).status, 200);
+  assert.equal((await f.begin()).status, 200);
+  assert.equal((await f.view("outsider")).status, 404);
+  const attempts = {};
+  for (const actor of ["a", "b"]) {
+    const started = await f.start(actor);
+    assert.equal(started.status, 200);
+    attempts[actor] = started.body.attemptId;
+  }
+  const results = await Promise.all(["a", "b"].map(actor => f.submit(actor, attempts[actor], "L1", "bridge", "submit-" + actor)));
+  assert.equal(results.filter(result => result.status === 200).length, 1);
+  const winner = results[0].status === 200 ? "a" : "b";
+  const rival = winner === "a" ? "b" : "a";
+  assert.equal(results.find(result => result.status !== 200).body.error, "landmark-claimed");
+  await f.restart();
+  const awarded = (await f.view(winner)).body.match;
+  const cancelled = (await f.view(rival)).body.match;
+  assert.equal(awarded.ownershipPolicy, "first-claim");
+  assert.deepEqual(awarded.landmarks[0].ownership, { status: "claimed", ownerTeamId: winner.toUpperCase() });
+  assert.equal(awarded.discoveries.length, 1);
+  assert.equal(awarded.rewardOffers.length, 1);
+  assert.equal(cancelled.lastAttemptCancellation.attemptId, attempts[rival]);
+  assert.equal(cancelled.landmarks[0].cooldown, undefined);
+  assert.equal(cancelled.discoveries.length, 0);
+  assert.equal((await f.submit(winner, attempts[winner], "L1", "bridge", "submit-" + winner)).status, 200);
+  assert.equal((await f.submit(rival, attempts[rival], "L1", "bridge", "submit-" + rival)).body.error, "landmark-claimed");
+  const stored = f.database(db => db.prepare("SELECT attempt_id FROM claim_team_photos").all());
+  assert.deepEqual(stored.map(row => row.attempt_id), [attempts[winner]]);
+});
 
 test("C12/C13 Claim backup restores a live attempt and factual photo outcome without photo bytes or sessions", async t => {
   const f = await fixture(t, { photo: true });

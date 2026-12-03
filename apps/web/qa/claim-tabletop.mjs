@@ -474,6 +474,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await verifySandboxControls(curseFixture);
     await verifyChallengeAbandonment(curseFixture);
     await verifySharedFinish(curseFixture);
+    await verifyFirstClaim(curseFixture);
     await verifyCurseCards(curseFixture);
     await verifyChallengeRestrictions(curseFixture);
     await verifyInformationCurses(curseFixture);
@@ -615,6 +616,26 @@ async function verifyChallengeAbandonment(fixture) {
   assert.equal(match.rewardOffers.length, 0);
 }
 
+async function verifyFirstClaim(fixture) {
+  const { click, advance, fit, place, results } = fixture;
+  const { a, b, garden, start } = await openTacticalTestRoom(fixture, "first-claim", "a", {}, "first-claim");
+  await b.page.setViewportSize({ width: 390, height: 844 });
+  await start(a, garden);
+  await start(b, garden);
+  advance(4_000);
+  await b.page.getByText(/Tantangan dibatalkan tanpa jeda/).waitFor();
+  await place(b.page, garden.name);
+  await b.page.getByText("Sudah diklaim permanen. Pilih landmark lain.", { exact: true }).waitFor();
+  assert.ok(await b.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
+  assert.equal(await b.page.getByText(/Token kunci/).count(), 0);
+  await b.page.reload();
+  await b.page.getByText(/Tantangan dibatalkan tanpa jeda/).waitFor();
+  await click(b.page, "Skor");
+  await b.page.getByText("Satu poin per landmark. Jika jumlah poin sama, peringkat dibagi.").waitFor();
+  await fit(b.page);
+  await b.page.screenshot({ path: join(results, "claim-tabletop-first-claim-390.png"), fullPage: true });
+}
+
 function seedDeck(databasePath, packId, seed) {
   // Fix only the shuffled draw in the synthetic room. Teams still earn and keep every card.
   const db = new DatabaseSync(databasePath);
@@ -632,10 +653,11 @@ function seedDeck(databasePath, packId, seed) {
 
 async function openTacticalTestRoom({
   origin, version, draft, routes, challenges, databasePath, east, west, member, click, place, cards, offer,
-}, suffix, seed, challengeOverrides = {}) {
+}, suffix, seed, challengeOverrides = {}, ownershipPolicy) {
   const bundle = structuredClone(draft);
   const packId = `${bundle.pack.meta.packId}-${suffix}`;
   bundle.pack.meta.packId = packId;
+  if (ownershipPolicy) bundle.pack.session.ownershipPolicy = ownershipPolicy;
   const [garden, hall] = bundle.pack.geography.landmarks;
   hall.challenge.effortMinutes = 7;
   const stop = bundle.pack.geography.landmarks.find(point => point.id === "reward-0");
@@ -651,7 +673,8 @@ async function openTacticalTestRoom({
       { teamId: "west", captainId: west.user.userId, memberIds: [west.user.userId] },
     ],
     manifest: {
-      starts: [{ teamId: "east", landmarkId: garden.id }, { teamId: "west", landmarkId: hall.id }],
+      starts: [{ teamId: "east", landmarkId: garden.id },
+        { teamId: "west", landmarkId: ownershipPolicy === "first-claim" ? garden.id : hall.id }],
       routes, challenges: challenges.map(challenge => ({
         ...challenge, durationMs: 4_000, successProbability: 1, ...challengeOverrides[challenge.landmarkId],
       })),
