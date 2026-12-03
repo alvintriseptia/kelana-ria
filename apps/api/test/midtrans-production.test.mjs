@@ -423,7 +423,7 @@ test("a verified reversal with missing currency keeps a pending purchase in oper
   assert.deepEqual(fixture.paymentRows().exceptions.map(row => row.reason), ["amount-or-currency-mismatch", "provider-reversal"]);
 });
 
-test("the admin payment inventory and durable audit are merchant scoped, private and idempotent", async t => {
+test("the admin payment inventory and durable audit are merchant scoped, private and idempotent", { timeout: 10_000 }, async t => {
   const fixture = checkoutFixture(t);
   await fixture.start();
   const buyer = await fixture.signIn("fixture-operator-buyer");
@@ -457,10 +457,21 @@ test("the admin payment inventory and durable audit are merchant scoped, private
   const disagreement = await check("fixture-audit-mismatch");
   assert.equal(disagreement.body.observation.state, "disagreement");
   assert.equal(disagreement.body.observation.providerAmountIdr, 31_000);
+  fixture.clock.now = order.expiresAt - 1;
+  const started = Promise.withResolvers();
+  const provider = Promise.withResolvers();
+  fixture.status.set(order.orderId, () => { started.resolve(); return provider.promise; });
+  const late = check("fixture-audit-late");
+  await started.promise;
   fixture.clock.now = order.expiresAt;
+  provider.resolve(Response.json({ ...accepted, order_id: order.orderId }));
+  const lateObservation = (await late).body.observation;
+  assert.equal(lateObservation.state, "late");
+  assert.equal(lateObservation.observedAt, order.expiresAt);
+  assert.equal(lateObservation.fulfilledNow, false);
+  assert.equal(fixture.paymentRows().exceptions.filter(row => row.reason === "late-settlement").length, 1);
   fixture.status.set(order.orderId, { transaction_status: "settlement" });
   assert.equal((await fixture.checkout("check-payment", purchase, buyer)).body.error, "payment-reconciliation-required");
-  assert.equal((await check("fixture-audit-late")).body.observation.state, "late");
   for (const [transaction_status, state] of [["partial_refund", "refund"], ["refund", "refund"], ["chargeback", "dispute"]]) {
     fixture.status.set(order.orderId, { transaction_status });
     assert.equal((await check(`fixture-audit-${transaction_status}`)).body.observation.state, state);
@@ -488,6 +499,84 @@ test("the admin payment inventory and durable audit are merchant scoped, private
   assert.deepEqual((await fixture.call(detailPath, undefined, admin)).body, detail.body);
   assert.deepEqual((await fixture.call(`${detailPath}&after=${disagreement.body.observation.auditId}`, undefined, admin))
     .body.observations.map(observation => observation.state), ["late", "refund", "refund", "dispute"]);
+});
+
+test("a timely operator result fulfills the buyer order once, with audit-only access for the operator", { timeout: 10_000 }, async t => {
+  const fixture = checkoutFixture(t);
+  await fixture.start();
+  const buyer = await fixture.signIn("fixture-operator-fulfillment-buyer");
+  const admin = await fixture.signIn(operatorName);
+  const purchase = "fixture-fulfillment-purchase";
+  const { body: { order } } = await fixture.checkout("buy", purchase, buyer);
+  const check = requestId => fixture.call(operatorPath, { type: "check", orderId: order.orderId, requestId }, admin);
+  const checks = [];
+  const started = Promise.withResolvers();
+  fixture.status.set(order.orderId, () => {
+    const provider = Promise.withResolvers();
+    checks.push(provider);
+    if (checks.length === 2) started.resolve();
+    return provider.promise;
+  });
+  const replayedId = "fixture-operator-reused-request";
+  const first = check(replayedId);
+  const retry = check(replayedId);
+  await started.promise;
+  checks[0].resolve(Response.json({ ...accepted, order_id: order.orderId, transaction_status: "pending" }));
+  const recorded = await Promise.race([first, retry]);
+  assert.equal(recorded.body.observation.state, "pending");
+  checks[1].resolve(Response.json({ ...accepted, order_id: order.orderId }));
+  const retries = await Promise.all([first, retry]);
+  assert.deepEqual(retries.map(result => result.body.duplicate).sort(), [false, true]);
+  assert.deepEqual(retries[0].body.observation, retries[1].body.observation);
+  assert.deepEqual(fixture.paymentRows().counts, [0, 0, 0]);
+
+  fixture.clock.now = order.expiresAt - 1;
+  fixture.status.set(order.orderId, { transaction_status: "settlement" });
+  const responses = await Promise.all([check("fixture-operator-confirm"), check("fixture-operator-confirm")]);
+  assert.deepEqual(responses.map(result => result.status), [200, 200]);
+  assert.deepEqual(responses.map(result => result.body.duplicate).sort(), [false, true]);
+  assert.deepEqual(responses[0].body.observation, responses[1].body.observation);
+  assert.equal(responses[0].body.observation.state, "settled");
+  assert.equal(responses[0].body.observation.fulfilledNow, true);
+  assert.doesNotMatch(JSON.stringify(responses[0].body), /roomCode|passId|entitlementId|buyer|snapRedirectUrl/);
+  assert.deepEqual(fixture.paymentRows().counts, [1, 1, 1]);
+
+  fixture.clock.now = order.expiresAt;
+  const buyerReceipt = await fixture.checkout("check-payment", purchase, buyer);
+  assert.equal(buyerReceipt.body.duplicate, true);
+  assert.equal(buyerReceipt.body.order.settledAt, order.expiresAt - 1);
+  assert.ok(buyerReceipt.body.pass.roomCode);
+  assert.equal((await fixture.call(callbackPath, notification(order.orderId))).status, 200);
+  assert.deepEqual((await fixture.call(catalogPath, undefined, admin)).body.ownedPackIds, []);
+  const laterObservation = (await check("fixture-operator-settled")).body.observation;
+  assert.equal(laterObservation.state, "settled");
+  assert.equal(laterObservation.fulfilledNow, false);
+
+  fixture.status.set(order.orderId, { transaction_status: "partial_refund" });
+  const refund = (await check("fixture-operator-observe-refund")).body.observation;
+  assert.equal(refund.state, "refund");
+  assert.equal(refund.fulfilledNow, false);
+  assert.deepEqual((await fixture.call(catalogPath, undefined, buyer)).body.ownedPackIds, [product.packId]);
+  assert.deepEqual(fixture.paymentRows().counts, [1, 1, 1]);
+});
+
+test("revoking the operator session during status lookup prevents fulfillment", { timeout: 10_000 }, async t => {
+  const fixture = checkoutFixture(t);
+  await fixture.start();
+  const buyer = await fixture.signIn("fixture-revoked-operator-buyer");
+  const admin = await fixture.signIn(operatorName);
+  const purchase = "fixture-revoked-operator-purchase";
+  const { body: { order } } = await fixture.checkout("buy", purchase, buyer);
+  const started = Promise.withResolvers();
+  const provider = Promise.withResolvers();
+  fixture.status.set(order.orderId, () => { started.resolve(); return provider.promise; });
+  const pending = fixture.call(operatorPath, { type: "check", orderId: order.orderId, requestId: "fixture-revoked-operator-check" }, admin);
+  await started.promise;
+  assert.equal((await fixture.call("/api/auth/logout", {}, admin)).status, 200);
+  provider.resolve(Response.json({ ...accepted, order_id: order.orderId }));
+  assert.equal((await pending).status, 403);
+  assert.deepEqual(fixture.paymentRows().counts, [0, 0, 0]);
+  assert.deepEqual(fixture.paymentRows().exceptions, []);
 });
 
 test("daily reconciliation compares approved merchant receipts with redacted MAP amounts and exact fees", async t => {

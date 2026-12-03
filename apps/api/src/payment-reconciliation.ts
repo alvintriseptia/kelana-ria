@@ -17,14 +17,15 @@ type PaymentObservation = {
   providerStatus: MidtransStatusResult["transactionStatus"] | null;
   providerAmountIdr: number | null;
   providerCurrencyVerified: boolean | null;
+  fulfilledNow: boolean;
 };
 
 type AuditRow = { auditId: number; operatorId: string; requestId: string; payload: string };
 
 export function paymentObservation(order: PaymentOrder, observedAt: number,
-  outcome: MidtransStatusResult | "unknown" | "unavailable"): PaymentObservation {
+  outcome: MidtransStatusResult | "unknown" | "unavailable", fulfilledNow: boolean): PaymentObservation {
   if (typeof outcome === "string") return {
-    observedAt, state: outcome, providerStatus: null, providerAmountIdr: null, providerCurrencyVerified: null,
+    observedAt, state: outcome, providerStatus: null, providerAmountIdr: null, providerCurrencyVerified: null, fulfilledNow,
   };
   const providerStatus = outcome.transactionStatus;
   const providerCurrencyVerified = outcome.currency === "IDR";
@@ -38,7 +39,7 @@ export function paymentObservation(order: PaymentOrder, observedAt: number,
   else if (providerStatus === "pending") state = "pending";
   else if (["cancel", "expire", "deny", "failure"].includes(providerStatus)) state = "closed";
   else state = "review";
-  return { observedAt, state, providerStatus, providerAmountIdr: outcome.grossAmountIdr, providerCurrencyVerified };
+  return { observedAt, state, providerStatus, providerAmountIdr: outcome.grossAmountIdr, providerCurrencyVerified, fulfilledNow };
 }
 
 function readOrder(row?: { payload: string }): PaymentOrder | undefined {

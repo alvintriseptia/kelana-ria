@@ -2165,8 +2165,7 @@ export function rulebookStore(
 
   async function checkProductionPayment(orderId: string, operatorId: string, requestId: string,
     now: () => number, authorized: () => boolean) {
-    const order = paymentReconciliation.order(orderId);
-    if (!order) return { ok: false as const, status: 404, error: "order-not-found" };
+    if (!paymentReconciliation.order(orderId)) return { ok: false as const, status: 404, error: "order-not-found" };
     const previous = paymentReconciliation.existingAudit(orderId, operatorId, requestId);
     if (previous) return { ok: true as const, duplicate: true, observation: previous };
     let outcome: MidtransStatusResult | "unknown" | "unavailable";
@@ -2178,11 +2177,19 @@ export function rulebookStore(
     }
     const observedAt = now();
     if (!authorized()) return { ok: false as const, status: 403, error: "admin-required" };
-    const latest = paymentReconciliation.order(orderId);
-    if (!latest) return { ok: false as const, status: 404, error: "order-not-found" };
     if (outcome === "unavailable") options.onPaymentReconciliationFailure?.();
-    const observation = paymentObservation(latest, observedAt, outcome);
-    return { ok: true as const, ...paymentReconciliation.record(orderId, operatorId, requestId, observation) };
+    return transact(() => {
+      // A retry may have committed while this request was waiting on Midtrans.
+      const committed = paymentReconciliation.existingAudit(orderId, operatorId, requestId);
+      if (committed) return { ok: true as const, duplicate: true, observation: committed };
+      const order = paymentReconciliation.order(orderId);
+      if (!order) return { ok: false as const, status: 404, error: "order-not-found" };
+      const settlement = typeof outcome === "string" ? undefined : applyVerifiedOrderStatus(orderId, "Host", outcome, observedAt);
+      const observation = paymentObservation(
+        settlement?.ok ? settlement.order : order, observedAt, outcome, Boolean(settlement?.ok && !settlement.duplicate),
+      );
+      return { ok: true as const, ...paymentReconciliation.record(orderId, operatorId, requestId, observation) };
+    });
   }
 
   function isProductionBuyer(credential: string): boolean {
@@ -2407,26 +2414,29 @@ export function rulebookStore(
       options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
-    const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
-    const amountOrCurrencyMismatch = status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR";
-    if (amountOrCurrencyMismatch && !reversal) {
-      options.onPaymentReconciliationFailure?.();
-      if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
-      return { ok: false, error: "amount-or-currency-mismatch" };
-    }
-    const isSettled = production
-      ? acceptedProductionPayment(status)
-      : status.transactionStatus === "settlement" ||
-        (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
-    if (!production && !isSettled) return {
-      ok: false,
-      error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
-    };
+    return applyVerifiedOrderStatus(orderId, hostName, status, confirmedAt);
+  }
 
+  function applyVerifiedOrderStatus(orderId: string, hostName: string, status: MidtransStatusResult, confirmedAt: number) {
     return transact(() => {
       const freshRow = getOrderStmt.get(orderId) as { payload: string; buyer_hash: string } | undefined;
       if (!freshRow) return { ok: false as const, error: "order-not-found" };
       const freshOrder = JSON.parse(freshRow.payload) as RulebookOrder;
+      const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
+      const amountOrCurrencyMismatch = status.grossAmountIdr !== freshOrder.grossAmountIdr || status.currency !== "IDR";
+      if (amountOrCurrencyMismatch && !reversal) {
+        options.onPaymentReconciliationFailure?.();
+        if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
+        return { ok: false as const, error: "amount-or-currency-mismatch" };
+      }
+      const isSettled = production
+        ? acceptedProductionPayment(status)
+        : status.transactionStatus === "settlement" ||
+          (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
+      if (!production && !isSettled) return {
+        ok: false as const,
+        error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
+      };
       const queueException = (reason: string) => {
         insertPaymentException.run(orderId, reason, status.transactionStatus, confirmedAt);
         return { ok: false as const, error: "payment-reconciliation-required" };
