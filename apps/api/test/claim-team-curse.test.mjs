@@ -1160,9 +1160,11 @@ test("E10d/D16 Wiretap enforces explicit allowlist across all 22 card types, bou
   assert.equal(Object.hasOwn(f.match.overview(), "wiretap"), false);
   assert.equal(Object.hasOwn(f.match.overview(), "wiretapEvents"), false);
   assert.equal(f.match.activateEspionageCard("a", { actionId: "wt-stack", instanceId: aWt2.instanceId, cardType: "wiretap", targetTeamId: "C" }).error, "wiretap-active");
-  // Release A's spare 2nd Wiretap copy back into discard via hand replacement so B can activate it later.
-  const relA = f.match.tactical.reserve("a", { reservationId: "a-swap-wt2", count: 1 });
-  assert.equal(f.match.tactical.resolve("a", { reservationId: "a-swap-wt2", keep: [relA.cards[0].instanceId], replace: [aWt2.instanceId] }).ok, true);
+  // Release A's spare 2nd Wiretap copy back into discard via deterministic Shield replacement so B can activate it later.
+  const relA = f.match.tactical.reserve("a", { reservationId: "a-swap-wt2", count: 60 });
+  const aKeepShield = relA.cards.find(c => c.cardType === "shield");
+  assert.ok(aKeepShield);
+  assert.equal(f.match.tactical.resolve("a", { reservationId: "a-swap-wt2", keep: [aKeepShield.instanceId], replace: [aWt2.instanceId] }).ok, true);
 
   // Unmonitored team C activating cards produces ZERO events on A.
   const [cEd] = give(f, "c", ["extra-draw"], "c-ed");
@@ -1225,6 +1227,12 @@ test("E10d/D16 Wiretap enforces explicit allowlist across all 22 card types, bou
   // Prepare B's prerequisites: own L1 (for Shield), fail L2 (for Second Chance), receive Curse from C (for Counter), play Shield (for Recycle).
   f.at(30);
   assert.equal((await discover(f, "b", "L1", "b-l1-shield")).ok, true);
+  // Decline B's random L1 reward offer so it never reserves cards needed by later deterministic table-driven casts.
+  for (const offer of f.view("b").rewardOffers.filter(o => o.status === "pending")) {
+    assert.equal(f.match.resolveReward("b", {
+      offerId: offer.id, actionId: `decl-b-l1-${offer.id}`, keep: [], replace: [],
+    }).ok, true);
+  }
   const bFailL2 = f.start("b", "L2", "b-l2-fail");
   assert.equal((await f.submit("b", bFailL2.attemptId, "L2", "wrong")).ok, false);
   const [cFog, cFogSac] = give(f, "c", ["fog", "shield"], "c-fog-b");
