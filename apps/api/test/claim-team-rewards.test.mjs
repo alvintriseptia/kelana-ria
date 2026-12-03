@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { computeGeoSnapshotHash, createClaimTeamMatch } from "../dist/index.js";
 import { createClaimTeamLobby } from "../dist/claim-engine/claim-team-lobby.js";
+import { claimTeamRewardTier } from "../dist/claim-engine/claim-team-reward-tiers.js";
+import { validateClaimTeamRulebook } from "../dist/claim-engine/claim-team-validator.js";
+import { sampleTabletopChallenge } from "../dist/claim-engine/claim-tabletop-sampling.js";
 import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 
 const epoch = 1_800_000_000_000;
@@ -11,11 +14,12 @@ const roster = [
   { teamId: "B", captainId: "b", memberIds: ["b", "b2"] },
 ];
 
-function fixture(restored) {
+function fixture(restored, { efforts = [7, 6, 9, 3], rewardPolicy } = {}) {
   const { pack, snapshot } = claimTeamDraft();
+  pack.session.rewardPolicy = rewardPolicy;
   const first = pack.geography.landmarks[0];
-  pack.geography.landmarks = [["A", 7], ["B", 6], ["C", 9], ["D", 3]].map(([id, effortMinutes], i) => ({
-    ...first, id, name: `Landmark ${id}`, latitude: first.latitude + i * 0.001,
+  pack.geography.landmarks = efforts.map((effortMinutes, i) => ({
+    ...first, id: "ABCD"[i], name: `Landmark ${"ABCD"[i]}`, latitude: first.latitude + i * 0.001,
     challenge: {
       timeLimitMs: 60_000, effortMinutes,
       steps: [{ primitive: "observation_input", prompt: "Read the sign", inputMode: "text", acceptedAnswers: ["bridge"] }],
@@ -48,8 +52,62 @@ function fixture(restored) {
     assert.equal(match.tactical.resolve("a", { reservationId: "test-hand", keep: hand, replace: [] }).ok, true);
     return hand;
   };
-  return { match, lobby, fix, discover, offers, select, giveHand, at: ms => { clock = epoch + ms; } };
+  return { pack, snapshot, match, lobby, fix, discover, offers, select, giveHand, at: ms => { clock = epoch + ms; } };
 }
+
+test("J03 validates all whole-minute boundaries and preserves the default effort range", () => {
+  const policy = "extended-effort";
+  for (const [minutes, draw, keep] of [[3, 1, 1], [4, 1, 1], [5, 2, 1], [6, 2, 1], [7, 3, 2], [8, 3, 2],
+    [9, 4, 2], [10, 4, 2], [11, 4, 2], [15, 4, 2], [16, 4, 2], [30, 4, 2]]) {
+    assert.deepEqual(claimTeamRewardTier(minutes, policy), { draw, keep });
+    assert.deepEqual(claimTeamRewardTier(minutes), minutes <= 10 ? { draw, keep } : undefined);
+  }
+  for (const minutes of [2, 10.1, 31, NaN, Infinity, "12"]) assert.equal(claimTeamRewardTier(minutes, policy), undefined);
+  const { pack, snapshot } = fixture(undefined, { efforts: [30], rewardPolicy: policy });
+  assert.ok(validateClaimTeamRulebook(pack, snapshot).ok);
+  pack.session.rewardPolicy = "unsupported";
+  assert.ok(validateClaimTeamRulebook(pack, snapshot).errors.some(error => error.code === "invalid-reward-policy"));
+  delete pack.session.rewardPolicy;
+  assert.equal(validateClaimTeamRulebook(pack, snapshot).ok, false);
+  const sample = (effort, challenges = []) => sampleTabletopChallenge("99".repeat(16), 1, "A", effort, { challenges });
+  assert.equal(sample(9).durationMs, 570_000);
+  assert.equal(sample(30).durationMs, 1_800_000);
+  assert.equal(sample(30, [{ landmarkId: "A", durationMs: 1000, successProbability: 1 }]).durationMs, 1000);
+});
+
+test("J03 extended rewards preserve the cap during combined modifiers, shortage, and recovery", async () => {
+  const policy = "extended-effort";
+  for (const remaining of [4, 1, 0]) {
+    const options = { efforts: [19, 30], rewardPolicy: policy };
+    const f = fixture(undefined, options);
+    const deck = f.match.tactical;
+    const seedHand = (captain, types) => {
+      const inventory = f.match.snapshotState().tacticalDeck.cards;
+      const requested = types.map(type => inventory.find(card => card.cardType === type).instanceId);
+      const reserved = deck.reserve(captain, { reservationId: "modifiers", count: requested.length,
+        exclude: inventory.filter(card => !requested.includes(card.instanceId)).map(card => card.instanceId) });
+      assert.deepEqual(new Set(ids(reserved.cards)), new Set(requested));
+      assert.ok(deck.resolve(captain, { reservationId: "modifiers", keep: requested, replace: [] }).ok);
+      return requested;
+    };
+    const [extraDraw] = seedHand("a", ["extra-draw"]);
+    const [emptyPocket, sacrifice] = seedHand("b", ["empty-pocket", "counter"]);
+    assert.ok(f.match.activateExtraDraw("a", { actionId: "extra", instanceId: extraDraw }).ok);
+    assert.ok(f.match.activateCurseCard("b", {
+      actionId: "curse", cardType: "empty-pocket", instanceId: emptyPocket, sacrificeId: sacrifice, targetTeamId: "A",
+    }).ok);
+    const held = deck.reserve("b", { reservationId: "hold", count: 58 - remaining });
+    assert.equal(held.cards.length, 58 - remaining);
+    assert.deepEqual(f.match.view("a").landmarks[0].rewardPreview, { draw: 4, keep: 2 });
+    const offer = await f.discover("a", "A");
+    assert.deepEqual([offer.drawLimit, offer.drawCount, offer.keepLimit], [4, remaining, Math.min(1, remaining)]);
+    assert.equal(f.match.view("a").extraDrawPending, false);
+    assert.equal(f.match.view("a").curse.active, null);
+    const recovered = fixture(JSON.parse(JSON.stringify(f.match.snapshotState())), options);
+    assert.deepEqual(recovered.offers(), f.offers());
+    assert.deepEqual(recovered.match.view("a").landmarks[1].rewardPreview, { draw: 4, keep: 2 });
+  }
+});
 
 async function overlapping(f) {
   const a = await f.discover("a", "A");

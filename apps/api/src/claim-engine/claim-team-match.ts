@@ -45,6 +45,7 @@ import { InvalidPhotoError, sanitizeSeekPhoto } from "../seek-photo.js";
 import type { createClaimTeamLobby } from "./claim-team-lobby.js";
 import { createClaimTeamQueue, type ClaimTeamOwnership, type ClaimTeamQueueState } from "./claim-team-queue.js";
 import { createClaimTeamTacticalDeck, isClaimTeamCardType, type ClaimTeamTacticalDeckState } from "./claim-team-tactical-deck.js";
+import { claimTeamRewardTier, maxRewardDraw } from "./claim-team-reward-tiers.js";
 import { validateClaimTeamRulebook } from "./claim-team-validator.js";
 
 const cooldownMs = 20 * 60_000;
@@ -80,12 +81,6 @@ const filteringCards = {
 const curseReceiptImmunityMs = 20 * 60_000;
 const curseEndImmunityMs = 5 * 60_000;
 const rewardTimeMs = 60_000;
-const rewardTiers = [
-  { through: 4, draw: 1, keep: 1 },
-  { through: 6, draw: 2, keep: 1 },
-  { through: 8, draw: 3, keep: 2 },
-  { through: 10, draw: 4, keep: 2 },
-];
 
 type Landmark = ClaimTeamLandmarkDefinition & { challenge: ClaimTeamChallenge };
 type Attempt = {
@@ -261,6 +256,7 @@ export function createClaimTeamMatch({
     throw new Error("Invalid Claim team edition");
   }
   const ownershipPolicy = pack.session.ownershipPolicy ?? "contestable";
+  const rewardPolicy = pack.session.rewardPolicy;
   const firstClaim = ownershipPolicy === "first-claim";
   const claimedError = firstClaim ? "landmark-claimed" : "landmark-locked";
   const geography = structuredClone(pack.geography);
@@ -718,6 +714,7 @@ export function createClaimTeamMatch({
       landmarks: [...landmarks.values()].map(({ id, name, challenge, ...point }) => {
         const cooldown = team.cooldowns.get(id);
         const owner = landmarkOwnership(id, at);
+        const showEffort = curse !== "memory" || team.discoveries.has(id);
         return {
           id, name, ownership: ownershipView(owner, curse === "fog"), eligibility: eligibility(team, id, at),
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
@@ -728,7 +725,9 @@ export function createClaimTeamMatch({
           canRequestSecondChance: authority.isCaptain && Boolean(cooldown && cooldown.until > at) &&
             !team.secondChanceUsed.has(id) && eligibility(team, id, at, true) === "available",
           canRequestDecoy: authority.isCaptain && at < deadline && !team.decoy && curse !== "broken-signal" && decoyEligible(team, id),
-          ...(curse !== "memory" || team.discoveries.has(id) ? { effortMinutes: challenge.effortMinutes } : {}),
+          ...(showEffort ? { effortMinutes: challenge.effortMinutes } : {}),
+          ...(showEffort && rewardPolicy === "extended-effort"
+            ? { rewardPreview: claimTeamRewardTier(challenge.effortMinutes, rewardPolicy) } : {}),
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
           ...(fix && isValidCoordinate(fix) ? { distanceMeters: Math.round(haversineMeters(point, fix)) } : {}),
@@ -1181,9 +1180,9 @@ export function createClaimTeamMatch({
   }
 
   function issueReward(team: Team, attempt: Attempt, at: number) {
-    const tier = rewardTiers.find(({ through }) => attempt.landmark.challenge.effortMinutes <= through);
+    const tier = claimTeamRewardTier(attempt.landmark.challenge.effortMinutes, rewardPolicy);
     if (!tier) throw new Error("Missing Claim reward tier");
-    const drawLimit = team.extraDraw ? Math.min(tier.draw + 1, 4) : tier.draw;
+    const drawLimit = team.extraDraw ? Math.min(tier.draw + 1, maxRewardDraw) : tier.draw;
     const curse = activeCurse(team);
     const emptyPocket = curse?.cardType === "empty-pocket" ? curse : undefined;
     const result = tacticalDeck.reserve(team.id, { reservationId: attempt.id, count: drawLimit });
