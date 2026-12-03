@@ -295,8 +295,17 @@ export function createClaimTeamTacticalDeck(
       (card.location.kind === "draw" || card.location.kind === "discard") && !excluded.has(card.instanceId));
   }
 
+  function grantFromDrawPile(teamId: string, instanceId: string) {
+    const card = cards.get(instanceId);
+    if (!teams.has(teamId) || card?.location.kind !== "draw") return "sandbox-card-unavailable";
+    if (teamHand(teamId).length >= CLAIM_TEAM_HAND_CAP) return "hand-full";
+    state.drawOrder.splice(state.drawOrder.indexOf(instanceId), 1);
+    card.location = { kind: "hand", teamId };
+  }
+
   return {
-    reserve, resolve, pay, finishActive, recycle, recyclable, hasDrawable,
+    reserve, resolve, pay, finishActive, recycle, recyclable, hasDrawable, grantFromDrawPile,
+    drawableCards: () => state.cards.filter(card => card.location.kind === "draw").map(details),
     release: (teamId: string, reservationId: string, reason?: "released" | "expired") =>
       resolve(teamId, { reservationId, keep: [], replace: [] }, reason),
     reserved: (teamId: string, reservationId: string) =>

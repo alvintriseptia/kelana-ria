@@ -519,7 +519,31 @@ export type ClaimTeamRules = {
 };
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
-export type ClaimTeamRoomMode = "real-gps" | "competitive-tabletop";
+export type ClaimTeamRoomMode = "real-gps" | "competitive-tabletop" | "sandbox";
+export type ClaimSandboxAction =
+  | { type: "pause" }
+  | { type: "resume" }
+  | { type: "advance"; durationMs: number }
+  | { type: "teleport"; teamId: string; landmarkId: string }
+  | { type: "grant-card"; teamId: string; instanceId: string }
+  | { type: "force-outcome"; teamId: string; attemptId: string; success: boolean };
+
+export type ClaimSandboxAuditEntry = {
+  actionId: string;
+  actorId: string;
+  action: ClaimSandboxAction;
+  wallAt: number;
+  gameAt: number;
+  resultingGameAt: number;
+};
+
+export type ClaimSandboxView = {
+  paused: boolean;
+  facilitator?: {
+    drawableCards: ClaimTeamCardInstance[];
+    attempts: { teamId: string; attemptId: string; landmarkId: string }[];
+  };
+};
 export type ClaimTabletopManifestInput = {
   starts: { teamId: string; landmarkId: string }[];
   routes: { from: string; to: string; path: GeoCoordinate[] }[];
@@ -527,7 +551,8 @@ export type ClaimTabletopManifestInput = {
 };
 export type ClaimTeamRoomInfo =
   | { mode: "real-gps"; speed: 1 }
-  | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true };
+  | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
+  | { mode: "sandbox"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true };
 
 export type ClaimTabletopMap = {
   start: GeoCoordinate;

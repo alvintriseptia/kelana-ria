@@ -260,3 +260,22 @@
   .tabletop-card:active:not(:disabled) { transform: none; }
   .tabletop-score-feedback { animation: none; }
 }
+
+.sandbox-control-forms {
+  display: grid;
+  gap: .75rem;
+  min-inline-size: 0;
+}
+
+.sandbox-control-forms form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+}
+.sandbox-control-forms form button { justify-self: start; }
+.sandbox-control-forms select {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sandbox-audit { overflow-wrap: anywhere; }

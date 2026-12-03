@@ -437,12 +437,12 @@ export function rulebookHandler(
       }
     }
 
-    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
+    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(?:(tabletop|sandbox)\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
     if (request.method === "GET" && claimTeamEvents) {
       const draft = studioDraftInput(claimTeamEvents[2], Number(claimTeamEvents[3]));
       if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
       return streamClaimTeam(request, response, {
-        ...draft, roomMode: claimTeamEvents[1] ? "competitive-tabletop" : "real-gps",
+        ...draft, roomMode: claimTeamEvents[1] === "tabletop" ? "competitive-tabletop" : claimTeamEvents[1] === "sandbox" ? "sandbox" : "real-gps",
       });
     }
 
@@ -1045,7 +1045,7 @@ export function rulebookHandler(
       if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
           type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "read-claim-team-match" ||
-          type === "claim-team-match-action" || type === "read-claim-team-history" ||
+          type === "claim-team-match-action" || type === "claim-sandbox-control" || type === "read-claim-team-history" ||
           type === "list-claim-team-photos" || type === "delete-claim-team-photos") {
         if (!allowPrivateFixtures) return json(response, 404, { error: "not-found" }, privateResponse);
         const signedIn = requireSignedIn(request, response, ts);
@@ -1053,7 +1053,7 @@ export function rulebookHandler(
         const draft = studioDraftInput(body.packId, body.version);
         if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
         const mode = body.roomMode;
-        if (mode !== undefined && mode !== "real-gps" && mode !== "competitive-tabletop") {
+        if (mode !== undefined && mode !== "real-gps" && mode !== "competitive-tabletop" && mode !== "sandbox") {
           return json(response, 400, { error: "invalid-request" }, privateResponse);
         }
         const result = await store.claimTeamLobbyAction(signedIn.cred, draft.packId, draft.version, body,

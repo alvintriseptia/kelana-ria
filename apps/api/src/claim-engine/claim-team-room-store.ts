@@ -2,6 +2,9 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { CLAIM_TEAM_PHOTO_NOTICE, CLAIM_TEAM_PHOTO_RETENTION_MS } from "@kelana-ria/contracts";
 import type {
+  ClaimSandboxAction,
+  ClaimSandboxAuditEntry,
+  ClaimSandboxView,
   ClaimTeamChallengeResponse,
   ClaimTeamHistoryEvent,
   ClaimTeamHistoryFact,
@@ -33,12 +36,17 @@ type Tabletop = {
   travel?: TabletopTravelState;
   sampleOrder?: number;
 };
+type Sandbox = {
+  clock?: { gameAt: number; wallAt: number; paused: boolean };
+  audit: ClaimSandboxAuditEntry[];
+};
 type Snapshot = Edition & {
   schema: 1;
   lobby: ClaimTeamLobbyState;
   match: ClaimTeamMatchState | null;
   history: ClaimTeamHistoryEvent[];
   tabletop?: Tabletop;
+  sandbox?: Sandbox;
 };
 type RoomRow = { room_key: string; payload: string; revision: number; observed_at: number };
 type Subscriber = { actor: string; write: (revision: number) => void; close: () => void };
@@ -51,7 +59,7 @@ function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
   return { ok: false as const, status, error };
 }
 const roomKey = ({ packId, version, roomMode }: RoomKey) => JSON.stringify(
-  roomMode === "competitive-tabletop" ? [packId, version, roomMode] : [packId, version],
+  roomMode && roomMode !== "real-gps" ? [packId, version, roomMode] : [packId, version],
 );
 const activityTypes = new Set(["match", "team", "challenge", "ownership", "movement", "tactical"]);
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -63,8 +71,26 @@ function rosterRules(pack: ClaimTeamRulebookPack, tabletop: boolean) {
 
 function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
   return state.tabletop
-    ? { mode: "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
+    ? { mode: state.sandbox ? "sandbox" : "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
+}
+
+const sandboxId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 100;
+
+function parseSandboxAction(input: unknown): ClaimSandboxAction | undefined {
+  if (!isRecord(input)) return;
+  const { type, durationMs, teamId, landmarkId, instanceId, attemptId, success } = input;
+  const count = Object.keys(input).length;
+  if ((type === "pause" || type === "resume") && count === 1) return { type };
+  if (type === "advance" && count === 2 && typeof durationMs === "number" && Number.isSafeInteger(durationMs) && durationMs > 0) {
+    return { type, durationMs };
+  }
+  if (!sandboxId(teamId)) return;
+  if (type === "teleport" && count === 3 && typeof landmarkId === "string" && landmarkId.length > 0) return { type, teamId, landmarkId };
+  if (type === "grant-card" && count === 3 && sandboxId(instanceId)) return { type, teamId, instanceId };
+  if (type === "force-outcome" && count === 4 && sandboxId(attemptId) && typeof success === "boolean") {
+    return { type, teamId, attemptId, success };
+  }
 }
 
 const rewardFields = ["offerId", "actionId", "keep", "replace"];
@@ -254,7 +280,10 @@ export function createClaimTeamRoomStore({
       const wallTime = now();
       const tabletop = state.tabletop;
       const anchor = tabletop?.startedAt;
-      const gameTime = tabletop && anchor !== undefined ? anchor + (wallTime - anchor) * tabletop.speed : wallTime;
+      const sandboxClock = state.sandbox?.clock;
+      const gameTime = sandboxClock && tabletop
+        ? sandboxClock.gameAt + (sandboxClock.paused ? 0 : Math.max(0, wallTime - sandboxClock.wallAt) * tabletop.speed)
+        : tabletop && anchor !== undefined ? anchor + (wallTime - anchor) * tabletop.speed : wallTime;
       observedAt = Math.max(observedAt, gameTime);
       return observedAt;
     };
@@ -323,7 +352,11 @@ export function createClaimTeamRoomStore({
       lobby, state, persist, map, travel,
       get match() { return match; },
       start() {
-        if (state.tabletop) state.tabletop.startedAt = clock();
+        if (state.tabletop) {
+          const startedAt = clock();
+          state.tabletop.startedAt = startedAt;
+          if (state.sandbox) state.sandbox.clock = { gameAt: startedAt, wallAt: now(), paused: false };
+        }
         match = startMatch();
         return match;
       },
@@ -365,15 +398,66 @@ export function createClaimTeamRoomStore({
   }
 
   type OpenRoom = ReturnType<typeof open>;
-  function matchView(match: Match, actor: string, room: OpenRoom) {
+  function matchView(match: Match, actor: string, room: OpenRoom, organizer: boolean) {
     const team = match.view(actor);
     const projection = team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
+    const sandbox: ClaimSandboxView | undefined = room.state.sandbox && {
+      paused: room.state.sandbox.clock?.paused ?? false,
+      ...(organizer && !projection.match.ended ? { facilitator: match.sandboxTargets() } : {}),
+    };
     return {
       ...projection,
+      ...(sandbox ? { sandbox } : {}),
       ...(room.map ? {
         tabletop: { map: room.map, movement: team ? room.travel?.view(team.teamId, team.now) ?? null : null },
       } : {}),
     };
+  }
+
+  function applySandboxControl(room: OpenRoom, match: Match, actor: string, input: Record<string, unknown>) {
+    const { sandbox } = room.state;
+    const { actionId } = input;
+    const action = parseSandboxAction(input.action);
+    if (!sandbox?.clock || !room.travel || !sandboxId(actionId) || !action ||
+        Object.keys(input).some(field => !["packId", "version", "roomMode", "type", "actionId", "action"].includes(field))) {
+      return reject("invalid-request");
+    }
+    const existing = sandbox.audit.find(entry => entry.actionId === actionId);
+    if (existing) {
+      return JSON.stringify(existing.action) === JSON.stringify(action) ? accept({}) : reject("action-conflict", 409);
+    }
+    const { now: gameAt, deadline, ended } = match.overview();
+    if (ended) return reject("game-ended", 409);
+    const wallAt = now();
+    const { paused } = sandbox.clock;
+    let error: string | undefined;
+    let resultingGameAt = gameAt;
+    switch (action.type) {
+      case "pause":
+      case "resume":
+        if ((action.type === "pause") === paused) return reject("sandbox-clock-unchanged", 409);
+        sandbox.clock = { gameAt, wallAt, paused: action.type === "pause" };
+        break;
+      case "advance":
+        if (!paused) return reject("sandbox-clock-running", 409);
+        resultingGameAt += Math.min(action.durationMs, deadline - gameAt);
+        sandbox.clock = { gameAt: resultingGameAt, wallAt, paused };
+        match.advance();
+        break;
+      case "teleport":
+        error = match.sandboxTravelBlocked(action.teamId, gameAt)
+          ? "team-busy" : room.travel.teleport(action.teamId, action.landmarkId, gameAt);
+        break;
+      case "grant-card":
+        error = match.grantSandboxCard(action.teamId, action.instanceId);
+        break;
+      case "force-outcome":
+        error = match.forceSandboxOutcome(action.teamId, action.attemptId, action.success);
+        break;
+    }
+    if (error) return reject(error, 409);
+    sandbox.audit.push({ actionId, actorId: actor, action, wallAt, gameAt, resultingGameAt });
+    return accept({});
   }
 
   function rewardDecision(match: Match, actor: string, input: Record<string, unknown>) {
@@ -559,7 +643,9 @@ export function createClaimTeamRoomStore({
     const actor = credential.startsWith("user:") ? credential.slice(5) : "";
     if (!actor || !hasAccount(actor)) return unavailable;
     const id = roomKey(key);
-    const virtual = key.roomMode === "competitive-tabletop";
+    const sandboxMode = key.roomMode === "sandbox";
+    const virtual = sandboxMode || key.roomMode === "competitive-tabletop";
+    if (input.type === "claim-sandbox-control" && !sandboxMode) return reject("invalid-request");
     const creating = input.type === "create-claim-team-lobby";
     if (["seed", "now", "clock", "startedAt", "outcome"].some(field => field in input) ||
         ((!virtual || !creating) && ("speed" in input || "manifest" in input))) return reject("invalid-request");
@@ -581,6 +667,7 @@ export function createClaimTeamRoomStore({
             const manifest = freezeTabletopManifest(input.manifest, draft.pack, draft.snapshot, lobby.teamIds);
             if (!manifest) return reject("invalid-tabletop-manifest");
             state.tabletop = { speed: input.speed, seed: randomBytes(16).toString("hex"), manifest };
+            if (sandboxMode) state.sandbox = { audit: [] };
           }
           insert.run(id, JSON.stringify(state), now());
           return accept({ lobby: lobbyView(lobby, key, actor, organizer), room: roomInfo(state) });
@@ -614,14 +701,14 @@ export function createClaimTeamRoomStore({
             return accept({});
           case "start-claim-team-match":
             if (!organizer) reply = reject("organizer-only", 403);
-            else if (match) reply = accept(matchView(match, actor, room));
+            else if (match) reply = accept(matchView(match, actor, room, organizer));
             else if (!lobby.allReady()) reply = reject("teams-not-ready");
             else if (!room.state.pack.geography.landmarks.length || room.state.pack.geography.landmarks.some(point => !point.challenge)) {
               reply = reject("claim-team-challenges-required");
-            } else reply = accept(matchView(room.start(), actor, room));
+            } else reply = accept(matchView(room.start(), actor, room, organizer));
             break;
           case "read-claim-team-match":
-            reply = match ? accept(matchView(match, actor, room)) : reject("claim-team-match-not-started");
+            reply = match ? accept(matchView(match, actor, room, organizer)) : reject("claim-team-match-not-started");
             break;
           case "read-claim-team-history": {
             const { activity, teamId } = input;
@@ -629,9 +716,12 @@ export function createClaimTeamRoomStore({
                 (teamId !== undefined && (typeof teamId !== "string" || !lobby.teamIds.includes(teamId)))) {
               reply = reject("invalid-request");
             } else if (!match?.overview().ended) reply = reject("claim-team-history-unavailable", 409);
-            else reply = accept({ events: room.state.history.filter(event =>
-              (activity === undefined || event.activity === activity) &&
-              (teamId === undefined || ("teamId" in event && event.teamId === teamId) || ("targetTeamId" in event && event.targetTeamId === teamId))) });
+            else reply = accept({
+              ...(organizer && room.state.sandbox ? { sandboxAudit: room.state.sandbox.audit } : {}),
+              events: room.state.history.filter(event =>
+                (activity === undefined || event.activity === activity) &&
+                (teamId === undefined || ("teamId" in event && event.teamId === teamId) || ("targetTeamId" in event && event.targetTeamId === teamId))),
+            });
             break;
           }
           case "list-claim-team-photos": {
@@ -689,6 +779,10 @@ export function createClaimTeamRoomStore({
             }
             break;
           }
+          case "claim-sandbox-control":
+            if (!organizer) return reject("organizer-only", 403);
+            reply = match ? applySandboxControl(room, match, actor, input) : reject("claim-team-match-not-started", 409);
+            break;
           case "claim-team-match-action": {
             if (!match) {
               reply = reject("claim-team-match-not-started");

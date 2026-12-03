@@ -1,10 +1,10 @@
 import type {
-  ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
+  ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
-export type TabletopKey = { packId: string; version: number };
+export type TabletopKey = { packId: string; version: number; roomMode?: "competitive-tabletop" | "sandbox" };
 export type TabletopMatch = { map: ClaimTabletopMap } & (
   | { scope: "team"; match: ClaimTeamChallengeView; movement: ClaimTabletopMovement }
   | { scope: "organizer"; match: ClaimTeamMatchOverview; movement: null }
@@ -15,7 +15,9 @@ export type TabletopReply = {
   revision?: number;
   started?: boolean;
   lobby?: ClaimTeamLobbyView;
-  room?: Extract<ClaimTeamRoomInfo, { mode: "competitive-tabletop" }>;
+  room?: Exclude<ClaimTeamRoomInfo, { mode: "real-gps" }>;
+  sandbox?: ClaimSandboxView;
+  sandboxAudit?: ClaimSandboxAuditEntry[];
   events?: ClaimTeamHistoryEvent[];
 } & ({
   scope: "team"; match: ClaimTeamChallengeView;
@@ -25,13 +27,13 @@ export type TabletopReply = {
   tabletop: { map: ClaimTabletopMap; movement: null };
 } | { scope?: undefined });
 
-export function tabletopLink({ packId, version }: TabletopKey) {
-  return '/?' + new URLSearchParams({ play: "claim-tabletop", pack: packId, version: String(version) });
+export function tabletopLink({ packId, version, roomMode }: TabletopKey) {
+  return "/?" + new URLSearchParams({ play: roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop", pack: packId, version: String(version) });
 }
 
 export function sendTabletop(key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal) {
   return fetchApiJson<TabletopReply>("/api/rulebooks", {
-    body: { ...fields, ...key, type, roomMode: "competitive-tabletop" },
+    body: { ...fields, ...key, type, roomMode: key.roomMode ?? "competitive-tabletop" },
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     cache: "no-store",
   });
@@ -87,6 +89,13 @@ const errors: Record<string, string> = {
   "shield-unavailable": "Shield ini sudah tidak ada di inventaris tim.",
   "activation-used": "Aksi ini sudah diproses. Periksa perlindungan dan inventaris tim.",
   "landmark-locked": "Landmark dikunci permanen. Pilih tujuan lain.",
+  "organizer-only": "Hanya fasilitator ruang ini yang dapat melakukan aksi ini.",
+  "sandbox-clock-running": "Jeda waktu sebelum memajukannya.",
+  "sandbox-clock-unchanged": "Status waktu sudah berubah. Periksa status lalu coba lagi.",
+  "sandbox-attempt-unavailable": "Percobaan ini sudah tidak aktif. Pilih percobaan lain.",
+  "sandbox-destination-unavailable": "Pilih tim dan landmark di ruang ini.",
+  "sandbox-card-unavailable": "Kartu ini sudah tidak tersedia di tumpukan tarik.",
+  "action-conflict": "Permintaan dengan ID ini sudah diproses. Periksa keadaan ruang.",
   "claim-team-match-started": "Permainan sudah dimulai. Perbarui tampilan.",
 };
 

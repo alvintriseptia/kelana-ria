@@ -118,6 +118,9 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await click(east.page, "Impor & Validasi JSON");
     await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
     assert.equal(await east.page.getByLabel("Tautan undangan").inputValue(), invitation);
+    await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
+    assert.equal(await east.page.getByLabel("Tautan undangan").inputValue(), invitation.replace("claim-tabletop", "claim-sandbox"));
+    await east.page.getByLabel("Mode uji privat").selectOption("competitive-tabletop");
     await east.page.getByText("Siapkan ruang privat", { exact: true }).click();
     await fit(east.page);
     await east.page.setViewportSize({ width: 390, height: 844 });
@@ -468,6 +471,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
       origin, version, draft, routes, challenges, databasePath, results, east, west, member,
       click, fit, place, advance, cards, offer, walkTo, shortSuccess,
     };
+    await verifySandboxControls(curseFixture);
     await verifyChallengeAbandonment(curseFixture);
     await verifySharedFinish(curseFixture);
     await verifyCurseCards(curseFixture);
@@ -491,6 +495,72 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await stopServer();
     await rm(directory, { force: true, recursive: true });
   }
+}
+
+async function verifySandboxControls({ origin, version, draft, routes, east, west, member, click, fit, place, results }) {
+  const { packId } = draft.pack.meta;
+  const [garden, hall] = draft.pack.geography.landmarks;
+  const sandbox = (actor, type, fields, status) => actor.send(type, { roomMode: "sandbox", ...fields }, status);
+  await sandbox(east, "create-claim-team-lobby", {
+    speed: 2,
+    roster: [
+      { teamId: "east", captainId: east.user.userId, memberIds: [east.user.userId, member.user.userId] },
+      { teamId: "west", captainId: west.user.userId, memberIds: [west.user.userId] },
+    ],
+    manifest: {
+      starts: [{ teamId: "east", landmarkId: garden.id }, { teamId: "west", landmarkId: hall.id }],
+      routes, challenges: [{ landmarkId: hall.id, durationMs: 4_000, successProbability: 0 }],
+    },
+  });
+  for (const actor of [east, west]) await sandbox(actor, "set-claim-team-ready", { ready: true });
+  await sandbox(east, "start-claim-team-match");
+  const link = `${origin}/?play=claim-sandbox&pack=${packId}&version=${version}`;
+  await east.page.setViewportSize({ width: 390, height: 844 });
+  await Promise.all([east, west, member].map(({ page }) => page.goto(link)));
+  await east.page.getByRole("heading", { name: "Sandbox fasilitator", exact: true }).waitFor();
+  const controls = east.page.getByText("Kontrol fasilitator Sandbox", { exact: true });
+  await controls.click();
+  await click(east.page, "Jeda waktu");
+  const paused = page => page.getByRole("status").getByText("Waktu permainan dijeda", { exact: true });
+  await paused(east.page).waitFor();
+  await paused(west.page).waitFor();
+  assert.equal(await west.page.getByText("Kontrol fasilitator Sandbox", { exact: true }).count(), 0);
+  await sandbox(west, "claim-sandbox-control", { actionId: "untrusted", action: { type: "resume" } }, 403);
+
+  await place(west.page, hall.name);
+  await click(west.page, "Mulai tantangan");
+  await west.page.getByText(`Tantangan virtual di ${hall.name} sedang berlangsung.`, { exact: true }).waitFor();
+  const force = east.page.getByRole("form", { name: "Tetapkan hasil" });
+  await force.getByLabel("Tantangan aktif").selectOption({ label: `Tim Barat · ${hall.name}` });
+  await click(force, "Tetapkan hasil");
+
+  const grant = east.page.getByRole("form", { name: "Berikan kartu" });
+  await grant.locator("select[name=team]").selectOption("west");
+  const granted = await grant.getByLabel("Kartu dari tumpukan tarik").selectOption({ index: 1 });
+  await click(grant, "Berikan kartu");
+  await grant.locator(`option[value="${granted[0]}"]`).waitFor({ state: "detached" });
+  const teleport = east.page.getByRole("form", { name: "Teleportasi" });
+  await teleport.getByLabel("Tujuan").selectOption(hall.id);
+  await click(teleport, "Teleportasi");
+  await east.page.getByText(`Tim berada di ${hall.name}.`, { exact: true }).waitFor();
+  await fit(east.page);
+  await east.page.screenshot({ path: join(results, "claim-sandbox-controls-390.png"), fullPage: true });
+
+  await east.page.reload();
+  await paused(east.page).waitFor();
+  await controls.click();
+  await east.page.getByLabel("Waktu maju (detik)").fill("4");
+  await click(east.page, "Majukan waktu");
+  await west.page.getByRole("button", { name: "Kartu (1)", exact: true }).waitFor();
+  await east.page.getByLabel("Waktu maju (detik)").fill("86400");
+  await click(east.page, "Majukan waktu");
+  await east.page.getByRole("heading", { name: "Hasil akhir · Uji Sandbox" }).waitFor();
+  await click(east.page, "Buka riwayat virtual");
+  await east.page.getByText("Riwayat kontrol Sandbox (6)", { exact: true }).waitFor();
+  await member.page.getByRole("heading", { name: "Hasil akhir · Uji Sandbox" }).waitFor();
+  await click(member.page, "Buka riwayat virtual");
+  await member.page.getByRole("heading", { name: "Riwayat virtual", exact: true }).waitFor();
+  assert.equal(await member.page.getByText(/Riwayat kontrol Sandbox/).count(), 0);
 }
 
 async function setTabletopTabHidden(page, hidden) {

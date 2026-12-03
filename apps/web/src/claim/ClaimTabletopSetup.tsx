@@ -18,10 +18,11 @@ export function mountClaimTabletopSetup(
 function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPack; accountId: string; preset?: TabletopPreset }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [roomMode, setRoomMode] = useState<"competitive-tabletop" | "sandbox">("competitive-tabletop");
   const [copied, setCopied] = useState(false);
   const [controller] = useState(() => new AbortController());
   useEffect(() => () => controller.abort(), [controller]);
-  const key = { packId: pack.meta.packId, version: pack.meta.version };
+  const key = { packId: pack.meta.packId, version: pack.meta.version, roomMode };
   const link = tabletopLink(key);
   const invite = new URL(link, location.origin).href;
   const landmarks = pack.geography.landmarks;
@@ -32,8 +33,20 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
   const presetStart = (teamId: string, index: number) =>
     preset?.starts.find(item => item.teamId === teamId)?.landmarkId ?? landmarks[index]?.id ?? landmarks[0]?.id;
   return <section class="tabletop-setup" aria-labelledby="tabletop-setup-title">
-    <h4 id="tabletop-setup-title">Competitive Tabletop</h4>
-    <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>
+    <h4 id="tabletop-setup-title">{roomMode === "sandbox" ? "Sandbox fasilitator" : "Competitive Tabletop"}</h4>
+    <label>Mode uji privat
+      <select value={roomMode} disabled={busy} onChange={event => {
+        setRoomMode(event.currentTarget.value === "sandbox" ? "sandbox" : "competitive-tabletop");
+        setCopied(false);
+        setError("");
+      }}>
+        <option value="competitive-tabletop">Competitive Tabletop</option>
+        <option value="sandbox">Sandbox fasilitator</option>
+      </select>
+    </label>
+    {roomMode === "sandbox"
+      ? <p>Ruang uji terpisah. Fasilitator dapat mengatur waktu, posisi tim, kartu, dan hasil tantangan.</p>
+      : <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>}
     {preset && <p role="status">
       Rute jalan dan parameter tantangan bawaan kandidat privat ini sudah dimuat otomatis (perkiraan meja, belum terverifikasi lapangan). Tidak perlu impor JSON manual.
     </p>}

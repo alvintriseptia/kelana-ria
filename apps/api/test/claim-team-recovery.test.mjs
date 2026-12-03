@@ -2033,3 +2033,118 @@ test("E10d/D16 Wiretap persists allowlisted intel across 1×/2×/4× restart, SS
     assert.equal(history.some(e => e.kind === "wiretap-observed"), false);
   });
 });
+
+test("C28 Sandbox controls are isolated, atomic, and durable through the original cutoff", async t => {
+  const f = await tabletopFixture(t, { challenges: [{ landmarkId: "L1", durationMs: 20 * second, successProbability: 0 }] });
+  const send = (actor, type, fields) => f.send(actor, type, { roomMode: "sandbox", ...fields });
+  const secondLandmarkId = "frozen-imported-landmark-".repeat(5);
+  const updated = structuredClone(f.bundle);
+  updated.pack.geography.landmarks[1].id = secondLandmarkId;
+  assert.equal((await f.send("host", "save-draft", { ...updated, rehashSnapshot: true })).status, 200);
+  const manifest = { starts: ["A", "B"].map(teamId => ({ teamId, landmarkId: "L1" })),
+    routes: [{ from: "L1", to: secondLandmarkId, path: [f.fix("L1"), f.fix("L2")] }],
+    challenges: ["L1", secondLandmarkId].map(landmarkId => ({ landmarkId, durationMs: 20 * second, successProbability: 0 })) };
+  const stage = await send("host", "create-claim-team-lobby", { roster: f.roster.slice(0, 2), speed: 2, manifest });
+  assert.equal(stage.status, 200, JSON.stringify(stage.body));
+  assert.equal(stage.body.room.mode, "sandbox");
+  for (const actor of ["a", "b"]) assert.equal((await send(actor, "set-claim-team-ready", { ready: true })).status, 200);
+  const start = await send("host", "start-claim-team-match");
+  assert.equal(start.status, 200);
+  const { now, deadline } = start.body.match;
+  const read = async actor => (await send(actor, "read-claim-team-match")).body;
+  const command = (actor, actionId, type, fields) => send(actor, "claim-sandbox-control", { actionId, action: { type, ...fields } });
+  const play = (actor, type, fields) => send(actor, "claim-team-match-action", { action: { type, ...fields } });
+  assert.equal((await command("a", "player", "pause")).status, 403);
+  assert.equal((await command("outsider", "outsider", "pause")).status, 404);
+  const pause = { actionId: "cross-mode", action: { type: "pause" } };
+  assert.equal((await f.send("host", "claim-sandbox-control", pause)).status, 400);
+  assert.equal((await f.sendReal("host", "create-claim-team-lobby", { roster: f.roster })).status, 200);
+  assert.equal((await f.sendReal("host", "claim-sandbox-control", pause)).status, 400);
+  assert.equal((await command("host", "running", "advance", { durationMs: 1 })).status, 409);
+  assert.equal((await command("host", "p", "pause", { arbitrary: true })).status, 400);
+  assert.equal((await command("host", "p", "pause")).status, 200);
+  const attempt = await play("a", "start", { landmarkId: "L1", actionId: "sandbox-attempt" });
+  assert.equal(attempt.status, 200, JSON.stringify(attempt.body));
+  assert.equal((await command("host", "busy", "teleport", { teamId: "A", landmarkId: secondLandmarkId })).status, 409);
+  assert.equal((await command("host", "stale", "force-outcome", { teamId: "A", attemptId: "stale", success: true })).status, 409);
+  assert.equal((await command("host", "force", "force-outcome", { teamId: "A", attemptId: attempt.body.attemptId, success: true })).status, 200);
+  const organizer = await read("host");
+  const [card, ...draw] = organizer.sandbox.facilitator.drawableCards;
+  const deck = () => f.database(db => JSON.parse(db.prepare(
+    "SELECT payload FROM claim_team_rooms WHERE json_type(payload, '$.sandbox') IS NOT NULL",
+  ).get().payload).match.tacticalDeck);
+  const cardIds = deck().cards.map(item => item.instanceId);
+  const failedWrite = item => f.database(db => db.exec(item));
+  failedWrite(`CREATE TRIGGER fail_sandbox_write BEFORE UPDATE ON claim_team_rooms
+    WHEN json_type(NEW.payload, '$.sandbox') IS NOT NULL BEGIN SELECT RAISE(ABORT, 'test rollback'); END`);
+  const storageGrant = { teamId: "B", instanceId: draw[0].instanceId };
+  assert.equal((await command("host", "storage", "grant-card", storageGrant)).status, 503);
+  assert.ok(deck().drawOrder.includes(storageGrant.instanceId));
+  failedWrite("DROP TRIGGER fail_sandbox_write");
+  const grant = { teamId: "A", instanceId: card.instanceId };
+  const grants = await Promise.all([command("host", "grant", "grant-card", grant), command("host", "grant", "grant-card", grant)]);
+  assert.deepEqual(grants.map(reply => reply.status), [200, 200]);
+  assert.equal((await command("host", "used-card", "grant-card", { ...grant, teamId: "B" })).status, 409);
+  const team = await read("a");
+  assert.equal(team.sandbox.paused, true);
+  assert.equal(team.sandbox.facilitator, undefined);
+  assert.deepEqual(team.match.hand, [card]);
+  assert.equal(team.match.discoveries.length, 0);
+  assert.equal((await command("host", "storage", "grant-card", storageGrant)).status, 200);
+  for (const [index, item] of draw.slice(1, 5).entries()) {
+    assert.equal((await command("host", `fill-${index}`, "grant-card", { teamId: "A", instanceId: item.instanceId })).status, 200);
+  }
+  assert.equal((await command("host", "overflow", "grant-card", { teamId: "A", instanceId: draw[5].instanceId })).body.error, "hand-full");
+  assert.deepEqual(deck().cards.map(item => item.instanceId), cardIds);
+  assert.ok(deck().drawOrder.includes(draw[5].instanceId));
+  assert.equal((await play("b", "travel", { landmarkId: secondLandmarkId, actionId: "walk-before-teleport" })).status, 200);
+  assert.equal((await read("b")).tabletop.movement.travel.landmarkId, secondLandmarkId);
+  assert.equal((await command("host", "move", "teleport", { teamId: "B", landmarkId: secondLandmarkId })).status, 200);
+  assert.equal((await read("b")).tabletop.movement.travel, null);
+  await f.restart(f.time() + minute);
+  assert.equal((await read("a")).match.now, now);
+  assert.equal((await read("b")).tabletop.movement.atLandmarkId, secondLandmarkId);
+  assert.ok((await f.read("a")).match.now > now);
+  const before = { durationMs: 20 * second - 1 };
+  assert.equal((await command("host", "step", "advance", before)).status, 200);
+  assert.equal((await command("host", "step", "advance", before)).status, 200);
+  assert.equal((await command("host", "step", "advance", { durationMs: 1 })).status, 409);
+  assert.equal((await read("a")).match.discoveries.length, 0);
+  assert.equal((await command("host", "finish-attempt", "advance", { durationMs: 1 })).status, 200);
+  assert.equal((await read("a")).match.discoveries.length, 1);
+  const [offer] = (await read("a")).match.rewardOffers;
+  assert.ok(offer.cards.length);
+  assert.equal((await command("host", "reserved", "grant-card", { teamId: "B", instanceId: offer.cards[0].instanceId })).body.error, "sandbox-card-unavailable");
+
+  assert.equal((await command("host", "resume", "resume")).status, 200);
+  f.at(f.time() + second);
+  assert.equal((await read("a")).match.now, now + 22 * second);
+  assert.equal((await command("host", "pause-again", "pause")).status, 200);
+  assert.equal((await command("host", "before-cutoff", "advance", { durationMs: deadline - now - 42 * second })).status, 200);
+  const atCutoff = await play("b", "start", { landmarkId: secondLandmarkId, actionId: "cutoff-attempt" });
+  assert.equal(atCutoff.status, 200, JSON.stringify(atCutoff.body));
+  assert.equal((await command("host", "force-cutoff", "force-outcome", {
+    teamId: "B", attemptId: atCutoff.body.attemptId, success: true,
+  })).status, 200);
+  assert.equal((await command("host", "cutoff", "advance", { durationMs: Number.MAX_SAFE_INTEGER })).status, 200);
+  assert.equal((await read("a")).match.result.endedAt, deadline);
+  assert.equal((await read("b")).match.discoveries.length, 0);
+  assert.equal((await command("host", "cutoff", "advance", { durationMs: Number.MAX_SAFE_INTEGER })).status, 200);
+  assert.equal((await f.send("host", "create-free-room", { mode: "group" })).body.error, "pack-unavailable");
+  assert.equal((await f.send("host", "create-owned-room", { mode: "group" })).body.error, "pack-unavailable");
+  f.database(db => {
+    assert.equal(db.prepare("SELECT count(*) AS total FROM rulebook_passes").get().total, 0);
+    assert.equal(db.prepare("SELECT count(*) AS total FROM claim_team_photos").get().total, 0);
+  });
+  assert.equal((await command("host", "after", "resume")).status, 409);
+  const hostRecap = await send("host", "read-claim-team-history");
+  assert.equal(hostRecap.body.room.mode, "sandbox");
+  assert.deepEqual(hostRecap.body.sandboxAudit.map(entry => entry.actionId), [
+    "p", "force", "grant", "storage", "fill-0", "fill-1", "fill-2", "fill-3", "move", "step", "finish-attempt",
+    "resume", "pause-again", "before-cutoff", "force-cutoff", "cutoff",
+  ]);
+  assert.equal(hostRecap.body.sandboxAudit.at(-1).resultingGameAt, deadline);
+  assert.ok(hostRecap.body.sandboxAudit.every(entry => entry.actorId === f.accounts.host.id));
+  assert.equal((await send("a", "read-claim-team-history")).body.sandboxAudit, undefined);
+  assert.equal((await f.read("a")).match.hand.length, 0);
+});

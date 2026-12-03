@@ -25,6 +25,17 @@ An authorized creator starts a private room from a frozen draft and invites team
 
 Per-landmark settings can replace these starting hypotheses. Fix the server game-clock speed at 1×, 2× or 4× before a competitive session and scale all gameplay timers. Use 2× as a starting point for private human sessions, 4× for technical tests and 1× for field. Two teams suffice for a technical smoke test. Test with 4–6 representatives or full teams for a full human tabletop. One-person representatives are private team fixtures.
 
+## Facilitator Sandbox
+
+A draft organizer can create a separate private Sandbox room from the same edition used in Competitive Tabletop. Only the current organizer can send test controls. Invited teammates use the normal virtual match controls and see the paused state. Test controls and the organizer’s audit are scoped to that Sandbox room. The recap identifies the session as a Sandbox test.
+
+- Pause freezes game time. Resume continues at the original speed from the frozen time. Normal plays can continue while paused at the same game timestamp.
+- Advance works only while paused and stops at the original game deadline. The shared engine settles events due strictly before cutoff in its usual order. Cutoff takes precedence over events due exactly at the deadline.
+- Teleport moves a team to an existing frozen landmark and cancels any walking trip. A team with a challenge or claim right must finish or leave that activity first.
+- Grant moves one existing unreserved instance from the draw pile into a team hand with space. It cannot mint a card or take from discards, reservations, active effects, or another hand.
+- Force outcome sets success or failure for a specific active attempt. Its timer and resolution order stay in place. Ordinary discoveries, rewards, retries and cooldowns apply inside Sandbox.
+- An accepted control and its audit entry commit together. Resending the same command ID and payload does not apply it twice. The audit records the facilitator, target and game time of each accepted control and survives reconnect or restart.
+
 ## Repeatability and isolation
 
 Persist the frozen version, parameters, seed, sampled outcomes, history and results. Reconnect cannot reroll an outcome and retains valid travel, queue and timing state. The same seed and action order support repeatable tests without a full replay engine. Verify route provider licensing, RNG and retention in the affected slices.
