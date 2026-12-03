@@ -55,6 +55,14 @@ The report releases after the organizer stops the iteration. Gameplay, survey re
 
 Run `npm run qa:rulebook-studio --workspace @kelana-ria/web` to exercise the report with field fixtures in both formats. The browser screenshots and export are verified with sandbox accounts. [Studio analytics issue #241](https://github.com/alvintriseptia/kelana-ria/issues/241)
 
+## Private virtual playtest reports
+
+In the Claim draft's **Mode uji privat** panel, select Competitive Tabletop or Sandbox and open **Lihat laporan uji privat**. The organizer can read the aggregate after the selected session ends if three or more teams started. A team only counts once. Inviting more accounts to an existing team does not change the cohort. Choose three teams when the draft supports them and you want an aggregate report. Existing private histories remain available under their existing permissions.
+
+The report labels the virtual mode and configured speed. It counts accepted challenge starts, resolved successes and failures, and canceled attempts separately. The success denominator excludes cancellations. Waiting is measured in game time from queue entry to closure, with closed waits as the denominator. Card activations include Shield but exclude facilitator grants. Sandbox shows accepted facilitator commands, including attempts to set an outcome that may later be superseded or canceled.
+
+Reports come directly from existing committed room history and results. There is no independent collection or stored report to retain or export. The report includes only the room's totals, with no participant details or individual rankings. Field metrics and their existing consent, minimum cohort and retention remain separate. This evidence measures the virtual session. [Issue #342](https://github.com/alvintriseptia/kelana-ria/issues/342)
+
 ## Comparing field iterations
 
 In **Validasi & Ajukan → Uji Lapangan**, open **Bandingkan iterasi uji** after creating two iterations of the experience. Choose an earlier reference and up to three comparison rounds, including rounds from older draft versions. Each column identifies the saved version and iteration. Its context shows the frozen map reference, played modes when available, and the separately labeled measured and organizer-reported participant counts.

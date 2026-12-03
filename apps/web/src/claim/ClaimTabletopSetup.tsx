@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { ClaimTabletopManifestInput, ClaimTeamRulebookPack } from "@kelana-ria/contracts";
+import { ClaimPlaytestReport } from "./ClaimPlaytestReport";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, TABLETOP_TEAMS, tabletopError, tabletopLink, teamName } from "./tabletop-api";
 import "./claim-tabletop.css";
@@ -19,6 +20,7 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [roomMode, setRoomMode] = useState<"competitive-tabletop" | "sandbox">("competitive-tabletop");
+  const [threeTeams, setThreeTeams] = useState(false);
   const [copied, setCopied] = useState(false);
   const [controller] = useState(() => new AbortController());
   useEffect(() => () => controller.abort(), [controller]);
@@ -26,7 +28,9 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
   const link = tabletopLink(key);
   const invite = new URL(link, location.origin).href;
   const landmarks = pack.geography.landmarks;
-  const valid = pack.session.minTeams <= 2 && pack.session.maxTeams >= 2 &&
+  const canStageThree = pack.session.maxTeams >= 3;
+  const teamIds = threeTeams ? [...TABLETOP_TEAMS, "central"] : TABLETOP_TEAMS;
+  const valid = pack.session.minTeams <= teamIds.length && pack.session.maxTeams >= teamIds.length &&
     landmarks.length > 0 && landmarks.every(point => point.challenge);
   const defaultRoutes = preset?.routes ? JSON.stringify(preset.routes, null, 2) : "[]";
   const defaultChallenges = preset?.challenges?.length ? JSON.stringify(preset.challenges, null, 2) : "[]";
@@ -46,7 +50,7 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
     </label>
     {roomMode === "sandbox"
       ? <p>Ruang uji terpisah. Fasilitator dapat mengatur waktu, posisi tim, kartu, dan hasil tantangan.</p>
-      : <p>Uji privat dua tim dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>}
+      : <p>Uji privat dari versi draf ini. Jalan dan tantangan virtual (tanpa GPS) dengan 22 jenis kartu aksi aktif.</p>}
     {preset && <p role="status">
       Rute jalan dan parameter tantangan bawaan kandidat privat ini sudah dimuat otomatis (perkiraan meja, belum terverifikasi lapangan). Tidak perlu impor JSON manual.
     </p>}
@@ -58,20 +62,21 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
       }}>{copied ? "Tautan disalin" : "Salin undangan"}</button>
       <a href={link}>Buka lobi</a>
     </div>
+    <ClaimPlaytestReport key={roomMode} room={key} />
     <details open={Boolean(preset)}>
       <summary>Siapkan ruang privat</summary>
       <p>Kirim undangan. Minta peserta masuk dan mengirim ID akun mereka sebelum ruang dibuat. Satu kapten cukup untuk tiap tim uji.</p>
-      {!valid && <p role="status">Draf perlu mendukung dua tim dan memiliki tantangan di setiap landmark.</p>}
+      {!valid && <p role="status">Draf perlu mendukung jumlah tim yang dipilih dan memiliki tantangan di setiap landmark.</p>}
       <form onSubmit={async event => {
         event.preventDefault();
         if (busy || !valid) return;
         const data = new FormData(event.currentTarget);
-        const teams = TABLETOP_TEAMS.map(teamId => {
+        const teams = teamIds.map(teamId => {
           const captainId = String(data.get(`${teamId}-captain`)).trim();
           const memberIds = String(data.get(`${teamId}-members`)).split(/[\s,]+/).filter(Boolean);
           return { teamId, captainId, memberIds: [captainId, ...memberIds] };
         });
-        const starts = TABLETOP_TEAMS.map(teamId => ({ teamId, landmarkId: String(data.get(`${teamId}-start`)) }));
+        const starts = teamIds.map(teamId => ({ teamId, landmarkId: String(data.get(`${teamId}-start`)) }));
         let routes: unknown;
         let challenges: unknown;
         try {
@@ -102,8 +107,14 @@ function TabletopSetup({ pack, accountId, preset }: { pack: ClaimTeamRulebookPac
             <option value="1">1×</option><option value="2" selected>2× · disarankan</option><option value="4">4×</option>
           </select>
         </label>
+        {canStageThree && <label>Jumlah tim uji
+          <select value={threeTeams ? "3" : "2"} disabled={busy}
+            onChange={event => setThreeTeams(event.currentTarget.value === "3")}>
+            <option value="2">2 tim</option><option value="3">3 tim · laporan agregat</option>
+          </select>
+        </label>}
         <div class="tabletop-roster">
-          {TABLETOP_TEAMS.map((teamId, index) => <fieldset key={teamId}>
+          {teamIds.map((teamId, index) => <fieldset key={teamId}>
             <legend>{teamName(teamId)}</legend>
             <label>ID akun kapten<input name={`${teamId}-captain`} defaultValue={index === 0 ? accountId : ""} required autoComplete="off" /></label>
             <label>ID anggota lain (opsional)<textarea name={`${teamId}-members`} rows={2} placeholder="Pisahkan dengan koma atau baris baru" /></label>

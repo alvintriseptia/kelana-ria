@@ -2185,3 +2185,38 @@ test("C28 Sandbox controls are isolated, atomic, and durable through the origina
   assert.equal((await send("a", "read-claim-team-history")).body.sandboxAudit, undefined);
   assert.equal((await f.read("a")).match.hand.length, 0);
 });
+
+test("C28 organizer analytics read only retained, finished records from the selected virtual mode", async t => {
+  const f = await tabletopFixture(t, { teams: ["A", "B", "C"], challenges: [
+    { landmarkId: "L1", durationMs: 4 * second, successProbability: 1 },
+  ] });
+  const reportType = "read-claim-playtest-report";
+  assert.equal((await f.sendReal("host", reportType)).status, 400);
+  assert.equal((await f.send("a", reportType)).status, 404);
+  assert.equal((await f.send("outsider", reportType)).status, 404);
+  assert.equal((await f.send("host", reportType)).body.report.state, "in-progress");
+  assert.equal((await f.send("host", reportType, { roomMode: "sandbox" })).body.report.state, "no-data");
+
+  assert.equal((await f.act("a", "start", { landmarkId: "L1", actionId: "report-attempt" })).status, 200);
+  f.gameAt(f.deadline);
+  await f.read("host");
+  const revisions = () => f.database(db => db.prepare("SELECT room_key, revision FROM claim_team_rooms").all());
+  const before = revisions();
+  const response = await f.send("host", reportType);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(response.body.report, {
+    mode: "competitive-tabletop", minimumTeams: 3, state: "available", speed: 2, teamsStarted: 3,
+    durationGameMs: f.deadline - f.anchor,
+    attempts: { started: 1, succeeded: 1, failed: 0, canceled: 0 }, discoveries: 1,
+    queueWait: { completedWaits: 0, totalGameMs: 0, acquired: 0 }, cardActivations: 0,
+    result: { ownedLandmarks: 1, winningTeams: 1 },
+  });
+  assert.deepEqual(revisions(), before);
+  await f.restart();
+  assert.deepEqual((await f.send("host", reportType)).body, response.body);
+
+  // Once the source room has been removed there is no report or second copy of the data.
+  f.database(db => db.prepare("DELETE FROM claim_team_rooms").run());
+  assert.equal((await f.send("host", reportType)).body.report.state, "no-data");
+});

@@ -279,3 +279,13 @@
 }
 
 .sandbox-audit { overflow-wrap: anywhere; }
+
+.tabletop-playtest-report { margin-block: 0.8rem; }
+.tabletop-playtest-report h5 { margin-block: 0.45rem; font-size: 1rem; }
+.tabletop-report-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.65rem;
+}
+.tabletop-report-totals dt { font-weight: 650; }
+.tabletop-report-totals dd { margin: 0; }

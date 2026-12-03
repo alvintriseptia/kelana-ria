@@ -232,11 +232,12 @@ function Lobby({ room, act, busy }: { room: Room; act: Act; busy: boolean }) {
   const { lobby } = room;
   const team = lobby.teams.find(team => team.teamId === lobby.teamId);
   return <section>
-    <h2>Lobi dua tim</h2>
+    <h2>Lobi {lobby.teams.length} tim</h2>
     {room.ownershipPolicy === "first-claim"
       ? <p>Tantangan pertama yang berhasil menguasai landmark secara permanen. Kuasai landmark terbanyak sebelum waktu habis. Jika seri, tim berbagi kemenangan.</p>
       : <p>Kuasai landmark terbanyak sebelum waktu habis. Penemuan menjadi penentu jika jumlah landmark dikuasai seri.</p>}
     <p>Kapten memilih rute dan memulai tantangan. Perjalanan dan hasil dihitung oleh ruang virtual, tanpa GPS atau foto. Tim dapat menyimpan kartu dari tantangan yang berhasil.</p>
+    <p>Setelah sesi berakhir, penyelenggara dapat melihat ringkasan aktivitas untuk sesi dengan minimal tiga tim.</p>
     <ul class="tabletop-standings">
       {lobby.teams.map(item => <li key={item.teamId}>
         <strong>{teamName(item.teamId)}</strong> · {item.memberCount} pemain · {item.ready ? "Siap" : "Belum siap"}
@@ -261,7 +262,7 @@ function Lobby({ room, act, busy }: { room: Room; act: Act; busy: boolean }) {
         if (window.confirm("Tutup lobi ini dan lepaskan draf untuk disunting?")) void act("close-claim-team-lobby");
       }}>Tutup lobi</button>}
     </div>
-    {lobby.isOrganizer && lobby.teams.some(team => !team.ready) && <p role="status">Kedua kapten harus menyatakan siap sebelum mulai.</p>}
+    {lobby.isOrganizer && lobby.teams.some(team => !team.ready) && <p role="status">Semua kapten harus menyatakan siap sebelum mulai.</p>}
     <CaptainTransfer lobby={lobby} act={act} busy={busy} />
   </section>;
 }

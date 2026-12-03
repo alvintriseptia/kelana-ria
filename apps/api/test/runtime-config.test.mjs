@@ -227,6 +227,7 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     for (const body of [
       { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "competitive-tabletop" },
       { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox" },
+      { type: "read-claim-playtest-report", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox" },
       { type: "claim-sandbox-control", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox",
         actionId: "public-pause", action: { type: "pause" } },
       { type: "join-room", roomCode: qaRecord.roomCode, name: "QA" },

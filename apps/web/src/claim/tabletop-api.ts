@@ -1,5 +1,5 @@
 import type {
-  ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
+  ClaimPlaytestReport, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
@@ -18,6 +18,7 @@ export type TabletopReply = {
   room?: Exclude<ClaimTeamRoomInfo, { mode: "real-gps" }>;
   sandbox?: ClaimSandboxView;
   sandboxAudit?: ClaimSandboxAuditEntry[];
+  report?: ClaimPlaytestReport;
   events?: ClaimTeamHistoryEvent[];
 } & ({
   scope: "team"; match: ClaimTeamChallengeView;
@@ -47,7 +48,7 @@ const errors: Record<string, string> = {
   "invalid-tabletop-manifest": "Periksa titik mulai, sambungan rute dan parameter tantangan. Rute harus melalui koordinat dalam batas peta dan berakhir tepat di landmark.",
   "validation-failed": "Periksa bundel draf dan lengkapi aturan serta landmark yang belum valid.",
   "claim-team-challenges-required": "Lengkapi tantangan di setiap landmark sebelum mulai.",
-  "teams-not-ready": "Tunggu kedua kapten menyatakan siap, lalu coba lagi.",
+  "teams-not-ready": "Tunggu semua kapten menyatakan siap, lalu coba lagi.",
   "captain-only": "Hanya kapten saat ini yang dapat melakukan aksi ini.",
   "route-unavailable": "Tidak ada rute tersimpan ke landmark ini dari posisi tim saat ini.",
   "already-at-landmark": "Tim sudah berada di landmark ini.",
@@ -107,7 +108,7 @@ export function tabletopError(code?: string) {
 }
 
 export const TABLETOP_TEAMS = ["east", "west"] as const;
-export const teamName = (id: string) => id === "east" ? "Tim Timur" : id === "west" ? "Tim Barat" : id;
+export const teamName = (id: string) => id === "east" ? "Tim Timur" : id === "west" ? "Tim Barat" : id === "central" ? "Tim Tengah" : id;
 
 export function copyTabletopText(text: string, field: HTMLInputElement, done: () => void) {
   field.focus();
