@@ -58,12 +58,16 @@ import {
 import { validateClaimRulebook, validateClaimTeamRulebook } from "./claim-engine/claim-rulebook-validator.js";
 import { createClaimTeamRoomStore } from "./claim-engine/claim-team-room-store.js";
 import {
+  acceptedProductionPayment,
   createMidtransAdapterFromEnv,
+  MidtransOrderNotFound,
   parseMidtransIdrAmount,
   type MidtransAdapter,
   type MidtransNotificationPayload,
+  type MidtransStatusResult,
   type RecordedMidtransAdapter,
 } from "./midtrans-adapter.js";
+import { createPaymentReconciliation, paymentObservation } from "./payment-reconciliation.js";
 import { createFieldMetricsStore } from "./field-metrics-store.js";
 import { createStudioAiBudget } from "./studio-ai-budget.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
@@ -2152,14 +2156,41 @@ export function rulebookStore(
   const insertPaymentException = db.prepare("INSERT OR IGNORE INTO rulebook_payment_exceptions VALUES (?, ?, ?, ?)");
   const heldProductionPayment = db.prepare(`SELECT 1 FROM rulebook_payment_exceptions
     WHERE order_id = ? AND reason IN ('provider-reversal', 'late-settlement', 'closed-order-settlement', 'product-ineligible', 'duplicate-purchase')`);
-  const paymentExceptions = db.prepare(`SELECT e.order_id AS orderId, reason, provider_status AS providerStatus, observed_at AS observedAt
-    FROM rulebook_payment_exceptions e JOIN rulebook_production_orders p USING (order_id)
-    WHERE p.merchant_scope = ? ORDER BY observed_at, e.order_id, reason, provider_status`);
   const pendingProductionPurchase = db.prepare(`SELECT o.payload FROM rulebook_orders o
     JOIN rulebook_production_orders p USING (order_id)
     WHERE o.buyer_hash = ? AND o.pack_id = ? AND p.merchant_scope = ?
       AND json_extract(o.payload, '$.status') = 'pending' AND json_extract(o.payload, '$.expiresAt') > ?
     LIMIT 1`);
+  const paymentReconciliation = createPaymentReconciliation(db, merchantScope);
+
+  async function checkProductionPayment(orderId: string, operatorId: string, requestId: string,
+    now: () => number, authorized: () => boolean) {
+    if (!paymentReconciliation.order(orderId)) return { ok: false as const, status: 404, error: "order-not-found" };
+    const previous = paymentReconciliation.existingAudit(orderId, operatorId, requestId);
+    if (previous) return { ok: true as const, duplicate: true, observation: previous };
+    let outcome: MidtransStatusResult | "unknown" | "unavailable";
+    try {
+      const status = await midtrans.fetchTransactionStatus(orderId);
+      outcome = status.orderId === orderId && status.mode === "midtrans-production" ? status : "unavailable";
+    } catch (error) {
+      outcome = error instanceof MidtransOrderNotFound ? "unknown" : "unavailable";
+    }
+    const observedAt = now();
+    if (!authorized()) return { ok: false as const, status: 403, error: "admin-required" };
+    if (outcome === "unavailable") options.onPaymentReconciliationFailure?.();
+    return transact(() => {
+      // A retry may have committed while this request was waiting on Midtrans.
+      const committed = paymentReconciliation.existingAudit(orderId, operatorId, requestId);
+      if (committed) return { ok: true as const, duplicate: true, observation: committed };
+      const order = paymentReconciliation.order(orderId);
+      if (!order) return { ok: false as const, status: 404, error: "order-not-found" };
+      const settlement = typeof outcome === "string" ? undefined : applyVerifiedOrderStatus(orderId, "Host", outcome, observedAt);
+      const observation = paymentObservation(
+        settlement?.ok ? settlement.order : order, observedAt, outcome, Boolean(settlement?.ok && !settlement.duplicate),
+      );
+      return { ok: true as const, ...paymentReconciliation.record(orderId, operatorId, requestId, observation) };
+    });
+  }
 
   function isProductionBuyer(credential: string): boolean {
     return credential.startsWith("user:") && Boolean(options.hasAccount?.(credential.slice(5)));
@@ -2383,28 +2414,29 @@ export function rulebookStore(
       options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
-    const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
-    const amountOrCurrencyMismatch = status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR";
-    if (amountOrCurrencyMismatch && !reversal) {
-      options.onPaymentReconciliationFailure?.();
-      if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
-      return { ok: false, error: "amount-or-currency-mismatch" };
-    }
-    const isSettled = production
-      ? status.statusCode === "200" && (status.transactionStatus === "settlement"
-        ? status.fraudStatus !== "deny" && status.fraudStatus !== "challenge"
-        : status.transactionStatus === "capture" && status.fraudStatus === "accept")
-      : status.transactionStatus === "settlement" ||
-        (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
-    if (!production && !isSettled) return {
-      ok: false,
-      error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
-    };
+    return applyVerifiedOrderStatus(orderId, hostName, status, confirmedAt);
+  }
 
+  function applyVerifiedOrderStatus(orderId: string, hostName: string, status: MidtransStatusResult, confirmedAt: number) {
     return transact(() => {
       const freshRow = getOrderStmt.get(orderId) as { payload: string; buyer_hash: string } | undefined;
       if (!freshRow) return { ok: false as const, error: "order-not-found" };
       const freshOrder = JSON.parse(freshRow.payload) as RulebookOrder;
+      const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
+      const amountOrCurrencyMismatch = status.grossAmountIdr !== freshOrder.grossAmountIdr || status.currency !== "IDR";
+      if (amountOrCurrencyMismatch && !reversal) {
+        options.onPaymentReconciliationFailure?.();
+        if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
+        return { ok: false as const, error: "amount-or-currency-mismatch" };
+      }
+      const isSettled = production
+        ? acceptedProductionPayment(status)
+        : status.transactionStatus === "settlement" ||
+          (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
+      if (!production && !isSettled) return {
+        ok: false as const,
+        error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
+      };
       const queueException = (reason: string) => {
         insertPaymentException.run(orderId, reason, status.transactionStatus, confirmedAt);
         return { ok: false as const, error: "payment-reconciliation-required" };
@@ -3997,7 +4029,10 @@ export function rulebookStore(
     viewCatalogOrder,
     productionCheckout: (packId: string, version: number) => approvedProductionProduct(getRecord(packId, version)),
     productionPaymentsEnabled: production,
-    listPaymentExceptions: () => merchantScope ? paymentExceptions.all(merchantScope) : [],
+    operatorPaymentInventory: paymentReconciliation.list,
+    operatorPaymentDetail: paymentReconciliation.detail,
+    operatorDailyPaymentReport: paymentReconciliation.dailyReport,
+    checkProductionPayment,
     settleVerifiedOrder,
     joinRoom,
     actInRoom,

@@ -154,6 +154,13 @@ export const productionOrderIdPattern = /^KRP-[a-f0-9]{32}$/;
 export const productionServerKeyPattern = /^Mid-server-[A-Za-z0-9_-]+$/;
 
 class RetryableMidtransRequest extends Error {}
+export class MidtransOrderNotFound extends Error {}
+
+export function acceptedProductionPayment(status: MidtransStatusResult): boolean {
+  if (status.statusCode !== "200") return false;
+  if (status.transactionStatus === "capture") return status.fraudStatus === "accept";
+  return status.transactionStatus === "settlement" && status.fraudStatus !== "deny" && status.fraudStatus !== "challenge";
+}
 
 async function productionJson(fetchImpl: typeof fetch, url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
   const controller = new AbortController();
@@ -173,6 +180,7 @@ async function productionJson(fetchImpl: typeof fetch, url: string, init: Reques
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {});
+      if (init.method === "GET" && response.status === 404) throw new MidtransOrderNotFound("Midtrans order not found");
       if (response.status >= 500) throw new RetryableMidtransRequest("Midtrans unavailable");
       throw new Error("Midtrans rejected the request");
     }
@@ -235,6 +243,7 @@ export function createMidtransProductionAdapter({ serverKey, enabledPayments, fe
         data = await request(url, "GET");
       }
       if (!isObject(data)) throw new Error("Invalid Midtrans status response");
+      if (data.status_code === "404" && data.order_id === undefined) throw new MidtransOrderNotFound("Midtrans order not found");
       const transactionStatus = midtransTransactions.find(status => status === data.transaction_status);
       const grossAmountIdr = typeof data.gross_amount === "string" || typeof data.gross_amount === "number"
         ? parseMidtransIdrAmount(data.gross_amount) : undefined;
