@@ -1774,7 +1774,20 @@ try {
   const commBundle = claimTeamDraft("pack-comm-team-qa");
   commBundle.pack.meta.priceIdr = 0;
   await page.goto(`${baseUrl}${studioUrl}&studio=import&format=claim-the-city`, { waitUntil: "networkidle" });
-  await page.selectOption("#st-import-community", commSlug);
+  const importOwner = page.getByLabel("Pemilik draf");
+  await importOwner.selectOption(commSlug);
+  const paidBundle = structuredClone(commBundle);
+  paidBundle.pack.meta.priceIdr = 30_000;
+  await page.getByLabel("Pilih Berkas JSON").setInputFiles({
+    name: "paid-team-draft.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(paidBundle)),
+  });
+  await page.getByRole("status").filter({ hasText: "Berkas paid-team-draft.json dimuat" }).waitFor();
+  assert.equal(await importOwner.inputValue(), commSlug, "Loading a file preserves the selected community");
+  await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
+  await page.getByRole("alert").filter({ hasText: "Edisi komunitas saat ini hanya tersedia gratis" }).waitFor();
+  assert.equal(await importOwner.inputValue(), commSlug, "Validation failure preserves the selected community");
   await page.locator("#st-json-text").fill(JSON.stringify(commBundle));
   await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
   await page.getByTestId("studio-claim-team-draft").waitFor();

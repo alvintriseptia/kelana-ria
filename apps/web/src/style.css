@@ -113,3 +113,5 @@ dd { margin: 0; font-weight: 650; }
   .mode { padding: 13px 15px; }
   .dialog-body { padding: 20px; }
 }
+
+#app-main[hidden], #landing-root[hidden], header.mast[hidden] { display: none; }

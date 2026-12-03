@@ -184,7 +184,7 @@ export async function exerciseChooser(context, origin, dist, results) {
 
     // Compact top-left Kelana Ria brand link on /catalog navigates to the Landing Page (/) and back
     await page.locator('header.mast a.brand[href="/"]').click();
-    await page.getByRole('heading', { name: 'Ubah Jakarta jadi papan permainan nyata', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: 'Lihat kota lebih dekat.', level: 1 }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/');
     await assertCleanUiCopy(page, 'landing page');
     assert.ok(await noOverflow(), 'Horizontal overflow on landing page');

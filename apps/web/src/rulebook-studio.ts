@@ -228,6 +228,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let packIdManual = false;
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let jsonBuffer = "";
+  let importCommunitySlug = "";
   let versions: StudioLibraryRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
@@ -444,6 +445,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     packIdManual = false;
     closeDeleteDraftDialog();
     jsonBuffer = "";
+    importCommunitySlug = "";
     validationErrors = errors;
     validationWarnings = [];
     saveFailed = false;
@@ -1245,6 +1247,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   function handleStudioAuthRequired() {
     closeDeleteDraftDialog();
     clearStagedMapEdits();
+    importCommunitySlug = "";
     refreshSeq++;
     authRequired = true;
     authState = {
@@ -1571,9 +1574,9 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       return `<div class="rb-card" data-testid="json-tools-card">
       ${ownedCommunities.length ? `<label class="rb-field"><span>Pemilik draf</span>
         <select id="st-import-community"><option value="">Pribadi</option>
-          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}">${escapeText(community.name)}</option>`).join("")}
+          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}"${community.slug === importCommunitySlug ? " selected" : ""}>${escapeText(community.name)}</option>`).join("")}
         </select>
-        <small>Edisi komunitas saat ini tersedia gratis (harga Rp0).</small>
+        <small>Pilihan pemilik berlaku untuk ID paket baru. Edisi komunitas tersedia gratis (Rp0).</small>
       </label>` : ""}
       <label class="rb-field"><span>Pilih Berkas JSON</span><input id="st-json-file" type="file" accept="application/json,.json"></label>
       <label class="rb-field"><span>JSON Bundel</span><textarea id="st-json-text" class="rb-json-area" placeholder='{"pack": {}, "snapshot": {}}'>${escapeText(jsonBuffer)}</textarea></label>
@@ -2921,6 +2924,10 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   }, { signal });
 
   root.addEventListener("change", (event) => {
+    if (event.target instanceof HTMLSelectElement && event.target.id === "st-import-community") {
+      importCommunitySlug = event.target.value;
+      return;
+    }
     if (event.target instanceof HTMLSelectElement && event.target.matches("[data-zone-vertex]")) {
       selectZoneVertex(event.target.value === "" ? null : Number(event.target.value));
       return;
@@ -4268,7 +4275,6 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
         if (matching && !isEditable(matching)) {
           parsed.bundle.pack.meta.version = 0;
         }
-        const importCommunity = root.querySelector<HTMLSelectElement>("#st-import-community")?.value || undefined;
         const res = await apiJson<{
           ok?: boolean;
           record?: StudioLibraryRecord;
@@ -4279,7 +4285,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           pack: parsed.bundle.pack,
           snapshot: parsed.bundle.snapshot,
           rehashSnapshot: true,
-          ...(importCommunity ? { communitySlug: importCommunity } : {}),
+          ...(importCommunitySlug ? { communitySlug: importCommunitySlug } : {}),
         });
         if (res.ok && res.record) {
           const message = res.validation?.ok
@@ -4495,6 +4501,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     if (accountChanged) {
       closeDeleteDraftDialog();
       clearStagedMapEdits();
+      importCommunitySlug = "";
     }
     if (accountChanged || next.user?.role !== "admin") {
       isAdmin = false;
