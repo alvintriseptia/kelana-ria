@@ -35,8 +35,8 @@ function roomHref(format: RulebookFormat, room: string) {
 }
 
 type LandingOptions = {
-  navigate?: (href: string) => void;
-  openRoom?: (format: RulebookFormat, code: string) => void;
+  navigate: (href: string) => void;
+  openRoom: (format: RulebookFormat, code: string) => void;
   openAbout: () => void;
 };
 
@@ -124,7 +124,7 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
           openJoinRoomModal({
             authState: auth,
             signal,
-            onJoined: options.openRoom ?? ((fmt, code) => location.assign(roomHref(fmt, code))),
+            onJoined: options.openRoom,
           }),
         about: options.openAbout,
         resume: room && {
@@ -146,16 +146,13 @@ export function mountLandingPage(root: HTMLElement, options: LandingOptions): ()
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const unmount = mountPreact(root, () => <LandingPage options={options} signal={signal} />);
-  const navigate = options.navigate;
-  if (navigate) {
-    root.addEventListener("click", (event) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="/"]');
-      if (!link || link.origin !== location.origin || link.target || link.hasAttribute("download")) return;
-      event.preventDefault();
-      navigate(link.href);
-    }, { signal });
-  }
+  root.addEventListener("click", (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="/"]');
+    if (!link || link.origin !== location.origin || link.target || link.hasAttribute("download")) return;
+    event.preventDefault();
+    options.navigate(link.href);
+  }, { signal });
   return () => {
     lifetime.abort();
     unmount();

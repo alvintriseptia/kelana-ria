@@ -1,6 +1,6 @@
 # Kelana Ria cinematic landing review
 
-The Festival Poster landing page opens at `/`. The development Design Lab also mounts the same page at `/design-lab/landing/`.
+The Festival Poster landing page opens at `/`.
 
 ## Launch
 
@@ -12,7 +12,7 @@ npm run build
 PORT=3000 KELANA_ENV=local KELANA_DATABASE_PATH=:memory: npm start
 ```
 
-Open [the homepage](http://localhost:3000/). To use the development Lab, run the API workspace on port 8787 and start the web workspace with `npm run dev --workspace @kelana-ria/web`. Restarting the in-memory API resets review rooms.
+Open [the homepage](http://localhost:3000/). Restarting the in-memory API resets review rooms.
 
 ## A short review walk
 
@@ -38,7 +38,7 @@ The four later chapters use format-specific miniatures, a photographic journal, 
 | Chapters and input | `apps/web/src/urban-journey/` contains shared Preact views driven by an artwork map, catalog view data and callbacks. |
 | Landing adapter | `apps/web/src/landing-page.tsx` connects existing room storage, account, join modal, catalog, runtime video configuration and PWA helpers to the shared view. Edition links carry the actual pack ID and version from the catalog. Purchases and admissions remain in their normal flows. |
 | Motion | The existing lazy `mountLandingGsap` lifecycle runs camera movement and a route draw after scrolling begins. Local CSS feedback handles selection and press. The reduced-motion composition settles immediately. Page disposal aborts listeners and requests, and reverts GSAP. |
-| Isolation | The router loads the landing page on demand. Its artwork and motion stay outside the catalog precache. The nested Design Lab HTML entry is available in Vite development. |
+| Isolation | The router loads the landing page on demand. Its artwork and motion stay outside the catalog precache. |
 | Fixtures and failure states | Browser QA uses an isolated in-memory server, local rooms, failed image/API requests, emulated offline mode, and an intercepted configured video. Replay and reset are available without external services. |
 | Artwork | [Manifest, provenance, layer contract and crop specifications](ARTWORK.md) |
 | Evidence | [Rendered screenshots and measurements](evidence/README.md) |
