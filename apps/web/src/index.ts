@@ -7,10 +7,14 @@ export type { GameConfiguration } from "@kelana-ria/contracts";
 initPwaInstallCapture();
 
 const guide = document.querySelector<HTMLDialogElement>("#guide")!;
+const landing = document.getElementById("landing-root")!;
+const app = document.getElementById("app-main")!;
+const mast = document.querySelector<HTMLElement>("header.mast")!;
 const setup = document.getElementById("setup")!;
 const play = document.getElementById("play")!;
 let unmountPlay: (() => void) | undefined;
 let navigation = 0;
+let landingLocation = "";
 let routeEvents = new AbortController();
 const practice = document.querySelector<HTMLDialogElement>("#edition-practice")!;
 
@@ -45,6 +49,10 @@ async function showRoute(focusHeading = false) {
   unmountPlay?.();
   unmountPlay = undefined;
   if (practice.open) practice.close();
+  landingLocation = "";
+  landing.hidden = true;
+  app.hidden = false;
+  mast.hidden = false;
   const url = new URL(location.href);
   const params = url.searchParams;
   if (params.has("field-test")) {
@@ -147,14 +155,44 @@ async function showRoute(focusHeading = false) {
             .catch(() => {});
         }
       } else {
+        const poster = matchMedia("(max-width: 640px)").matches
+          ? new URL("./urban-journey/art/festival-friends-mobile.webp", import.meta.url)
+          : new URL("./urban-journey/art/festival-friends.webp", import.meta.url);
+        if (!document.head.querySelector('link[data-landing-poster]')) {
+          const preload = document.createElement("link");
+          preload.rel = "preload";
+          preload.as = "image";
+          preload.href = poster.href;
+          preload.fetchPriority = "high";
+          preload.dataset.landingPoster = "";
+          document.head.append(preload);
+        }
         const { mountLandingPage } = await import("./landing-page");
         if (currentNavigation !== navigation) return;
-        unmountPlay = mountLandingPage(setup, {
-          navigate: navigateRoute,
-          openRoom,
-          openStudio,
-          openAbout: () => guide.showModal(),
-        }, focusHeading);
+        document.title = "Kelana Ria · Jelajahi Kota";
+        landing.hidden = false;
+        app.hidden = true;
+        mast.hidden = true;
+        try {
+          unmountPlay = mountLandingPage(landing, {
+            navigate: navigateRoute,
+            openRoom,
+            openAbout: () => guide.showModal(),
+          });
+        } catch (error) {
+          landing.hidden = true;
+          app.hidden = false;
+          mast.hidden = false;
+          throw error;
+        }
+        landingLocation = url.pathname + url.search;
+        const chapter = landing.querySelectorAll<HTMLElement>("main > section");
+        const destination = Array.from(chapter).find(section => "#" + section.id === location.hash);
+        if (destination) destination.scrollIntoView();
+        if (focusHeading) {
+          const heading = landing.querySelector<HTMLElement>("h1");
+          heading?.focus();
+        }
       }
     } catch {
       if (currentNavigation !== navigation) return;
@@ -243,7 +281,10 @@ document.querySelector<HTMLAnchorElement>("a.brand")?.addEventListener("click", 
   }
 });
 document.getElementById("guide-open")!.addEventListener("click", () => guide.showModal());
-window.addEventListener("popstate", () => void showRoute());
+window.addEventListener("popstate", () => {
+  if (landingLocation && landingLocation === location.pathname + location.search) return;
+  void showRoute();
+});
 void showRoute();
 if (import.meta.env.PROD && "serviceWorker" in navigator) {
   window.addEventListener("load", () => {

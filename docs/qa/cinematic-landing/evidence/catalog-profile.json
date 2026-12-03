@@ -1,0 +1,73 @@
+{
+  "revision": "8f3e3913bd2a374f5950b6dccbeeb3afc47193eb",
+  "buildSha256": "f585edfdb424d3462b421d7a72a7344211e7d7a161cb3019d4025da16c969bef",
+  "profile": {
+    "runs": 3,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "deviceScaleFactor": 2,
+    "cpuSlowdown": 4,
+    "latencyMs": 150,
+    "downKbps": 1600,
+    "upKbps": 750,
+    "cache": "Fresh browser context for each navigation (empty storage and SW), page HTTP cache disabled",
+    "throttling": "Chromium DevTools page target"
+  },
+  "browser": "Chromium 156.0.8078.79",
+  "budgets": {
+    "lcpMs": 2500,
+    "cls": 0.1,
+    "transferredJsBytes": 102400
+  },
+  "median": {
+    "lcpMs": 1480,
+    "cls": 0,
+    "transferredJsBytes": 48196
+  },
+  "pwa": {
+    "manifestUrl": "http://127.0.0.1:38007/manifest.webmanifest",
+    "startUrl": "/catalog",
+    "icons": [
+      [
+        192,
+        192
+      ],
+      [
+        512,
+        512
+      ],
+      [
+        192,
+        192
+      ],
+      [
+        512,
+        512
+      ]
+    ],
+    "worker": "http://127.0.0.1:38007/sw.js",
+    "installabilityErrors": []
+  },
+  "runs": [
+    {
+      "run": 1,
+      "lcpMs": 1544,
+      "cls": 0,
+      "transferredJsBytes": 48196
+    },
+    {
+      "run": 2,
+      "lcpMs": 1452,
+      "cls": 0,
+      "transferredJsBytes": 48196
+    },
+    {
+      "run": 3,
+      "lcpMs": 1480,
+      "cls": 0,
+      "transferredJsBytes": 48196
+    }
+  ]
+}

@@ -1,9 +1,9 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
-import type { ClaimObservationInputPayload, ClaimTeamStanding } from "@kelana-ria/contracts";
+import type { ClaimTeamStanding } from "@kelana-ria/contracts";
 import { GameFxOverlay, type GameFxController } from "../game-fx-overlay";
 import { animateSheetIn, attachPress } from "../game-motion";
-import { GameMoveHeader } from "../ui/GameMoveHeader";
+import { MissionPanel, type MissionState, type MissionView } from "./MissionPanel";
 import "./experience.css";
 
 export type TeamRow = {
@@ -13,27 +13,9 @@ export type TeamRow = {
   color: string;
   standing?: Partial<Pick<ClaimTeamStanding, "rank" | "ownedLandmarks" | "uniqueDiscoveries">>;
 };
-export type MissionState = "brief" | "answer" | "pending" | "rejected" | "confirmed";
+export type { MissionState } from "./MissionPanel";
 export type Destination = "Peta" | "Kartu" | "Skor";
 export type ExperienceNotice = { kind: "direct" | "momentum" | "ambient"; text: string };
-
-export interface MissionView {
-  location: string;
-  status: string;
-  art?: string;
-  preview: string;
-  phase: MissionState;
-  canStart: boolean;
-  step?: Pick<ClaimObservationInputPayload, "prompt" | "inputMode"> & { title: string };
-  response: string;
-  message: string;
-  ownership?: string;
-  onStart(): void;
-  onResponse(value: string): void;
-  onSubmit(): void;
-  onReturn(): void;
-  onReward?(): void;
-}
 
 function Emblem({ team }: { team: TeamRow }) {
   return (
@@ -106,101 +88,7 @@ function Standings({ teams, own, notices }: { teams: TeamRow[]; own: TeamRow; no
   );
 }
 
-function Primary({ children, onClick, disabled, type = "button" }: {
-  children: ComponentChildren;
-  onClick?: () => void;
-  disabled?: boolean;
-  type?: "button" | "submit";
-}) {
-  const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!disabled) return attachPress(button.current);
-  }, [disabled]);
-  return <button ref={button} class="exp-primary" type={type} onClick={onClick} disabled={disabled}>{children}</button>;
-}
-
-export function MissionPanel({ mission: m, visible }: { mission: MissionView; visible: boolean }) {
-  const panel = useRef<HTMLElement>(null);
-  const previous = useRef(m.phase);
-  const feedbackId = useId();
-  useLayoutEffect(() => {
-    const before = previous.current;
-    previous.current = m.phase;
-    if (!visible || m.phase === before || !panel.current) return;
-    const active = document.activeElement;
-    const section = panel.current;
-    if (active !== document.body && !section.closest(".exp-play")?.contains(active)) return;
-    if (m.phase === "answer") {
-      section.querySelector("input")?.focus();
-      if (before === "brief") {
-        const stop = animateSheetIn(section);
-        return () => {
-          stop();
-          section.style.removeProperty("transform");
-          section.style.removeProperty("opacity");
-        };
-      }
-    } else if (m.phase !== "pending") {
-      section.querySelector("h2")?.focus();
-    }
-  }, [m.phase, visible]);
-  if (m.phase === "brief")
-    return (
-      <section ref={panel} hidden={!visible} class="exp-brief">
-        {m.art && <img src={m.art} alt="" />}
-        <div>
-          <small>{m.status}</small>
-          <h2 tabIndex={-1}>{m.location}</h2>
-          {m.preview && <p>{m.preview}</p>}
-        </div>
-        {m.canStart && <Primary onClick={m.onStart}>Buka misi <span aria-hidden="true">›</span></Primary>}
-      </section>
-    );
-  if (m.phase === "confirmed" || m.phase === "rejected")
-    return (
-      <section ref={panel} hidden={!visible} class="exp-sheet exp-result" data-outcome={m.phase}>
-        <span class="exp-outcome-mark" aria-hidden="true">{m.phase === "confirmed" ? "✓" : "×"}</span>
-        <small>{m.location}</small>
-        <h2 tabIndex={-1}>{m.phase === "confirmed" ? "Misi selesai" : "Belum berhasil"}</h2>
-        <div role="status">
-          <p>{m.message}</p>
-          {m.ownership && <p class="exp-ownership">{m.ownership}</p>}
-        </div>
-        {m.onReward && <button class="exp-card-quiet" type="button" onClick={m.onReward}>Lihat hadiah</button>}
-        <Primary onClick={m.onReturn}>Kembali ke peta <span aria-hidden="true">›</span></Primary>
-      </section>
-    );
-  if (!m.step) return null;
-  return (
-    <section ref={panel} hidden={!visible} class="exp-sheet exp-mission">
-      {m.art && <div class="exp-mission-art"><img src={m.art} alt="" /></div>}
-      <GameMoveHeader symbol="◎" context={m.location} title={m.step.title} />
-      <p>{m.step.prompt}</p>
-      <form onSubmit={(event) => {
-        event.preventDefault();
-        if (m.phase !== "pending" && m.response.trim()) m.onSubmit();
-      }}>
-        <label>
-          Jawaban observasi
-          <input
-            value={m.response}
-            inputMode={m.step.inputMode === "number" ? "decimal" : "text"}
-            readOnly={m.phase === "pending"}
-            aria-describedby={feedbackId}
-            onInput={(event) => m.onResponse(event.currentTarget.value)}
-            autoComplete="off"
-          />
-        </label>
-        <p class="exp-feedback" role="status" id={feedbackId}>{m.message}</p>
-        <Primary type="submit" disabled={!m.response.trim() || m.phase === "pending"}>
-          {m.phase === "pending" ? "Menunggu konfirmasi…" : "Kirim jawaban"}
-          {m.phase !== "pending" && <span aria-hidden="true">›</span>}
-        </Primary>
-      </form>
-    </section>
-  );
-}
-
+const missionMotion = { press: attachPress, reveal: animateSheetIn };
 const destinations = ["Peta", "Kartu", "Skor"] as const;
 const symbols = ["⌖", "▱", "▥"];
 const activityLabels: Record<Exclude<MissionState, "brief">, string> = {
@@ -274,7 +162,7 @@ export function ClaimExperience(props: {
             {props.board}
             {props.directory}
           </div>
-          <MissionPanel mission={{ ...mission, onReward: mission.onReward && (() => {
+          <MissionPanel motion={missionMotion} mission={{ ...mission, onReward: mission.onReward && (() => {
             focus.current = "cards";
             mission.onReward?.();
           }) }} visible={tab === "Peta"} />

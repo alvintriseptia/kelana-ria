@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f7f6ed">
-  <meta name="description" content="Pilih edisi Claim the City atau Hide &amp; Seek untuk menjelajahi kota.">
+  <meta name="description" content="Jelajahi kota bersama teman, ikuti petunjuk, dan temukan cerita di balik tempat yang biasa kalian lewati.">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icons/icon-192.png">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
   <link rel="stylesheet" href="/src/style.css">
-  <title>Pilih permainan · Kelana Ria</title>
+  <title>Kelana Ria · Jelajahi Kota</title>
 </head>
 <body>
   <header class="mast"><div class="mast-inner">
@@ -19,10 +19,11 @@
       <button class="guide-button" type="button" id="guide-open"><span class="book" aria-hidden="true"></span><span>Tentang</span></button>
     </div>
   </div></header>
-  <main>
+  <div id="landing-root" hidden></div>
+  <main id="app-main">
     <div id="setup">
       <h1>Kelana Ria</h1>
-      <p class="intro">Permainan jelajah kota nyata.</p>
+      <p class="intro">Jelajahi kota dan temukan cerita di balik tempat yang biasa kamu lewati.</p>
       <noscript>Aktifkan JavaScript untuk membuka Kelana Ria.</noscript>
     </div>
     <div id="play" hidden></div>

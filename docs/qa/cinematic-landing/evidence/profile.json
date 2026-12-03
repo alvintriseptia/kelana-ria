@@ -1,0 +1,61 @@
+{
+  "browser": "156.0.8078.79",
+  "profile": {
+    "runs": 3,
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "deviceScaleFactor": 2,
+    "cpuSlowdown": 4,
+    "latencyMs": 150,
+    "downKbps": 1600,
+    "upKbps": 750,
+    "cache": "Fresh browser context for each navigation (empty storage and SW), page HTTP cache disabled",
+    "throttling": "Chromium DevTools page target"
+  },
+  "mode": "Production homepage, CDP encoded script transfer, no service worker",
+  "runs": [
+    {
+      "lcpMs": 2308,
+      "cls": 0.00006335241392854654,
+      "artwork": [
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 104211
+    },
+    {
+      "lcpMs": 2232,
+      "cls": 0.00006335241392854654,
+      "artwork": [
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 104211
+    },
+    {
+      "lcpMs": 2788,
+      "cls": 0.00006335241392854654,
+      "artwork": [
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
+        "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
+        "/assets/monas-detail-B0fTBSbX.webp"
+      ],
+      "transferredJsBytes": 104211
+    }
+  ],
+  "median": {
+    "lcpMs": 2308,
+    "cls": 0.00006335241392854654,
+    "transferredJsBytes": 104211
+  }
+}
