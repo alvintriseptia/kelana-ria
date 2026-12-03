@@ -42,7 +42,7 @@ export function Navigation({
         </a>
         <nav class="uj-nav-links" aria-label="Navigasi utama">
           <a href="#dunia">Dunia Kelana</a>
-          <a href="#misi">Cara Bermain</a>
+          <a href="#misi">Coba petunjuk</a>
           <a href="#jurnal">Jurnal</a>
         </nav>
         <div class="uj-nav-tools">
@@ -105,7 +105,7 @@ export function Navigation({
             ))}
           </nav>
           <div class="uj-menu-products">
-            <a href="/catalog">Katalog permainan</a>
+            <a href="/catalog">Katalog edisi</a>
             <button onClick={() => act(actions.join)}>
               Gabung dengan kode
             </button>
@@ -118,7 +118,7 @@ export function Navigation({
               Tentang Kelana Ria
             </button>
             {actions.resume && (
-              <a href={actions.resume.href}>Lanjutkan permainan</a>
+              <a href={actions.resume.href}>Lanjutkan sesi</a>
             )}
           </div>
         </div>

@@ -169,7 +169,7 @@ async function showRoute(focusHeading = false) {
         }
         const { mountLandingPage } = await import("./landing-page");
         if (currentNavigation !== navigation) return;
-        document.title = "Kelana Ria · Permainan Jelajah Kota Nyata";
+        document.title = "Kelana Ria · Jelajahi Kota";
         landing.hidden = false;
         app.hidden = true;
         mast.hidden = true;

@@ -34,7 +34,7 @@
 }
 .uj .festival-type h1 {
   color: var(--ink);
-  font: 1000 clamp(4.7rem, 8.8vw, 10.4rem)/.85 "DM Sans Variable", sans-serif;
+  font: 1000 clamp(3.1rem, 6.75vw, 8.5rem)/.9 "DM Sans Variable", sans-serif;
   letter-spacing: -.095em;
   margin: 0;
 }
@@ -83,7 +83,7 @@
   .uj-mast .uj-wordmark svg { width: 23px; }
   .festival-poster { grid-template-columns: 1fr; }
   .festival-type { display: contents; }
-  .uj .festival-type h1 { grid-row: 1; padding: 22px 5vw 13px; font-size: clamp(3.65rem, 14vw, 6rem); }
+  .uj .festival-type h1 { grid-row: 1; padding: 22px 5vw 13px; font-size: clamp(3rem, 13vw, 6rem); }
   .festival-friends { grid-row: 2; height: clamp(200px, 56vw, 360px); }
   .uj .festival-type p { margin: 12px 5vw 0; max-width: none; }
   .festival-type .uj-hero-buttons { margin: 10px 5vw 12px; }

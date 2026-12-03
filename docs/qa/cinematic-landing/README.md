@@ -16,7 +16,7 @@ Open [the homepage](http://localhost:3000/). Restarting the in-memory API resets
 
 ## A short review walk
 
-1. Open either edition cover to read its introduction. **Lihat permainan** opens the catalog. **Punya kode?** opens the shared join dialog. Use **Menu** to choose a chapter.
+1. Open either edition cover to read its introduction. **Pilih edisi** opens the catalog. **Punya kode?** opens the shared join dialog. Use **Menu** to choose a chapter.
 2. Select one of the three numbered locations in the city. Read its story below the model. Try keyboard Tab and Enter as well as touch.
 3. Inspect Monas, answer the clue, and read the story. Compare both answers, try replay, or skip. Mission state is local to the mounted page. The fact about the flame is sourced from [Jakarta Tourism](https://enjoy.jakarta.go.id/article/monumen-nasional-monas).
 4. Switch between the transit and landmark paths. The available edition links come from the running catalog API. With the current official local seed, two Hide & Seek editions are listed. Rediscover Blok M remains in field verification, tracked by [#339](https://github.com/alvintriseptia/kelana-ria/issues/339).

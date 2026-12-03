@@ -55,7 +55,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
     try {
       const page = await context.newPage();
       await page.goto(unconfiguredBase, { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Main ke luar, yuk.", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
       assert.equal(await page.getByRole("button", { name: "Tonton demo" }).count(), 0);
       await assertCleanUiCopy(page, "landing");
       await page.getByTestId("landing-choose-game").click();
@@ -64,7 +64,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       assert.equal(response.status(), 200);
       await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
       await page.locator('header.mast a.brand[href="/"]').click();
-      await page.getByRole("heading", { name: "Main ke luar, yuk.", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
       assert.equal(new URL(page.url()).pathname, "/");
     } finally {
       await context.close();

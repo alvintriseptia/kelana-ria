@@ -139,7 +139,7 @@ export function Mission({ art }: { art: Artwork }) {
           }} />
         </div>
         <div class="uj-mission-foot">
-          <small>Contoh misi · tanpa progres permainan</small>
+          <small>Contoh misi · bisa dicoba dari sini</small>
           <a href="#jalur">
             {phase === "confirmed" ? "Lanjutkan" : "Lewati misi"}{" "}
             <Icon name="arrow" />
@@ -153,12 +153,12 @@ const paths = [
   {
     id: "hide-and-seek",
     name: "Hide & Seek",
-    copy: "Main berdua. Satu teman bersembunyi, yang lain memilih petunjuk dan rute pencarian. Lalu tukar peran.",
+    copy: "Jelajahi jalur transit berdua. Satu orang bersembunyi, satu lagi menyusuri kota mengikuti petunjuk. Setelah ketemu, tukar peran.",
   },
   {
     id: "claim-the-city",
     name: "Claim the City",
-    copy: "Susuri landmark, temukan cerita setempat, dan selesaikan misi. Pilih landmark yang ingin dikuasai timmu.",
+    copy: "Susuri landmark bersama tim. Perhatikan detail di setiap tempat untuk menyelesaikan misi dan mengungkap cerita setempat.",
   },
 ] as const;
 export function Crossroads({
@@ -180,7 +180,7 @@ export function Crossroads({
     >
       <Lead n="04" text="Pilih petualangan" />
       <h2 id="uj-path-title">
-        Satu kota. <em>Banyak petualangan.</em>
+        Mau mulai <em>dari mana?</em>
       </h2>
       <div class="uj-cross-layout">
         <div>

@@ -156,12 +156,12 @@ function DemoVideo({ id, online }: { id: string; online: boolean }) {
       <dialog
         ref={dialog}
         class="uj-video"
-        aria-label="Demo permainan Claim the City"
+        aria-label="Contoh pengalaman Claim the City"
         onClose={() => setPlaying(false)}
       >
         {playing && online && (
           <iframe
-            title="Demo permainan Claim the City"
+            title="Contoh pengalaman Claim the City"
             src={
               "https://www.youtube-nocookie.com/embed/" +
               id +
@@ -231,10 +231,10 @@ export function Journey({
       <Navigation active={active} actions={actions} />
       <main>
         {actions.resume && (
-          <aside class="uj-resume" aria-label="Permainan sedang berlangsung" data-testid="resume-room-banner">
+          <aside class="uj-resume" aria-label="Sesi yang sedang berlangsung" data-testid="resume-room-banner">
             <strong>{actions.resume.title} · Ruang {actions.resume.code}</strong>
             <a href={actions.resume.href}>
-              Lanjutkan permainan <Icon name="arrow" />
+              Lanjutkan sesi <Icon name="arrow" />
             </a>
             <button onClick={actions.resume.dismiss}>
               Tutup sesi tersimpan
@@ -261,7 +261,7 @@ export function Journey({
               Sudah tahu mau<br /> <em>ajak siapa?</em>
             </h2>
             <a class="uj-btn" href="/catalog">
-              Mulai Kelanamu <Icon name="arrow" />
+              Lihat semua edisi <Icon name="arrow" />
             </a>
           </div>
         </section>

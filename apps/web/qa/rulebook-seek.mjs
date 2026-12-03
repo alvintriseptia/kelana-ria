@@ -837,7 +837,7 @@ async function refreshSeekRoom(page) {
     await recapViewer.close();
   }
   await pageG2.locator('header.mast a.brand[href="/"]').click();
-  await pageG2.getByRole("heading", { name: "Main ke luar, yuk.", level: 1 }).waitFor();
+  await pageG2.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
   assert.equal(await pageG2.getByTestId("resume-room-banner").count(), 0, "Completed Hide & Seek room must not show resume banner on landing");
   await pageG2.getByTestId("landing-choose-game").click();
   await pageG2.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
