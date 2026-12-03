@@ -516,7 +516,9 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
             {teamPoint && <p>Upaya tantangan · {teamPoint.effortMinutes === undefined
               ? "Disembunyikan" : `${teamPoint.effortMinutes} menit`}</p>}
             {teamPoint?.eligibility === "available" && teamPoint.effortMinutes !== undefined &&
-              <p>Tantangan berhasil membuka hadiah kartu tim.</p>}
+              (teamPoint.rewardPreview
+                ? <p>Hadiah dasar · Tarik hingga {teamPoint.rewardPreview.draw} kartu, simpan hingga {teamPoint.rewardPreview.keep}.</p>
+                : <p>Tantangan berhasil membuka hadiah kartu tim.</p>)}
             {teamPoint?.imageUrl && <img class="tabletop-place-image" src={teamPoint.imageUrl} alt="" loading="lazy" />}
             {teamPoint?.cooldown && <p>Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
             {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}

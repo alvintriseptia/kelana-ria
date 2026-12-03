@@ -511,6 +511,7 @@ export type ClaimRoomPayloadResponse = {
 
 // Foundation teams-only draft, lobby and challenge contracts.
 export type ClaimTeamOwnershipPolicy = "contestable" | "first-claim";
+export type ClaimTeamRewardPolicy = "standard" | "extended-effort";
 
 export type ClaimTeamRules = {
   minTeams: number;
@@ -521,6 +522,7 @@ export type ClaimTeamRules = {
   ownershipPolicy?: ClaimTeamOwnershipPolicy;
   tacticalDeckPreset?: ClaimTeamTacticalDeckPreset;
   startPolicy?: "dispersed";
+  rewardPolicy?: ClaimTeamRewardPolicy;
 };
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
@@ -897,6 +899,7 @@ export type ClaimTeamChallengeView = {
     canRequestDecoy: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "landmark-claimed" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
+    rewardPreview?: { draw: number; keep: number };
     narrativeHook?: string;
     imageUrl?: string;
     distanceMeters?: number;

@@ -14,11 +14,13 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     const packId = "qa-jakarta-field";
     const version = 1;
     const bundle = claimTeamDraft(packId);
-    Object.assign(bundle.pack.session, { ownershipPolicy: "first-claim", startPolicy: "dispersed", durationMs: 480 * 60_000 });
+    Object.assign(bundle.pack.session, {
+      ownershipPolicy: "first-claim", startPolicy: "dispersed", durationMs: 480 * 60_000, rewardPolicy: "extended-effort",
+    });
     const [point] = bundle.pack.geography.landmarks;
     point.district = "Uji";
     point.challenge = {
-      effortMinutes: 4, timeLimitMs: 3 * 60_000,
+      effortMinutes: 19, timeLimitMs: 3 * 60_000,
       steps: [{ primitive: "observation_input", prompt: "Jawaban sintetis", inputMode: "text", acceptedAnswers: ["taman"] }],
     };
     const field = `${origin}/?play=claim-field-preview&pack=${packId}&version=1`;
@@ -87,6 +89,8 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     const landmark = east.page.getByLabel("Daftar landmark").getByRole("button", { name: new RegExp(point.name) });
     await landmark.click();
     assert.match(await map.innerText(), /Kecamatan Uji/);
+    await map.getByText("Upaya tantangan · 19 menit", { exact: true }).waitFor();
+    await map.getByText("Hadiah dasar · Tarik hingga 4 kartu, simpan hingga 2.", { exact: true }).waitFor();
     assert.equal(await east.page.getByText("Jawaban sintetis", { exact: true }).count(), 0);
     assert.equal(await east.page.getByTestId("tabletop-map").locator('[data-map-point="start"]').count(), 0);
     await east.page.evaluate(({ latitude, longitude, timestamp }) => {

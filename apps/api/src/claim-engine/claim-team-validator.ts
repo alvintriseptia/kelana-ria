@@ -1,6 +1,7 @@
-import type { ClaimTeamChallenge, ClaimTeamRulebookPack, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
+import type { ClaimTeamChallenge, ClaimTeamRulebookPack, ClaimTeamRules, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
 import { computeGeoSnapshotHash, isValidCoordinate, pointInPolygon } from "../seek-engine/rulebook-validator.js";
 import { validateStudioPoint } from "../studio-field-verification.js";
+import { claimTeamRewardTier } from "./claim-team-reward-tiers.js";
 
 const difficulties = new Set(["starter", "standard", "expert"]);
 const transitModes = new Set(["walk", "mrt", "krl", "transjakarta", "lrt", "other"]);
@@ -18,9 +19,9 @@ function isPreviewImageUrl(value: unknown): boolean {
   return (value.startsWith("/") && !value.startsWith("//")) || URL.canParse(value) && new URL(value).protocol === "https:";
 }
 
-function isValidChallenge(challenge: ClaimTeamChallenge, durationMs: number | undefined): boolean {
-  if (!challenge || !positive(challenge.timeLimitMs) || !durationMs || challenge.timeLimitMs > durationMs ||
-      !Number.isInteger(challenge.effortMinutes) || challenge.effortMinutes < 3 || challenge.effortMinutes > 10 ||
+function isValidChallenge(challenge: ClaimTeamChallenge, session?: ClaimTeamRules): boolean {
+  if (!challenge || !positive(challenge.timeLimitMs) || !session?.durationMs || challenge.timeLimitMs > session.durationMs ||
+      !claimTeamRewardTier(challenge.effortMinutes, session.rewardPolicy) ||
       !Array.isArray(challenge.steps) || challenge.steps.length === 0 ||
       (challenge.narrativeHook !== undefined && !text(challenge.narrativeHook, 1)) ||
       (challenge.learningExplanation !== undefined && !text(challenge.learningExplanation, 1)) ||
@@ -98,6 +99,9 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
          session.maxTeams > 4 || session.maxTeamSize > 3)) {
       add("invalid-dispersed-session", "session.startPolicy", "Dispersed starts require first-claim rules, eight hours, at most four teams and at most three players per team.");
     }
+    if (session.rewardPolicy !== undefined && session.rewardPolicy !== "standard" && session.rewardPolicy !== "extended-effort") {
+      add("invalid-reward-policy", "session.rewardPolicy", "Choose a supported reward policy.");
+    }
   }
 
   const boundary = snapshot?.boundaryPolygon;
@@ -160,7 +164,7 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
           landmark.interactionRadiusMeters < 10 || landmark.interactionRadiusMeters > 500)) {
         add("invalid-interaction-radius", `${path}.interactionRadiusMeters`, "Use a landmark radius between 10 and 500 meters.");
       }
-      if (landmark.challenge !== undefined && !isValidChallenge(landmark.challenge, session?.durationMs)) {
+      if (landmark.challenge !== undefined && !isValidChallenge(landmark.challenge, session)) {
         add("invalid-team-challenge", `${path}.challenge`, "Check the authored time, effort, instructions and answer or photo requirements.");
       }
       validateStudioPoint(landmark, path, "landmark", add);
