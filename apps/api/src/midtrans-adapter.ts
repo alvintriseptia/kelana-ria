@@ -1,13 +1,12 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { PackPaymentMode } from "@kelana-ria/contracts";
+import { isObject, readBoundedJsonResponse } from "./http.js";
 
-export type MidtransTransactionStatus =
-  | "pending"
-  | "settlement"
-  | "capture"
-  | "expire"
-  | "cancel"
-  | "deny";
+const midtransTransactions = [
+  "pending", "settlement", "capture", "expire", "cancel", "deny", "authorize", "failure",
+  "refund", "partial_refund", "chargeback", "partial_chargeback",
+] as const;
+export type MidtransTransactionStatus = typeof midtransTransactions[number];
 
 export type MidtransNotificationPayload = {
   order_id: string;
@@ -76,7 +75,7 @@ export interface MidtransAdapter {
 
 export function parseMidtransIdrAmount(raw: string | number): number | undefined {
   if (typeof raw === "number") {
-    return Number.isInteger(raw) && raw > 0 ? raw : undefined;
+    return Number.isSafeInteger(raw) && raw > 0 ? raw : undefined;
   }
   if (typeof raw !== "string") return undefined;
   const trimmed = raw.trim();
@@ -141,11 +140,120 @@ function makeRedactedEvent(
     transactionStatus: input.transactionStatus,
     grossAmountIdr: input.grossAmountIdr,
     currency: input.currency,
-    paymentType: input.paymentType ?? "sandbox-snap",
+    paymentType: input.paymentType ?? (mode === "midtrans-production" ? "snap" : "sandbox-snap"),
     signatureVerified:
       input.signatureVerified === undefined ? null : input.signatureVerified,
     redacted: true,
     at: input.at,
+  };
+}
+
+const productionSnapOrigin = "https://app.midtrans.com";
+const productionApiOrigin = "https://api.midtrans.com";
+export const productionOrderIdPattern = /^KRP-[a-f0-9]{32}$/;
+export const productionServerKeyPattern = /^Mid-server-[A-Za-z0-9_-]+$/;
+
+class RetryableMidtransRequest extends Error {}
+
+async function productionJson(fetchImpl: typeof fetch, url: string, init: RequestInit, timeoutMs: number): Promise<unknown> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new RetryableMidtransRequest("Midtrans request timed out"));
+    }, timeoutMs);
+  });
+  try {
+    let response;
+    try {
+      response = await Promise.race([fetchImpl(url, { ...init, redirect: "error", signal: controller.signal }), timeout]);
+    } catch {
+      throw new RetryableMidtransRequest("Midtrans could not be reached");
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      if (response.status >= 500) throw new RetryableMidtransRequest("Midtrans unavailable");
+      throw new Error("Midtrans rejected the request");
+    }
+    return await Promise.race([readBoundedJsonResponse(response, controller.signal, 64 * 1024), timeout]);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+export function createMidtransProductionAdapter({ serverKey, enabledPayments, fetchImpl = fetch, timeoutMs = 2_000 }: {
+  serverKey: string;
+  enabledPayments: readonly string[];
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+}): MidtransAdapter {
+  if (!productionServerKeyPattern.test(serverKey)) throw new Error("Invalid Midtrans production server key");
+  if (!enabledPayments.length || !enabledPayments.every(name => /^[a-z][a-z0-9_]{1,31}$/.test(name))) {
+    throw new Error("Midtrans production payment methods are required");
+  }
+  const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
+  const approvedMethods = [...new Set(enabledPayments)];
+  const request = (url: string, method: "POST" | "GET", body?: object) => productionJson(fetchImpl, url, {
+    method,
+    headers: { Accept: "application/json", Authorization: authHeader, ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  }, Math.min(2_000, Math.max(1, timeoutMs)));
+
+  return {
+    mode: "midtrans-production",
+    async createSnapTransaction({ orderId, grossAmountIdr, packId, version, title }) {
+      if (!productionOrderIdPattern.test(orderId) || parseMidtransIdrAmount(grossAmountIdr) === undefined) {
+        throw new Error("Invalid Midtrans production order");
+      }
+      const data = await request(productionSnapOrigin + "/snap/v1/transactions", "POST", {
+        transaction_details: { order_id: orderId, gross_amount: grossAmountIdr },
+        item_details: [{ id: `${packId}-v${version}`.slice(0, 50), price: grossAmountIdr, quantity: 1, name: title.slice(0, 50) }],
+        enabled_payments: approvedMethods,
+      });
+      if (!isObject(data) || typeof data.token !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(data.token) ||
+          typeof data.redirect_url !== "string") throw new Error("Invalid Midtrans checkout response");
+      let redirectUrl: URL;
+      try { redirectUrl = new URL(data.redirect_url); }
+      catch { throw new Error("Invalid Midtrans checkout URL"); }
+      if (redirectUrl.origin !== productionSnapOrigin || !redirectUrl.pathname.startsWith("/snap/") ||
+          redirectUrl.username || redirectUrl.password) throw new Error("Invalid Midtrans checkout origin");
+      return { token: data.token, redirectUrl: redirectUrl.href, mode: "midtrans-production" };
+    },
+    verifySignature(payload) {
+      return productionOrderIdPattern.test(payload.order_id) && verifyMidtransSignature(payload, serverKey);
+    },
+    async fetchTransactionStatus(orderId) {
+      if (!productionOrderIdPattern.test(orderId)) throw new Error("Invalid Midtrans production order");
+      const url = `${productionApiOrigin}/v2/${orderId}/status`;
+      let data;
+      try {
+        data = await request(url, "GET");
+      } catch (error) {
+        if (!(error instanceof RetryableMidtransRequest)) throw error;
+        data = await request(url, "GET");
+      }
+      if (!isObject(data)) throw new Error("Invalid Midtrans status response");
+      const transactionStatus = midtransTransactions.find(status => status === data.transaction_status);
+      const grossAmountIdr = typeof data.gross_amount === "string" || typeof data.gross_amount === "number"
+        ? parseMidtransIdrAmount(data.gross_amount) : undefined;
+      if (data.order_id !== orderId || !transactionStatus || grossAmountIdr === undefined ||
+          typeof data.status_code !== "string" || !/^\d{3}$/.test(data.status_code) ||
+          typeof data.payment_type !== "string" || !/^[a-z0-9_]{1,64}$/.test(data.payment_type)) {
+        throw new Error("Invalid Midtrans status response");
+      }
+      const fraudStatus = data.fraud_status;
+      if (fraudStatus !== undefined && fraudStatus !== "accept" && fraudStatus !== "challenge" && fraudStatus !== "deny") {
+        throw new Error("Invalid Midtrans fraud status");
+      }
+      return { orderId, statusCode: data.status_code, transactionStatus, fraudStatus, grossAmountIdr,
+        currency: typeof data.currency === "string" ? data.currency : "", paymentType: data.payment_type,
+        mode: "midtrans-production" };
+    },
+    redactLifecycleEvent(input) {
+      return makeRedactedEvent("midtrans-production", input);
+    },
   };
 }
 

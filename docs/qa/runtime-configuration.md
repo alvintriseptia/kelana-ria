@@ -29,7 +29,7 @@ Private operational metrics are off by default. For an authorized scraper set `K
 
 Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
 
-Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim admission remains denied. Real checkout enablement and live provider verification remain part of their respective delivery slices.
+Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim admission remains denied. [Production Midtrans](midtrans-production.md) defaults to disabled and requires the approved merchant, channels and exact products. Live verification and activation require the approvals tracked in the production epic.
 
 ## Verification
 

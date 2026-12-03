@@ -1,3 +1,4 @@
+import type { ProductionOrderPolicy } from "./midtrans-production-config.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -333,7 +334,9 @@ type FieldTestResult = { ok: true; test: CommunityFieldTest } | FieldTestFailure
 
 type RulebookOrder = PackOrderSummary & { mode?: RulebookPlayMode };
 
-function catalogOrderId(buyerHash: string, packId: string, version: number, mode: RulebookPlayMode | undefined, requestId: string) {
+function catalogOrderId(buyerHash: string, packId: string, version: number, mode: RulebookPlayMode | undefined,
+  requestId: string, merchant?: string) {
+  if (merchant) return `KRP-${digest(JSON.stringify([merchant, buyerHash, packId, version, mode, requestId])).slice(0, 32)}`;
   return `KRB-${digest(JSON.stringify([buyerHash, packId, version, mode, requestId])).slice(0, 30)}`;
 }
 
@@ -537,6 +540,7 @@ export function rulebookStore(
   databasePath: string,
   options: {
     midtrans?: MidtransAdapter;
+    productionPayments?: ProductionOrderPolicy;
     officialPacksDir?: string;
     now?: () => number;
     hasAccount?: (id: string) => boolean;
@@ -557,6 +561,15 @@ export function rulebookStore(
   const recaps = rulebookRecapStore(db);
   const studioAiBudget = createStudioAiBudget(db);
   const midtrans = options.midtrans ?? createMidtransAdapterFromEnv();
+  const production = midtrans.mode === "midtrans-production";
+  const productionPolicy = options.productionPayments;
+  if (production !== Boolean(productionPolicy)) {
+    db.close();
+    throw new Error("Invalid production payment configuration");
+  }
+  const merchant = productionPolicy?.merchantReference;
+  const productionSellerHash = productionPolicy && digest(`user:${productionPolicy.sellerAccountId}`);
+  const merchantScope = merchant ? digest(merchant) : undefined;
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS rulebook_versions (
@@ -588,6 +601,17 @@ export function rulebookStore(
       pack_id TEXT NOT NULL,
       version INTEGER NOT NULL,
       payload TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS rulebook_production_orders (
+      order_id TEXT PRIMARY KEY REFERENCES rulebook_orders(order_id),
+      merchant_scope TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS rulebook_payment_exceptions (
+      order_id TEXT NOT NULL REFERENCES rulebook_production_orders(order_id),
+      reason TEXT NOT NULL,
+      provider_status TEXT NOT NULL,
+      observed_at INTEGER NOT NULL,
+      PRIMARY KEY (order_id, reason, provider_status)
     );
     CREATE TABLE IF NOT EXISTS rulebook_earnings (
       earnings_entry_id TEXT PRIMARY KEY,
@@ -2123,6 +2147,31 @@ export function rulebookStore(
       ...(test.metricsVersion ? { metricsVersion: test.metricsVersion } : {}) };
   }
 
+  const productionOrder = db.prepare("SELECT merchant_scope FROM rulebook_production_orders WHERE order_id = ?");
+  const reserveProductionOrder = db.prepare("INSERT INTO rulebook_production_orders VALUES (?, ?)");
+  const insertPaymentException = db.prepare("INSERT OR IGNORE INTO rulebook_payment_exceptions VALUES (?, ?, ?, ?)");
+  const heldProductionPayment = db.prepare(`SELECT 1 FROM rulebook_payment_exceptions
+    WHERE order_id = ? AND reason IN ('provider-reversal', 'late-settlement', 'closed-order-settlement', 'product-ineligible', 'duplicate-purchase')`);
+  const paymentExceptions = db.prepare(`SELECT e.order_id AS orderId, reason, provider_status AS providerStatus, observed_at AS observedAt
+    FROM rulebook_payment_exceptions e JOIN rulebook_production_orders p USING (order_id)
+    WHERE p.merchant_scope = ? ORDER BY observed_at, e.order_id, reason, provider_status`);
+  const pendingProductionPurchase = db.prepare(`SELECT o.payload FROM rulebook_orders o
+    JOIN rulebook_production_orders p USING (order_id)
+    WHERE o.buyer_hash = ? AND o.pack_id = ? AND p.merchant_scope = ?
+      AND json_extract(o.payload, '$.status') = 'pending' AND json_extract(o.payload, '$.expiresAt') > ?
+    LIMIT 1`);
+
+  function isProductionBuyer(credential: string): boolean {
+    return credential.startsWith("user:") && Boolean(options.hasAccount?.(credential.slice(5)));
+  }
+
+  function approvedProductionProduct(rec: StoredRulebookRecord | undefined): boolean {
+    return Boolean(productionPolicy && options.hasAccount?.(productionPolicy.sellerAccountId) && rec && !rec.isOfficial &&
+      !rec.communitySlug && rec.ownerHash === productionSellerHash && rec.status === "published" && supportsRoomAdmission(rec) &&
+      productionPolicy.products.some(product => product.packId === rec.packId && product.version === rec.version &&
+        product.priceIdr === rec.pack.meta.priceIdr && product.priceIdr > 0));
+  }
+
   async function createOrder(
     buyerCredential: string,
     packId: string,
@@ -2134,18 +2183,27 @@ export function rulebookStore(
     const rec = getRecord(packId, version);
     if (rec && !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
 
+    if (production && (!requestId || !isProductionBuyer(buyerCredential))) return { ok: false, error: "auth-required" };
     const buyerHash = digest(buyerCredential);
     const orderId = requestId
-      ? catalogOrderId(buyerHash, packId, version, mode, requestId)
+      ? catalogOrderId(buyerHash, packId, version, mode, requestId, merchant)
       : `KRB-${now}-${randomBytes(3).toString("hex").toUpperCase()}`;
+    const pending = pendingOrders.get(orderId);
+    if (pending) return pending;
     const cachedPending = pendingOrderRecords.get(orderId);
-    if (cachedPending && cachedPending.buyerHash === buyerHash && cachedPending.order.expiresAt > now) {
+    if (!production && cachedPending && cachedPending.buyerHash === buyerHash && cachedPending.order.expiresAt > now) {
       return { ok: true, order: cachedPending.order };
     }
     const existing = getOrderStmt.get(orderId) as { payload: string; buyer_hash: string } | undefined;
-    if (existing?.buyer_hash === buyerHash) return { ok: true, order: JSON.parse(existing.payload) as RulebookOrder };
-    const pending = pendingOrders.get(orderId);
-    if (pending) return pending;
+    if (existing?.buyer_hash === buyerHash) {
+      const order = JSON.parse(existing.payload) as RulebookOrder;
+      if (production && order.status !== "settled" && (!approvedProductionProduct(rec) || now >= order.expiresAt)) {
+        delete order.snapRedirectUrl;
+        if (now >= order.expiresAt) order.status = "expired";
+      }
+      return { ok: true, order };
+    }
+    if (production && !approvedProductionProduct(rec)) return { ok: false, error: "checkout-unavailable" };
     if (!rec || rec.status !== "published") return { ok: false, error: "pack-unavailable" };
     if (rec.pack.meta.priceIdr <= 0) return { ok: false, error: "pack-is-free" };
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
@@ -2163,7 +2221,7 @@ export function rulebookStore(
 
   function viewCatalogOrder(credential: string, packId: string, version: number, mode: RulebookPlayMode, requestId: string) {
     const buyerHash = digest(credential);
-    const orderId = catalogOrderId(buyerHash, packId, version, mode, requestId);
+    const orderId = catalogOrderId(buyerHash, packId, version, mode, requestId, merchant);
     const row = getOrderStmt.get(orderId) as { payload: string; buyer_hash: string } | undefined;
     return row?.buyer_hash === buyerHash ? JSON.parse(row.payload) as RulebookOrder : undefined;
   }
@@ -2172,21 +2230,8 @@ export function rulebookStore(
     rec: StoredRulebookRecord & { pack: HideSeekRulebookPack }, orderId: string, buyerHash: string, now: number, mode?: RulebookPlayMode,
   ): Promise<{ ok: true; order: RulebookOrder } | { ok: false; error: string }> {
     const gross = rec.pack.meta.priceIdr;
-    const fee = Math.round(gross * PLATFORM_FEE_RATE);
-    const share = gross - fee;
-    let snap: { token: string; redirectUrl: string; mode: PackOrderSummary["paymentMode"] };
-    try {
-      snap = await midtrans.createSnapTransaction({
-        orderId,
-        grossAmountIdr: gross,
-        packId: rec.packId,
-        version: rec.version,
-        title: `${rec.pack.meta.title} v${rec.version}`,
-      });
-    } catch {
-      return { ok: false, error: "payment-provider-unavailable" };
-    }
-
+    const fee = production ? 0 : Math.round(gross * PLATFORM_FEE_RATE);
+    const share = production ? 0 : gross - fee;
     const order: RulebookOrder = {
       orderId,
       packId: rec.packId,
@@ -2208,16 +2253,48 @@ export function rulebookStore(
       roomCode: null,
       earningsEntryId: null,
       paymentMode: midtrans.mode,
-      snapRedirectUrl: snap.redirectUrl,
-      sandbox: true,
+      sandbox: !production,
     };
-    const encoded = JSON.stringify(order);
-    transact(() => {
+    if (merchantScope) {
+      const reservationError = transact(() => {
+        if (!approvedProductionProduct(getRecord(rec.packId, rec.version))) return "checkout-unavailable";
+        if (getEntitlementByOwnerPackStmt.get(buyerHash, rec.packId)) return "pack-already-owned";
+        if (getOrderStmt.get(orderId) || pendingProductionPurchase.get(buyerHash, rec.packId, merchantScope, now)) return "payment-pending";
+        upsertOrderStmt.run(orderId, buyerHash, rec.packId, rec.version, JSON.stringify(order));
+        reserveProductionOrder.run(orderId, merchantScope);
+      });
+      if (reservationError) return { ok: false, error: reservationError };
+    }
+
+    try {
+      const snap = await midtrans.createSnapTransaction({
+        orderId, grossAmountIdr: gross, packId: rec.packId, version: rec.version, title: `${rec.pack.meta.title} v${rec.version}`,
+      });
+      if (snap.mode !== midtrans.mode) return { ok: false, error: "payment-provider-unavailable" };
+      order.snapRedirectUrl = snap.redirectUrl;
+    } catch {
+      return { ok: false, error: "payment-provider-unavailable" };
+    }
+
+    return transact(() => {
+      if (production) {
+        const fresh = getOrderStmt.get(orderId) as { payload: string } | undefined;
+        if (!fresh) return { ok: false as const, error: "order-not-found" };
+        const stored = JSON.parse(fresh.payload) as RulebookOrder;
+        if (stored.status !== "pending") return { ok: true as const, order: stored };
+        if ((options.now?.() ?? now) >= stored.expiresAt) {
+          return { ok: true as const, order: { ...stored, status: "expired" as const } };
+        }
+        if (!approvedProductionProduct(getRecord(rec.packId, rec.version))) {
+          return { ok: true as const, order: stored };
+        }
+      }
+      const encoded = JSON.stringify(order);
       upsertOrderStmt.run(orderId, buyerHash, rec.packId, rec.version, encoded);
       upsertPendingOrderStmt.run(orderId, buyerHash, order.expiresAt, encoded);
       onCommit(() => pendingOrderRecords.set(orderId, { buyerHash, order }));
+      return { ok: true as const, order };
     });
-    return { ok: true, order };
   }
 
   async function settleVerifiedOrder(
@@ -2241,6 +2318,17 @@ export function rulebookStore(
       return { ok: false, error: "order-not-found" };
     }
     const order = JSON.parse(row.payload) as RulebookOrder;
+    const differentEnvironment = (order.paymentMode === "midtrans-production") !== production;
+    if (differentEnvironment || (production && (productionOrder.get(orderId)?.merchant_scope !== merchantScope ||
+        (hostCredential !== undefined && !isProductionBuyer(hostCredential))))) {
+      return { ok: false, error: "order-not-found" };
+    }
+    if (production && notification && (notification.order_id !== orderId ||
+        typeof notification.status_code !== "string" || !/^\d{3}$/.test(notification.status_code) ||
+        typeof notification.gross_amount !== "string" || parseMidtransIdrAmount(notification.gross_amount) !== order.grossAmountIdr ||
+        (notification.currency !== undefined && notification.currency !== "IDR"))) {
+      return { ok: false, error: "invalid-notification" };
+    }
     if (hostCredential === undefined || notification?.signature_key) {
       if (!notification?.signature_key || !midtrans.verifySignature({
         order_id: orderId,
@@ -2250,7 +2338,7 @@ export function rulebookStore(
       })) return { ok: false, error: "invalid-signature" };
     }
 
-    if (order.status === "settled") {
+    if (!production && order.status === "settled") {
       const passRow = getPassByOrderStmt.get(orderId) as { payload: string } | undefined;
       return {
         ok: true,
@@ -2261,8 +2349,8 @@ export function rulebookStore(
     }
     // A disabled edition may replay an existing receipt above but cannot be newly fulfilled.
     const edition = getRecord(order.packId, order.version);
-    if (edition && !supportsRoomAdmission(edition)) return { ok: false, error: "pack-unavailable" };
-    if (now >= order.expiresAt) {
+    if (!production && edition && !supportsRoomAdmission(edition)) return { ok: false, error: "pack-unavailable" };
+    if (!production && now >= order.expiresAt) {
       transact(() => {
         order.status = "expired";
         upsertOrderStmt.run(orderId, row.buyer_hash, order.packId, order.version, JSON.stringify(order));
@@ -2290,13 +2378,25 @@ export function rulebookStore(
       options.onPaymentReconciliationFailure?.();
       return { ok: false, error: "payment-provider-unavailable" };
     }
-    if (status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR") {
+    const confirmedAt = production ? (options.now?.() ?? now) : now;
+    if (production && (status.orderId !== orderId || status.mode !== "midtrans-production")) {
       options.onPaymentReconciliationFailure?.();
+      return { ok: false, error: "payment-provider-unavailable" };
+    }
+    const reversal = production && ["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.transactionStatus);
+    const amountOrCurrencyMismatch = status.grossAmountIdr !== order.grossAmountIdr || status.currency !== "IDR";
+    if (amountOrCurrencyMismatch && !reversal) {
+      options.onPaymentReconciliationFailure?.();
+      if (production) insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
       return { ok: false, error: "amount-or-currency-mismatch" };
     }
-    const isSettled = status.transactionStatus === "settlement" ||
-      (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
-    if (!isSettled) return {
+    const isSettled = production
+      ? status.statusCode === "200" && (status.transactionStatus === "settlement"
+        ? status.fraudStatus !== "deny" && status.fraudStatus !== "challenge"
+        : status.transactionStatus === "capture" && status.fraudStatus === "accept")
+      : status.transactionStatus === "settlement" ||
+        (status.transactionStatus === "capture" && (status.fraudStatus === undefined || status.fraudStatus === "accept"));
+    if (!production && !isSettled) return {
       ok: false,
       error: status.transactionStatus === "capture" ? "payment-review" : `payment-${status.transactionStatus}`,
     };
@@ -2305,6 +2405,26 @@ export function rulebookStore(
       const freshRow = getOrderStmt.get(orderId) as { payload: string; buyer_hash: string } | undefined;
       if (!freshRow) return { ok: false as const, error: "order-not-found" };
       const freshOrder = JSON.parse(freshRow.payload) as RulebookOrder;
+      const queueException = (reason: string) => {
+        insertPaymentException.run(orderId, reason, status.transactionStatus, confirmedAt);
+        return { ok: false as const, error: "payment-reconciliation-required" };
+      };
+      const closePendingOrder = () => {
+        if (freshOrder.status !== "pending") return;
+        freshOrder.status = "expired";
+        delete freshOrder.snapRedirectUrl;
+        upsertOrderStmt.run(orderId, freshRow.buyer_hash, freshOrder.packId, freshOrder.version, JSON.stringify(freshOrder));
+        deletePendingOrderStmt.run(orderId);
+        onCommit(() => pendingOrderRecords.delete(orderId));
+      };
+      if (reversal) {
+        if (amountOrCurrencyMismatch) {
+          options.onPaymentReconciliationFailure?.();
+          insertPaymentException.run(orderId, "amount-or-currency-mismatch", status.transactionStatus, confirmedAt);
+        }
+        closePendingOrder();
+        return queueException("provider-reversal");
+      }
       if (freshOrder.status === "settled") {
         const passRow = getPassByOrderStmt.get(orderId) as { payload: string } | undefined;
         return {
@@ -2315,6 +2435,29 @@ export function rulebookStore(
         };
       }
       const rec = getRecord(freshOrder.packId, freshOrder.version);
+      if (production) {
+        if (heldProductionPayment.get(orderId)) return { ok: false as const, error: "payment-reconciliation-required" };
+        const pastDeadline = confirmedAt >= freshOrder.expiresAt;
+        const providerClosed = ["cancel", "deny", "expire", "failure"].includes(status.transactionStatus);
+        if (pastDeadline || providerClosed) closePendingOrder();
+        if (isSettled) {
+          if (pastDeadline) return queueException("late-settlement");
+          if (freshOrder.status === "expired") return queueException("closed-order-settlement");
+          if (!approvedProductionProduct(rec) || rec?.pack.meta.priceIdr !== freshOrder.grossAmountIdr) {
+            closePendingOrder();
+            return queueException("product-ineligible");
+          }
+          if (getEntitlementByOwnerPackStmt.get(freshRow.buyer_hash, freshOrder.packId)) {
+            closePendingOrder();
+            return queueException("duplicate-purchase");
+          }
+        } else {
+          if (providerClosed && !pastDeadline) return { ok: false as const, error: `payment-${status.transactionStatus}` };
+          if (freshOrder.status === "expired") return { ok: false as const, error: "order-expired" };
+          const needsReview = ["capture", "settlement", "authorize"].includes(status.transactionStatus);
+          return { ok: false as const, error: needsReview ? "payment-review" : `payment-${status.transactionStatus}` };
+        }
+      }
       if (!rec) return { ok: false as const, error: "pack-not-found" };
       if (!supportsRoomAdmission(rec)) return { ok: false as const, error: "pack-unavailable" };
 
@@ -2328,14 +2471,14 @@ export function rulebookStore(
           rec.packId,
           orderId,
           freshRow.buyer_hash,
-          now,
+          confirmedAt,
         );
       }
 
       const existingPassRow = getPassByOrderStmt.get(orderId) as { payload: string } | undefined;
       const pass = existingPassRow
         ? (JSON.parse(existingPassRow.payload) as RulebookRoomPass)
-        : instantiateRoom(rec, freshRow.buyer_hash, hostName, now, orderId, false, freshOrder.mode, entitlementId).pass;
+        : instantiateRoom(rec, freshRow.buyer_hash, hostName, confirmedAt, orderId, false, freshOrder.mode, entitlementId).pass;
 
       const existingEarningRow = getEarningByOrderStmt.get(orderId) as { payload: string } | undefined;
       const earning: PackEarningsEntry = existingEarningRow
@@ -2351,16 +2494,17 @@ export function rulebookStore(
             grossAmountIdr: freshOrder.grossAmountIdr,
             platformFeeIdr: freshOrder.platformFeeIdr,
             creatorShareIdr: freshOrder.creatorShareIdr,
-            settledAt: now,
+            settledAt: confirmedAt,
             paymentMode: midtrans.mode,
-            sandbox: true,
+            sandbox: !production,
           };
       if (!existingEarningRow) {
         insertEarningStmt.run(earning.earningsEntryId, orderId, rec.packId, rec.version, JSON.stringify(earning));
       }
 
       freshOrder.status = "settled";
-      freshOrder.settledAt = now;
+      freshOrder.settledAt = confirmedAt;
+      if (production) delete freshOrder.snapRedirectUrl;
       freshOrder.passId = pass.passId;
       freshOrder.roomCode = pass.roomCode;
       freshOrder.earningsEntryId = earning.earningsEntryId;
@@ -2370,7 +2514,7 @@ export function rulebookStore(
       const entitlement: RulebookEntitlementSummary = {
         packId: rec.packId,
         orderId,
-        purchasedAt: existingEntitlement?.created_at ?? now,
+        purchasedAt: existingEntitlement?.created_at ?? confirmedAt,
         activeRoomCode: pass.roomCode,
       };
       return {
@@ -3851,6 +3995,9 @@ export function rulebookStore(
     migrateOwner,
     createOrder,
     viewCatalogOrder,
+    productionCheckout: (packId: string, version: number) => approvedProductionProduct(getRecord(packId, version)),
+    productionPaymentsEnabled: production,
+    listPaymentExceptions: () => merchantScope ? paymentExceptions.all(merchantScope) : [],
     settleVerifiedOrder,
     joinRoom,
     actInRoom,

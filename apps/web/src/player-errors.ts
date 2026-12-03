@@ -220,6 +220,11 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
     placement: "inline-screen",
     tone: "info",
   },
+  "payment-reconciliation-required": {
+    message: "Pembayaran perlu diperiksa oleh operator. Simpan nomor pesanan dan jangan bayar lagi.",
+    placement: "inline-screen",
+    tone: "warn",
+  },
   "payment-review": {
     message: "Pembayaran sedang diperiksa. Cek status lagi sebentar.",
     placement: "inline-screen",

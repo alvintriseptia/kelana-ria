@@ -18,7 +18,7 @@ import type {
 } from "@kelana-ria/contracts";
 import { AUTH_SESSION_COOKIE, ensureAdmin } from "./auth-http.js";
 import { clearCookie, credential, hasJsonBody, isId, isObject, json, requestBody, setCredential } from "./http.js";
-import type { MidtransNotificationPayload } from "./midtrans-adapter.js";
+import { productionOrderIdPattern, type MidtransNotificationPayload } from "./midtrans-adapter.js";
 import type { PlaySeekCardParams } from "./seek-engine/deck-engine.js";
 import { isValidCoordinate } from "./seek-engine/rulebook-validator.js";
 import type { RoomStreamEvent, rulebookStore, StoredRulebookRecord } from "./rulebook-store.js";
@@ -29,6 +29,7 @@ import { maxStudioKnowledgeBody, parseStudioDocument } from "./studio-document-p
 const cookieName = "kelana_rulebook";
 const SSE_KEEPALIVE_MS = 20_000;
 const knowledgePath = "/api/rulebooks/studio/knowledge";
+const productionNotificationPath = "/api/rulebooks/midtrans-production-notification";
 const chatPath = "/api/rulebooks/studio/ai-chat";
 const communityPath = "/api/rulebooks/communities";
 const fieldTestPath = "/api/rulebooks/field-tests";
@@ -335,8 +336,14 @@ export function rulebookHandler(
       const ownership = member
         ? store.getCallerOwnership(member, ts)
         : { ownedPackIds: [], entitlements: [] };
+      const editions = store.listPublicListings(undefined, true);
       json(response, 200, {
-        editions: store.listPublicListings(undefined, true),
+        editions,
+        ...(store.productionPaymentsEnabled ? {
+          productionCheckout: editions
+            .filter(({ packId, version }) => store.productionCheckout(packId, version))
+            .map(({ packId, version }) => ({ packId, version })),
+        } : {}),
         sharedRecaps: store.listPublicRecaps(),
         activeRooms: member ? store.listActiveRooms(member, ts).filter(room => allowPrivateFixtures || !store.isQaRoom(room.roomCode)) : [],
         ownedPackIds: ownership.ownedPackIds,
@@ -945,6 +952,20 @@ export function rulebookHandler(
       return json(response, reply.error ? 400 : 200, reply);
     }
 
+    if (path === productionNotificationPath) {
+      if (!store.productionPaymentsEnabled) return json(response, 403, { error: "checkout-unavailable" });
+      const payload = body as Partial<MidtransNotificationPayload>;
+      if (typeof payload.order_id !== "string" || !productionOrderIdPattern.test(payload.order_id) ||
+          typeof payload.signature_key !== "string") return json(response, 400, { error: "invalid-notification" });
+      const result = await store.settleVerifiedOrder(payload.order_id, undefined, "Host", payload, ts);
+      if (result.ok) return json(response, 200, { ok: true });
+      if (result.error === "payment-provider-unavailable") return json(response, 503, { error: result.error });
+      if (result.error.startsWith("payment-") || result.error === "order-expired" || result.error === "amount-or-currency-mismatch") {
+        return json(response, 200, { ok: true });
+      }
+      return json(response, 400, { error: "invalid-notification" });
+    }
+
     if (path === "/api/rulebooks/midtrans-notification") {
       const payload = body as Partial<MidtransNotificationPayload> & { hostName?: string };
       if (typeof payload.order_id !== "string") return json(response, 400, { error: "invalid-request" });
@@ -978,7 +999,9 @@ export function rulebookHandler(
       }
       const signedIn = requireSignedIn(request, response, ts);
       if (!signedIn) return;
-      if (!allowSandboxCheckout) return json(response, 403, { error: "checkout-unavailable" });
+      if (!allowSandboxCheckout && (!store.productionPaymentsEnabled || type === "simulate-payment")) {
+        return json(response, 403, { error: "checkout-unavailable" });
+      }
       if (type === "buy") {
         const result = await store.createOrder(signedIn.cred, edition, version, ts, mode, requestId);
         const status = result.ok ? 200 : result.error === "pack-already-owned" ? 409 : 400;
