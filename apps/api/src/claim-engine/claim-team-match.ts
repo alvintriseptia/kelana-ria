@@ -277,7 +277,7 @@ export function createClaimTeamMatch({
 
   const teams = new Map<string, Team>();
   const saved = restored && structuredClone(restored);
-  const tacticalDeck = createClaimTeamTacticalDeck(lobby.teamIds, saved?.tacticalDeck);
+  const tacticalDeck = createClaimTeamTacticalDeck(lobby.teamIds, saved?.tacticalDeck, undefined, pack.session.tacticalDeckPreset);
   for (const teamId of lobby.teamIds) {
     const previous = saved?.teams.find(team => team.id === teamId);
     if (saved && !previous) throw new Error("Invalid saved Claim team");

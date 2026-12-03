@@ -678,13 +678,20 @@ async function verifyChallengeAbandonment(fixture) {
 }
 
 async function verifyFirstClaim(fixture) {
-  const { click, advance, fit, place, results } = fixture;
-  const { a, b, garden, start } = await openTacticalTestRoom(fixture, "first-claim", "a", {}, "first-claim");
+  const { click, advance, fit, place, results, cards, offer } = fixture;
+  const { a, b, garden, start } = await openTacticalTestRoom(fixture, "first-claim", "a", {}, {
+    ownershipPolicy: "first-claim", tacticalDeckPreset: "no-fog-or-shields",
+  });
   await b.page.setViewportSize({ width: 390, height: 844 });
   await start(a, garden);
   await start(b, garden);
   advance(4_000);
   await b.page.getByText(/Tantangan dibatalkan tanpa jeda/).waitFor();
+  await cards(a.page);
+  const offered = offer(a.page, garden.name).getByLabel("Kartu yang ditawarkan", { exact: true });
+  await offered.waitFor();
+  assert.equal(await offered.getByRole("button").count(), 3);
+  assert.deepEqual(await offered.getByRole("button", { name: /^(Fog|Fragile Shield|Shield)$/ }).all(), []);
   await place(b.page, garden.name);
   await b.page.getByText("Sudah diklaim permanen. Pilih landmark lain.", { exact: true }).waitFor();
   assert.ok(await b.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
@@ -704,7 +711,9 @@ function seedDeck(databasePath, packId, seed) {
     const row = db.prepare("SELECT room_key, payload FROM claim_team_rooms").all()
       .find(candidate => JSON.parse(candidate.payload).pack.meta.packId === packId);
     const state = JSON.parse(row.payload);
-    state.match.tacticalDeck = createClaimTeamTacticalDeck(["east", "west"], undefined, seed.padStart(64, "0")).snapshot();
+    state.match.tacticalDeck = createClaimTeamTacticalDeck(
+      ["east", "west"], undefined, seed.padStart(64, "0"), state.pack.session.tacticalDeckPreset,
+    ).snapshot();
     db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = revision + 1 WHERE room_key = ?")
       .run(JSON.stringify(state), row.room_key);
   } finally {
@@ -714,11 +723,11 @@ function seedDeck(databasePath, packId, seed) {
 
 async function openTacticalTestRoom({
   origin, version, draft, routes, challenges, databasePath, east, west, member, click, place, cards, offer,
-}, suffix, seed, challengeOverrides = {}, ownershipPolicy) {
+}, suffix, seed, challengeOverrides = {}, session = {}) {
   const bundle = structuredClone(draft);
   const packId = `${bundle.pack.meta.packId}-${suffix}`;
   bundle.pack.meta.packId = packId;
-  if (ownershipPolicy) bundle.pack.session.ownershipPolicy = ownershipPolicy;
+  Object.assign(bundle.pack.session, session);
   const [garden, hall] = bundle.pack.geography.landmarks;
   hall.challenge.effortMinutes = 7;
   const stop = bundle.pack.geography.landmarks.find(point => point.id === "reward-0");
@@ -735,7 +744,7 @@ async function openTacticalTestRoom({
     ],
     manifest: {
       starts: [{ teamId: "east", landmarkId: garden.id },
-        { teamId: "west", landmarkId: ownershipPolicy === "first-claim" ? garden.id : hall.id }],
+        { teamId: "west", landmarkId: bundle.pack.session.ownershipPolicy === "first-claim" ? garden.id : hall.id }],
       routes, challenges: challenges.map(challenge => ({
         ...challenge, durationMs: 4_000, successProbability: 1, ...challengeOverrides[challenge.landmarkId],
       })),

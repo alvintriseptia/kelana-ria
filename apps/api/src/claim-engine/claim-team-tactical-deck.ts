@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from "node:crypto";
-import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardInstance, type ClaimTeamCardType } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardInstance, type ClaimTeamCardType, type ClaimTeamTacticalDeckPreset } from "@kelana-ria/contracts";
 
 const copies: Record<ClaimTeamCardType, number> = {
   // Curse
@@ -12,6 +12,11 @@ const copies: Record<ClaimTeamCardType, number> = {
   undercover: 3, decoy: 2, "double-agent": 3, wiretap: 2, stakeout: 2,
 };
 const composition = Object.entries(copies) as [ClaimTeamCardType, number][];
+const excludedFromReducedDeck: ReadonlySet<ClaimTeamCardType> = new Set(["fog", "fragile-shield", "shield"]);
+const compositions = {
+  standard: composition,
+  "no-fog-or-shields": composition.filter(([type]) => !excludedFromReducedDeck.has(type)),
+} satisfies Record<ClaimTeamTacticalDeckPreset, [ClaimTeamCardType, number][]>;
 const recyclableCardTypes: ReadonlySet<ClaimTeamCardType> = new Set([
   "shield", "counter", "safe-passage",
   "undercover", "decoy", "double-agent", "wiretap", "stakeout",
@@ -74,7 +79,7 @@ function shuffle(ids: string[], seed: string, index: number) {
   }
 }
 
-function initialState(seed: string): ClaimTeamTacticalDeckState {
+function initialState(seed: string, composition: readonly [ClaimTeamCardType, number][]): ClaimTeamTacticalDeckState {
   const cards = composition.flatMap(([cardType, count]) => Array.from({ length: count }, (_, index): StoredCard => ({
     instanceId: digest(seed, ["instance", cardType, index]).subarray(0, 16).toString("hex"),
     cardType,
@@ -87,9 +92,12 @@ function initialState(seed: string): ClaimTeamTacticalDeckState {
 
 export function createClaimTeamTacticalDeck(
   teamIds: readonly string[], restored?: ClaimTeamTacticalDeckState, seed = restored?.seed ?? randomBytes(32).toString("hex"),
+  preset: ClaimTeamTacticalDeckPreset = "standard",
 ) {
   if (!/^[0-9a-f]{64}$/.test(seed)) throw new Error("Invalid Claim tactical seed");
-  const state = restored ? structuredClone(restored) : initialState(seed);
+  const expected = compositions[preset];
+  const expectedSize = expected.reduce((total, [, count]) => total + count, 0);
+  const state = restored ? structuredClone(restored) : initialState(seed, expected);
   const teams = new Set(teamIds);
   const cards = new Map(state.cards.map(card => [card.instanceId, card]));
   const reservations = new Set(state.reservations);
@@ -104,7 +112,7 @@ export function createClaimTeamTacticalDeck(
     throw new Error("Invalid saved Claim tactical deck");
   }
 
-  if (state.cards.length !== 60 || cards.size !== 60 || drawIds.size !== state.drawOrder.length ||
+  if (state.cards.length !== expectedSize || cards.size !== expectedSize || drawIds.size !== state.drawOrder.length ||
       reservations.size !== state.reservations.length || activations.size !== state.activations.length ||
       !Number.isSafeInteger(state.shuffleIndex) || state.shuffleIndex < 1 || seed !== state.seed) invalidState();
   for (const id of drawIds) {
@@ -147,7 +155,7 @@ export function createClaimTeamTacticalDeck(
         invalidState();
     }
   }
-  if (composition.some(([type, count]) => counts.get(type) !== count)) invalidState();
+  if (expected.some(([type, count]) => counts.get(type) !== count)) invalidState();
   for (const positions of reservationPositions.values()) {
     if ([...positions].some(position => position >= positions.size)) invalidState();
   }

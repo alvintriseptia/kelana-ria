@@ -20,13 +20,17 @@ Rediscover Blok M retains the contestable ownership rules, protection, FIFO, loc
 
 The edition's authored session selects `ownershipPolicy: "first-claim"`. Existing packs without the field use contestable ownership. [Owner decision #306](https://github.com/alvintriseptia/kelana-ria/issues/306#issuecomment-7368662075)
 
+## Private candidate decisions
+
+- The authored session selects `tacticalDeckPreset: "no-fog-or-shields"` for the 49-card deck. Packs without a preset use the standard 60-card deck. [Deck delivery #307](https://github.com/alvintriseptia/kelana-ria/issues/307)
+- The private candidate may author whole-minute effort from 3 through 30. The draw/keep tiers are 1/1 for 3–4 minutes, 2/1 for 5–6, 3/2 for 7–8 and 4/2 for 9–30. Extra Draw adds one draw up to four. Empty Pocket limits keep to the least of the tier's keep, one and the actual draw. Both apply independently and finish when the next qualifying discovery's offer is issued, including a short or empty draw. The five-draw, three-keep proposal remains deferred. [Delegated reward decision and delivery #426](https://github.com/alvintriseptia/kelana-ria/issues/426)
+- The private candidate uses a 480-minute continuous server clock from accepted Start, 2–4 teams and 2–3 players per team. Authorized hosts choose when to start through the private room flow. Duration overrides and public admission remain outside the private candidate contract. [Delegated room decision and delivery #308](https://github.com/alvintriseptia/kelana-ria/issues/308)
+
 ## Open implementation gates
 
 | Gate | Exact owner decision needed | Work |
 | --- | --- | --- |
 | Multi-point presence | Approve the presence and evidence model for GBK B/F/H, sample freshness, sequence and technical failure behavior. Field work must verify signage and a safe public route. Keep the existing single-point Blok M checks. | J03b, J05 |
-| Authored effort and reward cap | Approve supported effort and tier validation, including the proposed 9–15m draw 4/keep 2 and 16–30m draw 5/keep 3. Specify Extra Draw and Empty Pocket behavior across tiers and short draws. Keep the existing 4/2 ceiling until an expanded contract is approved. | J02 |
-| Room time and capacity | Approve any duration override and supported team size/count limits. Keep the continuous server clock and existing admission constraints while these choices are open. | J04 |
 
 ## Acceptance and delivery
 
@@ -36,7 +40,7 @@ J-series IDs identify Jakarta-specific checks. Refer to the C-series for shared 
 | --- | --- | --- |
 | J01 | Two valid competing completions produce one owner and one award for the accepted success. Cover duplicate and replay, in-flight photo, exact cutoff and restart. Verify that Blok M still runs FIFO, protection and lock. | [J01 #306](https://github.com/alvintriseptia/kelana-ria/issues/306), C03–C13, C25 |
 | J02 | Approved depletion, disabled-site and tie rules preserve correct scoring and authoritative results through reconnect and retries. | [J01 #306](https://github.com/alvintriseptia/kelana-ria/issues/306), C11–C13 |
-| J03 | Jakarta loads the exact approved preset and rejects excluded cards at the server. Validate configured tiers, independent offers, capacity, replacement, short draws, reshuffle and modifier interactions, with Blok M regression coverage. | [J02 #307](https://github.com/alvintriseptia/kelana-ria/issues/307), C16–C23, C25 |
+| J03 | Jakarta loads the exact approved preset and rejects excluded cards at the server. Validate configured tiers, independent offers, capacity, replacement, short draws, reshuffle and modifier interactions, with Blok M regression coverage. | [J02a #307](https://github.com/alvintriseptia/kelana-ria/issues/307), [J02b #426](https://github.com/alvintriseptia/kelana-ria/issues/426), C16–C23, C25 |
 | J04 | A desk draft traces each retained location and original mission to sources and field questions. Verify GBK public access, signage, actual answer, walking time and test the approved multi-point presence rules. | [J03a #305](https://github.com/alvintriseptia/kelana-ria/issues/305), J03b, C03–C06, C12, C27 |
 | J05 | Private synthetic rooms demonstrate player-chosen starts, the eight-hour default, supported team configurations, expiry, reconnect, and the phone-size briefing and map. | [J04 #308](https://github.com/alvintriseptia/kelana-ria/issues/308), C01–C02, C11–C13, C24–C25 |
 | J06 | The integrated private playtest covers dispersed starts, route assumptions, depleted board, tactical effects and recovery. Label simulated timing and answers. Collect separate dated human evidence and owner release sign-off. | [J05 #309](https://github.com/alvintriseptia/kelana-ria/issues/309), [J06 #310](https://github.com/alvintriseptia/kelana-ria/issues/310), C14–C15, C26–C28 |

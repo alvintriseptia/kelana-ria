@@ -153,3 +153,18 @@ test("J01 rejects unknown ownership policy values", () => {
   assert.equal(validation.ok, false);
   assert.ok(validation.errors.some(error => error.code === "invalid-ownership-policy"));
 });
+
+test("J03 validates the authored deck preset and preserves the implicit standard deck", () => {
+  const { pack, snapshot } = firstClaimFixture();
+  assert.ok(validateClaimTeamRulebook(pack, snapshot).ok);
+  for (const preset of ["standard", "no-fog-or-shields"]) {
+    pack.session.tacticalDeckPreset = preset;
+    assert.ok(validateClaimTeamRulebook(pack, snapshot).ok);
+  }
+  for (const preset of [null, "unknown"]) {
+    pack.session.tacticalDeckPreset = preset;
+    const validation = validateClaimTeamRulebook(pack, snapshot);
+    assert.equal(validation.ok, false);
+    assert.ok(validation.errors.some(error => error.code === "invalid-tactical-deck-preset"));
+  }
+});

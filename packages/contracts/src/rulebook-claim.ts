@@ -519,6 +519,7 @@ export type ClaimTeamRules = {
   maxTeamSize: number;
   durationMs: number;
   ownershipPolicy?: ClaimTeamOwnershipPolicy;
+  tacticalDeckPreset?: ClaimTeamTacticalDeckPreset;
 };
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
@@ -716,6 +717,8 @@ export type ClaimTeamMatchResult = {
 export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result" | "activeChallenges" | "ownershipPolicy"> & {
   landmarks: { id: string; name: string; ownership: ClaimTeamLandmarkOwnership }[];
 };
+
+export type ClaimTeamTacticalDeckPreset = "standard" | "no-fog-or-shields";
 
 export type ClaimTeamCardType =
   | "fog" | "detour" | "empty-pocket" | "silent-hand" | "fragile-shield" | "memory" | "broken-signal" | "open-hand"
