@@ -2,6 +2,7 @@ import type {
   ActiveRulebookRoomPhase,
   ActiveRulebookRoomSummary,
   AuthMeReply,
+  ClaimTeamRules,
   CommunityBrand,
   HideSeekCardCategory,
   HideSeekQuestionFamily,
@@ -175,6 +176,8 @@ type ClaimTeamPreview = {
   isOfficial: true;
   zoneFree: true;
   teamMode: "teams";
+  ownershipPolicy?: ClaimTeamRules["ownershipPolicy"];
+  startPolicy?: ClaimTeamRules["startPolicy"];
   title: string;
   byline: string;
   cityLabel: string;
@@ -1060,7 +1063,9 @@ function CatalogApp({
     const travelText = formatTransitModes(selectedPreview.allowedTransitModes);
     const previewFacts: [string, string][] = [
       ["Status", selectedPreview.unverifiedLabel],
-      ["Titik awal", selectedPreview.startName],
+      selectedPreview.startPolicy === "dispersed"
+        ? ["Keberangkatan", "Tiap tim memilih titik berangkat sendiri."]
+        : ["Titik awal", selectedPreview.startName],
       [
         "Tim",
         `${selectedPreview.minTeams}–${selectedPreview.maxTeams} tim (${selectedPreview.minTeamSize}–${selectedPreview.maxTeamSize} pemain/tim)`,
@@ -1106,9 +1111,9 @@ function CatalogApp({
         {selectedPreview.byline && <p class="cat-byline">Oleh {selectedPreview.byline}</p>}
         <section class="cat-rules" aria-label="Aturan kandidat edisi">
           <h2>Aturan kandidat edisi</h2>
-          <p>
-            Kuasai landmark terbanyak bersama tim sebelum waktu habis. Penemuan unik menjadi penentu jika seri.
-          </p>
+          <p>{selectedPreview.ownershipPolicy === "first-claim"
+            ? "Keberhasilan pertama menguasai landmark secara permanen. Kuasai landmark terbanyak sebelum waktu habis. Jika seri, tim berbagi kemenangan."
+            : "Kuasai landmark terbanyak bersama tim sebelum waktu habis. Penemuan unik menjadi penentu jika seri."}</p>
           <dl class="cat-facts">
             {previewFacts.map(([label, value]) => (
               <div key={label}>

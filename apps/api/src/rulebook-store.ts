@@ -57,6 +57,7 @@ import {
 } from "./claim-engine/claim-engine.js";
 import { validateClaimRulebook, validateClaimTeamRulebook } from "./claim-engine/claim-rulebook-validator.js";
 import { createClaimTeamRoomStore } from "./claim-engine/claim-team-room-store.js";
+import { claimTeamTacticalDeckSize } from "./claim-engine/claim-team-tactical-deck.js";
 import {
   acceptedProductionPayment,
   createMidtransAdapterFromEnv,
@@ -252,6 +253,8 @@ export type ClaimTeamPreviewListing = {
   isOfficial: true;
   zoneFree: true;
   teamMode: "teams";
+  ownershipPolicy?: ClaimTeamRulebookPack["session"]["ownershipPolicy"];
+  startPolicy?: ClaimTeamRulebookPack["session"]["startPolicy"];
   title: string;
   byline: string;
   cityLabel: string;
@@ -3912,6 +3915,8 @@ export function rulebookStore(
         isOfficial: true,
         zoneFree: true,
         teamMode: "teams",
+        ownershipPolicy: pack.session.ownershipPolicy,
+        startPolicy: pack.session.startPolicy,
         title: pack.meta.title,
         byline: pack.meta.byline,
         cityLabel: pack.meta.cityLabel,
@@ -3930,7 +3935,7 @@ export function rulebookStore(
         startName: record.snapshot.startPoint.name,
         landmarkCount: pack.geography.landmarks.length,
         challengePrimitives: [...primitives].sort(),
-        tacticalDeckSummary: { enabled: true, totalCards: 60, maxHandSize: CLAIM_TEAM_HAND_CAP },
+        tacticalDeckSummary: { enabled: true, totalCards: claimTeamTacticalDeckSize(pack.session.tacticalDeckPreset), maxHandSize: CLAIM_TEAM_HAND_CAP },
         hasTabletopPreset: Boolean(registered.manifest.tabletopPreset),
         unverifiedLabel: stage === "synthetic-fixture"
           ? "Fikstur sintetis lokal · Hanya untuk uji otomatis"

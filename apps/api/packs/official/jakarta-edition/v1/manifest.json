@@ -1,0 +1,212 @@
+{
+  "schemaVersion": "official-claim-bundle-v1",
+  "packId": "official-jakarta-edition",
+  "version": 1,
+  "edition": "jakarta-edition",
+  "stage": "private-candidate",
+  "contentHash": "c5f90c29e1a84a65f2c008e49585cf5a7522a6d535903dbae66e761f43a81d6b",
+  "provenance": {
+    "author": "Kelana Ria · Desk candidate (#305 / #360)",
+    "source": "docs/qa/jakarta-candidate-board.md, docs/qa/jakarta-mission-drafts.md, official-jakarta-wide-seek.geo.json, rediscover-blok-m/v1/geo.json",
+    "createdAt": "2026-12-03T00:00:00.000Z",
+    "notes": "Thirteen retained landmarks across seven districts. Coordinates are inherited desk anchors, with no verified standing point. Routes and mission prompts/answers are explicitly synthetic. GBK and sites outside the v1 subset require separate evidence. Private preview only; field review #310 required."
+  },
+  "tabletopPreset": {
+    "notes": "Sambungan lurus dan durasi tantangan adalah data simulasi. Jangan gunakan untuk petunjuk jalan atau perkiraan perjalanan lapangan.",
+    "starts": [
+      {
+        "teamId": "east",
+        "landmarkId": "jkt-monas"
+      },
+      {
+        "teamId": "west",
+        "landmarkId": "jkt-m-bloc"
+      }
+    ],
+    "routes": [
+      {
+        "from": "jkt-monas",
+        "to": "jkt-museum-nasional",
+        "path": [
+          {
+            "latitude": -6.17615,
+            "longitude": 106.82292
+          },
+          {
+            "latitude": -6.1764,
+            "longitude": 106.8216
+          }
+        ]
+      },
+      {
+        "from": "jkt-monas",
+        "to": "jkt-bundaran-hi",
+        "path": [
+          {
+            "latitude": -6.17615,
+            "longitude": 106.82292
+          },
+          {
+            "latitude": -6.19192,
+            "longitude": 106.82304
+          }
+        ]
+      },
+      {
+        "from": "jkt-bundaran-hi",
+        "to": "jkt-taman-menteng",
+        "path": [
+          {
+            "latitude": -6.19192,
+            "longitude": 106.82304
+          },
+          {
+            "latitude": -6.19641,
+            "longitude": 106.82931
+          }
+        ]
+      },
+      {
+        "from": "jkt-taman-menteng",
+        "to": "jkt-taman-suropati",
+        "path": [
+          {
+            "latitude": -6.19641,
+            "longitude": 106.82931
+          },
+          {
+            "latitude": -6.19937,
+            "longitude": 106.83258
+          }
+        ]
+      },
+      {
+        "from": "jkt-taman-suropati",
+        "to": "jkt-tim",
+        "path": [
+          {
+            "latitude": -6.19937,
+            "longitude": 106.83258
+          },
+          {
+            "latitude": -6.19002,
+            "longitude": 106.83965
+          }
+        ]
+      },
+      {
+        "from": "jkt-tim",
+        "to": "jkt-manggarai",
+        "path": [
+          {
+            "latitude": -6.19002,
+            "longitude": 106.83965
+          },
+          {
+            "latitude": -6.20985,
+            "longitude": 106.85028
+          }
+        ]
+      },
+      {
+        "from": "jkt-manggarai",
+        "to": "jkt-tebet-station",
+        "path": [
+          {
+            "latitude": -6.20985,
+            "longitude": 106.85028
+          },
+          {
+            "latitude": -6.22618,
+            "longitude": 106.85828
+          }
+        ]
+      },
+      {
+        "from": "jkt-taman-suropati",
+        "to": "jkt-setiabudi-mrt",
+        "path": [
+          {
+            "latitude": -6.19937,
+            "longitude": 106.83258
+          },
+          {
+            "latitude": -6.20899,
+            "longitude": 106.82166
+          }
+        ]
+      },
+      {
+        "from": "jkt-bundaran-hi",
+        "to": "jkt-palmerah",
+        "path": [
+          {
+            "latitude": -6.19192,
+            "longitude": 106.82304
+          },
+          {
+            "latitude": -6.20731,
+            "longitude": 106.79753
+          }
+        ]
+      },
+      {
+        "from": "jkt-setiabudi-mrt",
+        "to": "jkt-m-bloc",
+        "path": [
+          {
+            "latitude": -6.20899,
+            "longitude": 106.82166
+          },
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          }
+        ]
+      },
+      {
+        "from": "jkt-palmerah",
+        "to": "jkt-m-bloc",
+        "path": [
+          {
+            "latitude": -6.20731,
+            "longitude": 106.79753
+          },
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          }
+        ]
+      },
+      {
+        "from": "jkt-m-bloc",
+        "to": "jkt-taman-bendera-pusaka",
+        "path": [
+          {
+            "latitude": -6.24645,
+            "longitude": 106.7979
+          },
+          {
+            "latitude": -6.24459,
+            "longitude": 106.79173
+          }
+        ]
+      },
+      {
+        "from": "jkt-taman-bendera-pusaka",
+        "to": "jkt-skywalk-kebayoran-lama",
+        "path": [
+          {
+            "latitude": -6.24459,
+            "longitude": 106.79173
+          },
+          {
+            "latitude": -6.23721,
+            "longitude": 106.78249
+          }
+        ]
+      }
+    ],
+    "challenges": []
+  }
+}

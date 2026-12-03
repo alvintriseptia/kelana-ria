@@ -1,0 +1,417 @@
+{
+  "meta": {
+    "schemaVersion": "claim-city-rulebook-v2",
+    "format": "claim-the-city",
+    "packId": "official-jakarta-edition",
+    "version": 1,
+    "title": "Jakarta Edition (Kandidat Privat)",
+    "byline": "Kelana Ria · Kandidat meja, belum terverifikasi lapangan",
+    "cityLabel": "Jakarta",
+    "difficulty": "standard",
+    "isOfficial": true,
+    "priceIdr": 0
+  },
+  "session": {
+    "minTeams": 2,
+    "maxTeams": 4,
+    "minTeamSize": 2,
+    "maxTeamSize": 3,
+    "durationMs": 28800000,
+    "ownershipPolicy": "first-claim",
+    "startPolicy": "dispersed",
+    "tacticalDeckPreset": "no-fog-or-shields",
+    "rewardPolicy": "extended-effort"
+  },
+  "geography": {
+    "checkInRadiusMeters": 45,
+    "maxGpsAccuracyMeters": 50,
+    "maxGpsFixAgeMs": 15000,
+    "allowedTransitModes": [
+      "walk",
+      "mrt",
+      "krl",
+      "transjakarta"
+    ],
+    "geoSnapshotId": "official-jakarta-edition-v1-geo",
+    "geoSnapshotHash": "38ecc6f4bc358de67e578a4d4e61c5aff593bacad5167dc4bdf887819b62c8ad",
+    "landmarks": [
+      {
+        "id": "jkt-bundaran-hi",
+        "name": "Bundaran HI",
+        "district": "Menteng",
+        "latitude": -6.19192,
+        "longitude": 106.82304,
+        "transitSummary": "Referensi meja dari MRT Bundaran HI. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 480000,
+          "effortMinutes": 8,
+          "narrativeHook": "Dua pengamat, satu sambutan",
+          "learningExplanation": "Draf misi mengajak tim membandingkan siluet dari trotoar yang aman.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Dua sketsa latihan menandai pose A sebagai tangan terangkat dan pose B sebagai tangan di sisi tubuh. Kode mana untuk tangan terangkat?",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "a"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-taman-suropati",
+        "name": "Taman Suropati",
+        "district": "Menteng",
+        "latitude": -6.19937,
+        "longitude": 106.83258,
+        "transitSummary": "Referensi meja dari Taman Suropati. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 660000,
+          "effortMinutes": 11,
+          "narrativeHook": "Jejak pematung",
+          "learningExplanation": "Plaque dan siluet dapat menjadi dua cara membaca karya di ruang terbuka.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Pada kartu latihan, tanda LINGKARAN menandai patung dengan alas bundar. Ketik tanda untuk alas bundar.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "lingkaran"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-taman-menteng",
+        "name": "Taman Menteng",
+        "district": "Menteng",
+        "latitude": -6.19641,
+        "longitude": 106.82931,
+        "transitSummary": "Referensi meja dari Taman Menteng. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 600000,
+          "effortMinutes": 10,
+          "narrativeHook": "Garis kaca",
+          "learningExplanation": "Draf misi memakai garis bangunan sebagai cara mengamati taman dan arsitekturnya.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Gambar latihan menandai garis atap yang miring sebagai T dan garis datar sebagai D. Ketik kode garis miring.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "t"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-tim",
+        "name": "Taman Ismail Marzuki",
+        "district": "Menteng",
+        "latitude": -6.19002,
+        "longitude": 106.83965,
+        "transitSummary": "Referensi meja dari Halte TJ Taman Ismail Marzuki. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 720000,
+          "effortMinutes": 12,
+          "narrativeHook": "Cikini untuk satu sore",
+          "learningExplanation": "Direktori luar ruang dapat membantu pengunjung merencanakan kunjungan seni.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Direktori latihan menyebut Galeri buka dan Ruang Baca tutup. Tempat mana yang terbuka pada direktori latihan?",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "galeri"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-monas",
+        "name": "Monas",
+        "district": "Gambir",
+        "latitude": -6.17615,
+        "longitude": 106.82292,
+        "transitSummary": "Referensi meja dari Halte TJ Monas. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 960000,
+          "effortMinutes": 16,
+          "narrativeHook": "Garis langit Merdeka",
+          "learningExplanation": "Siluet memberi cara mengenali bentuk monumen dari jarak jauh.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Pada diagram latihan, penanda P berada di puncak dan penanda D berada di dasar. Ketik penanda puncak.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "p"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-museum-nasional",
+        "name": "Museum Nasional",
+        "district": "Gambir",
+        "latitude": -6.1764,
+        "longitude": 106.8216,
+        "transitSummary": "Referensi meja dari Museum Nasional Indonesia. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 540000,
+          "effortMinutes": 9,
+          "narrativeHook": "Wajah museum",
+          "learningExplanation": "Pengamatan fasad dari ruang publik dapat menjadi pembuka sebelum menjelajahi koleksi.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Sketsa latihan memberi tanda K pada lengkung dan S pada garis siku. Ketik tanda lengkung.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "k"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-palmerah",
+        "name": "Stasiun Palmerah · Pendekatan Gelora",
+        "district": "Tanah Abang",
+        "latitude": -6.20731,
+        "longitude": 106.79753,
+        "transitSummary": "Referensi meja dari KRL Palmerah. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 600000,
+          "effortMinutes": 10,
+          "narrativeHook": "Dua bus dari Palmerah",
+          "learningExplanation": "Draf misi membandingkan cara petunjuk arah membantu pengguna berpindah moda.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Pada rambu latihan, panah A menuju Dukuh Atas dan panah B menuju Senayan. Ketik kode untuk Dukuh Atas.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "a"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-setiabudi-mrt",
+        "name": "MRT Setiabudi Astra",
+        "district": "Setiabudi",
+        "latitude": -6.20899,
+        "longitude": 106.82166,
+        "transitSummary": "Referensi meja dari MRT Setiabudi Astra. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 480000,
+          "effortMinutes": 8,
+          "narrativeHook": "Pintu yang tepat",
+          "learningExplanation": "Petunjuk pintu keluar menghubungkan orientasi stasiun dengan orientasi pejalan kaki.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Papan latihan memberi kode TIMUR pada pintu A. Ketik kode arah yang tertulis pada papan latihan.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "timur"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-manggarai",
+        "name": "Stasiun Manggarai",
+        "district": "Tebet",
+        "latitude": -6.20985,
+        "longitude": 106.85028,
+        "transitSummary": "Referensi meja dari KRL Manggarai. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 660000,
+          "effortMinutes": 11,
+          "narrativeHook": "Persimpangan rel",
+          "learningExplanation": "Pemisahan petunjuk rel dan bus dapat membantu orientasi di sekitar simpul transfer.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Pada diagram latihan, R berarti rel dan B berarti bus. Ketik kode untuk berpindah ke bus.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "b"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-tebet-station",
+        "name": "Stasiun Tebet",
+        "district": "Tebet",
+        "latitude": -6.22618,
+        "longitude": 106.85828,
+        "transitSummary": "Referensi meja dari KRL Tebet. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 660000,
+          "effortMinutes": 11,
+          "narrativeHook": "Dari rel ke trotoar",
+          "learningExplanation": "Draf misi meminta tim membedakan petunjuk keluar stasiun dan sambungan pejalan kaki.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Papan latihan menandai sambungan ke trotoar sebagai J dan pintu masuk sebagai M. Ketik kode untuk sambungan ke trotoar.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "j"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-m-bloc",
+        "name": "M Bloc Space",
+        "district": "Kebayoran Baru",
+        "latitude": -6.24645,
+        "longitude": 106.7979,
+        "transitSummary": "Referensi meja dari M Bloc Space. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 660000,
+          "effortMinutes": 11,
+          "narrativeHook": "Ruang lama, fungsi baru",
+          "learningExplanation": "Bangunan yang dipakai kembali memberi kesempatan membaca jejak fungsi lama dari luar.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Sketsa latihan menandai elemen lama dengan L dan fungsi baru dengan B. Ketik kode elemen lama.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "l"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-taman-bendera-pusaka",
+        "name": "Taman Bendera Pusaka · Sisi Ayodya",
+        "district": "Kebayoran Baru",
+        "latitude": -6.24459,
+        "longitude": 106.79173,
+        "transitSummary": "Referensi meja dari Taman Ayodya. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 780000,
+          "effortMinutes": 13,
+          "narrativeHook": "Satu jaringan taman",
+          "learningExplanation": "Draf misi melihat bagaimana dua bagian ruang hijau terbaca sebagai satu jaringan.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Peta latihan menandai jalur yang menghubungkan dua taman dengan kode SAMBUNG. Ketik kode jalur penghubung.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "sambung"
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "jkt-skywalk-kebayoran-lama",
+        "name": "Skywalk Kebayoran Lama",
+        "district": "Kebayoran Lama",
+        "latitude": -6.23721,
+        "longitude": 106.78249,
+        "transitSummary": "Referensi meja dari KRL Kebayoran / TJ Velbak. Sambungan jalan kaki, MRT, KRL dan Transjakarta perlu diperiksa di lapangan.",
+        "accessNotes": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "publicHours": "Belum terverifikasi untuk uji lapangan",
+        "source": "manual",
+        "fieldVerified": false,
+        "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310).",
+        "challenge": {
+          "timeLimitMs": 720000,
+          "effortMinutes": 12,
+          "narrativeHook": "Satu sambungan, dua moda",
+          "learningExplanation": "Jalur penghubung antarmoda membantu pengguna membaca perpindahan di tingkat jalan dan di skywalk.",
+          "steps": [
+            {
+              "primitive": "observation_input",
+              "prompt": "[Simulasi privat] Pada denah latihan, R mengarah ke rel dan B mengarah ke halte bus. Ketik kode untuk halte bus.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "b"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

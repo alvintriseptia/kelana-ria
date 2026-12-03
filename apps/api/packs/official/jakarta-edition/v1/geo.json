@@ -1,0 +1,307 @@
+{
+  "id": "official-jakarta-edition-v1-geo",
+  "cityLabel": "Jakarta",
+  "generatedAt": "2026-12-03T00:00:00.000Z",
+  "boundaryPolygon": [
+    {
+      "latitude": -6.255,
+      "longitude": 106.77
+    },
+    {
+      "latitude": -6.255,
+      "longitude": 106.865
+    },
+    {
+      "latitude": -6.165,
+      "longitude": 106.865
+    },
+    {
+      "latitude": -6.165,
+      "longitude": 106.77
+    }
+  ],
+  "startPoint": {
+    "id": "jakarta-map-reference",
+    "name": "Referensi peta privat · keberangkatan terpisah",
+    "latitude": -6.205,
+    "longitude": 106.821,
+    "accessNotes": "Referensi orientasi peta untuk simulasi desk. Tim memilih lokasi berangkat sendiri."
+  },
+  "stations": [
+    {
+      "id": "krl-kebayoran",
+      "name": "KRL Kebayoran / TJ Velbak",
+      "latitude": -6.23721,
+      "longitude": 106.78249,
+      "transitLines": [
+        "KRL Rangkasbitung",
+        "Transjakarta Koridor 13"
+      ],
+      "attributes": {
+        "kecamatan": "Kebayoran Lama",
+        "corridor": "Barat"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Skywalk integrasi Velbak-Kebayoran.",
+      "publicHours": "05:00-23:30",
+      "estimatedTravelFromStartMs": 720000
+    },
+    {
+      "id": "krl-palmerah",
+      "name": "KRL Palmerah",
+      "latitude": -6.20731,
+      "longitude": 106.79753,
+      "transitLines": [
+        "KRL Rangkasbitung"
+      ],
+      "attributes": {
+        "kecamatan": "Tanah Abang",
+        "corridor": "Barat"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Pelataran timur arah Gelora / Jl. Gelora.",
+      "publicHours": "05:00-23:30",
+      "estimatedTravelFromStartMs": 1080000
+    },
+    {
+      "id": "mrt-setiabudi",
+      "name": "MRT Setiabudi Astra",
+      "latitude": -6.20899,
+      "longitude": 106.82166,
+      "transitLines": [
+        "MRT Utara-Selatan"
+      ],
+      "attributes": {
+        "kecamatan": "Setiabudi",
+        "corridor": "Sudirman"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Trotoar Jl. Jenderal Sudirman sisi timur.",
+      "publicHours": "05:00-24:00",
+      "estimatedTravelFromStartMs": 960000
+    },
+    {
+      "id": "mrt-bundaran-hi",
+      "name": "MRT Bundaran HI",
+      "latitude": -6.19192,
+      "longitude": 106.82304,
+      "transitLines": [
+        "MRT Utara-Selatan",
+        "Transjakarta Koridor 1"
+      ],
+      "attributes": {
+        "kecamatan": "Menteng",
+        "corridor": "Pusat"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Pelataran timur Bundaran HI.",
+      "publicHours": "05:00-24:00",
+      "estimatedTravelFromStartMs": 1260000
+    },
+    {
+      "id": "krl-manggarai",
+      "name": "KRL Manggarai",
+      "latitude": -6.20985,
+      "longitude": 106.85028,
+      "transitLines": [
+        "KRL Bogor",
+        "KRL Lingkar",
+        "Transjakarta Koridor 4"
+      ],
+      "attributes": {
+        "kecamatan": "Tebet",
+        "corridor": "Timur"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Pelataran pintu timur Stasiun Manggarai.",
+      "publicHours": "05:00-23:30",
+      "estimatedTravelFromStartMs": 1680000
+    },
+    {
+      "id": "krl-tebet",
+      "name": "KRL Tebet",
+      "latitude": -6.22618,
+      "longitude": 106.85828,
+      "transitLines": [
+        "KRL Bogor"
+      ],
+      "attributes": {
+        "kecamatan": "Tebet",
+        "corridor": "Timur"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Akses selatan arah Jl. KH Abdullah Syafei.",
+      "publicHours": "05:00-23:30",
+      "estimatedTravelFromStartMs": 1920000
+    },
+    {
+      "id": "tj-monas",
+      "name": "Halte TJ Monas",
+      "latitude": -6.17615,
+      "longitude": 106.82292,
+      "transitLines": [
+        "Transjakarta Koridor 1",
+        "Transjakarta Koridor 2"
+      ],
+      "attributes": {
+        "kecamatan": "Gambir",
+        "corridor": "Pusat"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Pelataran barat Monas Jl. Medan Merdeka Barat.",
+      "publicHours": "05:00-23:00",
+      "estimatedTravelFromStartMs": 1680000
+    },
+    {
+      "id": "tj-tim",
+      "name": "Halte TJ Taman Ismail Marzuki",
+      "latitude": -6.19002,
+      "longitude": 106.83965,
+      "transitLines": [
+        "Transjakarta Koridor 5"
+      ],
+      "attributes": {
+        "kecamatan": "Menteng",
+        "corridor": "Pusat"
+      },
+      "eligibleHidingAnchor": true,
+      "accessNotes": "Pelataran gerbang depan TIM Jl. Cikini Raya.",
+      "publicHours": "06:00-22:00",
+      "estimatedTravelFromStartMs": 1740000
+    }
+  ],
+  "pois": [
+    {
+      "id": "jkt-bundaran-hi",
+      "name": "Bundaran HI",
+      "latitude": -6.19192,
+      "longitude": 106.82304,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-taman-suropati",
+      "name": "Taman Suropati",
+      "latitude": -6.19937,
+      "longitude": 106.83258,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-taman-menteng",
+      "name": "Taman Menteng",
+      "latitude": -6.19641,
+      "longitude": 106.82931,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-tim",
+      "name": "Taman Ismail Marzuki",
+      "latitude": -6.19002,
+      "longitude": 106.83965,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-monas",
+      "name": "Monas",
+      "latitude": -6.17615,
+      "longitude": 106.82292,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-museum-nasional",
+      "name": "Museum Nasional",
+      "latitude": -6.1764,
+      "longitude": 106.8216,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-palmerah",
+      "name": "Stasiun Palmerah · Pendekatan Gelora",
+      "latitude": -6.20731,
+      "longitude": 106.79753,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-setiabudi-mrt",
+      "name": "MRT Setiabudi Astra",
+      "latitude": -6.20899,
+      "longitude": 106.82166,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-manggarai",
+      "name": "Stasiun Manggarai",
+      "latitude": -6.20985,
+      "longitude": 106.85028,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-tebet-station",
+      "name": "Stasiun Tebet",
+      "latitude": -6.22618,
+      "longitude": 106.85828,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-m-bloc",
+      "name": "M Bloc Space",
+      "latitude": -6.24645,
+      "longitude": 106.7979,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-taman-bendera-pusaka",
+      "name": "Taman Bendera Pusaka · Sisi Ayodya",
+      "latitude": -6.24459,
+      "longitude": 106.79173,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    },
+    {
+      "id": "jkt-skywalk-kebayoran-lama",
+      "name": "Skywalk Kebayoran Lama",
+      "latitude": -6.23721,
+      "longitude": 106.78249,
+      "source": "manual",
+      "fieldVerified": false,
+      "fieldVerificationNote": "Titik referensi meja untuk simulasi privat. Posisi pengamatan, jam buka, akses dan keselamatan perlu verifikasi lapangan (#310)."
+    }
+  ],
+  "attributions": [
+    {
+      "source": "OpenStreetMap & Geoapify",
+      "license": "ODbL 1.0",
+      "retrievedAt": "2026-11-22T00:00:00Z",
+      "notice": "Map & POI coordinates © OpenStreetMap contributors."
+    },
+    {
+      "source": "Transjakarta Static GTFS",
+      "license": "CC BY 4.0",
+      "retrievedAt": "2026-11-22T00:00:00Z",
+      "notice": "Adapted corridor references from PPID Transjakarta."
+    }
+  ],
+  "hash": "38ecc6f4bc358de67e578a4d4e61c5aff593bacad5167dc4bdf887819b62c8ad"
+}
