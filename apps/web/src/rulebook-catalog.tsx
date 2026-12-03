@@ -222,9 +222,10 @@ type Catalog = {
   ownedPackIds?: string[];
   entitlements?: RulebookEntitlementSummary[];
   allowSandboxCheckout: boolean;
+  productionCheckout?: { packId: string; version: number }[];
   auth?: AuthMeReply;
 };
-type Attempt = { id: string; order?: PackOrderSummary };
+type Attempt = { id: string; buyerAccountId?: string; order?: PackOrderSummary; requiresReconciliation?: boolean };
 type CheckoutReply = {
   error?: string;
   roomCode?: string;
@@ -644,8 +645,10 @@ function CatalogApp({
 
   const attemptKey = (m = modeSig.value) =>
     `kelana-catalog-attempt:${JSON.stringify([pack, version, m])}`;
-  const getAttempt = (m = modeSig.value) =>
-    attemptsRef.current.get(attemptKey(m)) ?? readStored<Attempt>(attemptKey(m));
+  const getAttempt = (m = modeSig.value) => {
+    const attempt = attemptsRef.current.get(attemptKey(m)) ?? readStored<Attempt>(attemptKey(m));
+    return attempt?.buyerAccountId && attempt.buyerAccountId !== authSig.value?.user?.userId ? undefined : attempt;
+  };
   const setAttempt = (value?: Attempt, m = modeSig.value) => {
     const key = attemptKey(m);
     if (value) attemptsRef.current.set(key, value);
@@ -767,7 +770,7 @@ function CatalogApp({
     }
     let attempt = getAttempt();
     if (!attempt) {
-      attempt = { id: crypto.randomUUID() };
+      attempt = { id: crypto.randomUUID(), ...(type !== "play" && { buyerAccountId: authSig.value?.user?.userId }) };
       setAttempt(attempt);
     }
     busySig.value = true;
@@ -798,6 +801,9 @@ function CatalogApp({
       }
       if (reply.error || !ok) {
         if (reply.error === "pack-already-owned") setAttempt();
+        if (reply.error === "payment-reconciliation-required" && attempt.order?.paymentMode === "midtrans-production") {
+          setAttempt({ ...attempt, requiresReconciliation: true });
+        }
         applyCatalogError({ error: reply.error, status }, item, type);
         if (
           reply.error === "pack-already-owned" ||
@@ -1130,11 +1136,15 @@ function CatalogApp({
   }
 
   if (pack) {
+    const productionCheckout = catalogSig.value?.productionCheckout?.some(product =>
+      product.packId === item?.packId && product.version === item?.version);
+    const allowCheckout = productionCheckout || catalogSig.value?.allowSandboxCheckout ||
+      currentAttempt?.order?.paymentMode === "midtrans-production";
     const hasPaymentOrder = Boolean(
       item &&
         item.priceIdr > 0 &&
         !owned &&
-        catalogSig.value?.allowSandboxCheckout &&
+        allowCheckout &&
         currentAttempt?.order,
     );
     const inlineErr = inlineErrorSig.value;
@@ -1178,10 +1188,18 @@ function CatalogApp({
     }
 
     const entitlement = entitlementFor(item.packId);
-    const order = currentAttempt?.order;
+    const isProductionAttempt = currentAttempt?.order?.paymentMode === "midtrans-production";
+    const order = !isProductionAttempt || freshSig.value ? currentAttempt?.order : undefined;
     const redirect = order?.snapRedirectUrl;
-    const showPayLink =
-      order?.paymentMode === "midtrans-sandbox" && Boolean(redirect?.startsWith("https://"));
+    const productionOrder = order?.paymentMode === "midtrans-production";
+    const paymentLabel = productionOrder ? "Pembayaran" : "Pembayaran uji";
+    const productionExpired = productionOrder && (order.status === "expired" || order.expiresAt <= Date.now());
+    const requiresReconciliation = currentAttempt?.requiresReconciliation;
+    const paymentStatus = requiresReconciliation ? "Menunggu pemeriksaan operator"
+      : productionExpired ? "Waktu pembayaran habis" : "Menunggu konfirmasi pembayaran";
+    const showPayLink = !requiresReconciliation && order?.status === "pending" &&
+      (!productionOrder || (productionCheckout && !productionExpired)) &&
+      (order.paymentMode === "midtrans-sandbox" || productionOrder) && Boolean(redirect?.startsWith("https://"));
 
     return (
       <article class="cat-detail" aria-label="Detail edisi">
@@ -1320,7 +1338,7 @@ function CatalogApp({
                 {effectiveMode === "solo" ? "Main Solo" : "Main Grup"}
               </button>
             )
-          ) : !catalogSig.value?.allowSandboxCheckout ? (
+          ) : !allowCheckout ? (
             freshSig.value ? (
               <p class="cat-message" role="status">
                 Edisi berbayar belum bisa dibeli pada uji publik ini.
@@ -1334,12 +1352,13 @@ function CatalogApp({
               disabled={busySig.value || !freshSig.value}
               onClick={() => void submit("buy", item)}
             >
-              Beli paket · Uji pembayaran
+              {productionCheckout ? "Beli paket" : "Beli paket · Uji pembayaran"}
             </button>
           ) : (
-            <section class="cat-box" aria-label="Pembayaran uji">
-              <h2>Pembayaran uji</h2>
-              <p role="status">{price(item)} · Beli sekali · Menunggu konfirmasi pembayaran</p>
+            <section class="cat-box" aria-label={paymentLabel}>
+              <h2>{paymentLabel}</h2>
+              <p role="status">{price(item)} · Beli sekali · {paymentStatus}</p>
+              {productionOrder && <p>Nomor pesanan <strong>{order.orderId}</strong></p>}
               {inlineErr?.area === "payment" && (
                 <InlineAlert
                   message={inlineErr.message}
@@ -1349,7 +1368,7 @@ function CatalogApp({
               )}
               {showPayLink && (
                 <a class="cat-link" href={redirect} target="_blank" rel="noopener noreferrer">
-                  Buka pembayaran uji
+                  {productionOrder ? "Buka pembayaran" : "Buka pembayaran uji"}
                 </a>
               )}
               <button

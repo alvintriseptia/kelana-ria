@@ -56,7 +56,7 @@ export type PackOrderSummary = {
   paymentMode: PackPaymentMode;
   snapRedirectUrl?: string;
   supportNote?: string;
-  sandbox: true;
+  sandbox: boolean;
 };
 
 export type PackEarningsEntry = {
@@ -72,7 +72,7 @@ export type PackEarningsEntry = {
   creatorShareIdr: number;
   settledAt: number;
   paymentMode: PackPaymentMode;
-  sandbox: true;
+  sandbox: boolean;
 };
 
 export type MapConfig = {

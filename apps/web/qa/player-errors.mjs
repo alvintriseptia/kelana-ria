@@ -466,7 +466,54 @@ try {
     await guest.close();
   }
 
-  console.log("qa:player-errors passed (Hide & Seek checkout, room retry, GPS recovery, actionable errors, and reconnect)");
+  // The browser fixture exercises the public catalog projection without opening Snap.
+  const paymentContext = await browser.newContext(phone);
+  try {
+    await signInQaContext(paymentContext, baseUrl, "production-ui-fixture@kelana.test", "Pembeli QA");
+    const paymentPage = await paymentContext.newPage();
+    const productionId = `KRP-${"a".repeat(32)}`;
+    const requestIds = [];
+    await paymentPage.route(catalog, async route => {
+      if (route.request().method() === "GET") {
+        const reply = await route.fetch();
+        return route.fulfill({ response: reply, json: { ...await reply.json(), allowSandboxCheckout: false,
+          productionCheckout: [{ packId, version: 1 }] } });
+      }
+      const request = route.request().postDataJSON();
+      requestIds.push(request.requestId);
+      if (request.type === "buy") {
+        return route.fulfill({ json: { ok: true, order: {
+          orderId: productionId, packId, version: 1, status: "pending", paymentMode: "midtrans-production",
+          expiresAt: Date.now() + 60_000, snapRedirectUrl: "https://app.midtrans.com/snap/v2/vtweb/fixture-token",
+        } } });
+      }
+      assert.equal(request.type, "check-payment");
+      return route.fulfill({ status: 400, json: { ok: false, error: "payment-reconciliation-required" } });
+    });
+    await paymentPage.goto(`${baseUrl}/?edition=${packId}&version=1`);
+    await paymentPage.getByRole("button", { name: "Beli paket", exact: true }).click();
+    const launch = paymentPage.getByRole("link", { name: "Buka pembayaran", exact: true });
+    await launch.waitFor();
+    assert.match(await launch.getAttribute("href"), /^https:\/\/app\.midtrans\.com\/snap\//);
+    await paymentPage.getByText(productionId, { exact: true }).waitFor();
+    assert.equal(await paymentPage.getByRole("button", { name: "Simulasikan pembayaran berhasil" }).count(), 0);
+    await paymentPage.reload();
+    await paymentPage.getByRole("button", { name: "Cek status pembayaran" }).click();
+    const alert = paymentPage.getByTestId("payment-inline-alert");
+    await alert.waitFor();
+    assert.match(await alert.innerText(), /perlu diperiksa oleh operator/);
+    assert.equal(await launch.count(), 0);
+    assert.equal(requestIds.length, 2);
+    assert.equal(requestIds[0], requestIds[1]);
+    await paymentPage.reload();
+    await paymentPage.getByText("Menunggu pemeriksaan operator", { exact: false }).waitFor();
+    assert.equal(await launch.count(), 0);
+    assert.ok(await paymentPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  } finally {
+    await paymentContext.close();
+  }
+
+  console.log("qa:player-errors passed (sandbox checkout, production checkout fixture, room retry, GPS recovery, actionable errors, and reconnect)");
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

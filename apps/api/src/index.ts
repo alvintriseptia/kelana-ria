@@ -1,3 +1,4 @@
+import type { ProductionOrderPolicy } from "./midtrans-production-config.js";
 export { createOsmPoiCurator } from "./osm-poi-curator.js";
 import type { OsmPoiCuratorOptions } from "./osm-poi-curator.js";
 import { createStudioAiCoCreator, studioAiOptionsFromEnv, type StudioAiOptions } from "./studio-ai-cocreator.js";
@@ -21,6 +22,7 @@ import { json } from "./http.js";
 import {
   createMidtransAdapterFromEnv,
   createMidtransSandboxAdapter,
+  createMidtransProductionAdapter,
   createRecordedMidtransAdapter,
   signMidtransNotification,
   verifyMidtransSignature,
@@ -89,6 +91,7 @@ export {
   createHttpEmailOtpAdapter,
   createMidtransAdapterFromEnv,
   createMidtransSandboxAdapter,
+  createMidtransProductionAdapter,
   createProvidersFromEnv,
   createRecordedEmailOtpAdapter,
   createRecordedMidtransAdapter,
@@ -309,6 +312,7 @@ export type GameServerOptions = {
   runtimeMode?: RuntimeMode;
   httpsProxy?: HttpsProxy;
   midtrans?: MidtransAdapter;
+  productionPayments?: ProductionOrderPolicy;
   emailAdapter?: EmailOtpAdapter;
   mapProxy?: MapProxyOptions;
   staticDir?: string;
@@ -331,6 +335,7 @@ export function createSoloServer({
   runtimeMode,
   httpsProxy,
   midtrans,
+  productionPayments,
   emailAdapter,
   mapProxy,
   staticDir,
@@ -346,6 +351,8 @@ export function createSoloServer({
   opsMetricsToken,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
+  if (Boolean(productionPayments) !== (midtrans?.mode === "midtrans-production") ||
+      (productionPayments && !publicRuntime)) throw new Error("Invalid runtime configuration: production payments");
   if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
       allowSimulatedLocation || allowHideSeekQa || allowRulebookSandboxCheckout || allowSandboxAuthOtp ||
       osmPoi?.mode === "fixture" || (studioAi?.mode && studioAi.mode !== "live"))) {
@@ -357,7 +364,7 @@ export function createSoloServer({
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
   const rulebooks = rulebookStore(databasePath, {
-    midtrans, now, hasAccount: auth.hasUser,
+    midtrans, productionPayments, now, hasAccount: auth.hasUser,
     onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
     onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
     onClaimStorageError: ops?.sqliteError,
@@ -539,7 +546,14 @@ if (import.meta.main) {
       allowRulebookSandboxCheckout: runtime.allowRulebookSandboxCheckout,
       allowSandboxAuthOtp: runtime.allowSandboxAuthOtp,
       emailAdapter: createEmailOtpAdapterFromEnv(providerEnv, { allowSandboxFallback: runtime.allowSandboxAuthOtp }),
-      midtrans: createMidtransAdapterFromEnv(providerEnv),
+      midtrans: runtime.productionMidtrans
+        ? createMidtransProductionAdapter(runtime.productionMidtrans)
+        : createMidtransAdapterFromEnv(providerEnv),
+      productionPayments: runtime.productionMidtrans && {
+        merchantReference: runtime.productionMidtrans.merchantReference,
+        sellerAccountId: runtime.productionMidtrans.sellerAccountId,
+        products: runtime.productionMidtrans.products,
+      },
       adminEmails: env.ADMIN_EMAILS?.split(","),
       demoVideoYoutubeId: env.DEMO_VIDEO_YOUTUBE_ID,
       osmPoi: {
