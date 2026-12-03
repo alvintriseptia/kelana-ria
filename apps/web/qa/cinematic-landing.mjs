@@ -86,7 +86,7 @@ async function dimensions(page) {
     const bad = [];
     if (document.documentElement.scrollWidth > innerWidth)
       bad.push("page overflow");
-    for (const el of document.querySelectorAll(".uj :is(a,button)")) {
+    for (const el of document.querySelectorAll(".uj :is(a,button,summary)")) {
       const b = el.getBoundingClientRect();
       if (b.width && b.height && (b.width < 43.99 || b.height < 43.99))
         bad.push(el.textContent || el.ariaLabel);
@@ -119,39 +119,16 @@ try {
       await open(page);
       assert.deepEqual(
         await page
-          .locator("main section")
+          .locator("main > section")
           .evaluateAll((els) => els.map((e) => e.id)),
         chapters,
       );
-      if (width === 390 || width === 430) {
-        const train = page.locator(".uj-transit-train");
-        const atRest = await train.evaluate(
-          (el) => getComputedStyle(el).transform,
-        );
-        await page.evaluate(() => window.scrollTo(0, 180));
-        if (width === 390) {
-          await page.waitForFunction(
-            () =>
-              document.querySelector(".uj-transit-train").getCTM().e !==
-              document.querySelector(".uj-transit-train").parentElement.getCTM()
-                .e,
-          );
-        } else {
-          await page.waitForSelector('.uj[data-landing-gsap="reduced"]');
-          assert.equal(
-            await train.evaluate((el) => getComputedStyle(el).transform),
-            atRest,
-          );
-        }
-        await page.evaluate(() => window.scrollTo(0, 0));
-        await page.waitForFunction(() => window.scrollY === 0);
-      }
       for (const id of chapters) {
         if (id !== "pembuka") await jump(page, id);
         await dimensions(page);
         if (width === 390 || width === 1440) {
           if (id === "pembuka")
-            assert.ok(await page.locator(".uj-transit-art").isVisible());
+            assert.ok(await page.locator(".festival-friends img").isVisible());
           else
             await page
               .locator("#" + id + " .uj-picture img")
@@ -167,18 +144,13 @@ try {
       }
       await jump(page, "pembuka");
       assert.equal(await page.locator("#pembuka button").count(), 0);
-      const mapLink = page.getByRole("link", {
-        name: "Jelajahi peta Jakarta",
-      });
-      assert.ok(
-        await mapLink.evaluate((link) => {
-          const box = link.getBoundingClientRect();
-          return box.left >= 0 && box.right <= innerWidth;
-        }),
-      );
-      await mapLink.focus();
-      await page.keyboard.press("Enter");
-      await page.waitForURL("**/#dunia");
+      for (const title of ["Jakarta Edition", "Rediscover Blok M"]) {
+        const cover = page.locator("summary").filter({ hasText: title });
+        await cover.focus();
+        await page.keyboard.press("Enter");
+        assert.ok(await cover.locator("..").locator(".festival-edition-copy a").isVisible());
+      }
+      await jump(page, "dunia");
       assert.equal(
         await page.locator(".uj-place-detail h3").textContent(),
         "Monas",
@@ -195,22 +167,16 @@ try {
         "Jalur transit",
       );
       await jump(page, "misi");
-      await button(page, "Periksa Monas").click();
-      await active(page, ".uj-mission-state h3");
-      await button(page, "Daun palma").click();
-      assert.match(
-        await page.locator(".uj-mission-state").textContent(),
-        /Itu lidah api/,
-      );
-      await button(page, "Ulangi misi").click();
-      await active(page, ".uj-mission-state button");
-      await button(page, "Periksa Monas").click();
-      await button(page, "Lidah api").click();
-      assert.match(
-        await page.locator(".uj-mission-state").textContent(),
-        /Tepat/,
-      );
-      await button(page, "Ulangi misi").click();
+      for (const [answer, outcome] of [["Daun palma", "Belum berhasil"], ["Lidah api", "Misi selesai"]]) {
+        await page.locator(".festival-sample .exp-primary").click();
+        await active(page, ".festival-sample input");
+        await page.getByLabel("Jawaban observasi").fill(answer);
+        await page.locator(".festival-sample button[type=submit]").click();
+        await page.getByRole("heading", { name: outcome }).waitFor();
+        await page.locator(".festival-sample .exp-primary").click();
+        assert.equal(new URL(page.url()).hash, "#dunia");
+        await jump(page, "misi");
+      }
       await page.getByRole("link", { name: "Lewati misi" }).click();
       assert.equal(new URL(page.url()).hash, "#jalur");
       await page.locator(".uj-paths button").last().click();
@@ -258,7 +224,7 @@ try {
     }
   }
   report.passed.push(
-    "Seven chapter jumps, opening city-map link, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
+    "Seven chapter jumps, edition covers, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
   );
 
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -292,15 +258,14 @@ try {
   report.passed.push(
     "Install capability event, about dialog, history destination and primary CTA contrast",
   );
-  await menu(page).click();
-  await button(page.locator(".uj-menu"), "Gabung dengan kode").click();
+  await button(page, "Punya kode?").click();
   await page.getByTestId("join-room-modal").waitFor();
   await active(page, "#cat-join-code");
   await page.locator("#cat-join-code").fill("RB-ABSENT");
   await page.getByTestId("join-modal-submit").click();
   await page.getByTestId("join-modal-alert").waitFor();
   await page.keyboard.press("Escape");
-  await active(page, ".uj-menu-toggle");
+  await active(page, ".festival-join");
   await menu(page).click();
   await button(page, "Masuk ke akun").click();
   await page.getByTestId("auth-send-otp").waitFor();
@@ -348,12 +313,10 @@ try {
   await page.context().setOffline(true);
   await page.locator(".uj-video iframe").waitFor({ state: "detached" });
   await jump(page, "misi");
-  await button(page, "Periksa Monas").click();
-  await button(page, "Lidah api").click();
-  assert.match(
-    await page.locator(".uj-mission-state").textContent(),
-    /semangat perjuangan/,
-  );
+  await page.locator(".festival-sample .exp-primary").click();
+  await page.getByLabel("Jawaban observasi").fill("Api");
+  await page.locator(".festival-sample button[type=submit]").click();
+  assert.match(await page.locator(".festival-sample").textContent(), /semangat perjuangan/);
   await page.context().setOffline(false);
   await page
     .locator(".uj-path-detail [href*='edition=']")
@@ -398,7 +361,7 @@ try {
     0,
   );
   const excluded =
-    /urban-journey|design-lab\/landing|opening-jakarta|jakarta-diorama|workshop-book|memory-terminal/;
+    /festival-friends|jakarta-print|blok-m-print|urban-journey|design-lab\/landing|opening-jakarta|jakarta-diorama|workshop-book|memory-terminal/;
   for (const f of [
     ".vite/manifest.json",
     "sw.js",

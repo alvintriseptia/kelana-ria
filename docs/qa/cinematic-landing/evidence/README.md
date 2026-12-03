@@ -1,8 +1,6 @@
 # Browser review evidence
 
-Tested implementation `8f3e3913bd2a374f5950b6dccbeeb3afc47193eb` against main `ec47b64755a08d03ecbe0dc02a9a68e9adad84de`. Node 24.22.1, Linux, Chromium 156.0.8078.79. All interactions and device sizes below were exercised synthetically. Physical phones, assistive-technology users and real exploration sessions remain untested.
-
-The opening screenshots, five-viewport journey checks and internal cold-load profile were refreshed for the Blok M transit poster on Node 24.22.3. Catalog measurements and other chapter screenshots retain the earlier baseline. The journey checks exercise train movement on scroll at 390 px and its static reduced-motion equivalent at 430 px.
+The Festival Poster review combines PR #411 (`1b82f23`) with the Design Lab on main (`abe97b6`). The screenshots, journey assertions and internal opening profile were captured in Linux Chromium 156 on Node 24.22.3. Phone sizes are emulated.
 
 ## Rendered chapters
 
@@ -28,9 +26,9 @@ The opening screenshots, five-viewport journey checks and internal cold-load pro
 | Product destinations | Created a real local Hide & Seek lobby from the catalog, joined from the preview as another browser guest, resumed the saved room, and dismissed the local shortcut. Verified the Studio authentication gate, account and about dialogs, history, configured video and a synthetic install prompt. |
 | Failure paths | The loaded mission stayed usable offline. A missing image left its story and hotspot controls available. Reconnect and retry restored catalog editions. A disconnected browser closed the video. Cold offline entry to the internal Lab is outside the shell precache by design. |
 | Isolation | Public sourcemaps, manifest and generated service worker excluded the journey modules and review artwork. |
-| Runtime and repository checks | Five current API runtime-profile tests and all 67 Factory unit tests passed. |
+| Runtime and repository checks | All 67 Factory unit tests passed. |
 
-The opening primary CTA had a computed contrast ratio of 8.12 to 1. Visual inspection covered the rendered mobile and desktop chapters. Changes during review included protecting the mission’s gold-flame crop, placing the selected miniature ahead of long mobile descriptions, tracing the final chapter at the bottom of the document, and making image-failure and motion cleanup deterministic. [Journey results](journeys.json)
+The opening CTA measured 9.36:1 contrast. The edition covers support keyboard disclosure. The Monas sample exercises the same mission panel used in the gameplay Lab, including input focus and both answer outcomes. [Journey results](journeys.json)
 
 ## Cold-load measurements
 
@@ -38,8 +36,8 @@ Three fresh 390 × 844 Chromium contexts per surface, DPR 2, 4× CPU slowdown, 1
 
 | Surface | LCP | CLS | Transferred JavaScript |
 | --- | ---: | ---: | ---: |
-| Public catalog | 1.480 s | 0.000 | 48,196 B |
-| Internal opening | 1.088 s | 0.012 | 28,582 B |
+| Public catalog (earlier baseline) | 1.480 s | 0.000 | 48,196 B |
+| Festival Poster opening | 1.456 s | 0.017 | 60,330 B |
 
 The public catalog met its existing budgets of 2.5 s LCP, 0.10 CLS and 100 KiB of JavaScript. The preview’s journal photographs, workshop and horizon stayed off the opening’s request list. The diorama and nearby landmark detail were eligible for Chromium’s native lazy loading. These runs provide a baseline for the review build. [Catalog measurements](catalog-profile.json) · [Internal opening measurements](profile.json)
 

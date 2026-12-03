@@ -17,36 +17,45 @@
   "mode": "Isolated bundled internal entry, CDP encoded script transfer, no service worker",
   "runs": [
     {
-      "lcpMs": 1088,
-      "cls": 0.01176605497301331,
+      "lcpMs": 1532,
+      "cls": 0.017171678094578244,
       "artwork": [
+        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 28582
+      "transferredJsBytes": 60330
     },
     {
-      "lcpMs": 1368,
-      "cls": 0.011691771736735156,
+      "lcpMs": 1344,
+      "cls": 0.017171678094578244,
       "artwork": [
+        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 28582
+      "transferredJsBytes": 60330
     },
     {
-      "lcpMs": 964,
-      "cls": 0.011691771736735156,
+      "lcpMs": 1456,
+      "cls": 0.017171678094578244,
       "artwork": [
+        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/jakarta-print-CTRBEdG0.webp",
+        "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 28582
+      "transferredJsBytes": 60330
     }
   ],
   "median": {
-    "lcpMs": 1088,
-    "cls": 0.011691771736735156,
-    "transferredJsBytes": 28582
+    "lcpMs": 1456,
+    "cls": 0.017171678094578244,
+    "transferredJsBytes": 60330
   }
 }

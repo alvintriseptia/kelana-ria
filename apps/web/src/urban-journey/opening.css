@@ -1,97 +1,101 @@
-.uj .uj-poster {
-  display: block;
-  padding: 0;
-  min-height: 0;
-  background: var(--cream);
-  color: var(--forest);
+/* Campaign inks belong to this landing page; the gameplay sample uses the Lab palette. */
+.uj {
+  --paper: #fff2db;
+  --ink: #171615;
+  --blue: #1633bd;
+  --cream: #faf4e9;
 }
 .uj .uj-mast {
-  background-color: var(--forest);
+  position: sticky;
+  color: var(--ink);
+  background: var(--paper);
+  border-bottom: 1px solid var(--ink);
+  padding-inline: clamp(12px, 3vw, 60px);
+  min-height: 62px;
 }
-.uj-poster-print {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: clamp(110px, 10vw, 148px) var(--gutter) 5vw;
+.uj-mast::after { display: none; }
+.uj-mast .uj-wordmark, .uj-footer .uj-wordmark {
+  font: italic 1000 clamp(1.55rem, 2.6vw, 2.6rem)/1 "DM Sans Variable", sans-serif;
+  letter-spacing: -.075em;
 }
-.uj .uj-poster h1 {
+.uj-mast .uj-wordmark svg, .uj-mast .uj-word-dot, .uj-mast .uj-status { color: var(--blue); }
+.uj .uj-mast .uj-menu-toggle, .uj .festival-join {
+  border: 1px solid currentColor;
+  border-radius: 0;
+  padding-inline: 12px;
+}
+.uj .uj-festival { display: block; background: var(--paper); color: var(--ink); min-height: 0; padding: 0; }
+.festival-poster { display: grid; grid-template-columns: .84fr 1.16fr; align-items: stretch; }
+.festival-type {
+  padding: clamp(30px, 4.3vw, 82px) clamp(18px, 3.8vw, 78px);
+  align-self: center;
   position: relative;
   z-index: 1;
-  width: fit-content;
-  margin: 0;
-  font-size: clamp(64px, 6.7vw, 116px);
-  line-height: 0.92;
-  text-transform: uppercase;
 }
-.uj .uj-poster h1 em {
-  display: inline-block;
-  margin-block: 0.05em;
-  padding: 0 0.08em 0.04em;
-  color: var(--forest);
-  background: var(--lime);
-  transform: rotate(-3deg);
-}
-.uj-transit-art {
-  display: block;
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  width: 56%;
-  height: auto;
-}
-.uj-poster-band {
-  background: var(--forest);
-  color: var(--cream);
-  padding: 24px var(--gutter);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px 3vw;
-}
-.uj-poster-band .uj-hero-buttons {
+.uj .festival-type h1 {
+  color: var(--ink);
+  font: 1000 clamp(4.7rem, 8.8vw, 10.4rem)/.85 "DM Sans Variable", sans-serif;
+  letter-spacing: -.095em;
   margin: 0;
 }
-.uj .uj-poster-band p {
-  color: inherit;
-  max-width: 35ch;
+.festival-type h1 span { color: var(--blue); }
+.uj .festival-type p { color: var(--ink); max-width: 32ch; margin-top: 26px; }
+.festival-poster .festival-friends { min-width: 0; background: var(--paper); }
+.festival-friends img { aspect-ratio: 1.5; object-position: center 43%; }
+.uj .uj-festival .uj-btn { background: var(--blue); color: white; border-radius: 0; }
+.uj .uj-festival .uj-btn:hover { background: #0c206f; }
+.festival-editions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; padding: 5px 0; }
+.festival-editions summary {
+  display: flex; position: relative; isolation: isolate; overflow: hidden;
+  min-height: clamp(120px, 13vw, 225px); align-items: center;
+  padding: clamp(16px, 2.5vw, 48px); background: #1d35a7; color: white;
 }
-.uj .uj-poster-band .uj-btn,
-.uj .uj-poster-band .uj-ghost {
-  border-radius: 2px;
+.festival-editions details:nth-child(2) summary { background: #ae3417; }
+.festival-editions .uj-picture { position: absolute; inset: 0 0 0 40%; z-index: -1; }
+.festival-editions img { object-position: 50% 61%; }
+.festival-editions strong {
+  background: inherit; font: italic 700 clamp(1.8rem, 3.8vw, 4.6rem)/.95 Georgia,serif;
+  letter-spacing: -.055em; max-width: 7.5ch; padding: .08em .2em .16em 0;
 }
-.uj .uj-next-stop {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-  font-size: 14px;
+.festival-editions summary svg { background: var(--paper); color: var(--ink); position: absolute; right: 10px; top: 10px; padding: 4px; width: 28px; height: 28px; }
+.festival-editions summary:hover strong { text-decoration: underline; text-decoration-thickness: 2px; }
+.uj .uj-trail, .uj .uj-footer { background: #191919; }
+.uj .uj-world, .uj .uj-studio { background: var(--cream); color: var(--ink); }
+.uj .uj-world h2 em, .uj .uj-studio h2 em { color: var(--blue); }
+.uj .uj-crossroads { background: #eeeafa; color: #1c2045; }
+.uj .uj-crossroads h2 em { color: var(--blue); }
+.uj .uj-journal { background: #f8dec9; color: #44211a; }
+.uj .uj-journal h2 em { color: #8e311b; }
+.uj .uj-lead > span { display: none; }
+.uj .uj-lead { font-size: .82rem; letter-spacing: .1em; }
+.uj .festival-sample {
+  display: block; width: 100%; max-width: 440px; height: auto; margin: 0;
+  text-align: left; border: 1px solid var(--exp-forest);
 }
-.uj-next-stop svg {
-  width: 16px;
-}
+.festival-sample .exp-brief, .festival-sample .exp-sheet { max-height: none; }
+.uj .festival-sample :is(.exp-brief,.exp-sheet) h2 { font-size: 2rem; margin: 0; }
+.uj .festival-sample button.exp-primary { background: var(--exp-forest); border-bottom: 3px solid var(--exp-lime); }
+.uj .festival-sample button.exp-primary:disabled { color: #425e52; background: #e4e8dc; }
 @media (max-width: 760px) {
-  .uj-poster-print {
-    padding: 92px 0 0;
-  }
-  .uj .uj-poster h1 {
-    margin: 0 var(--gutter);
-    font-size: clamp(44px, 12.5vw, 76px);
-  }
-  .uj-transit-art {
-    position: relative;
-    width: 100%;
-    margin: -10px 0 -1px;
-  }
-  .uj-poster-band {
-    padding-block: 16px 8px;
-    gap: 9px;
-  }
-  .uj .uj-next-stop {
-    margin-left: 0;
-  }
+  .uj .uj-mast { gap: 6px; padding-block: max(6px, env(safe-area-inset-top)) 6px; min-height: 56px; }
+  .uj-mast .uj-nav-tools { gap: 6px; }
+  .uj-mast .uj-status { display: none; }
+  .uj-mast .uj-wordmark svg { width: 23px; }
+  .festival-poster { grid-template-columns: 1fr; }
+  .festival-type { display: contents; }
+  .uj .festival-type h1 { grid-row: 1; padding: 22px 5vw 13px; font-size: clamp(3.65rem, 14vw, 6rem); }
+  .festival-friends { grid-row: 2; height: clamp(200px, 56vw, 360px); }
+  .uj .festival-type p { margin: 12px 5vw 0; max-width: none; }
+  .festival-type .uj-hero-buttons { margin: 10px 5vw 12px; }
+  .festival-type .uj-btn { width: 100%; }
+  .festival-editions summary { min-height: 110px; padding: 12px; }
+  .festival-editions strong { font-size: clamp(1.55rem, 6vw, 2.6rem); }
+  .festival-editions summary svg { width: 23px; height: 23px; right: 6px; top: 6px; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .uj-transit-line {
-    stroke-dashoffset: 0.64;
-  }
-}
+
+.festival-editions summary { cursor: pointer; list-style: none; }
+.festival-editions summary::-webkit-details-marker { display: none; }
+.festival-editions details[open] summary svg { transform: rotate(45deg); }
+.festival-edition-copy { padding: 16px clamp(12px,2vw,32px); }
+.uj .festival-edition-copy p { color: var(--ink); }
+.festival-edition-copy a { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; text-decoration: underline; }

@@ -24,7 +24,7 @@ The API listens on 8787. Vite proxies same-origin API traffic to it. A different
 
 ## A short review walk
 
-1. In the opening, follow **Jelajahi peta Jakarta** to the city diorama. **Lihat Cara Bermain** jumps to the example mission. Scroll from the opening to move the MRT along the viaduct and trace the Blok M route. Use **Menu** to choose any chapter.
+1. Open either edition cover to read its introduction. **Lihat permainan** opens the catalog. **Punya kode?** opens the shared join dialog. Use **Menu** to choose a chapter.
 2. Select one of the three numbered locations in the city. Read its story below the model. Try keyboard Tab and Enter as well as touch.
 3. Inspect Monas, answer the clue, and read the story. Compare both answers, try replay, or skip. Mission state is local to the mounted page. The fact about the flame is sourced from [Jakarta Tourism](https://enjoy.jakarta.go.id/article/monumen-nasional-monas).
 4. Switch between the transit and landmark paths. The available edition links come from the running catalog API. With the current official local seed, two Hide & Seek editions are listed. Rediscover Blok M remains in field verification, tracked by [#339](https://github.com/alvintriseptia/kelana-ria/issues/339).
@@ -33,11 +33,11 @@ The API listens on 8787. Vite proxies same-origin API traffic to it. A different
 
 ## Decisions
 
-The first scene is a flat transit poster. A reversible scroll-linked train and lime route lead from Blok M into the city chapter. The reduced-motion poster shows the complete route immediately. The tutorial asks one observation question with a generous reveal for either answer. Discovery is the entire reward.
+The opening uses the Festival Poster direction with cobalt and orange screen prints, live typography, and equal space for Jakarta Edition and Rediscover Blok M. Each cover expands with a keyboard or touch. A matching published catalog title links to its pack and version. Other covers lead to the adventure selector.
 
-The crossroads reuses the same model-making materials at object scale. A change of format changes the miniature, map plate, description and edition destinations together. The journal gives the story a quieter photographic interval. In the workshop, an independent sketch leaf shows how observing a detail can lead to writing a mission. The final aerial view returns the visitor to the real city.
+The Monas observation uses the gameplay Lab's `MissionPanel` and Nature Green styling. The local example accepts “api”, “nyala api”, “lidah api” and “obor”. Both outcomes return to the map. Completing the example changes no room or score.
 
-The expressive profile keeps the approved forest, lime, cream, gold and navy palette with DM Sans and Barlow Condensed. The live headline highlights Kamu with a single angled lime strip. Forest ink, a hatched gold sun and independent vector layers carry the print composition across desktop and mobile. Native document scrolling, native fragment links and native menu dialog behavior keep every chapter reachable.
+The four later chapters use format-specific miniatures, a photographic journal, the creator's sketchbook and a closing panorama. Native chapter links and the menu provide direct access throughout.
 
 ## Implementation boundary
 

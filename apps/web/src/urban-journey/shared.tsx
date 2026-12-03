@@ -12,6 +12,10 @@ export const chapters = [
 ] as const;
 
 export type Artwork = {
+  friends: string;
+  friendsMobile: string;
+  jakartaPrint: string;
+  blokMPrint: string;
   diorama: string;
   dioramaMobile: string;
   monument: string;
@@ -142,22 +146,6 @@ export function useJourneyMotion() {
           if (cancelled) return;
           handle = mountLandingGsap(root!, ({ gsap, reducedMotion }) => {
             if (reducedMotion) return;
-            const travel = gsap.timeline({
-              defaults: { ease: "none" },
-              scrollTrigger: {
-                trigger: ".uj-opening",
-                start: "top top",
-                end: "bottom 35%",
-                scrub: true,
-              },
-            });
-            travel.fromTo(".uj-transit-train", { x: 0 }, { x: 86 }, 0);
-            travel.fromTo(
-              ".uj-transit-line",
-              { strokeDashoffset: 0.64 },
-              { strokeDashoffset: 0 },
-              0,
-            );
             gsap.fromTo(
               ".uj-world-model .uj-picture",
               { scale: 1.065 },

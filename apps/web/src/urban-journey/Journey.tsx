@@ -14,6 +14,7 @@ import { Navigation, Trail } from "./Navigation";
 import { Crossroads, Mission, World } from "./Explore";
 import { Opening } from "./Opening";
 import "./journey.css";
+import "./opening.css";
 
 const memories = [
   [
@@ -41,9 +42,9 @@ function Journal({ art }: { art: Artwork }) {
       <div>
         <Lead n="05" text="Jurnal petualangan" />
         <h2 id="uj-journal-title">
-          Yang dibawa pulang <em>bukan cuma kemenangan.</em>
+          Cerita dari <em>jalan pulang.</em>
         </h2>
-        <p>Berkelana bersama. Berbagi ria.</p>
+        <p>Buka lembar jurnal untuk melihat kota lewat mata teman seperjalanan.</p>
         <div class="uj-journal-nav">
           <button
             aria-label="Foto sebelumnya"
@@ -119,8 +120,7 @@ function Studio({ art }: { art: Artwork }) {
       <div class="uj-studio-copy">
         <Lead n="06" text="Studio Kreator" />
         <h2 id="uj-studio-title">
-          Setiap kota punya cerita.{" "}
-          <em>Setiap orang bisa menciptakan petualangan.</em>
+          Tempat mana yang <em>kamu hafal?</em>
         </h2>
         <p>
           Tandai lokasi yang kamu kenal, tulis misinya, lalu ajak teman
@@ -230,7 +230,7 @@ export function Journey({
     <div ref={root} class="uj">
       <Navigation active={active} actions={actions} />
       <main>
-        <Opening />
+        <Opening art={art} editions={actions.editions} />
         <Trail active={active} />
         {actions.resume && (
           <aside class="uj-resume">
@@ -258,9 +258,7 @@ export function Journey({
           <div class="uj-closing-copy">
             <Lead n="07" text="Cakrawala baru" />
             <h2 id="uj-closing-title">
-              Cerita kami berakhir.
-              <br />
-              <em>Kelanamu baru dimulai.</em>
+              Sudah tahu mau<br /> <em>ajak siapa?</em>
             </h2>
             <a class="uj-btn" href="/catalog">
               Mulai Kelanamu <Icon name="arrow" />

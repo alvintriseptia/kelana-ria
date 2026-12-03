@@ -10,7 +10,13 @@ import cyclists from "./art/memory-cyclists.webp";
 import workshop from "./art/workshop-book.webp";
 import closing from "./art/closing-merdeka.webp";
 
+import friends from "./art/festival-friends.webp";
+import friendsMobile from "./art/festival-friends-mobile.webp";
+import jakartaPrint from "./art/jakarta-print.webp";
+import blokMPrint from "./art/blok-m-print.webp";
+
 export const reviewArt: Artwork = {
+  friends, friendsMobile, jakartaPrint, blokMPrint,
   diorama,
   dioramaMobile,
   monument,

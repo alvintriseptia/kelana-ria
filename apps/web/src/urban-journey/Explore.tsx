@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useState } from "preact/hooks";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import {
   Icon,
@@ -7,6 +7,8 @@ import {
   type Artwork,
   type ProductActions,
 } from "./shared";
+
+import { MissionPanel, type MissionState } from "../experience/ClaimExperience";
 
 const places = [
   {
@@ -94,19 +96,12 @@ export function World({ art }: { art: Artwork }) {
   );
 }
 export function Mission({ art }: { art: Artwork }) {
-  const [phase, setPhase] = useState<"start" | "question" | "answer">("start");
-  const [correct, setCorrect] = useState(false);
-  const panel = useRef<HTMLDivElement>(null);
-  const first = useRef(true);
-  useLayoutEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    panel.current
-      ?.querySelector<HTMLElement>("[data-focus]")
-      ?.focus({ preventScroll: true });
-  }, [phase]);
+  const [phase, setPhase] = useState<MissionState>("brief");
+  const [answer, setAnswer] = useState("");
+  function reset() {
+    setAnswer("");
+    setPhase("brief");
+  }
   return (
     <section
       id="misi"
@@ -120,70 +115,33 @@ export function Mission({ art }: { art: Artwork }) {
           <Icon name="pin" /> Monumen Nasional, Jakarta Pusat
         </span>
       </div>
-      <div class="uj-mission-copy" ref={panel}>
+      <div class="uj-mission-copy">
         <Lead n="03" text="Misi pertama" />
-        <h2 id="uj-mission-title">
-          Baca jejak di <em>puncak Monas.</em>
-        </h2>
-        <div class="uj-mission-state" key={phase}>
-          {phase === "start" ? (
-            <>
-              <p>
-                Pernah melihat bentuk emas di ujung tugu? Coba satu misi
-                pengamatan singkat sebelum mulai bermain.
-              </p>
-              <button
-                class="uj-btn"
-                data-focus
-                onClick={() => setPhase("question")}
-              >
-                <Icon name="compass" /> Periksa Monas
-              </button>
-            </>
-          ) : phase === "question" ? (
-            <>
-              <h3 data-focus tabIndex={-1}>
-                Bentuk apa yang kamu lihat di puncaknya?
-              </h3>
-              <p>
-                Perhatikan siluet emas yang menjulang di atas pelataran pandang.
-              </p>
-              <div class="uj-choices">
-                {["Lidah api", "Daun palma", "Sayap burung"].map((a, i) => (
-                  <button
-                    key={a}
-                    onClick={() => {
-                      setCorrect(i === 0);
-                      setPhase("answer");
-                    }}
-                  >
-                    {a}
-                    <Icon name="arrow" />
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <h3 data-focus tabIndex={-1}>
-                {correct
-                  ? "Tepat, itu lidah api!"
-                  : "Coba lihat lagi. Itu lidah api."}
-              </h3>
-              <p>
-                Nyala di puncak Monas melambangkan semangat perjuangan rakyat
-                Indonesia meraih kemerdekaan.
-              </p>
-              <button class="uj-btn" onClick={() => setPhase("start")}>
-                Ulangi misi <Icon name="back" />
-              </button>
-            </>
-          )}
+        <h2 id="uj-mission-title">Coba baca <em>petunjuknya.</em></h2>
+        <div class="exp-play festival-sample">
+          <MissionPanel visible mission={{
+            location: "Puncak Monas",
+            status: "Misi pengamatan",
+            preview: "Amati foto Monas. Ada satu detail emas di ujung tugu.",
+            phase, response: answer, canStart: true,
+            step: { title: "Amati siluet emas", inputMode: "text", prompt: "Bentuk apa yang terlihat di puncak Monas?" },
+            message: phase === "confirmed"
+              ? "Tepat! Lidah api melambangkan semangat perjuangan rakyat Indonesia."
+              : phase === "rejected" ? "Perhatikan lagi bentuk nyala api di atas pelataran pandang." : "",
+            onStart: () => setPhase("answer"),
+            onResponse: setAnswer,
+            onSubmit: () => setPhase(/^(?:lidah api|nyala api|api|obor)$/i.test(answer.trim()) ? "confirmed" : "rejected"),
+            onReturn: () => {
+              reset();
+              window.location.hash = "dunia";
+              document.getElementById("dunia")?.focus({preventScroll:true});
+            },
+          }} />
         </div>
         <div class="uj-mission-foot">
           <small>Contoh misi · tanpa progres permainan</small>
           <a href="#jalur">
-            {phase === "answer" ? "Lanjutkan" : "Lewati misi"}{" "}
+            {phase === "confirmed" ? "Lanjutkan" : "Lewati misi"}{" "}
             <Icon name="arrow" />
           </a>
         </div>
@@ -195,12 +153,12 @@ const paths = [
   {
     id: "hide-and-seek",
     name: "Hide & Seek",
-    copy: "Satu tim bersembunyi di jaringan transit. Tim lain membaca petunjuk, menyusun strategi, dan memilih stasiun berikutnya.",
+    copy: "Main berdua. Satu teman bersembunyi, yang lain memilih petunjuk dan rute pencarian. Lalu tukar peran.",
   },
   {
     id: "claim-the-city",
     name: "Claim the City",
-    copy: "Susuri landmark, temukan cerita setempat, dan selesaikan misi. Pilih wilayah yang ingin diperjuangkan bersama timmu.",
+    copy: "Susuri landmark, temukan cerita setempat, dan selesaikan misi. Pilih landmark yang ingin dikuasai timmu.",
   },
 ] as const;
 export function Crossroads({

@@ -34,11 +34,11 @@
     }
   ],
   "passed": [
-    "Seven chapter jumps, opening city-map link, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
+    "Seven chapter jumps, edition covers, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
     "Install capability event, about dialog, history destination and primary CTA contrast",
     "Catalog to real local lobby, guest join by code, resume, dismissal, Studio, account, invalid join and focus restoration",
     "Opt-in video and offline close, offline mission, reconnect, failed artwork with hotspots, catalog retry",
     "Motion unmount and public manifest, sourcemaps, worker isolation"
   ],
-  "primaryContrast": 8.12
+  "primaryContrast": 9.36
 }

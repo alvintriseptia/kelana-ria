@@ -38,7 +38,7 @@ export function Navigation({
           aria-label="Kelana Ria, kembali ke pembuka"
         >
           <Wordmark />
-          <span class="uj-tagline">Berkelana dengan Ria</span>
+
         </a>
         <nav class="uj-nav-links" aria-label="Navigasi utama">
           <a href="#dunia">Dunia Kelana</a>
@@ -54,9 +54,7 @@ export function Navigation({
               0{active + 1}/07
             </small>
           )}
-          <a class="uj-catalog" href="/catalog">
-            Katalog <Icon name="northeast" />
-          </a>
+          <button class="festival-join" onClick={actions.join}>Punya kode?</button>
           <button
             ref={opener}
             class="uj-menu-toggle"
