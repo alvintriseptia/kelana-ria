@@ -1,4 +1,4 @@
-import type { Artwork } from "../../urban-journey/shared";
+import type { Artwork } from "./shared";
 import diorama from "./art/jakarta-diorama.webp";
 import dioramaMobile from "./art/jakarta-diorama-mobile.webp";
 import monument from "./art/monas-detail.webp";
@@ -15,7 +15,7 @@ import friendsMobile from "./art/festival-friends-mobile.webp";
 import jakartaPrint from "./art/jakarta-print.webp";
 import blokMPrint from "./art/blok-m-print.webp";
 
-export const reviewArt: Artwork = {
+export const landingArt: Artwork = {
   friends, friendsMobile, jakartaPrint, blokMPrint,
   diorama,
   dioramaMobile,

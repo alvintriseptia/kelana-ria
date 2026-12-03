@@ -14,48 +14,48 @@
     "cache": "Fresh browser context for each navigation (empty storage and SW), page HTTP cache disabled",
     "throttling": "Chromium DevTools page target"
   },
-  "mode": "Isolated bundled internal entry, CDP encoded script transfer, no service worker",
+  "mode": "Production homepage, CDP encoded script transfer, no service worker",
   "runs": [
     {
-      "lcpMs": 1532,
-      "cls": 0.017171678094578244,
+      "lcpMs": 2308,
+      "cls": 0.00006335241392854654,
       "artwork": [
-        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
         "/assets/jakarta-print-CTRBEdG0.webp",
         "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 60330
+      "transferredJsBytes": 104211
     },
     {
-      "lcpMs": 1344,
-      "cls": 0.017171678094578244,
+      "lcpMs": 2232,
+      "cls": 0.00006335241392854654,
       "artwork": [
-        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
         "/assets/jakarta-print-CTRBEdG0.webp",
         "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 60330
+      "transferredJsBytes": 104211
     },
     {
-      "lcpMs": 1456,
-      "cls": 0.017171678094578244,
+      "lcpMs": 2788,
+      "cls": 0.00006335241392854654,
       "artwork": [
-        "/assets/festival-friends-mobile-BXmg4Pik.webp",
+        "/assets/festival-friends-mobile-m6ZfFhTh.webp",
         "/assets/jakarta-print-CTRBEdG0.webp",
         "/assets/blok-m-print-CpX6StJi.webp",
         "/assets/jakarta-diorama-mobile-B3iTYJMy.webp",
         "/assets/monas-detail-B0fTBSbX.webp"
       ],
-      "transferredJsBytes": 60330
+      "transferredJsBytes": 104211
     }
   ],
   "median": {
-    "lcpMs": 1456,
-    "cls": 0.017171678094578244,
-    "transferredJsBytes": 60330
+    "lcpMs": 2308,
+    "cls": 0.00006335241392854654,
+    "transferredJsBytes": 104211
   }
 }

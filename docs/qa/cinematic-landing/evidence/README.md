@@ -1,6 +1,6 @@
 # Browser review evidence
 
-The Festival Poster review combines PR #411 (`1b82f23`) with the Design Lab on main (`abe97b6`). The screenshots, journey assertions and internal opening profile were captured in Linux Chromium 156 on Node 24.22.3. Phone sizes are emulated.
+The Festival Poster review combines PR #411 (`1b82f23`) with the Design Lab on main (`abe97b6`). The screenshots, journey assertions and homepage profile were captured in Linux Chromium 156 on Node 24.22.3. Phone sizes are emulated.
 
 ## Rendered chapters
 
@@ -25,22 +25,22 @@ The Festival Poster review combines PR #411 (`1b82f23`) with the Design Lab on m
 | Interaction and recovery | Verified landmark selection, correct and incorrect answers, replay, skip, format switching, journal turns, sketchbook, chapter progress, Escape and focus restoration. Verified reduced-motion state and zero remaining ScrollTriggers after unmount. |
 | Product destinations | Created a real local Hide & Seek lobby from the catalog, joined from the preview as another browser guest, resumed the saved room, and dismissed the local shortcut. Verified the Studio authentication gate, account and about dialogs, history, configured video and a synthetic install prompt. |
 | Failure paths | The loaded mission stayed usable offline. A missing image left its story and hotspot controls available. Reconnect and retry restored catalog editions. A disconnected browser closed the video. Cold offline entry to the internal Lab is outside the shell precache by design. |
-| Isolation | Public sourcemaps, manifest and generated service worker excluded the journey modules and review artwork. |
+| Isolation | The production manifest excluded the Design Lab entry. The generated service worker excluded the landing entry and artwork. |
 | Runtime and repository checks | All 67 Factory unit tests passed. |
 
 The opening CTA measured 9.36:1 contrast. The edition covers support keyboard disclosure. The Monas sample exercises the same mission panel used in the gameplay Lab, including input focus and both answer outcomes. [Journey results](journeys.json)
 
 ## Cold-load measurements
 
-Three fresh 390 × 844 Chromium contexts per surface, DPR 2, 4× CPU slowdown, 150 ms latency, 1.6 Mbps down and 750 kbps up. Medians follow the repository profile. The public catalog measurement includes service-worker transfers. The isolated review bundle measures initial page-script transfer with the worker disabled. The two figures describe different entry points.
+Three fresh 390 × 844 Chromium contexts per surface, DPR 2, 4× CPU slowdown, 150 ms latency, 1.6 Mbps down and 750 kbps up. Medians follow the repository profile. The public catalog measurement includes service-worker transfers. The production homepage profile measures initial script transfer with the worker disabled. The two figures describe different entry points.
 
 | Surface | LCP | CLS | Transferred JavaScript |
 | --- | ---: | ---: | ---: |
 | Public catalog (earlier baseline) | 1.480 s | 0.000 | 48,196 B |
-| Festival Poster opening | 1.456 s | 0.017 | 60,330 B |
+| Festival Poster homepage | 2.308 s | <0.001 | 104,211 B |
 
-The public catalog met its existing budgets of 2.5 s LCP, 0.10 CLS and 100 KiB of JavaScript. The preview’s journal photographs, workshop and horizon stayed off the opening’s request list. The diorama and nearby landmark detail were eligible for Chromium’s native lazy loading. These runs provide a baseline for the review build. [Catalog measurements](catalog-profile.json) · [Internal opening measurements](profile.json)
+The public catalog met its existing budgets of 2.5 s LCP, 0.10 CLS and 100 KiB of JavaScript. The homepage’s journal photographs, workshop and horizon stayed off the opening’s request list. The diorama and nearby landmark detail were eligible for Chromium’s native lazy loading. These runs provide a baseline for the review build. [Catalog measurements](catalog-profile.json) · [Internal opening measurements](profile.json)
 
 ## Remaining evidence
 
-Review final place accuracy and source permissions with the art owner, including the generated monument and transit studies. The workshop currently combines its tabletop and model in one photographic plate. Test outdoor contrast, real-device motion, installed PWA lifecycle and first-time visitor comprehension before the public integration decision.
+Review final place accuracy and source permissions with the art owner, including the generated monument and transit studies. The workshop currently combines its tabletop and model in one photographic plate. Test outdoor contrast, real-device motion, installed PWA lifecycle and first-time visitor comprehension before release.

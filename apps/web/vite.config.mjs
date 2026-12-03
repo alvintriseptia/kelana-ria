@@ -20,7 +20,7 @@ async function writeShellWorker(directory) {
     if (!chunk) return;
     visited.add(key);
     for (const file of [chunk.file, ...(chunk.css ?? []), ...(chunk.assets ?? [])]) {
-      paths.add("/" + file);
+      if (!/^assets\/festival-friends(?:-mobile)?-/.test(file)) paths.add("/" + file);
     }
     for (const dependency of chunk.imports ?? []) visit(dependency);
   }

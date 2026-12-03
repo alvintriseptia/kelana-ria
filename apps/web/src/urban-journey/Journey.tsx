@@ -230,11 +230,9 @@ export function Journey({
     <div ref={root} class="uj">
       <Navigation active={active} actions={actions} />
       <main>
-        <Opening art={art} editions={actions.editions} />
-        <Trail active={active} />
         {actions.resume && (
-          <aside class="uj-resume">
-            <strong>{actions.resume.title}</strong>
+          <aside class="uj-resume" aria-label="Permainan sedang berlangsung" data-testid="resume-room-banner">
+            <strong>{actions.resume.title} · Ruang {actions.resume.code}</strong>
             <a href={actions.resume.href}>
               Lanjutkan permainan <Icon name="arrow" />
             </a>
@@ -243,6 +241,8 @@ export function Journey({
             </button>
           </aside>
         )}
+        <Opening art={art} editions={actions.editions} />
+        <Trail active={active} />
         <World art={art} />
         <Mission art={art} />
         <Crossroads actions={actions} art={art} />

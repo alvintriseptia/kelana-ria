@@ -40,7 +40,7 @@ export type ProductActions = {
   account: () => void;
   join: () => void;
   about: () => void;
-  resume?: { title: string; href: string; dismiss: () => void };
+  resume?: { title: string; code: string; href: string; dismiss: () => void };
   install: (el: HTMLElement | null) => void;
 };
 
@@ -123,7 +123,7 @@ export function Picture({
         src={src}
         alt={alt}
         loading={eager ? "eager" : "lazy"}
-        fetchPriority={eager ? "high" : "auto"}
+        fetchPriority={eager ? "high" : "low"}
         decoding="async"
         onLoad={() => setFailed(false)}
         onError={() => setFailed(true)}

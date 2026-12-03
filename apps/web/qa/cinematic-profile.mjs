@@ -1,42 +1,21 @@
-// Bundle the internal entry in a temporary directory. It never enters the public build.
+// Measure the production home page with a cold phone profile.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { build, preview } from "vite";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { phoneOptions, profile } from "./profile.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const directory = await mkdtemp(join(tmpdir(), "kelana-journey-"));
 const resultDir = join(root, "qa-results/cinematic-landing");
 await mkdir(resultDir, { recursive: true });
-const api = createSoloServer({ databasePath: ":memory:" });
+const api = createSoloServer({ databasePath: ":memory:", staticDir: join(root, "dist") });
 api.listen(0, "127.0.0.1");
 await once(api, "listening");
-let server, browser;
+let browser;
 try {
-  const config = {
-    configFile: false,
-    root,
-    logLevel: "warn",
-    build: {
-      outDir: directory,
-      rolldownOptions: { input: join(root, "design-lab/landing/index.html") },
-    },
-  };
-  await build(config);
-  server = await preview({
-    ...config,
-    preview: {
-      host: "127.0.0.1",
-      port: 0,
-      proxy: { "/api": "http://127.0.0.1:" + api.address().port },
-    },
-  });
   browser = await chromium.launch({
     channel: "chromium",
     executablePath: process.env.CHROMIUM_PATH || undefined,
@@ -96,11 +75,7 @@ try {
       cdp.on("Network.loadingFinished", (e) => {
         if (scripts.has(e.requestId)) transferredJsBytes += e.encodedDataLength;
       });
-      await page.goto(
-        "http://127.0.0.1:" +
-          server.httpServer.address().port +
-          "/design-lab/landing/",
-      );
+      await page.goto("http://127.0.0.1:" + api.address().port + "/");
       await page.locator(".uj-opening h1").waitFor();
       await page.evaluate(() => document.fonts.ready);
       await page.waitForLoadState("networkidle");
@@ -128,7 +103,7 @@ try {
   const result = {
     browser: browser.version(),
     profile,
-    mode: "Isolated bundled internal entry, CDP encoded script transfer, no service worker",
+    mode: "Production homepage, CDP encoded script transfer, no service worker",
     runs,
     median: {
       lcpMs: median("lcpMs"),
@@ -143,7 +118,5 @@ try {
   );
 } finally {
   await browser?.close();
-  await server?.close();
   await new Promise((resolve) => api.close(resolve));
-  await rm(directory, { recursive: true, force: true });
 }

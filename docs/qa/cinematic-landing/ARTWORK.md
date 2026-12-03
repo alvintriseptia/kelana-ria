@@ -1,6 +1,6 @@
 # Artwork manifest and replacement guide
 
-The creative owner is the Kelana Ria design team. Sources below distinguish commissioned-art dependencies, generated review studies, licensed photography, and original interface graphics. The internal adapter in `apps/web/src/design-lab/landing/art.ts` is the single binding between files and chapter components. All current raster files live in its sibling `art/` folder. The public application has no reference to this folder.
+The creative owner is the Kelana Ria design team. Sources below distinguish commissioned-art dependencies, generated review studies, licensed photography, and original interface graphics. The artwork registry at `apps/web/src/urban-journey/art.ts` binds each file to its chapter. Raster files live in its sibling `art/` folder.
 
 | Slot and current files | Provenance and use | Replacement brief |
 | --- | --- | --- |

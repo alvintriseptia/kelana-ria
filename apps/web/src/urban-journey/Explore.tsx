@@ -8,7 +8,7 @@ import {
   type ProductActions,
 } from "./shared";
 
-import { MissionPanel, type MissionState } from "../experience/ClaimExperience";
+import { MissionPanel, type MissionState } from "../experience/MissionPanel";
 
 const places = [
   {

@@ -4,43 +4,12 @@ import { mkdir, readFile, writeFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
-import { createServer } from "vite";
 import { createSoloServer } from "../../api/dist/index.js";
 import { contrastRatio } from "./contrast.mjs";
 import { openEdition } from "./catalog.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const output = join(root, "qa-results/cinematic-landing");
-await mkdir(output, { recursive: true });
-const api = createSoloServer({
-  databasePath: ":memory:",
-  allowSimulatedLocation: true,
-  allowSandboxAuthOtp: true,
-  demoVideoYoutubeId: "K3lAnA_R1a0",
-});
-api.listen(0, "127.0.0.1");
-await once(api, "listening");
-const server = await createServer({
-  root,
-  server: {
-    host: "127.0.0.1",
-    port: 0,
-    proxy: { "/api": "http://127.0.0.1:" + api.address().port },
-  },
-});
-await server.listen();
-const base = "http://127.0.0.1:" + server.httpServer.address().port;
-const preview = base + "/design-lab/landing/";
-const browser = await chromium.launch({
-  channel: "chromium",
-  executablePath: process.env.CHROMIUM_PATH || undefined,
-});
-const report = {
-  browser: browser.version(),
-  mode: "Synthetic Chromium, local in-memory API",
-  viewports: [],
-  passed: [],
-};
 const chapters = [
   "pembuka",
   "dunia",
@@ -54,9 +23,11 @@ const button = (page, name) => page.getByRole("button", { name, exact: true });
 const menu = (page) => button(page, "Buka menu");
 const active = (page, selector) =>
   page.waitForFunction((s) => document.activeElement?.matches(s), selector);
-async function open(page) {
-  await page.goto(preview);
+async function open(page, origin) {
+  const response = await page.goto(origin);
+  assert.equal(response.status(), 200);
   await page.locator(".uj-opening h1").waitFor();
+  assert.equal(await page.locator("main:visible").count(), 1);
   await page.evaluate(() => document.fonts.ready);
 }
 async function jump(page, id) {
@@ -95,7 +66,14 @@ async function dimensions(page) {
   });
   assert.deepEqual(errors, []);
 }
-try {
+export async function exerciseCinematicLanding(browser, origin) {
+  await mkdir(output, { recursive: true });
+  const report = {
+    browser: browser.version(),
+    mode: "Synthetic Chromium, production web bundle and local in-memory API",
+    viewports: [],
+    passed: [],
+  };
   for (const [width, height] of [
     [320, 640],
     [390, 844],
@@ -116,7 +94,7 @@ try {
       page.setDefaultTimeout(7000);
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await open(page);
+      await open(page, origin);
       assert.deepEqual(
         await page
           .locator("main > section")
@@ -134,6 +112,7 @@ try {
               .locator("#" + id + " .uj-picture img")
               .first()
               .evaluate((img) => img.decode());
+          if (id === "misi") await page.locator(".festival-sample .exp-primary").waitFor();
           await page.screenshot({
             path: join(output, width + "-" + id + ".jpg"),
             type: "jpeg",
@@ -227,8 +206,8 @@ try {
     "Seven chapter jumps, edition covers, hotspots, answers, replay, skip, format availability, journal, keyboard/focus, reduced motion and 44px controls at five sizes",
   );
 
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
-  await open(page);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  await open(page, origin);
   report.primaryContrast = Number(
     (await contrastRatio(page.locator(".uj-hero-buttons .uj-btn"))).toFixed(2),
   );
@@ -254,7 +233,7 @@ try {
   await page.getByRole("link", { name: "Riwayat & rekap" }).click();
   await page.waitForURL("**/?recaps=1");
   await page.locator("#play h1, #play h2").first().waitFor();
-  await open(page);
+  await open(page, origin);
   report.passed.push(
     "Install capability event, about dialog, history destination and primary CTA contrast",
   );
@@ -280,14 +259,14 @@ try {
   await openEdition(page, "hide-and-seek");
   await button(page, "Main Grup").click();
   const code = (await page.getByTestId("lobby-room-code").innerText()).trim();
-  await open(page);
+  await open(page, origin);
   await page.locator(".uj-resume a").click();
   await page.getByTestId("lobby-invite-card").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("room"), code);
   const guest = await browser.newPage({
     viewport: { width: 320, height: 640 },
   });
-  await open(guest);
+  await open(guest, origin);
   await menu(guest).click();
   await button(guest.locator(".uj-menu"), "Gabung dengan kode").click();
   await guest.locator("#cat-join-code").fill(code);
@@ -297,7 +276,7 @@ try {
     (await guest.getByTestId("lobby-room-code").innerText()).trim(),
     code,
   );
-  await open(page);
+  await open(page, origin);
   await button(page, "Tutup sesi tersimpan").click();
   assert.equal(await page.locator(".uj-resume").count(), 0);
   report.passed.push(
@@ -342,26 +321,22 @@ try {
   );
 
   await page.locator(".uj[data-landing-gsap=active]").waitFor();
-  // Exercise the same unmount used on real pagehide without destroying the JS realm.
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new PageTransitionEvent("pagehide", { persisted: false }),
-    ),
-  );
+  await page.locator(".uj-hero-buttons a").click();
+  await page.waitForURL("**/catalog");
+  await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
   assert.equal(await page.locator(".uj").count(), 0);
-  assert.equal(
-    await page.evaluate(async () => {
-      const entry = performance
-        .getEntriesByType("resource")
-        .find((e) => /gsap_ScrollTrigger.*\.js/.test(e.name));
-      if (!entry) throw Error("ScrollTrigger module missing");
-      const { ScrollTrigger } = await import(entry.name);
-      return ScrollTrigger.getAll().length;
-    }),
-    0,
-  );
+  await page.goBack();
+  await page.locator(".uj-opening h1").waitFor();
+  await page.goto(origin + "/#misi");
+  await page.waitForFunction(() => document.getElementById("misi")?.getBoundingClientRect().top < 180);
+  await page.locator(".festival-sample .exp-primary").click();
+  await page.getByLabel("Jawaban observasi").fill("Api");
+  await page.locator('.uj-menu-toggle').click();
+  await page.locator('.uj-menu nav a[href="#jurnal"]').click();
+  await page.goBack();
+  assert.equal(await page.getByLabel("Jawaban observasi").inputValue(), "Api");
   const excluded =
-    /festival-friends|jakarta-print|blok-m-print|urban-journey|design-lab\/landing|opening-jakarta|jakarta-diorama|workshop-book|memory-terminal/;
+    /design-lab\/landing/;
   for (const f of [
     ".vite/manifest.json",
     "sw.js",
@@ -375,16 +350,34 @@ try {
       f,
     );
   }
-  report.passed.push(
-    "Motion unmount and public manifest, sourcemaps, worker isolation",
+  assert.doesNotMatch(
+    await readFile(join(root, "dist/sw.js"), "utf8"),
+    /landing-page|festival-friends|landing-gsap|jakarta-print|blok-m-print/,
   );
+  assert.equal((await fetch(origin + "/design-lab/landing/")).status, 404);
+  report.passed.push("Landing unmount, chapter history, deep links and service worker isolation");
   console.log(JSON.stringify(report, null, 2));
-  await writeFile(
-    join(output, "journeys.json"),
-    JSON.stringify(report, null, 2) + "\n",
-  );
-} finally {
-  await browser.close();
-  await server.close();
-  await new Promise((resolve) => api.close(resolve));
+  await writeFile(join(output, "journeys.json"), JSON.stringify(report, null, 2) + "\n");
+}
+
+if (import.meta.main) {
+  const api = createSoloServer({
+    databasePath: ":memory:",
+    staticDir: join(root, "dist"),
+    allowSimulatedLocation: true,
+    allowSandboxAuthOtp: true,
+    demoVideoYoutubeId: "K3lAnA_R1a0",
+  });
+  api.listen(0, "127.0.0.1");
+  await once(api, "listening");
+  const browser = await chromium.launch({
+    channel: "chromium",
+    executablePath: process.env.CHROMIUM_PATH || undefined,
+  });
+  try {
+    await exerciseCinematicLanding(browser, "http://127.0.0.1:" + api.address().port);
+  } finally {
+    await browser.close();
+    await new Promise(resolve => api.close(resolve));
+  }
 }

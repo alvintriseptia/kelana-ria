@@ -9,10 +9,10 @@ export function Opening({ art, editions }: { art: Artwork; editions?: EditionLin
     <section id="pembuka" tabIndex={-1} class="uj-opening uj-festival" aria-labelledby="uj-hero-title">
       <div class="festival-poster">
         <div class="festival-type">
-          <h1 id="uj-hero-title">Main ke<br />luar, yuk<span>.</span></h1>
+          <h1 id="uj-hero-title" tabIndex={-1}>Main ke<br />{" "}luar, yuk<span>.</span></h1>
           <p>Jelajahi kota dan pecahkan petunjuk bareng teman.</p>
           <div class="uj-hero-buttons">
-            <a class="uj-btn" href="/catalog">Lihat permainan <Icon name="northeast" /></a>
+            <a class="uj-btn" href="/catalog" data-testid="landing-choose-game">Lihat permainan <Icon name="northeast" /></a>
           </div>
         </div>
         <Picture className="festival-friends" src={art.friends} mobile={art.friendsMobile} eager
