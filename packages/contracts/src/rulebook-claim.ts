@@ -510,12 +510,15 @@ export type ClaimRoomPayloadResponse = {
 
 
 // Foundation teams-only draft, lobby and challenge contracts.
+export type ClaimTeamOwnershipPolicy = "contestable" | "first-claim";
+
 export type ClaimTeamRules = {
   minTeams: number;
   maxTeams: number;
   minTeamSize: number;
   maxTeamSize: number;
   durationMs: number;
+  ownershipPolicy?: ClaimTeamOwnershipPolicy;
 };
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
@@ -549,10 +552,11 @@ export type ClaimTabletopManifestInput = {
   routes: { from: string; to: string; path: GeoCoordinate[] }[];
   challenges?: { landmarkId: string; durationMs: number; successProbability: number }[];
 };
-export type ClaimTeamRoomInfo =
+export type ClaimTeamRoomInfo = { ownershipPolicy?: ClaimTeamOwnershipPolicy } & (
   | { mode: "real-gps"; speed: 1 }
   | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
-  | { mode: "sandbox"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true };
+  | { mode: "sandbox"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
+);
 
 export type ClaimTabletopMap = {
   start: GeoCoordinate;
@@ -669,14 +673,14 @@ export type ClaimTeamShieldAction = {
 };
 
 export type ClaimTeamPermanentLockToken =
-  | { status: "available" }
+  | { status: "available" | "unavailable" }
   | { status: "spent"; landmarkId: string; at: number };
 
 export type ClaimTeamAttemptCancellation = {
   attemptId: string;
   landmarkId: string;
   at: number;
-  reason: "landmark-locked" | "game-ended";
+  reason: "landmark-locked" | "landmark-claimed" | "game-ended";
 };
 
 export type ClaimTeamClaimRightView = {
@@ -709,7 +713,7 @@ export type ClaimTeamMatchResult = {
   winnerTeamIds: string[];
 };
 
-export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result" | "activeChallenges"> & {
+export type ClaimTeamMatchOverview = Pick<ClaimTeamChallengeView, "now" | "deadline" | "ended" | "standings" | "result" | "activeChallenges" | "ownershipPolicy"> & {
   landmarks: { id: string; name: string; ownership: ClaimTeamLandmarkOwnership }[];
 };
 
@@ -839,6 +843,7 @@ export type ClaimTeamHistoryEvent = ClaimTeamHistoryFact & { sequence: number };
 export type ClaimTeamChallengeView = {
   teamId: string;
   isCaptain: boolean;
+  ownershipPolicy: ClaimTeamOwnershipPolicy;
   now: number;
   deadline: number;
   ended: boolean;
@@ -882,7 +887,7 @@ export type ClaimTeamChallengeView = {
     canRequestShield: boolean;
     canRequestSecondChance: boolean;
     canRequestDecoy: boolean;
-    eligibility: "available" | "game-ended" | "landmark-locked" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
+    eligibility: "available" | "game-ended" | "landmark-locked" | "landmark-claimed" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
     narrativeHook?: string;
     imageUrl?: string;

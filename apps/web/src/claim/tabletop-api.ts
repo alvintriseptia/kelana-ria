@@ -89,6 +89,8 @@ const errors: Record<string, string> = {
   "shield-unavailable": "Shield ini sudah tidak ada di inventaris tim.",
   "activation-used": "Aksi ini sudah diproses. Periksa perlindungan dan inventaris tim.",
   "landmark-locked": "Landmark dikunci permanen. Pilih tujuan lain.",
+  "landmark-claimed": "Landmark sudah diklaim permanen. Pilih tujuan lain.",
+  "lock-unavailable": "Token kunci tidak digunakan di edisi ini.",
   "organizer-only": "Hanya fasilitator ruang ini yang dapat melakukan aksi ini.",
   "sandbox-clock-running": "Jeda waktu sebelum memajukannya.",
   "sandbox-clock-unchanged": "Status waktu sudah berubah. Periksa status lalu coba lagi.",

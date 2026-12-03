@@ -70,9 +70,11 @@ function rosterRules(pack: ClaimTeamRulebookPack, tabletop: boolean) {
 }
 
 function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
-  return state.tabletop
+  const info: ClaimTeamRoomInfo = state.tabletop
     ? { mode: state.sandbox ? "sandbox" : "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
+  if (state.pack.session.ownershipPolicy === "first-claim") info.ownershipPolicy = "first-claim";
+  return info;
 }
 
 const sandboxId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 100;

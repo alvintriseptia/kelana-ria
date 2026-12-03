@@ -27,6 +27,8 @@
 
 The product owner approved D10.1–D10.3 on 1 December 2026. [Decision thread](https://github.com/alvintriseptia/kelana-ria/issues/318#issuecomment-7304743667) · [Card compendium](03-tactical-card-compendium.md#detour-clarifications-d101d103)
 
+On 3 December 2026 the owner approved Jakarta's first-claim ordering, penalty-free rival cancellation, scheduled cutoff, shared winners on ownership ties, and frozen site availability. [Owner decision #306](https://github.com/alvintriseptia/kelana-ria/issues/306#issuecomment-7368662075) · [Jakarta supplement](09-jakarta-edition.md#first-claim-ordering-and-final-result)
+
 ## Approved owner decisions
 
 | ID | Decision | Specification |

@@ -87,6 +87,9 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
       add("invalid-team-size", "session.minTeamSize", "Configure an ordered range with at least two players per team.");
     }
     if (!positive(session.durationMs)) add("invalid-duration", "session.durationMs", "Duration must be positive.");
+    if (session.ownershipPolicy !== undefined && session.ownershipPolicy !== "contestable" && session.ownershipPolicy !== "first-claim") {
+      add("invalid-ownership-policy", "session.ownershipPolicy", "Choose contestable or first-claim ownership.");
+    }
   }
 
   const boundary = snapshot?.boundaryPolygon;

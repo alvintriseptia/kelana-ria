@@ -20,6 +20,7 @@ import "./claim-tabletop.css";
 type Room = {
   lobby: ClaimTeamLobbyView;
   speed: ClaimTeamRoomInfo["speed"];
+  ownershipPolicy?: ClaimTeamRoomInfo["ownershipPolicy"];
   board: TabletopMatch | null;
   received: number;
   restored: boolean;
@@ -121,7 +122,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         admitted = true;
         recovering = false;
         connection.value = "";
-        room.value = { lobby, speed: info.speed, board, received: performance.now(), restored, sandbox };
+        room.value = { lobby, speed: info.speed, ownershipPolicy: info.ownershipPolicy,
+          board, received: performance.now(), restored, sandbox };
       } catch {
         if (current()) connection.value = "Ruang belum dapat diperbarui. Periksa koneksi lalu coba lagi.";
       } finally {
@@ -231,7 +233,9 @@ function Lobby({ room, act, busy }: { room: Room; act: Act; busy: boolean }) {
   const team = lobby.teams.find(team => team.teamId === lobby.teamId);
   return <section>
     <h2>Lobi dua tim</h2>
-    <p>Kuasai landmark terbanyak sebelum waktu habis. Penemuan menjadi penentu jika jumlah landmark dikuasai seri.</p>
+    {room.ownershipPolicy === "first-claim"
+      ? <p>Tantangan pertama yang berhasil menguasai landmark secara permanen. Kuasai landmark terbanyak sebelum waktu habis. Jika seri, tim berbagi kemenangan.</p>
+      : <p>Kuasai landmark terbanyak sebelum waktu habis. Penemuan menjadi penentu jika jumlah landmark dikuasai seri.</p>}
     <p>Kapten memilih rute dan memulai tantangan. Perjalanan dan hasil dihitung oleh ruang virtual, tanpa GPS atau foto. Tim dapat menyimpan kartu dari tantangan yang berhasil.</p>
     <ul class="tabletop-standings">
       {lobby.teams.map(item => <li key={item.teamId}>
@@ -287,6 +291,7 @@ function CaptainTransfer({ lobby, act, busy }: { lobby: ClaimTeamLobbyView; act:
 const eligibilityCopy = {
   "game-ended": "Waktu habis",
   "landmark-locked": "Terkunci permanen",
+  "landmark-claimed": "Sudah diklaim permanen. Pilih landmark lain.",
   "already-discovered": "Sudah ditemukan",
   "cooldown": "Menunggu kesempatan ulang",
   "detour-blocked": "Detour memblokir tantangan baru di sini. Rute tetap tersedia.",
@@ -479,7 +484,8 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
             {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
             {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
             {team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
-            {team && <p>Token kunci · {team.permanentLockToken.status === "available" ? "1 tersedia" : "Sudah digunakan"}</p>}
+            {team && team.permanentLockToken.status !== "unavailable" &&
+              <p>Token kunci · {team.permanentLockToken.status === "available" ? "1 tersedia" : "Sudah digunakan"}</p>}
             {canPlay && !confirmingLock && <div class="tabletop-actions">
               {route && travel?.landmarkId !== point.id && <button type="button" class="primary" disabled={!playing || Boolean(team.attempt || team.claimRight)}
                 onClick={() => action("travel", { landmarkId: point.id })}>{travel ? "Ubah tujuan" : "Jalan ke sini"}</button>}
@@ -531,7 +537,8 @@ function Board({ room, board, act, busy, cardBusy, events, audit }: {
           </li>;
         })}
       </ul>
-      <p>Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi.</p>
+      <p>{match.ownershipPolicy === "first-claim" ? "Satu poin per landmark. Jika jumlah poin sama, peringkat dibagi."
+        : "Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi."}</p>
       {!match.ended && <CaptainTransfer lobby={room.lobby} act={act} busy={busy} />}
       {audit && <SandboxAudit audit={audit} deadline={match.deadline} name={name} />}
       {match.ended && (events
@@ -693,6 +700,7 @@ function TabletopMapView({ board, selected, select }: { board: TabletopMatch; se
 
 const reasons: Record<string, string> = {
   "landmark-locked": "Dibatalkan karena landmark dikunci",
+  "landmark-claimed": "Tantangan dibatalkan tanpa jeda karena landmark sudah diklaim",
   "game-ended": "Ditutup saat waktu permainan habis",
   "wrong-answer": "Hasil tantangan virtual gagal",
   timeout: "Tantangan habis waktu",

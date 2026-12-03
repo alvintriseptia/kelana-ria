@@ -145,7 +145,8 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
   const closed = rewardOffers.filter(offer => offer.status !== "pending").sort((a, b) => b.resolvedAt - a.resolvedAt);
   const deal = !restored && offer && !presented.current.has(offer.id) ? offer.id : null;
   const inspectId = played?.instanceId;
-  const canActivate = played && isPlayable(played.cardType) && team.isCaptain && !team.ended;
+  const canActivate = played && isPlayable(played.cardType) && team.isCaptain && !team.ended &&
+    !(played.cardType === "shield" && team.ownershipPolicy === "first-claim");
 
   useLayoutEffect(() => {
     if (cardFeedback) return animatePop(feedback.current, { fromScale: 0.98, preset: "snappy" });

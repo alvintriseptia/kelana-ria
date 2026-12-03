@@ -12,13 +12,18 @@ The owner-agreed baseline is the Jakarta blueprint dated 1 December 2026. This i
 
 Rediscover Blok M retains the contestable ownership rules, protection, FIFO, locks and 60-card deck. Use a validated edition policy pinned to the room snapshot and the existing Claim engine, persistence and authorization paths. Keep Hide & Seek and marketplace contracts shared under the PRD. [Claim rulebook](02-claim-the-city-rulebook.md) · [Claim acceptance](06-acceptance.md)
 
+### First-claim ordering and final result
+
+- The first valid success committed by the server strictly before the cutoff permanently awards ownership, discovery and a single reward. The commit cancels all rival attempts at that landmark without cooldown, discovery or reward. An in-flight photo has to pass the same final authority, presence and attempt checks as any other submission. A losing retry or late photo cannot add evidence or change the award. A retry of the accepted action can recover its receipt.
+- The cutoff wins at the exact deadline. Simultaneous virtual successes before it resolve in earlier-accepted-start order. The match ends at its scheduled cutoff even if every landmark has an owner. Score one point per owned landmark and share victory among all teams tied for the highest score.
+- The match uses the available sites in the frozen room snapshot. Organizers omit unavailable sites while preparing the board before freezing the room. Live changes to site availability require a separate approved contract.
+
+The edition's authored session selects `ownershipPolicy: "first-claim"`. Existing packs without the field use contestable ownership. [Owner decision #306](https://github.com/alvintriseptia/kelana-ria/issues/306#issuecomment-7368662075)
+
 ## Open implementation gates
 
 | Gate | Exact owner decision needed | Work |
 | --- | --- | --- |
-| Rival attempts and cutoff | When simultaneous valid submissions compete for one landmark, approve whether and how the losing in-flight attempt is cancelled without penalty. Specify transaction order for a technical photo commit, competing success, cancellation, retry and the hard deadline, including an exact cutoff tie. | J01 |
-| Board exhaustion and ties | Approve whether an exhausted board ends early, which sites count toward depletion, and how ties resolve at early end or cutoff. | J01, J05 |
-| Disabled sites | Define who can disable a site, when the change applies to a room, and what happens to active attempts, eligible alternatives and exhaustion. | J01, J04, J05 |
 | Multi-point presence | Approve the presence and evidence model for GBK B/F/H, sample freshness, sequence and technical failure behavior. Field work must verify signage and a safe public route. Keep the existing single-point Blok M checks. | J03b, J05 |
 | Authored effort and reward cap | Approve supported effort and tier validation, including the proposed 9–15m draw 4/keep 2 and 16–30m draw 5/keep 3. Specify Extra Draw and Empty Pocket behavior across tiers and short draws. Keep the existing 4/2 ceiling until an expanded contract is approved. | J02 |
 | Room time and capacity | Approve any duration override and supported team size/count limits. Keep the continuous server clock and existing admission constraints while these choices are open. | J04 |

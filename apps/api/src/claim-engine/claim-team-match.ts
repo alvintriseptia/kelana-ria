@@ -260,6 +260,9 @@ export function createClaimTeamMatch({
   if (!validateClaimTeamRulebook(pack, snapshot).ok || !pack.geography.landmarks.length) {
     throw new Error("Invalid Claim team edition");
   }
+  const ownershipPolicy = pack.session.ownershipPolicy ?? "contestable";
+  const firstClaim = ownershipPolicy === "first-claim";
+  const claimedError = firstClaim ? "landmark-claimed" : "landmark-locked";
   const geography = structuredClone(pack.geography);
   const gps = {
     checkInRadiusMeters: geography.checkInRadiusMeters,
@@ -289,7 +292,7 @@ export function createClaimTeamMatch({
       id: teamId, attempt, cooldowns: new Map(previous?.cooldowns), starts: new Map(previous?.starts),
       secondChanceUsed: new Set(previous?.secondChanceUsed),
       discoveries: new Map(previous?.discoveries), completions: new Map(previous?.completions),
-      permanentLockToken: previous?.permanentLockToken ?? { status: "available" },
+      permanentLockToken: firstClaim ? { status: "unavailable" } : previous?.permanentLockToken ?? { status: "available" },
       attemptCancellations: previous?.attemptCancellations ?? [],
       rewardOffers: previous?.rewardOffers ?? [],
       ...(previous?.curse ? { curse: previous.curse } : {}),
@@ -309,7 +312,7 @@ export function createClaimTeamMatch({
   const ownership = new Map<string, ClaimTeamOwnership>();
   for (const item of saved?.ownership ?? initialOwnership) {
     if (!landmarks.has(item.landmarkId) || !teams.has(item.ownerTeamId) || ownership.has(item.landmarkId) ||
-        !Number.isFinite(item.protectedUntil)) {
+        !Number.isFinite(item.protectedUntil) || (firstClaim && !item.locked)) {
       throw new Error("Invalid Claim landmark ownership");
     }
     ownership.set(item.landmarkId, { ...item });
@@ -352,18 +355,27 @@ export function createClaimTeamMatch({
     record({ activity: "challenge", kind: "closed", teamId: team.id, landmarkId: attempt.landmark.id, reason, at });
   }
 
+  function cancelAttemptsAt(landmarkId: string, reason: ClaimTeamAttemptCancellation["reason"], at: number, except?: Team) {
+    for (const team of teams.values()) {
+      const attempt = team.attempt;
+      if (team !== except && attempt?.landmark.id === landmarkId) cancelAttempt(team, attempt, reason, at);
+    }
+  }
+
   function standings(): ClaimTeamStanding[] {
     const owned = new Map<string, number>();
     for (const { ownerTeamId } of ownership.values()) {
       owned.set(ownerTeamId, (owned.get(ownerTeamId) ?? 0) + 1);
     }
+    const compare = (a: Omit<ClaimTeamStanding, "rank">, b: Omit<ClaimTeamStanding, "rank">) =>
+      b.ownedLandmarks - a.ownedLandmarks || (firstClaim ? 0 : b.uniqueDiscoveries - a.uniqueDiscoveries);
     const counts = [...teams.values()].map(team => ({
       teamId: team.id, ownedLandmarks: owned.get(team.id) ?? 0, uniqueDiscoveries: team.discoveries.size,
-    })).sort((a, b) => b.ownedLandmarks - a.ownedLandmarks || b.uniqueDiscoveries - a.uniqueDiscoveries);
+    })).sort(compare);
     let rank = 1;
     return counts.map((team, index) => {
       const previous = counts[index - 1];
-      if (previous && (previous.ownedLandmarks !== team.ownedLandmarks || previous.uniqueDiscoveries !== team.uniqueDiscoveries)) {
+      if (previous && compare(previous, team) !== 0) {
         rank = index + 1;
       }
       return { ...team, rank };
@@ -525,6 +537,7 @@ export function createClaimTeamMatch({
       // Earlier accepted virtual starts resolve first when their outcomes share a due time.
       if (virtual) dueAttempts.sort((a, b) => a.attempt.sampled!.order - b.attempt.sampled!.order);
       for (const { team, attempt } of dueAttempts) {
+        if (team.attempt !== attempt) continue;
         if (attempt.sampled?.success) complete(team, attempt, attempt.id, due, 0);
         else fail(team, attempt, attempt.sampled ? "wrong-answer" : "timeout", due);
       }
@@ -600,19 +613,25 @@ export function createClaimTeamMatch({
     return effect ? { landmarkId: effect.landmarkId, expiresAt: Math.min(effect.expiresAt, deadline) } : null;
   }
 
+  function landmarkOwnership(id: string, at: number): ClaimTeamLandmarkOwnership {
+    const owner = ownership.get(id);
+    if (firstClaim && owner) return { status: "claimed", ownerTeamId: owner.ownerTeamId };
+    return queue.currentOwnership(id, at);
+  }
+
   function overview(): ClaimTeamMatchOverview {
     const at = reconcile();
     const result = finalResult && structuredClone(finalResult);
     return {
-      now: at, deadline, ended: result !== null, result, standings: result?.standings ?? standings(),
+      now: at, deadline, ended: result !== null, ownershipPolicy, result, standings: result?.standings ?? standings(),
       activeChallenges: activeChallenges(),
-      landmarks: [...landmarks.values()].map(({ id, name }) => ({ id, name, ownership: queue.currentOwnership(id, at) })),
+      landmarks: [...landmarks.values()].map(({ id, name }) => ({ id, name, ownership: landmarkOwnership(id, at) })),
     };
   }
 
   function landmarkEligibility(team: Team, id: string, at: number, ignoreCooldown = false): ClaimTeamChallengeView["landmarks"][number]["eligibility"] {
     if (at >= deadline) return "game-ended";
-    if (ownership.get(id)?.locked) return "landmark-locked";
+    if (ownership.get(id)?.locked) return claimedError;
     if (team.discoveries.has(id)) return "already-discovered";
     if (!ignoreCooldown && (team.cooldowns.get(id)?.until ?? 0) > at) return "cooldown";
     const curse = activeCurse(team);
@@ -659,6 +678,7 @@ export function createClaimTeamMatch({
     return {
       teamId: authority.teamId,
       isCaptain: authority.isCaptain,
+      ownershipPolicy,
       now: at,
       deadline,
       ended: result !== null,
@@ -697,7 +717,7 @@ export function createClaimTeamMatch({
       photoEvidenceNotice: CLAIM_TEAM_PHOTO_NOTICE,
       landmarks: [...landmarks.values()].map(({ id, name, challenge, ...point }) => {
         const cooldown = team.cooldowns.get(id);
-        const owner = queue.currentOwnership(id, at);
+        const owner = landmarkOwnership(id, at);
         return {
           id, name, ownership: ownershipView(owner, curse === "fog"), eligibility: eligibility(team, id, at),
           canRequestPermanentLock: authority.isCaptain && at < deadline && team.permanentLockToken.status === "available" &&
@@ -712,7 +732,7 @@ export function createClaimTeamMatch({
           narrativeHook: challenge.narrativeHook,
           imageUrl: challenge.imageUrl,
           ...(fix && isValidCoordinate(fix) ? { distanceMeters: Math.round(haversineMeters(point, fix)) } : {}),
-          ...(at < deadline && owner.status !== "locked" && cooldown && cooldown.until > at
+          ...(at < deadline && !ownership.get(id)?.locked && cooldown && cooldown.until > at
             ? { cooldown: { reason: cooldown.reason, until: cooldown.until } } : {}),
         };
       }),
@@ -762,7 +782,7 @@ export function createClaimTeamMatch({
     const previous = team.starts.get(input.actionId);
     if (previous) {
       if (previous.landmarkId !== landmark.id) return reject("action-conflict");
-      if (ownership.get(landmark.id)?.locked) return reject("landmark-locked");
+      if (ownership.get(landmark.id)?.locked) return reject(claimedError);
       return team.attempt?.id === previous.id ? { ok: true as const, attemptId: previous.id } : reject("attempt-closed");
     }
     const eligible = eligibility(team, landmark.id, at);
@@ -792,7 +812,7 @@ export function createClaimTeamMatch({
       const timedOut = [...team.cooldowns.values()].some(entry => entry.attemptId === attemptId && entry.reason === "timeout");
       return reject(timedOut ? "timeout" : "attempt-closed");
     }
-    if (ownership.get(attempt.landmark.id)?.locked) return reject("landmark-locked");
+    if (ownership.get(attempt.landmark.id)?.locked) return reject(claimedError);
     return attempt;
   }
 
@@ -847,6 +867,7 @@ export function createClaimTeamMatch({
     const landmark = landmarks.get(input.landmarkId);
     if (!landmark || !isActionId(input.actionId)) return reject("invalid-request");
     if (at >= deadline) return reject("game-ended");
+    if (firstClaim) return reject("lock-unavailable");
     if (team.permanentLockToken.status === "spent") return reject("lock-token-spent");
     const owner = ownership.get(landmark.id);
     if (!owner || owner.ownerTeamId !== team.id) return reject("not-landmark-owner");
@@ -859,11 +880,7 @@ export function createClaimTeamMatch({
     team.permanentLockToken = { status: "spent", landmarkId: landmark.id, at };
     record({ activity: "ownership", kind: "locked", teamId: team.id, landmarkId: landmark.id, at });
     queue.cancelForLock(landmark.id, at);
-    for (const participant of teams.values()) {
-      const attempt = participant.attempt;
-      if (attempt?.landmark.id !== landmark.id) continue;
-      cancelAttempt(participant, attempt, "landmark-locked", at);
-    }
+    cancelAttemptsAt(landmark.id, "landmark-locked", at);
     return { ok: true as const };
   }
 
@@ -921,6 +938,7 @@ export function createClaimTeamMatch({
     if (!captain) return reject("captain-only");
     const { team, at } = captain;
     if (at >= deadline) return reject("game-ended");
+    if (firstClaim) return reject("shield-unavailable");
     const { landmarkId, instanceId, actionId, expectedProtectedUntil, fix } = input;
     const landmark = landmarks.get(landmarkId);
     if (!landmark || !isActionId(instanceId) || !isActionId(actionId) || !Number.isFinite(expectedProtectedUntil)) {
@@ -1184,7 +1202,12 @@ export function createClaimTeamMatch({
   function complete(team: Team, attempt: Attempt, actionId: string, at: number, photoCount: number) {
     const { id, challenge } = attempt.landmark;
     record({ activity: "challenge", kind: "succeeded", teamId: team.id, landmarkId: id, photoCount, at });
-    const resolution = queue.offerOrAcquire(team.id, id, attempt.id, attempt.lastFix.timestamp, at);
+    const resolution = firstClaim ? "acquired" : queue.offerOrAcquire(team.id, id, attempt.id, attempt.lastFix.timestamp, at);
+    if (firstClaim) {
+      ownership.set(id, { landmarkId: id, ownerTeamId: team.id, protectedUntil: at, locked: true });
+      record({ activity: "ownership", kind: "acquired", teamId: team.id, landmarkId: id, at });
+      cancelAttemptsAt(id, "landmark-claimed", at, team);
+    }
     team.discoveries.set(id, {
       landmarkId: id,
       discoveredAt: at,
