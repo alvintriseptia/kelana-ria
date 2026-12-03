@@ -1331,13 +1331,15 @@ export function rulebookStore(
         return { ok: false, status: 400, error: "field-tests-open" };
       }
       if (claimTeamRooms.hasStarted({ packId, version }) ||
-          claimTeamRooms.hasStarted({ packId, version, roomMode: "competitive-tabletop" })) {
+          claimTeamRooms.hasStarted({ packId, version, roomMode: "competitive-tabletop" }) ||
+          claimTeamRooms.hasStarted({ packId, version, roomMode: "sandbox" })) {
         return { ok: false, status: 400, error: "claim-team-match-started" } as const;
       }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
       deleteVersionStmt.run(packId, version);
       claimTeamRooms.closeLobby({ packId, version });
       claimTeamRooms.closeLobby({ packId, version, roomMode: "competitive-tabletop" });
+      claimTeamRooms.closeLobby({ packId, version, roomMode: "sandbox" });
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
     });

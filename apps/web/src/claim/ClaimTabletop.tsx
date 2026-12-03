@@ -2,7 +2,7 @@ import { signal } from "@preact/signals";
 import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type {
-  AuthMeReply, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
+  AuthMeReply, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
@@ -13,10 +13,18 @@ import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
 import { CurseStatus } from "./TabletopCurseCards";
 import { cardNames } from "./TabletopCardFace";
+import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
 import "./claim-tabletop.css";
 
-type Room = { lobby: ClaimTeamLobbyView; speed: ClaimTeamRoomInfo["speed"]; board: TabletopMatch | null; received: number; restored: boolean };
+type Room = {
+  lobby: ClaimTeamLobbyView;
+  speed: ClaimTeamRoomInfo["speed"];
+  board: TabletopMatch | null;
+  received: number;
+  restored: boolean;
+  sandbox?: ClaimSandboxView;
+};
 type Act = (type: string, fields?: Record<string, unknown>) => Promise<boolean | undefined>;
 
 const duration = (ms: number) => {
@@ -31,12 +39,15 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   if (!/^[\w-]{1,100}$/.test(packId) || !Number.isSafeInteger(version) || version <= 0) {
     return mountPreact(root, () => <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
   }
-  const key = { packId, version };
+  const sandboxMode = params.get("play") === "claim-sandbox";
+  const title = sandboxMode ? "Sandbox fasilitator" : "Competitive Tabletop";
+  const key = { packId, version, roomMode: sandboxMode ? "sandbox" as const : "competitive-tabletop" as const };
   const controller = new AbortController();
   const { signal: lifetime } = controller;
   const auth = signal<AuthMeReply | null>(null);
   const room = signal<Room | null>(null);
   const history = signal<ClaimTeamHistoryEvent[] | null>(null);
+  const audit = signal<ClaimSandboxAuditEntry[] | null>(null);
   const busy = signal(false);
   const cardBusy = signal(false);
   const error = signal("");
@@ -51,7 +62,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
 
   const bridge = createRoomEventBridge({
     signal: lifetime,
-    revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/tabletop/${packId}/${version}/events` },
+    revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${sandboxMode ? "sandbox" : "tabletop"}/${packId}/${version}/events` },
     getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: packId, stateRev: revision } : null,
     isBusy: () => busy.value,
     onSync: () => sync(),
@@ -76,6 +87,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             admitted = false;
             room.value = null;
             history.value = null;
+            audit.value = null;
             error.value = tabletopError(reply.data.error);
             if (reply.status === 401) void fetchAuthMe(lifetime).catch(() => {});
           } else connection.value = tabletopError(reply.data.error);
@@ -83,6 +95,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         }
         const { lobby, room: info, started } = reply.data;
         let board: TabletopMatch | null = null;
+        let sandbox: ClaimSandboxView | undefined;
         revision = Math.max(revision, reply.data.revision ?? 0);
         if (started) {
           const state = await sendTabletop(key, "read-claim-team-match", {}, lifetime);
@@ -93,12 +106,14 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
               admitted = false;
               room.value = null;
               history.value = null;
+              audit.value = null;
               error.value = tabletopError(data.error);
             } else connection.value = tabletopError(data.error);
             return;
           }
           board = data.scope === "team" ? { scope: data.scope, match: data.match, ...data.tabletop }
             : { scope: data.scope, match: data.match, ...data.tabletop };
+          sandbox = data.sandbox;
           revision = Math.max(revision, data.revision ?? 0);
         }
         const restored = recovering || !admitted || Boolean(connection.value);
@@ -106,7 +121,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         admitted = true;
         recovering = false;
         connection.value = "";
-        room.value = { lobby, speed: info.speed, board, received: performance.now(), restored };
+        room.value = { lobby, speed: info.speed, board, received: performance.now(), restored, sandbox };
       } catch {
         if (current()) connection.value = "Ruang belum dapat diperbarui. Periksa koneksi lalu coba lagi.";
       } finally {
@@ -125,6 +140,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       revision = 0;
       room.value = null;
       history.value = null;
+      audit.value = null;
       error.value = "";
       accountCopied.value = false;
       bridge.sync();
@@ -153,7 +169,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       const result = await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (!result.ok) error.value = tabletopError(result.data.error);
-      if (type === "read-claim-team-history" && result.ok) history.value = result.data.events ?? [];
+      if (type === "read-claim-team-history" && result.ok) {
+        history.value = result.data.events ?? [];
+        audit.value = result.data.sandboxAudit ?? null;
+      }
       return result.ok;
     } catch {
       if (!lifetime.aborted && epoch === accountEpoch) error.value = tabletopError();
@@ -170,7 +189,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   function TabletopRoom() {
     return <div class="claim-tabletop" data-testid="claim-tabletop">
       <header class="tabletop-header">
-        <div><h1>Competitive Tabletop</h1><p>Claim the City · Uji privat virtual{room.value ? ` · ${room.value.speed}×` : ""}</p></div>
+        <div><h1>{title}</h1><p>Claim the City · Uji privat virtual{room.value ? ` · ${room.value.speed}×` : ""}</p></div>
         <details class="tabletop-menu">
           <summary>Lainnya</summary>
           <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
@@ -181,7 +200,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       {error.value && <p class="tabletop-error" role="alert">{error.value}</p>}
       {!auth.value && <p role="status">Memeriksa akun…</p>}
       {auth.value && !auth.value.authenticated && <button type="button" class="primary"
-        onClick={() => openAuthModal({ reason: "Masuk dengan akun yang diundang ke Competitive Tabletop." })}>Masuk dengan Email</button>}
+        onClick={() => openAuthModal({ reason: `Masuk dengan akun yang diundang ke ${title}.` })}>Masuk dengan Email</button>}
       {auth.value?.user && !room.value && <section>
         <p>Bagikan ID akun ini secara privat kepada kreator agar dapat dimasukkan ke tim.</p>
         <div class="tabletop-actions">
@@ -195,7 +214,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       </section>}
       {room.value && (room.value.board
         ? <Board key={accountEpoch} room={room.value} board={room.value.board} act={act}
-          busy={busy.value} cardBusy={cardBusy.value} events={history.value} />
+          busy={busy.value} cardBusy={cardBusy.value} events={history.value} audit={audit.value} />
         : <Lobby room={room.value} act={act} busy={busy.value} />)}
     </div>;
   }
@@ -286,10 +305,12 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
   return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
 }
 
-function Board({ room, board, act, busy, cardBusy, events }: {
+function Board({ room, board, act, busy, cardBusy, events, audit }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
+  audit: ClaimSandboxAuditEntry[] | null;
 }) {
   const { match, movement } = board;
+  const paused = room.sandbox?.paused ?? false;
   const team = board.scope === "team" ? board.match : null;
   const [tab, setTab] = useState<"map" | "score" | "cards">("map");
   const [selection, select] = useState<{ id: string; trigger: HTMLElement | null }>();
@@ -306,10 +327,10 @@ function Board({ room, board, act, busy, cardBusy, events }: {
   const focusHistory = useRef(false);
   const [frame, setFrame] = useState(() => performance.now());
   useEffect(() => {
-    if (match.ended) return;
+    if (match.ended || paused) return;
     const timer = window.setInterval(() => setFrame(performance.now()), 250);
     return () => window.clearInterval(timer);
-  }, [match.ended]);
+  }, [match.ended, paused]);
   useEffect(() => {
     if (selection) placeTitle.current?.focus();
   }, [selection]);
@@ -321,7 +342,7 @@ function Board({ room, board, act, busy, cardBusy, events }: {
     focusHistory.current = false;
     historyTitle.current?.focus();
   }, [events]);
-  const now = match.now + Math.min(Math.max(0, frame - room.received), 8000) * room.speed;
+  const now = match.now + (paused ? 0 : Math.min(Math.max(0, frame - room.received), 8000) * room.speed);
   const point = match.landmarks.find(point => point.id === selected);
   const teamPoint = team?.landmarks.find(point => point.id === selected);
   const confirmingLock = Boolean(lockId && lockId === selected && teamPoint?.canRequestPermanentLock);
@@ -381,7 +402,11 @@ function Board({ room, board, act, busy, cardBusy, events }: {
       {own && ` · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai`}
       {" · "}<span aria-label="Sisa waktu permainan">{duration(match.deadline - now)} tersisa</span>
     </p></div>}
-    {match.ended && <h2>Hasil akhir · Uji virtual</h2>}
+    {!match.ended && paused && <p role="status">Waktu permainan dijeda</p>}
+    {room.sandbox?.facilitator && <SandboxControls
+      targets={room.sandbox.facilitator} paused={paused} teams={room.lobby.teams}
+      landmarks={board.map.landmarks} act={act} busy={busy || cardBusy} />}
+    {match.ended && <h2>Hasil akhir · {room.sandbox ? "Uji Sandbox" : "Uji virtual"}</h2>}
     {(!match.ended || team) && <nav class="tabletop-actions tabletop-tabs" aria-label="Tampilan pertandingan">
       {!match.ended && <button type="button" class="secondary" ref={mapTab} aria-pressed={tab === "map"} onClick={() => setTab("map")}>Peta</button>}
       {team && <button type="button" class="secondary" ref={cardsTab} aria-pressed={tab === "cards"} onClick={() => setTab("cards")}>
@@ -508,6 +533,7 @@ function Board({ room, board, act, busy, cardBusy, events }: {
       </ul>
       <p>Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi.</p>
       {!match.ended && <CaptainTransfer lobby={room.lobby} act={act} busy={busy} />}
+      {audit && <SandboxAudit audit={audit} deadline={match.deadline} name={name} />}
       {match.ended && (events
         ? <History events={events} name={name} headingRef={historyTitle}
           startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />

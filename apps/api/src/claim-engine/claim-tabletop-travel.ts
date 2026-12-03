@@ -133,6 +133,16 @@ export function createTabletopTravel(
     team.receipts.push({ actionId, landmarkId });
   }
 
+  function teleport(teamId: string, landmarkId: string, at: number) {
+    const team = teams.find(team => team.teamId === teamId);
+    if (!team || !landmarks.has(landmarkId)) return "sandbox-destination-unavailable";
+    if (team.trip) {
+      record({ activity: "movement", kind: "canceled", teamId, landmarkId: team.trip.landmarkId, at });
+    }
+    team.position = { landmarkId };
+    team.trip = undefined;
+  }
+
   function advance(at: number) {
     for (const team of teams) {
       const trip = team.trip;
@@ -171,7 +181,7 @@ export function createTabletopTravel(
   }
 
   return {
-    move, advance, finish, view, snapshot: () => teams,
+    move, teleport, advance, finish, view, snapshot: () => teams,
     availableAt: (teamId: string, landmarkId: string) => teams.some(team =>
       team.teamId === teamId && !team.trip && "landmarkId" in team.position && team.position.landmarkId === landmarkId),
     reachableLandmarks: (teamId: string, at: number) => {

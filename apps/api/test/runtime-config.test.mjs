@@ -219,12 +219,16 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     for (const path of [
       "/api/rulebooks/rooms/" + qaRecord.roomCode,
       "/api/rulebooks/claim-team/tabletop/rediscover-blok-m/1/events",
+      "/api/rulebooks/claim-team/sandbox/rediscover-blok-m/1/events",
       "/api/rulebooks/claim-team/rediscover-blok-m/1/submit",
     ]) {
       assert.equal((await request(server.url + path, { headers: { ...headers, Cookie: qaCookie } })).status, 404);
     }
     for (const body of [
       { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "competitive-tabletop" },
+      { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox" },
+      { type: "claim-sandbox-control", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox",
+        actionId: "public-pause", action: { type: "pause" } },
       { type: "join-room", roomCode: qaRecord.roomCode, name: "QA" },
     ]) assert.equal((await post(server.url, body, headers)).status, 404);
     for (const body of [

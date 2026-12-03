@@ -1312,7 +1312,26 @@ export function createClaimTeamMatch({
     if (right) queue.losePresence(captain.team.id, right.id, captain.at);
   }
 
+  function sandboxTargets() {
+    return {
+      drawableCards: tacticalDeck.drawableCards(),
+      attempts: [...teams.values()].flatMap(({ id, attempt }) => attempt?.sampled
+        ? [{ teamId: id, attemptId: attempt.id, landmarkId: attempt.landmark.id }] : []),
+    };
+  }
+
+  function forceSandboxOutcome(teamId: string, attemptId: string, success: boolean) {
+    const attempt = teams.get(teamId)?.attempt;
+    if (attempt?.id !== attemptId || !attempt.sampled) return "sandbox-attempt-unavailable";
+    attempt.sampled.success = success;
+  }
+
+  function sandboxTravelBlocked(teamId: string, at: number) {
+    return Boolean(teams.get(teamId)?.attempt || queue.view(teamId, at));
+  }
+
   return {
+    sandboxTargets, forceSandboxOutcome, sandboxTravelBlocked, grantSandboxCard: tacticalDeck.grantFromDrawPile,
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
     permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
     tactical: {

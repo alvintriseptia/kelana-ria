@@ -11,7 +11,7 @@
 | D05 | Retry with 20m cooldown per team and landmark | One discovery per team and landmark, independent retries elsewhere |
 | D05a | Second Chance clears active cooldown | Once per team and landmark, never bypasses lock |
 | D06 | Hard cutoff | Freeze score at deadline, shared victory on ties in ownership and discoveries |
-| D07 | Competitive probability-based tabletop and facilitator Sandbox | Shared engine with trusted test inputs |
+| D07 | Competitive probability-based tabletop and facilitator Sandbox | Shared engine with trusted test inputs and approved [Sandbox control rules](04-playtest-lab-spec.md#facilitator-sandbox) |
 | D08 | Real-time tactical cards | Atomic validation and payment, no reaction window or unintended retroactive cancellation |
 | D09 | Clean pre-release transition | Replace obsolete Claim slices incrementally and preserve shared services and supported formats |
 | D10.1 | Detour and concurrent activity | Allow an otherwise eligible target distinct from the team's active attempt, pending Claim Right or FIFO landmark. Preserve that activity and end Detour on success elsewhere. |
