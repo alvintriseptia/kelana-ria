@@ -59,7 +59,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       const assertCover = async (id, asset) => {
         const row = official.locator(`[data-pack-id="${id}"]`);
         await row.press("Enter");
-        assert.equal(await row.getAttribute("aria-pressed"), "true");
+        await official.locator(`[data-pack-id="${id}"][aria-pressed="true"]`).waitFor();
         const image = action.locator("img");
         assert.match(await image.getAttribute("src"), asset);
         await image.evaluate(el => el.decode());
@@ -77,6 +77,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       assert.ok(await contrastRatio(official.locator("[aria-pressed=true]")) >= 4.5);
       await assertCover(seekIds[1], /jakarta-transit-hunt-wide/);
       await page.getByRole("button", { name: "Claim the City", exact: true }).press("Enter");
+      await community.locator('[data-pack-id="qa-claim-bandung"]').waitFor();
       assert.equal(await official.getByRole("button").count(), 2);
       assert.equal(await community.locator("li").count(), 1);
       await assertCover(claimIds[0], /rediscover-blok-m/);
@@ -124,6 +125,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
         await toggle.waitFor();
         assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
         await detail.getByRole("link", { name: "‹ Arena", exact: true }).click();
+        await page.waitForFunction(packId => document.activeElement?.getAttribute("data-pack-id") === packId, id);
         await official.locator(`[data-pack-id="${id}"][aria-pressed="true"]`).waitFor();
       }
 
@@ -136,9 +138,11 @@ export async function exerciseArenaJourney(browser, origin, results) {
       }
 
       await page.getByRole("button", { name: "Hide & Seek", exact: true }).press("Enter");
+      await community.locator("li").nth(2).waitFor();
       assert.equal(await community.locator("li").count(), 3);
-      await page.getByRole("link", { name: /Jelajahi edisi komunitas/ }).press("Enter");
-      await page.waitForURL(url => url.searchParams.get("view") === "community");
+      const browse = page.getByRole("link", { name: /Jelajahi edisi komunitas/ });
+      await browse.press("Enter");
+      await page.waitForURL(url => url.searchParams.get("view") === "community" && url.searchParams.get("format") === "hide-and-seek");
       await page.getByRole("heading", { name: "Edisi komunitas", level: 1 }).waitFor();
       const search = page.getByRole("searchbox", { name: "Cari edisi" });
       const mode = page.getByRole("combobox", { name: "Mode", exact: true });

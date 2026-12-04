@@ -207,11 +207,14 @@ export function CatalogListings({
   const selectId = (item: CatalogEdition) => `arena-pick-${editionKey(item)}`;
 
   useLayoutEffect(() => {
-    if (loading || !restoreOnEntry.current) return;
+    if (!restoreOnEntry.current) return;
     const { scroll, focusId } = restoreOnEntry.current;
+    const target = document.getElementById(focusId ?? "");
+    if (!target && loading) return;
     restoreOnEntry.current = null;
-    // A removed row falls back to the list heading while the result state remains intact.
-    (document.getElementById(focusId ?? "") ?? list.current ?? arena.current)?.focus({ preventScroll: true });
+    // A background refresh should not move focus after the player starts interacting.
+    if (document.activeElement !== document.body) return;
+    (target ?? list.current ?? arena.current)?.focus({ preventScroll: true });
     window.scrollTo({ top: scroll, behavior: "instant" });
   }, [editions, loading]);
 
