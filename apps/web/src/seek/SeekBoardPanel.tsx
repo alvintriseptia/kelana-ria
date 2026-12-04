@@ -1,5 +1,6 @@
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
+import { useState } from "preact/hooks";
 import {
   evaluateCheckInProximity,
   formatDistanceShort,
@@ -8,7 +9,31 @@ import {
 } from "../live-location";
 import { DirectionsLink, DistanceMeter } from "../ui/LocationWidgets";
 import { SeekCursesCard, SeekSlotAlert } from "./SeekShared";
-import { qaPoint, type SeekInlineError, type SeekRoomPayload } from "./types";
+import { qaPoint, seekTimeWib, type SeekInlineError, type SeekRoomPayload } from "./types";
+
+function AnchorLockAction({ stationId, check, checking, busy, clockNowSig, onVerify, onLock }: {
+  stationId: string;
+  check: { stationId: string; validUntil?: number } | undefined;
+  checking: boolean;
+  busy: boolean;
+  clockNowSig: Signal<number>;
+  onVerify: (stationId: string) => void;
+  onLock: (stationId: string) => void;
+}) {
+  const verified = check?.stationId === stationId;
+  const fresh = verified && (check.validUntil === undefined || clockNowSig.value <= check.validUntil);
+  return <>
+    {verified && <p class="sg-action-note" role="status">
+      {fresh ? "Kedatangan terverifikasi. Konfirmasi untuk mengunci titik ini secara privat." :
+        "Lokasi kedaluwarsa. Periksa kembali sebelum mengunci titik."}
+    </p>}
+    <button type="button" class="sg-main" data-press-spark data-station={stationId}
+      data-action={fresh ? "lock-anchor" : "verify-anchor"} disabled={busy || checking}
+      onClick={() => fresh ? onLock(stationId) : onVerify(stationId)}>
+      {checking ? "Memeriksa lokasi…" : fresh ? "Kunci lokasi" : "Verifikasi kedatangan"}
+    </button>
+  </>;
+}
 
 export function SeekBoardPanel({
   payload,
@@ -20,9 +45,13 @@ export function SeekBoardPanel({
   foundCodeDraftSig,
   inlineError,
   busy,
+  anchorCheck,
+  checkingAnchor,
+  clockNowSig,
   onEnableLocation,
   onRetryMap,
   onSelectStation,
+  onVerifyAnchor,
   onLockAnchor,
   onSeekerCheckIn,
   onSubmitFoundCode,
@@ -41,9 +70,13 @@ export function SeekBoardPanel({
   foundCodeDraftSig: Signal<string>;
   inlineError: SeekInlineError;
   busy: boolean;
+  anchorCheck: { stationId: string; validUntil?: number } | undefined;
+  checkingAnchor: boolean;
+  clockNowSig: Signal<number>;
   onEnableLocation: () => void;
   onRetryMap: () => void;
   onSelectStation: (stationId: string) => void;
+  onVerifyAnchor: (stationId: string) => void;
   onLockAnchor: (stationId: string) => void;
   onSeekerCheckIn: () => void;
   onSubmitFoundCode: () => void;
@@ -54,7 +87,9 @@ export function SeekBoardPanel({
   onReviewCursePhoto: (curseId: string, approve: boolean) => void;
 }) {
   const { room, publicBoard } = payload;
+  const [showList, setShowList] = useState(false);
   const isHider = room.role === "hider";
+  const headStart = room.phase === "head_start";
   const canHide =
     isHider &&
     ((room.phase === "head_start" && !room.ownAnchorStationId) ||
@@ -71,7 +106,7 @@ export function SeekBoardPanel({
     isHider && room.ownAnchorStationId
       ? publicBoard.stations.find((station) => station.id === room.ownAnchorStationId)
       : undefined;
-  const focusStation = selected ?? ownAnchor ?? room.turnStartPoint;
+  const focusStation = canHide ? selected : isHider ? ownAnchor : selected ?? room.turnStartPoint;
   const proximity = focusStation
     ? evaluateCheckInProximity(
         selfFix,
@@ -85,20 +120,24 @@ export function SeekBoardPanel({
   return (
     <>
       <h2 id="sg-panel-title" tabIndex={-1}>
-        {canHide ? "Pilih tempat sembunyi" : selected ? selected.name : "Check-in"}
+        {canHide ? selected?.name ?? "Pilih tempat sembunyi" :
+          headStart && !isHider ? `Tunggu di ${room.turnStartPoint.name}` :
+          ownAnchor ? "Lokasi terkunci" : selected?.name ?? "Check-in"}
       </h2>
 
-      {room.phase === "head_start" && (
-        <p>
-          {isHider
-            ? canHide
-              ? "Pilih stasiun pada peta, lalu kunci lokasi sebelum pencarian dimulai."
-              : "Lokasi terkunci. Tetap di zona sampai waktu sembunyi habis."
-            : "Pencarian dimulai saat waktu sembunyi habis."}
-        </p>
-      )}
+      {headStart && room.releaseAt !== null && <p class="sg-time-band">
+        <span>Pencarian mulai</span> <time dateTime={new Date(room.releaseAt).toISOString()}>{seekTimeWib(room.releaseAt)}</time>
+      </p>}
+      {headStart && !isHider && <p>Lihat titik publik sambil menunggu. Tanya tersedia saat pencarian dimulai.</p>}
+      {canHide && !selected && <p>Pilih titik di peta atau daftar, lalu verifikasi kedatangan sebelum menguncinya.</p>}
+      {isHider && (canHide || ownAnchor) && <dl class="sg-distance-rules">
+        {canHide && <div><dt>Radius check-in</dt><dd>{publicBoard.checkInRadiusMeters.toLocaleString("id-ID")} m</dd></div>}
+        {room.ownHidingZoneRadiusMeters !== undefined && <div><dt>Zona sembunyi privat</dt>
+          <dd>{room.ownHidingZoneRadiusMeters.toLocaleString("id-ID")} m</dd></div>}
+      </dl>}
+      {ownAnchor && !canHide && <p class="sg-action-note" role="status"><strong>{ownAnchor.name}</strong> · Tetap di dalam zona sembunyi.</p>}
 
-      {focusStation && (
+      {focusStation && (canHide || !isHider) && (
         <div class="cg-selected-meta-actions">
           <DistanceMeter
             fix={selfFix}
@@ -129,8 +168,12 @@ export function SeekBoardPanel({
         </>
       )}
 
-      {mapFailed && (canHide || !isHider) && (
-        <div class="sg-picks" role="group" aria-label="Pilih titik">
+      {canHide && !mapFailed && <button type="button" class={selected ? "sg-quiet" : "sg-main"}
+        aria-expanded={showList} aria-controls={showList ? "sg-checkpoint-list" : undefined} disabled={busy || checkingAnchor}
+        onClick={() => setShowList(!showList)}>{showList ? "Tutup daftar titik" : "Pilih titik dari daftar"}</button>}
+
+      {(mapFailed || (canHide && showList)) && (canHide || !isHider) && (
+        <div id="sg-checkpoint-list" class="sg-picks" role="group" aria-label="Pilih titik">
           {checkpoints.map((station) => {
             const dist = selfFix
               ? ` · ${formatDistanceShort(haversineMeters(selfFix, station))}`
@@ -143,8 +186,8 @@ export function SeekBoardPanel({
                 data-action="select-station"
                 data-station={station.id}
                 aria-pressed={station.id === selected?.id ? "true" : "false"}
-                disabled={busy}
-                onClick={() => onSelectStation(station.id)}
+                disabled={busy || checkingAnchor}
+                onClick={() => { onSelectStation(station.id); setShowList(false); }}
               >
                 {station.name}
                 {dist}
@@ -156,18 +199,8 @@ export function SeekBoardPanel({
 
       <SeekSlotAlert error={inlineError} slot="board-checkin" />
 
-      {canHide && selected && (
-        <button
-          type="button"
-          class={`sg-main${readyClass}`}
-          data-press-spark data-action="lock-anchor"
-          data-station={selected.id}
-          disabled={busy}
-          onClick={() => onLockAnchor(selected.id)}
-        >
-          Kunci lokasi
-        </button>
-      )}
+      {canHide && selected && <AnchorLockAction stationId={selected.id} check={anchorCheck}
+        checking={checkingAnchor} busy={busy} clockNowSig={clockNowSig} onVerify={onVerifyAnchor} onLock={onLockAnchor} />}
 
       {!isHider && room.phase === "seeking" && (
         <button

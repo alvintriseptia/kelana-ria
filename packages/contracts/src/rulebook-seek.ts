@@ -172,6 +172,7 @@ export type SeekPublicBoard = {
   startPoint: SeekBoardPoint;
   checkInRadiusMeters: number;
   maxGpsAccuracyMeters: number;
+  maxGpsFixAgeMs?: number;
   stations: (SeekBoardPoint & { transitLines: string[] })[];
   boundaryPolygon: GeoCoordinate[];
   pois: { id: string; name: string }[];

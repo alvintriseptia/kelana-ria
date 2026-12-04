@@ -1,7 +1,7 @@
 import { useRef } from "preact/hooks";
 import { animateSheetIn } from "../game-motion";
 import type { SeekEngineRoomView } from "@kelana-ria/contracts";
-import { answerText, questionNames } from "./types";
+import { answerText, clockText, questionNames } from "./types";
 
 export function SeekHistoryPanel({ room }: { room: SeekEngineRoomView }) {
   const reversed = room.questions.map((question, index) => ({ question, index })).reverse();
@@ -22,7 +22,7 @@ export function SeekHistoryPanel({ room }: { room: SeekEngineRoomView }) {
               </strong>
               <small>
                 {question.answerLabel
-                  ? answerText(question.answerLabel)
+                  ? `${answerText(question.answerLabel)}${question.status === "timeout" ? " · Jawaban otomatis" : ""}`
                   : question.status === "pending"
                     ? "Menunggu jawaban"
                     : "Pertanyaan ditutup"}
@@ -34,6 +34,11 @@ export function SeekHistoryPanel({ room }: { room: SeekEngineRoomView }) {
           ))
         )}
       </ul>
+      {room.turns.length > 0 && <section aria-label="Skor giliran selesai">
+        <h3>Skor giliran selesai</h3><ul class="rb-list">{room.turns.map(turn => <li key={turn.turnNumber}>
+          <strong>{room.seats.find(seat => seat.seatId === turn.hiderSeatId)?.name ?? "Penyembunyi"}</strong>
+          <span>{clockText(turn.adjustedMs)}</span></li>)}</ul>
+      </section>}
     </>
   );
 }

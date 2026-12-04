@@ -97,6 +97,7 @@ export type SeekInlineSlot =
   | "lobby"
   | "lobby-checkin"
   | "board-checkin"
+  | "hand"
   | "regroup-checkin"
   | "found-code"
   | "ask-field"
@@ -122,6 +123,9 @@ export type PendingSeekAction = {
   family?: string;
   itemId?: string;
   drawKey?: string;
+  roomCode?: string;
+  turnNumber?: number;
+  previousQuestionIds?: string[];
 };
 
 export type SeekPanel = "ask" | "hand" | "question" | "history" | "activity" | "board" | "qa" | "found-code";
@@ -268,6 +272,14 @@ export function idr(amount: number): string {
 export function clockText(milliseconds: number): string {
   const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+const wibTime = new Intl.DateTimeFormat("id-ID", {
+  hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta",
+});
+
+export function seekTimeWib(timestamp: number): string {
+  return `${wibTime.format(timestamp)} WIB`;
 }
 
 export function isBoardPhase(room: SeekEngineRoomView): boolean {

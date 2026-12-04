@@ -104,6 +104,7 @@ try {
   await host.getByRole("button", { name: "Mode QA" }).click();
   await host.getByLabel("Lokasi simulasi kamu").selectOption("mrt-blok-m");
   await host.locator('[data-panel="board"]').click();
+  await host.locator('[data-action="verify-anchor"]').click();
   await clickAction(host, '[data-action="lock-anchor"]');
   const anchorBanner = host.getByTestId("game-fx-overlay").locator('[data-fx-kind="banner"]');
   await anchorBanner.filter({ hasText: "Titik Sembunyi Terkunci!" }).waitFor({ state: "attached" });
@@ -176,6 +177,7 @@ try {
   const station = points.stations.find(value => value.id === "mrt-blok-m");
   assert.deepEqual(thermo.referencePoint, { latitude: station.latitude, longitude: station.longitude });
   assert.deepEqual(thermo.thermometerStart, { latitude: points.startPoint.latitude, longitude: points.startPoint.longitude });
+  await host.getByRole("button", { name: "Jawab", exact: true }).click();
   await host.locator('[data-answer="hotter"]').click();
   await clickAction(host, '[data-action="answer-pending"]');
 

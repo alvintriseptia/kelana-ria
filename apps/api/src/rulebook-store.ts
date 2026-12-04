@@ -3431,6 +3431,7 @@ export function rulebookStore(
               startPoint: session.match.snapshot.startPoint,
               checkInRadiusMeters: session.match.pack.geography.checkInRadiusMeters,
               maxGpsAccuracyMeters: session.match.pack.geography.maxGpsAccuracyMeters,
+              maxGpsFixAgeMs: session.match.pack.geography.maxGpsFixAgeMs,
               boundaryPolygon: session.match.snapshot.boundaryPolygon,
               pois: session.match.snapshot.pois.map(({ id, name }) => ({ id, name })),
               stations: session.match.snapshot.stations

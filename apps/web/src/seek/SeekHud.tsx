@@ -1,14 +1,10 @@
-import type { SeekEngineQuestion } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import type { RoomConnectionState } from "../room-events";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
-import { GameObjectiveBand } from "../ui/GameObjectiveBand";
 import { SeekDeadline, SeekRelativeAge, SeekRoomMenu } from "./SeekShared";
 import {
-  answerText,
   isDraftPlaytest,
   phaseLabels,
-  questionNames,
   type SeekPanel,
   type SeekRoomPayload,
 } from "./types";
@@ -29,8 +25,6 @@ function SeekConnectionPill({
 export function SeekHud({
   payload,
   panel,
-  hasMapResult,
-  latestResult,
   busy,
   clockNowSig,
   connectionStateSig,
@@ -43,8 +37,6 @@ export function SeekHud({
 }: {
   payload: SeekRoomPayload;
   panel: SeekPanel | null;
-  hasMapResult: boolean;
-  latestResult: SeekEngineQuestion | undefined;
   busy: boolean;
   clockNowSig: Signal<number>;
   connectionStateSig: Signal<RoomConnectionState>;
@@ -62,11 +54,6 @@ export function SeekHud({
     (item) => item.id === room.seekerPosition?.stationId,
   );
 
-  const objective = room.phase === "head_start"
-    ? isHider ? (room.ownAnchorStationId ? "Tetap di zona sembunyi" : "Pilih lokasi sembunyi") : "Tunggu fase cari dimulai"
-    : isHider ? (room.questions.some(question => question.status === "pending") ? "Jawab petunjuk pencari" : "Jaga lokasi sembunyimu")
-    : "Persempit area pencarian";
-
   return (
     <div id="sg-hud-host">
       <header class="sg-hud">
@@ -75,8 +62,8 @@ export function SeekHud({
             {isHider ? "◆" : "◎"}
           </span>
           <h1>{isHider ? "Penyembunyi" : "Pencari"}</h1>
-          <p>
-            {phaseLabels[room.phase]} · {room.turnNumber}/{room.totalPlannedTurns}
+          <p role="status">
+            {phaseLabels[room.phase]} · Giliran {room.turnNumber}/{room.totalPlannedTurns}
           </p>
         </div>
         <div class="sg-hud-actions">
@@ -112,14 +99,14 @@ export function SeekHud({
             </button>
           ) : null}
           {room.phaseEndsAt !== null && (
-            <SeekDeadline
+            <div class="sg-hud-clock"><SeekDeadline
               deadline={room.phaseEndsAt}
               clockNowSig={clockNowSig}
               className="sg-timer"
               ariaLabel={
                 room.phase === "head_start" ? "Waktu hingga pencarian dimulai" : "Sisa waktu"
               }
-            />
+            /><small aria-hidden="true">{room.phase === "head_start" ? "Sisa bersiap" : "Sisa pencarian"}</small></div>
           )}
           <SeekRoomMenu
             payload={payload}
@@ -132,7 +119,7 @@ export function SeekHud({
           />
         </div>
       </header>
-      <GameObjectiveBand context={room.packMeta.title.replace(/ · Hide & Seek$/, "")} objective={objective} />
+      <div class="sg-edition-band"><strong>{room.packMeta.title.replace(/ · Hide & Seek$/, "")}</strong><span>Hide &amp; Seek</span></div>
 
       {isDraft && !payload.fieldPlaytest && (
         <div class="sg-location sg-draft-hud-bar" data-testid="draft-playtest-bar">
@@ -161,11 +148,6 @@ export function SeekHud({
 
       <SeekConnectionPill connectionStateSig={connectionStateSig} />
 
-      {hasMapResult && latestResult && (
-        <p class="sg-map-result" role="status">
-          {questionNames[latestResult.family]} · {answerText(latestResult.answerLabel ?? "")}
-        </p>
-      )}
     </div>
   );
 }

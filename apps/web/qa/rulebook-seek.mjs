@@ -312,10 +312,23 @@ async function refreshSeekRoom(page) {
   // Hider locks mrt-blok-m; Seeker DOM must NOT contain Hider's private anchor or Found Code!
   const headStart = await pageCreator.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
   assert.equal(headStart.room.releaseAt - headStart.room.now, 25 * 60_000);
+  const seekerHeadStart = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+  assert.equal(seekerHeadStart.room.releaseAt, headStart.room.releaseAt);
+  assert.equal(await pageG2.locator('button[data-panel="ask"]').isDisabled(), true);
+  assert.equal(await pageCreator.locator(".sg-time-band time").textContent(), await pageG2.locator(".sg-time-band time").textContent());
   assert.match(await pageCreator.locator(".sg-timer").innerText(), /^(25:00|24:[0-5]\d)$/);
   assert.equal(await pageCreator.locator('button[data-action="select-station"]').count(), 0);
+  await pageCreator.getByRole("button", { name: "Pilih titik dari daftar" }).press("Enter");
+  await pageCreator.locator('[data-action="select-station"][data-station="mrt-blok-m"]').press("Enter");
+  await pageCreator.locator('[data-action="verify-anchor"][data-station="mrt-blok-m"]').waitFor();
   await pageCreator.click('button[data-map-point="mrt-blok-m"]');
+  await pageCreator.locator('[data-action="verify-anchor"]').click();
   await clickAndWaitPost(pageCreator, 'button[data-action="lock-anchor"]');
+  const afterLock = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+  assert.equal(afterLock.room.releaseAt, headStart.room.releaseAt);
+  assert.equal(afterLock.room.ownAnchorStationId, undefined);
+  assert.equal(afterLock.room.foundCode, undefined);
+  assert.ok(afterLock.activity.events.every(event => event.kind !== "lock"));
   now += 26 * 60_000;
   await refreshSeekRoom(pageG2);
   await pageG2.waitForFunction(() => document.body.textContent.includes("Fase Cari"));
@@ -424,11 +437,40 @@ async function refreshSeekRoom(page) {
   await pageG2.locator('[data-panel="ask"]').click();
   await drawnPreview.waitFor();
   const hiderCanvas = await pageCreator.locator(".sg-board .maplibregl-canvas").elementHandle();
+  const rulebooksEndpoint = `${baseUrl}/api/rulebooks`;
+  let releaseAsk;
+  const askIds = [];
+  const askGate = new Promise(resolve => { releaseAsk = resolve; });
+  const loseAcceptedAskReply = async route => {
+    const action = route.request().method() === "POST" && route.request().postDataJSON().action;
+    if (action?.type !== "ask") return route.continue();
+    askIds.push(action.actionId);
+    if (askIds.length === 1) return route.abort("failed");
+    await askGate;
+    const reply = await route.fetch();
+    assert.equal(reply.status(), 200);
+    await route.abort("failed");
+  };
+  await pageG2.route(rulebooksEndpoint, loseAcceptedAskReply);
+  await pageG2.locator('button[data-action="ask-clue"]').click();
+  await pageG2.getByText(/Pengiriman belum terkonfirmasi/).waitFor();
+  const notSent = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+  assert.equal(notSent.room.questions.length, 0);
+  await pageG2.locator('button[data-action="ask-clue"]').click();
+  await pageG2.getByText("Mengirim pertanyaan…", { exact: true }).waitFor();
   const askSentAt = Date.now();
-  await clickAndWaitPost(pageG2, 'button[data-action="ask-clue"]');
+  releaseAsk();
+  await pageG2.getByRole("heading", { name: "Menunggu jawaban" }).waitFor();
+  await pageG2.unroute(rulebooksEndpoint, loseAcceptedAskReply);
+  assert.deepEqual(askIds, [askIds[0], askIds[0]]);
   await drawnPreview.waitFor({ state: "detached" });
   assert.equal(await seekerMap.getAttribute("data-confirmed-radar-count"), "0");
   const seekerAfter = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+  assert.equal(seekerAfter.room.questions.length, 1);
+  await pageG2.getByRole("button", { name: "Lanjut mencari", exact: true }).press("Enter");
+  await pageG2.locator('#rb-found-input').waitFor();
+  assert.equal(await pageG2.locator('[data-action="seeker-check-in"]').isEnabled(), true);
+  await pageG2.locator('button[data-panel="ask"]').press("Enter");
   assert.deepEqual(seekerAfter.room.questions[0].referencePoint, draft.reference);
   assert.equal(seekerAfter.room.questions[0].radarRadiusMeters, draft.radiusMeters);
   assert.equal(seekerAfter.activity.events.some(event => event.kind === "question"), false);
@@ -478,6 +520,13 @@ async function refreshSeekRoom(page) {
   assert.equal(await canvas.evaluate(element => element.isConnected), true);
   assert.match(await pageG2.locator('[data-activity-announcement][role="status"]').textContent(), /Jawaban sudah masuk/);
   await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png") });
+  await pageG2.setViewportSize({ width: 1280, height: 900 });
+  const continueSearch = pageG2.getByRole("button", { name: "Lanjut mencari", exact: true });
+  assert.ok((await continueSearch.boundingBox()).height >= 44);
+  assert.ok(await contrastRatio(continueSearch) >= 4.5);
+  assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-desktop.png") });
+  await pageG2.setViewportSize({ width: 390, height: 844 });
   await answerNotice.getByRole("button", { name: "Buka", exact: true }).click();
   await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
   await refreshSeekRoom(pageG2);
@@ -588,6 +637,7 @@ async function refreshSeekRoom(page) {
   await clickAndWaitPost(pageG2, 'button[data-action="ask-clue"]');
   await pageCreator.locator('[data-activity-message][data-notice-kind="question"]').waitFor({ timeout: 8000 });
   await pageCreator.unroute(`**/api/rulebooks/rooms/${roomCode}/events`);
+  await pageCreator.getByRole("button", { name: "Jawab", exact: true }).click();
   await pageCreator.click('button[data-answer="hotter"]');
   await pageCreator.emulateMedia({ reducedMotion: "reduce" });
   await clickAndWaitPost(pageCreator, 'button[data-action="answer-pending"]');
@@ -615,6 +665,7 @@ async function refreshSeekRoom(page) {
   await clickAndWaitPost(pageG2, 'button[data-action="ask-clue"]');
   await refreshSeekRoom(pageCreator);
   await pageCreator.waitForFunction(() => !document.querySelector('[aria-busy="true"]'));
+  await pageCreator.getByRole("button", { name: "Jawab", exact: true }).click();
   const seekPhotoInput = pageCreator.locator("#sg-clue-photo");
   assert.equal(await seekPhotoInput.getAttribute("capture"), "environment", "Seek photo input must default to rear camera");
   assert.equal(await seekPhotoInput.getAttribute("accept"), "image/*");
@@ -756,6 +807,11 @@ async function refreshSeekRoom(page) {
   const next = (await snapshot()).room;
   assert.equal(next.turnStartPoint.id, "mrt-blok-m");
   assert.equal(next.phase, "head_start");
+  assert.equal(next.turns.length, 1);
+  assert.equal(next.questions.length, 0);
+  const nextHider = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+  assert.equal(nextHider.deck.hand.length, 0);
+  assert.equal(nextHider.deck.activeDraw ?? null, null);
   now = next.releaseAt + 24 * 60 * 60 * 1000;
   await refreshSeekRoom(pageG2);
   // #144: Non-host paid guest sees Gabung Ruang Baru + Lihat Paket Ini + Buka ringkasan (NO Main Lagi)
@@ -1061,6 +1117,7 @@ async function refreshSeekRoom(page) {
     assert.equal(leakedPostRequests, 0, "Hide & Seek active watchPosition updates must NEVER send any POST request to the server");
     locHider.off("request", watchPrivacy);
 
+    await locHider.locator(`button[data-map-point="${st0.id}"]`).press("Enter");
     const stDir = await locHider.getByTestId("seek-station-directions-link").getAttribute("href");
     assert.ok(stDir?.startsWith("https://www.google.com/maps/dir/?api=1&destination="), `Seek station directions invalid: ${stDir}`);
     assert.equal(
