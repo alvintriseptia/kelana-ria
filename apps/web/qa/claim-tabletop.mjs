@@ -1730,7 +1730,8 @@ async function verifyBlokMPreview({ origin, databasePath, east, west, outsider, 
   // E15d: Verify /catalog hides private candidate from outsider and denies direct preview deep link.
   await outsider.page.setViewportSize({ width: 390, height: 844 });
   await outsider.page.goto(`${origin}/catalog`);
-  await outsider.page.getByRole("heading", { name: "Hide & Seek" }).waitFor();
+  await outsider.page.getByRole("region", { name: "Edisi resmi" })
+    .locator('[data-pack-id="official-jakarta-compact-seek"]').waitFor();
   assert.equal(await outsider.page.getByTestId("catalog-private-previews").count(), 0);
   assert.equal(await outsider.page.getByText(/Rediscover Blok M/).count(), 0);
   await outsider.page.goto(`${origin}/catalog?preview=official-rediscover-blok-m&version=1`);
