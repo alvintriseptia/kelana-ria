@@ -184,7 +184,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
         await preview.waitFor();
       } else {
         assert.equal(await preview.isVisible(), false);
-        assert.ok(await action.getByRole("heading", { name: "Rute Pasar 26" }).isVisible());
+        await action.getByRole("heading", { name: "Rute Pasar 26" }).waitFor();
       }
       assert.ok(await noOverflow(), `Community browser overflows at ${width}px`);
       await page.screenshot({ path: join(results, `arena-community-${width}.png`), fullPage: !mobile });

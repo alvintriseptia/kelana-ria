@@ -226,17 +226,14 @@ export function CatalogListings({
 
   useLayoutEffect(() => {
     const media = matchMedia(previewMedia);
-    const onResize = () => {
-      setMobile(media.matches);
-      if (!media.matches) dialog.current?.close();
-    };
+    const onResize = () => setMobile(media.matches);
     media.addEventListener("change", onResize);
     return () => media.removeEventListener("change", onResize);
   }, []);
 
   useLayoutEffect(() => {
-    if (modalOpen && !dialog.current?.open) dialog.current?.showModal();
-  }, [modalOpen]);
+    if (!mobile) dismissPreview();
+  }, [mobile]);
 
   function update(next: BrowseState) {
     resetAction();
@@ -247,7 +244,19 @@ export function CatalogListings({
   function choose(item: CatalogEdition) {
     const key = editionKey(item);
     update({ ...state, page, selected: key });
-    if (community && mobile) setModalOpen(true);
+    if (community && mobile && dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+      setModalOpen(true);
+    }
+  }
+
+  function dismissPreview() {
+    if (!dialog.current?.open) return;
+    dialog.current.close();
+    setModalOpen(false);
+    resetAction();
+    const row = selected && document.getElementById(selectId(selected));
+    (row || list.current)?.focus({ preventScroll: true });
   }
 
   function changeFilters(next: Partial<BrowseState>) {
@@ -403,14 +412,13 @@ export function CatalogListings({
         )}
       </section>
       <div class="arena-desktop-preview">{!mobile && !modalOpen && selected && spotlight(selected)}</div>
-      <dialog class="arena-preview-dialog" aria-labelledby="arena-preview-title" ref={dialog} onClose={() => {
-        setModalOpen(false);
-        resetAction();
-        (selected && document.getElementById(selectId(selected)) || list.current)?.focus({ preventScroll: true });
+      <dialog class="arena-preview-dialog" aria-labelledby="arena-preview-title" ref={dialog} onCancel={event => {
+        event.preventDefault();
+        dismissPreview();
       }}>
         <header class="arena-preview-header">
           <strong id="arena-preview-title">Pratinjau edisi</strong>
-          <button type="button" class="arena-button" onClick={() => dialog.current?.close()}>Tutup</button>
+          <button type="button" class="arena-button" onClick={dismissPreview}>Tutup</button>
         </header>
         {modalOpen && selected && spotlight(selected)}
         {modalOpen && unavailable && <p class="arena-state" role="alert">Edisi sudah tidak tersedia.</p>}
