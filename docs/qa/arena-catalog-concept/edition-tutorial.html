@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kelana Ria · Edition Detail and Tutorial</title>
+  <style>html {color-scheme:light dark} body {margin:0}</style>
+</head>
+<body>
+<article id="kr-tutorial-board" aria-labelledby="kr-tutorial-title" lang="id">
+  <style>
+    @font-face {font-family:"Kelana Tutorial";src:url("assets/barlow-condensed-800-italic.woff2") format("woff2");font-style:italic;font-weight:800;font-display:swap}
+    #kr-tutorial-board {--ink:#0b192a;--muted:#2a3c51;--navy:#102548;--blue:#17428d;--paper:#fff9ec;--light:#fffdf8;--pale:#e4edff;--yellow:#ffdc53;--rule:#90a0b3;--green:#143b29;--mint:#e4f1e7;--rust:#6e2a17;--peach:#ffeadc;--outer:light-dark(#0b192a,#fffdf8);--outer-quiet:light-dark(#2a3c51,#d7e1ee);--outer-rule:light-dark(#abb9ca,#657388);--text:var(--outer);color-scheme:light dark;max-width:1024px;margin:auto;padding:8px 8px 20px;font:15px/1.38 system-ui,sans-serif}
+    #kr-tutorial-board,#kr-tutorial-board * {box-sizing:border-box;color:var(--text)!important}
+    #kr-tutorial-board :is(h1,h2,h3,h4,p,ul,ol,dl,dd,figure) {margin:0}
+    #kr-tutorial-board :is(h1,h2,h3,h4,.wordmark) {font-family:"Kelana Tutorial","Arial Narrow",sans-serif;font-style:italic;font-weight:800;line-height:1.04}
+    #kr-tutorial-board h1 {font-size:clamp(36px,6.2vw,60px);text-wrap:balance}
+    #kr-tutorial-board h2 {font-size:clamp(27px,4.5vw,37px)}
+    #kr-tutorial-board h3 {font-size:25px}
+    #kr-tutorial-board h4 {font-size:22px}
+    #kr-tutorial-board :is(p,li,dd,a,strong,small) {overflow-wrap:break-word}
+    #kr-tutorial-board .section {display:grid;gap:12px;margin-top:24px;scroll-margin-top:10px}
+    #kr-tutorial-board .head {display:grid;gap:8px;padding:6px 1px 12px;border-bottom:1px solid var(--outer-rule)}
+    #kr-tutorial-board .label {font-size:13px;font-weight:750;--text:var(--outer-quiet)}
+    #kr-tutorial-board .head nav {display:flex;flex-wrap:wrap;align-items:center;gap:0 15px}
+    #kr-tutorial-board .head a {min-height:44px;display:inline-flex;align-items:center;font-weight:800;font-size:13px;text-underline-offset:3px}
+    #kr-tutorial-board .section-lead {display:grid;gap:4px}
+    #kr-tutorial-board .section-lead p,#kr-tutorial-board figcaption {font-size:13px;--text:var(--outer-quiet)}
+    #kr-tutorial-board .variant-drawer {padding:0 10px}
+    #kr-tutorial-board .variant-drawer summary {min-height:44px;display:list-item;align-content:center;font-size:14px;font-weight:800}
+    #kr-tutorial-board .variant-drawer .versions {border-top:1px solid var(--rule)}
+    #kr-tutorial-board .screens {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+    #kr-tutorial-board .screens figure {width:100%;max-width:450px;justify-self:center;display:grid;gap:7px}
+    #kr-tutorial-board .frame {--text:var(--ink);color-scheme:light;min-width:0;overflow:hidden;border:1px solid var(--navy);border-radius:10px;background:var(--paper);scroll-margin-top:10px}
+    #kr-tutorial-board .top {--text:var(--light);display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;padding:6px 11px;background:var(--navy)}
+    #kr-tutorial-board .top .wordmark {font-size:24px}
+    #kr-tutorial-board .top .plain {--text:var(--light);border-color:#b0c2db;background:var(--navy)}
+    #kr-tutorial-board .poster {min-height:130px;aspect-ratio:3.3;background-color:var(--pale);background-size:cover;background-position:50% 42%}
+    #kr-tutorial-board .edition-head {--text:var(--light);display:grid;gap:5px;padding:11px 12px;background:var(--navy)}
+    #kr-tutorial-board .edition-head h3 {font-size:clamp(26px,4.1vw,35px)}
+    #kr-tutorial-board .edition-head p {--text:#e3edff;font-size:13px;font-weight:700}
+    #kr-tutorial-board .edition-body {display:grid;gap:11px;padding:11px 12px 14px;background:var(--light)}
+    #kr-tutorial-board .facts {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;list-style:none;padding:0}
+    #kr-tutorial-board .facts strong {display:block;font-size:14px}
+    #kr-tutorial-board .facts small {--text:var(--muted);display:block;font-size:12px;margin-top:1px}
+    #kr-tutorial-board .button {--text:var(--ink);min-height:44px;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 9px;border:1px solid var(--rule);border-radius:5px;background:var(--light);font:780 13px/1.22 system-ui,sans-serif;text-align:center;text-decoration:none;opacity:1}
+    #kr-tutorial-board .button.play {background:var(--yellow);border-color:#8a7314;font-weight:850}
+    #kr-tutorial-board .button.choose {--text:var(--light);background:var(--blue);border-color:var(--blue)}
+    #kr-tutorial-board .button.full {width:100%}
+    #kr-tutorial-board .button[disabled] {opacity:1}
+    #kr-tutorial-board .button:focus-visible,#kr-tutorial-board .head a:focus-visible {outline:3px solid currentColor;outline-offset:2px}
+    #kr-tutorial-board .button:hover {text-decoration:underline;text-underline-offset:3px}
+    #kr-tutorial-board .intro {display:grid;gap:6px;border-top:1px solid var(--rule);padding-top:9px}
+    #kr-tutorial-board .intro p {font-size:14px;--text:var(--muted)}
+    #kr-tutorial-board .tutorial-panel {background:var(--paper);border:1px solid var(--navy);border-radius:7px;overflow:hidden}
+    #kr-tutorial-board .tutorial-panel .step-info {border-radius:0}
+    #kr-tutorial-board .step-info {display:flex;align-items:center;justify-content:space-between;gap:6px 9px;flex-wrap:wrap;padding:8px 10px;background:var(--pale);border-bottom:1px solid #a0b2ca}
+    #kr-tutorial-board .step-info span {font-size:12px;font-weight:800}
+    #kr-tutorial-board .step-controls {display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}
+    #kr-tutorial-board .step-controls .button {border-color:transparent;background:transparent;min-width:44px;padding:4px 6px;font-size:12px;text-decoration:underline;text-underline-offset:2px}
+    #kr-tutorial-board .step-info .role {--text:var(--light);background:var(--blue);border-radius:3px;padding:2px 5px}
+    #kr-tutorial-board .step-info .role.hider {--text:var(--green);background:var(--mint);border:1px solid #98bba6}
+    #kr-tutorial-board .story {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:stretch}
+    #kr-tutorial-board .step {display:grid;grid-template-rows:max-content minmax(0,1fr);min-width:0}
+    #kr-tutorial-board .step:target {outline:2px solid var(--blue);outline-offset:2px}
+    #kr-tutorial-board .step-main {display:grid;align-content:start;gap:9px;min-width:0;padding:11px}
+    #kr-tutorial-board .step-main p {--text:var(--muted);font-size:13px}
+    #kr-tutorial-board .links {display:flex;flex-wrap:wrap;gap:6px}
+    #kr-tutorial-board .links .choose {flex:1 1 auto}
+    #kr-tutorial-board .clues {display:flex;flex-wrap:wrap;gap:4px;list-style:none;padding:0;font-size:12px;font-weight:770}
+    #kr-tutorial-board .clues li {padding:3px 6px;border:1px solid var(--rule);border-radius:4px;background:var(--light)}
+    #kr-tutorial-board .clues .current {--text:var(--light);background:var(--blue);border-color:var(--blue)}
+    #kr-tutorial-board .exercise {display:grid;gap:5px;background:var(--light);border:1px solid var(--rule);border-radius:5px;padding:8px;font-size:13px}
+    #kr-tutorial-board .exercise p {font-size:12px}
+    #kr-tutorial-board .exercise.success {--text:var(--green);background:var(--mint);border-color:#86ac94}
+    #kr-tutorial-board .exercise.warn {--text:var(--rust);background:var(--peach);border-color:#bd8d79}
+    #kr-tutorial-board .exercise.success p,#kr-tutorial-board .exercise.warn p {--text:inherit}
+    #kr-tutorial-board .radar-demo {position:relative;min-height:102px;background:#e9f0fc;border:1px solid #a0b2ca;border-radius:5px;overflow:hidden}
+    #kr-tutorial-board .radar-demo::before {content:"";position:absolute;top:5px;left:calc(50% - 46px);border:2px dashed var(--blue);border-radius:50%;width:92px;height:92px}
+    #kr-tutorial-board .radar-demo.resolved::before {border-style:solid;background:#bdd9cc;border-color:var(--green)}
+    #kr-tutorial-board .marker {position:absolute;width:14px;height:14px;border:2px solid var(--ink);border-radius:50%;background:var(--light);top:45px}
+    #kr-tutorial-board .marker.in {left:calc(50% - 22px);top:33px}
+    #kr-tutorial-board .marker.in.near {left:calc(50% + 12px);top:43px}
+    #kr-tutorial-board .marker.in.south {left:calc(50% - 4px);top:67px}
+    #kr-tutorial-board .resolved .marker.in {border-color:var(--green);background:var(--mint)}
+    #kr-tutorial-board .marker.left {left:12%}
+    #kr-tutorial-board .marker.right {right:12%}
+    #kr-tutorial-board .resolved .marker:not(.in) {border:0;background:none;border-radius:0}
+    #kr-tutorial-board .resolved .marker:not(.in)::before {content:"×";display:block;font-size:21px;font-weight:800;line-height:15px}
+    #kr-tutorial-board .card-set {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+    #kr-tutorial-board .reward {display:grid;gap:5px;align-content:start;background:var(--light);border:1px solid var(--rule);border-top:5px solid var(--blue);border-radius:6px;padding:8px;font-size:13px}
+    #kr-tutorial-board .hint-sign {--text:var(--light);display:flex;justify-content:space-between;flex-wrap:wrap;gap:5px;background:var(--navy);border-radius:4px;padding:8px;font-weight:800;font-size:13px}
+    #kr-tutorial-board .proximity {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:center}
+    #kr-tutorial-board .pin {display:grid;place-content:center;width:27px;height:27px;border:2px solid var(--blue);border-radius:5px;--text:var(--blue);background:var(--pale);font-size:16px;font-weight:850}
+    #kr-tutorial-board .table-shell {padding:7px 10px}
+    #kr-tutorial-board .versions {display:grid;gap:0}
+    #kr-tutorial-board .versions div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.8fr);gap:8px;padding:8px 0}
+    #kr-tutorial-board .versions div+div {border-top:1px solid var(--rule)}
+    #kr-tutorial-board .versions dt {font-weight:830;font-size:14px}
+    #kr-tutorial-board .versions dd {--text:var(--muted);font-size:13px}
+    #kr-tutorial-board .caption {font-size:13px;--text:var(--outer-quiet)}
+    #kr-tutorial-board .brief-states .step-main h3 {font-size:24px}
+    @media(max-width:840px) {#kr-tutorial-board .story {grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:580px) {
+      #kr-tutorial-board {padding-inline:5px}
+      #kr-tutorial-board .screens,#kr-tutorial-board .story {grid-template-columns:minmax(0,1fr)}
+      #kr-tutorial-board .versions div {grid-template-columns:minmax(0,1fr);gap:3px}
+    }
+    #kr-tutorial-board .art-starter {background-image:url("assets/jakarta-selatan-starter-detail.webp")}
+#kr-tutorial-board .art-blokm {background-image:url("assets/rediscover-blok-m.webp")}
+  </style>
+
+  <header class="head">
+    <p class="label">Detail edisi · Kelana Ria</p>
+    <h1 id="kr-tutorial-title">Coba Panduan</h1>
+    <nav aria-label="Isi storyboard"><a href="#kr-tut-detail">Detail edisi</a><a href="#kr-tut-seek">Hide &amp; Seek</a><a href="#kr-tut-claim">Claim the City</a><a href="#kr-tut-variants">Aturan per edisi</a></nav>
+  </header>
+
+  <section class="section" id="kr-tut-detail" aria-labelledby="kr-tut-detail-label">
+    <div class="section-lead"><h2 id="kr-tut-detail-label">Panduan di dalam detail</h2><p>Pemain bisa langsung buat ruang, atau coba satu rangkaian latihan dari edisi ini.</p></div>
+    <div class="screens">
+      <figure>
+        <article class="frame" id="kr-detail-closed">
+          <header class="top"><button class="button plain" disabled type="button">‹ Arena</button><span class="wordmark">Kelana Ria</span></header>
+          <div class="poster art-starter" aria-hidden="true"></div>
+          <header class="edition-head"><h3>Jakarta Selatan Starter</h3><p>Hide &amp; Seek · Jakarta Selatan · v3</p></header>
+          <div class="edition-body">
+            <ul class="facts"><li><strong>2–4 pemain</strong><small>Peserta</small></li><li><strong>16 stasiun</strong><small>Area main</small></li><li><strong>60 mnt</strong><small>per pencarian</small></li></ul>
+            <button class="button play full" disabled type="button">Buat ruang gratis</button>
+            <section class="intro"><h4>Cara bermain</h4><p>Bergantian jadi penyembunyi dan pencari. Gunakan petunjuk untuk mempersempit area pencarian.</p><div class="links"><a class="button " href="#kr-detail-open">Coba Panduan</a></div></section>
+          </div>
+        </article><figcaption>Detail edisi · panduan tertutup saat pertama dibuka.</figcaption></figure>
+      <figure>
+        <article class="frame" id="kr-detail-open">
+          <header class="top"><button class="button plain" disabled type="button">‹ Arena</button><span class="wordmark">Kelana Ria</span></header>
+          <div class="poster art-starter" aria-hidden="true"></div>
+          <header class="edition-head"><h3>Jakarta Selatan Starter</h3><p>Hide &amp; Seek · Jakarta Selatan · v3</p></header>
+          <div class="edition-body">
+            <ul class="facts"><li><strong>2–4 pemain</strong><small>Peserta</small></li><li><strong>16 stasiun</strong><small>Area main</small></li><li><strong>60 mnt</strong><small>per pencarian</small></li></ul>
+            <button class="button play full" disabled type="button">Buat ruang gratis</button>
+            <section class="intro"><h4>Cara bermain</h4><p>Bergantian jadi penyembunyi dan pencari. Gunakan petunjuk untuk mempersempit area pencarian.</p><div class="links"><a class="button " href="#kr-detail-closed">Tutup panduan</a></div><article id="kr-seek-headstart" class="tutorial-panel"><header class="step-info"><span>Latihan · Langkah 1/6</span><div class="step-controls"><span class="role hider">Penyembunyi</span></div></header><div class="step-main"><h3>Waktunya bersembunyi</h3><p>Penyembunyi punya 25 menit untuk bersiap. Setelah itu pencari punya hingga 60 menit.</p><div class="links"><a class="button choose" href="#kr-seek-choose">Mulai pencarian latihan</a></div></div></article></section>
+          </div>
+        </article><figcaption>Coba Panduan · langkah pertama terbuka di halaman yang sama.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="section" id="kr-tut-seek" aria-labelledby="kr-tut-seek-label">
+    <div class="section-lead"><h2 id="kr-tut-seek-label">Hide &amp; Seek</h2><p>Jakarta Selatan Starter · v3 · Latihan Radar 500 m</p></div>
+    <div class="story"><article id="kr-seek-choose" class="frame step"><header class="step-info"><span>Latihan · Langkah 2/6</span><div class="step-controls"><span class="role">Pencari</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Pilih petunjuk</h3><p>Pilih pertanyaan sesuai petunjuk yang tersedia. Pertanyaan yang sama hanya dapat dipakai sekali.</p><ul class="clues" aria-label="Petunjuk yang tersedia"><li class="current">Radar</li><li>Termometer</li><li>Cocokkan</li><li>Bandingkan</li><li>Tempat Terdekat</li><li>Foto</li></ul><div class="links"><a class="button choose" href="#kr-seek-preview">Pratinjau Radar 500 m</a></div></div></article>
+<article id="kr-seek-preview" class="frame step"><header class="step-info"><span>Latihan · Langkah 3/6</span><div class="step-controls"><span class="role">Pencari</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Pratinjau Radar</h3><div class="radar-demo" aria-hidden="true"><span class="marker left"></span><span class="marker in"></span><span class="marker in near"></span><span class="marker in south"></span><span class="marker right"></span></div><p>Apakah penyembunyi berada di dalam lingkaran Radar 500 m?</p><div class="links"><a class="button choose" href="#kr-seek-wait">Kirim pertanyaan</a><a class="button " href="#kr-seek-choose">Ganti petunjuk</a></div></div></article>
+<article id="kr-seek-wait" class="frame step"><header class="step-info"><span>Latihan · Langkah 4/6</span><div class="step-controls"><span class="role">Pencari</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Menunggu jawaban</h3><div class="exercise "><strong>Pertanyaan terkirim</strong><p>Penyembunyi menjawab sendiri. Batas jawab Radar edisi ini: 3 menit.</p></div><div class="links"><a class="button choose" href="#kr-seek-reply">Mainkan sisi penyembunyi</a></div></div></article>
+<article id="kr-seek-reply" class="frame step"><header class="step-info"><span>Latihan · Langkah 5/6</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Jawab Radar</h3><div class="exercise "><strong>Posisi latihan</strong><p>Titik sembunyi latihan berada di dalam lingkaran.</p></div><div class="links"><a class="button choose" href="#kr-seek-confirm">Ya, di dalam</a><a class="button " href="#kr-seek-error">Tidak, di luar</a></div></div></article>
+<article id="kr-seek-confirm" class="frame step"><header class="step-info"><span>Latihan · Langkah 5/6</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Konfirmasi jawaban</h3><div class="exercise "><strong>Pilihanmu</strong><p>Ya, di dalam.</p></div><div class="links"><a class="button choose" href="#kr-seek-result">Kirim jawaban</a><a class="button " href="#kr-seek-reply">Ubah jawaban</a></div></div></article>
+<article id="kr-seek-result" class="frame step"><header class="step-info"><span>Latihan · Langkah 6/6</span><div class="step-controls"><span class="role">Pencari</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Area pencarian menyempit</h3><div class="radar-demo resolved" aria-hidden="true"><span class="marker left"></span><span class="marker in"></span><span class="marker in near"></span><span class="marker in south"></span><span class="marker right"></span></div><div class="exercise success"><strong>Radar terjawab</strong><p>Area di luar lingkaran tersisih. Periksa kemungkinan di dalam Radar.</p></div><p>Setelah semua berganti peran, waktu sembunyi akhir terlama menang.</p><div class="links"><a class="button choose" href="#kr-seek-cards">Lihat kartu latihan</a><a class="button " href="#kr-seek-done">Selesai</a></div></div></article>
+<article id="kr-seek-cards" class="frame step"><header class="step-info"><span>Kartu latihan · Opsional</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Tarik 2, simpan 1</h3><p>Jawaban terkirim. Penyembunyi mendapat kartu sebagai hadiah. Dalam permainan, waktu memilih hingga 45 detik.</p><div class="card-set"><div class="reward"><strong>Bonus +2 Menit</strong><p>Simpan di tangan hingga giliran selesai untuk menambah 2 menit.</p><a class="button " href="#kr-seek-card-0">Pilih</a></div><div class="reward"><strong>Bonus +4 Menit</strong><p>Simpan di tangan hingga giliran selesai untuk menambah 4 menit.</p><a class="button " href="#kr-seek-card-1">Pilih</a></div></div></div></article>
+<article id="kr-seek-card-0" class="frame step"><header class="step-info"><span>Kartu latihan · 1/1 dipilih</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Konfirmasi kartu</h3><div class="exercise "><strong>Bonus +2 Menit</strong><p>Simpan di tangan hingga giliran selesai untuk menambah 2 menit.</p></div><div class="links"><a class="button choose" href="#kr-seek-hand-0">Simpan 1 kartu</a><a class="button " href="#kr-seek-cards">Ubah pilihan</a></div></div></article>
+<article id="kr-seek-card-1" class="frame step"><header class="step-info"><span>Kartu latihan · 1/1 dipilih</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Konfirmasi kartu</h3><div class="exercise "><strong>Bonus +4 Menit</strong><p>Simpan di tangan hingga giliran selesai untuk menambah 4 menit.</p></div><div class="links"><a class="button choose" href="#kr-seek-hand-1">Simpan 1 kartu</a><a class="button " href="#kr-seek-cards">Ubah pilihan</a></div></div></article>
+<article id="kr-seek-hand-0" class="frame step"><header class="step-info"><span>Kartu latihan</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Kartu di tangan</h3><div class="exercise success"><strong>Bonus +2 Menit</strong><p>Kartu latihan sudah disimpan. Saat bermain, buka menu Kartu.</p></div><div class="links"><a class="button choose" href="#kr-seek-done">Selesai</a></div></div></article>
+<article id="kr-seek-hand-1" class="frame step"><header class="step-info"><span>Kartu latihan</span><div class="step-controls"><span class="role hider">Penyembunyi</span><a class="button " href="#kr-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Kartu di tangan</h3><div class="exercise success"><strong>Bonus +4 Menit</strong><p>Kartu latihan sudah disimpan. Saat bermain, buka menu Kartu.</p></div><div class="links"><a class="button choose" href="#kr-seek-done">Selesai</a></div></div></article></div>
+    <details class="frame variant-drawer"><summary>Petunjuk lain di edisi ini</summary><dl class="versions"><div><dt>Termometer</dt><dd>Bandingkan dua posisi pencari. Lebih hangat berarti posisi B lebih dekat ke penyembunyi.</dd></div>
+<div><dt>Cocokkan</dt><dd>Tanya apakah area kalian sama. Jawaban ya memusatkan pencarian di area pencari.</dd></div>
+<div><dt>Bandingkan</dt><dd>Bandingkan jarak ke landmark acuan. Jika penyembunyi lebih dekat, cari di dalam batas jarak pencari.</dd></div>
+<div><dt>Tempat Terdekat</dt><dd>Bandingkan Taman A dan Taman B. Jawaban Taman A menyisakan area yang lebih dekat ke Taman A.</dd></div>
+<div><dt>Foto</dt><dd>Kirim permintaan, lalu gunakan foto contoh sebagai penyembunyi. Pencari memilih tempat berikutnya dari petunjuk foto. Batas jawab edisi ini: 8 menit.</dd></div></dl></details>
+  </section>
+
+  <section class="section" id="kr-tut-claim" aria-labelledby="kr-tut-claim-label">
+    <div class="section-lead"><h2 id="kr-tut-claim-label">Claim the City</h2><p>Rediscover Blok M · v1 · Landmark dan jawaban simulasi</p></div>
+    <div class="screens">
+      <figure>
+        <article class="frame" id="kr-claim-detail-closed">
+          <header class="top"><button class="button plain" disabled type="button">‹ Arena</button><span class="wordmark">Kelana Ria</span></header>
+          <div class="poster art-blokm" aria-hidden="true"></div>
+          <header class="edition-head"><h3>Rediscover Blok M</h3><p>Claim the City · Jakarta Selatan · v1</p></header>
+          <div class="edition-body">
+            <ul class="facts"><li><strong>2–6 tim</strong><small>Peserta</small></li><li><strong>16 landmark</strong><small>Area main</small></li><li><strong>2 jam</strong><small>per ronde</small></li></ul>
+            <button class="button play full" disabled type="button">Buat ruang gratis</button>
+            <section class="intro"><h4>Cara bermain</h4><p>Check-in dan selesaikan tantangan. Kuasai landmark terbanyak bersama tim.</p><div class="links"><a class="button " href="#kr-claim-detail-open">Coba Panduan</a></div></section>
+          </div>
+        </article><figcaption>Detail edisi · buat ruang atau buka panduan.</figcaption></figure>
+      <figure>
+        <article class="frame" id="kr-claim-detail-open">
+          <header class="top"><button class="button plain" disabled type="button">‹ Arena</button><span class="wordmark">Kelana Ria</span></header>
+          <div class="poster art-blokm" aria-hidden="true"></div>
+          <header class="edition-head"><h3>Rediscover Blok M</h3><p>Claim the City · Jakarta Selatan · v1</p></header>
+          <div class="edition-body">
+            <ul class="facts"><li><strong>2–6 tim</strong><small>Peserta</small></li><li><strong>16 landmark</strong><small>Area main</small></li><li><strong>2 jam</strong><small>per ronde</small></li></ul>
+            <button class="button play full" disabled type="button">Buat ruang gratis</button>
+            <section class="intro"><h4>Cara bermain</h4><p>Check-in dan selesaikan tantangan. Kuasai landmark terbanyak bersama tim.</p><div class="links"><a class="button " href="#kr-claim-detail-closed">Tutup panduan</a></div><article id="kr-claim-first" class="tutorial-panel"><header class="step-info"><span>Latihan · Langkah 1/4</span><div class="step-controls"><span class="role">Kapten</span></div></header><div class="step-main"><h3>Pilih landmark</h3><p>Kuasai landmark terbanyak bersama tim dalam 2 jam.</p><div class="exercise proximity"><span class="pin" aria-hidden="true">◆</span><div><strong>Landmark latihan</strong><p>Belum dikuasai · Tantangan terkunci</p></div></div><div class="links"><a class="button choose" href="#kr-claim-check">Pilih landmark latihan</a></div></div></article></section>
+          </div>
+        </article><figcaption>Pilih objek latihan untuk memulai check-in simulasi.</figcaption></figure>
+    </div>
+    <div class="story"><article id="kr-claim-check" class="frame step"><header class="step-info"><span>Latihan · Langkah 2/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Check-in di dekat titik</h3><p>Masuk dalam radius 45 m untuk membuka tantangan. Posisi di bawah ini adalah simulasi.</p><div class="exercise "><strong>Di luar radius</strong><p>Tantangan belum terbuka.</p></div><div class="links"><a class="button choose" href="#kr-claim-far">Check-in latihan</a></div></div></article>
+<article id="kr-claim-far" class="frame step"><header class="step-info"><span>Latihan · Langkah 2/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Masih terlalu jauh</h3><div class="exercise warn"><strong>Check-in belum berhasil</strong><p>Dekati titik latihan, lalu coba lagi.</p></div><div class="links"><a class="button choose" href="#kr-claim-near">Dekati titik latihan</a></div></div></article>
+<article id="kr-claim-near" class="frame step"><header class="step-info"><span>Latihan · Langkah 2/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Dalam radius latihan</h3><div class="exercise success"><strong>Siap check-in</strong><p>Kini kamu bisa membuka tantangan.</p></div><div class="links"><a class="button choose" href="#kr-claim-challenge">Check-in latihan</a></div></div></article>
+<article id="kr-claim-challenge" class="frame step"><header class="step-info"><span>Latihan · Langkah 3/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Baca petunjuk</h3><div class="hint-sign"><span>← Pintu barat</span><span>Pintu timur →</span></div><p>Ada berapa arah yang bisa kamu pilih?</p><div class="links"><a class="button choose" href="#kr-claim-confirm">Dua arah</a><a class="button " href="#kr-claim-wrong">Tiga arah</a></div></div></article>
+<article id="kr-claim-confirm" class="frame step"><header class="step-info"><span>Latihan · Langkah 3/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Konfirmasi jawaban</h3><div class="exercise "><strong>Pilihanmu</strong><p>Dua arah.</p></div><div class="links"><a class="button choose" href="#kr-claim-result">Kirim jawaban</a><a class="button " href="#kr-claim-challenge">Ubah jawaban</a></div></div></article>
+<article id="kr-claim-result" class="frame step"><header class="step-info"><span>Latihan · Langkah 4/4</span><div class="step-controls"><span class="role">Kapten</span><a class="button " href="#kr-claim-detail-closed">Tutup</a></div></header><div class="step-main"><h3>Landmark dikuasai!</h3><div class="exercise success"><strong>1 landmark dikuasai · 1 penemuan unik</strong><p>Klaim atas landmark kosong melindungi kepemilikan timmu selama 5 menit.</p></div><p>Skor dihitung dari landmark yang dikuasai. Jumlah penemuan unik menjadi penentu jika skor seri.</p><div class="links"><a class="button choose" href="#kr-claim-done">Selesai</a></div></div></article></div>
+  </section>
+
+  <section class="section" id="kr-tut-variants" aria-labelledby="kr-tut-variant-label">
+    <div class="section-lead"><h2 id="kr-tut-variant-label">Aturan per edisi</h2><p>Latihan mengikuti versi edisi yang sedang dibuka.</p></div>
+    <div class="frame table-shell"><dl class="versions"><div><dt>Jakarta Selatan Starter · v3</dt><dd>25 menit sembunyi · 60 menit cari · Radar: hingga 3 menit untuk menjawab.</dd></div>
+<div><dt>Jakarta Transit Hunt (Wide) · v3</dt><dd>45 menit sembunyi · 120 menit cari · Radar: hingga 4 menit untuk menjawab.</dd></div>
+<div><dt>Rediscover Blok M · v1</dt><dd>2 jam · Kepemilikan dapat berpindah. Jumlah penemuan unik menentukan hasil jika jumlah landmark dikuasai seri.</dd></div>
+<div><dt>Jakarta Edition · v1</dt><dd>8 jam · Klaim pertama permanen · Kemenangan bersama jika seri.</dd></div>
+<div><dt>Edisi komunitas</dt><dd>Durasi, petunjuk, aturan klaim, dan kartu mengikuti versi edisi. Jika belum ada latihan, pemain tetap bisa membaca aturan edisi.</dd></div></dl></div>
+    <div class="story"><article id="kr-variant-jakarta" class="frame step"><header class="step-info"><span>Contoh hasil · Jakarta Edition v1</span></header><div class="step-main"><h3>Klaim permanen</h3><div class="exercise success"><strong>1 landmark dikuasai · 1 penemuan unik</strong><p>Tim dengan keberhasilan sah pertama memiliki landmark ini secara permanen.</p></div><p>Jika jumlah landmark dikuasai sama, tim berbagi kemenangan.</p></div></article></div>
+  </section>
+
+  <section class="section" aria-labelledby="kr-tut-recovery-label">
+    <div class="section-lead"><h2 id="kr-tut-recovery-label">Memuat, ulangi, atau tutup</h2></div>
+    <div class="story brief-states"><article id="kr-tut-loading" class="frame step"><header class="step-info"><span>Panduan · Memuat</span></header><div class="step-main"><h3>Memuat panduan…</h3><p>Ringkasan edisi dan tombol buat ruang tetap tersedia.</p></div></article>
+<article id="kr-tut-retry" class="frame step"><header class="step-info"><span>Panduan · Gagal dimuat</span></header><div class="step-main"><h3>Panduan belum bisa dibuka</h3><p>Periksa jaringanmu, lalu coba lagi.</p><div class="links"><a class="button choose" href="#kr-detail-open">Coba lagi</a><a class="button " href="#kr-detail-closed">Tutup</a></div></div></article>
+<article id="kr-seek-error" class="frame step"><header class="step-info"><span>Latihan Radar · Coba lagi</span></header><div class="step-main"><h3>Periksa posisi latihan</h3><div class="exercise warn"><strong>Jawaban belum dikirim</strong><p>Periksa apakah titik sembunyi ada di dalam lingkaran.</p></div><div class="links"><a class="button choose" href="#kr-seek-reply">Ubah jawaban</a></div></div></article>
+<article id="kr-claim-wrong" class="frame step"><header class="step-info"><span>Latihan landmark · Coba lagi</span></header><div class="step-main"><h3>Hitung kembali panah</h3><div class="exercise warn"><strong>Jawaban latihan belum tepat</strong><p>Pilih jawaban lain. Dalam permainan Rediscover Blok M, jawaban akhir salah memicu jeda 20 menit di landmark ini untuk timmu.</p></div><div class="links"><a class="button choose" href="#kr-claim-challenge">Coba jawaban lain</a></div></div></article>
+<article id="kr-seek-done" class="frame step"><header class="step-info"><span>Latihan selesai · Hide &amp; Seek</span></header><div class="step-main"><h3>Siap main</h3><p>Petunjuk mempersempit area setelah penyembunyi mengirim jawaban.</p><div class="links"><a class="button choose" href="#kr-detail-closed">Kembali ke detail</a><a class="button " href="#kr-seek-headstart">Ulangi latihan</a></div></div></article>
+<article id="kr-claim-done" class="frame step"><header class="step-info"><span>Latihan selesai · Claim the City</span></header><div class="step-main"><h3>Siap main</h3><p>Pilih landmark, check-in saat berada di dekatnya, lalu selesaikan tantangan.</p><div class="links"><a class="button choose" href="#kr-claim-detail-closed">Kembali ke detail</a><a class="button " href="#kr-claim-first">Ulangi latihan</a></div></div></article></div>
+  </section>
+</article>
+</body>
+</html>
