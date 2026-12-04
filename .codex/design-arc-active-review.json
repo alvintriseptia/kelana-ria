@@ -7,5 +7,93 @@
   "graph_provenance": "0.3.0 default",
   "objective_confirmed": true,
   "direction": "Four equal edition covers directly after the brand introduction",
-  "stage": "awaiting-renderer-choice"
+  "stage": "awaiting-visual-proposal-approval",
+  "renderer": "platform",
+  "verdict": "meets direction",
+  "correction_rounds": 3,
+  "proposal": "https://chatgpt.com/library?file_id=libfile_156431f4570481918d907381bc53ce0a&account_id=personal",
+  "proof": "Static proposal inspected. Browser, assistive technology, touch, live entitlements and device motion verification pending.",
+  "assets": [
+    {
+      "id": "jakarta-selatan-starter.webp",
+      "blob_sha": "8f9e7320cbba1edb433a4ce622712bf99cf80ac7",
+      "use": "official edition cover",
+      "source": "docs/qa/arena-catalog-concept/assets/jakarta-selatan-starter.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "jakarta-transit-hunt-wide.webp",
+      "blob_sha": "e92d367373036847db9e4e1e90bc16aa7e095c6e",
+      "use": "official edition cover",
+      "source": "docs/qa/arena-catalog-concept/assets/jakarta-transit-hunt-wide.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "rediscover-blok-m.webp",
+      "blob_sha": "8c7cf5d4af7bd39d900b75ba33ea6631f795baf6",
+      "use": "official edition cover",
+      "source": "docs/qa/arena-catalog-concept/assets/rediscover-blok-m.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "jakarta-edition.webp",
+      "blob_sha": "f557823d67d3f266f4ae073100534cc449569363",
+      "use": "official edition cover",
+      "source": "docs/qa/arena-catalog-concept/assets/jakarta-edition.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "barlow-condensed-800-italic.woff2",
+      "blob_sha": "51a185b6307ce89e9a6254f077e3e7ba34d52fd3",
+      "use": "display text",
+      "source": "docs/qa/arena-catalog-concept/assets/barlow-condensed-800-italic.woff2",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "festival-friends.webp",
+      "blob_sha": "56d877dd7281fd77f8d558b6947c985bccdfa474",
+      "use": "hero illustration",
+      "source": "apps/web/src/urban-journey/art/festival-friends.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    },
+    {
+      "id": "festival-friends-mobile.webp",
+      "blob_sha": "3dc188ed6958d51cf4f42a7b277365f6f2ba6a6f",
+      "use": "hero illustration",
+      "source": "apps/web/src/urban-journey/art/festival-friends-mobile.webp",
+      "status": "present in applicable static desktop/mobile compositions"
+    }
+  ],
+  "conformance": [
+    [
+      "p1–3",
+      "Approved brand, artwork and four equal cards",
+      "match"
+    ],
+    [
+      "p4–5",
+      "Eligible edition detail and return path",
+      "match"
+    ],
+    [
+      "p6",
+      "Loading, offline, empty, retry, success, edition withdrawn",
+      "match"
+    ],
+    [
+      "p7",
+      "Join, cancel, resume, retry, return",
+      "match"
+    ],
+    [
+      "p8",
+      "Motion, reduced motion, semantics and native focus behavior",
+      "runtime proof"
+    ]
+  ],
+  "corrections": [
+    "Restored approved hero copy and made available status explicit.",
+    "Shortened mobile starter cue to clear card footer.",
+    "Raised desktop card height and separated desktop hero action from copy."
+  ]
 }
