@@ -86,6 +86,7 @@
 .player-result-table :is(th, td) { padding: .35rem .25rem; text-align: center; font-size: .85rem; }
 .player-result-table :is(th, td):nth-child(2) { text-align: start; }
 .player-result-table thead { color: var(--result-surface); background: var(--result-accent); }
+.player-result-table thead th { padding-inline: .2rem; font-size: .78rem; overflow-wrap: normal; }
 .player-result-table tbody tr + tr > * { border-block-start: 1px solid var(--result-border); }
 .player-result-table tr[data-winner] { background: var(--result-highlight); }
 .player-result-table small { color: var(--result-muted); display: block; font-weight: 700; }

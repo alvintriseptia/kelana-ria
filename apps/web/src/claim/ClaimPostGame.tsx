@@ -117,7 +117,9 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
     <section hidden={tab !== "history"} class="player-result-panel" aria-label="Riwayat privat">
       <h2 ref={historyHeading} tabIndex={-1}>Riwayat pertandingan</h2>
       <p>Privat · Waktu dihitung sejak pertandingan dimulai.</p>
-      {historyState === "loading" && <p role="status">Memuat riwayat…</p>}
+      <p role="status" class={historyState === "loading" ? "" : "sr-only"}>
+        {historyState === "loading" && "Memuat riwayat…"}
+      </p>
       {historyState === "error" && <>
         <p role="alert">Riwayat belum dimuat. Hasil akhir tetap tersedia di Hasil.</p>
         <div class="player-result-actions"><button type="button" class="secondary" onClick={() => void requestHistory()}>Coba muat ulang</button></div>

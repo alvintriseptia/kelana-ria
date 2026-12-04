@@ -20,7 +20,7 @@ import {
   attachPress,
 } from "./game-motion";
 import { claimDecidingMetric, claimResultReasons } from "./rulebook-claim-result";
-import { openConfirmDialog } from "./lobby-ui";
+import { closeLobbyDialog, openConfirmDialog } from "./lobby-ui";
 import { AccountChip } from "./ui/AccountChip";
 import { mountPreact } from "./ui/mount";
 import "./rulebook-recap.css";
@@ -744,6 +744,7 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
       });
     }
     void load();
+    return closeLobbyDialog;
   }, [matchId]);
 
   const current = loadStateSig.value;

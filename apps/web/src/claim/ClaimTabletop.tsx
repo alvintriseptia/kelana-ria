@@ -444,7 +444,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     </>;
 
     return <div class="claim-tabletop" data-testid="claim-tabletop" data-player-lobby={playerLobby || undefined}
-      data-player-board={playerBoard || undefined}>
+      data-player-board={playerBoard || undefined} data-post-game={fieldResult || undefined}>
       {playerLobby ? <PlayerLobby title={lobbyTitle} packId={packId} format="claim-the-city"
         context={invite && !current ? "Undangan · Pilih tim" :
           `Ruang tunggu${isOrganizer ? " · Penyelenggara" :
