@@ -190,7 +190,9 @@ export async function exerciseArenaJourney(browser, origin, results) {
       await page.screenshot({ path: join(results, `arena-community-${width}.png`), fullPage: !mobile });
       await action.getByRole("link", { name: "Detail edisi" }).press("Enter");
       await page.getByRole("heading", { name: "Rute Pasar 26", level: 1 }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches(".arena-detail h1"));
       await page.getByRole("link", { name: /Kembali ke edisi komunitas/ }).press("Enter");
+      await page.waitForURL(url => url.searchParams.get("q") === "Rute Sabtu" && !url.searchParams.has("edition"));
       await row.waitFor({ state: "visible" });
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-pack-id") === "qa-seek-25");
       assert.equal(await page.evaluate(() => scrollY), before);
@@ -238,7 +240,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       }
     } catch (error) {
       await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });
-      throw error;
+      throw new Error(`Arena journey failed at ${width}px on ${new URL(page.url()).pathname}${new URL(page.url()).search}`, { cause: error });
     } finally {
       await context.close();
     }

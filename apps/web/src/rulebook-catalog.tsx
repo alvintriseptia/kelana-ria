@@ -15,7 +15,7 @@ import type {
   TransitMode,
 } from "@kelana-ria/contracts";
 import { useSignal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import {
   dismissActiveRoom,
   readStoredActiveRoom,
@@ -825,10 +825,11 @@ function CatalogApp({
       : communityBrowser ? "Edisi komunitas · Kelana Ria" : "Arena · Kelana Ria";
   }, [pack, item?.title]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if ((!pack && !previewPack) || !pendingFocusHeadingRef.current) return;
     if (pack && !item && loadingSig.value) return;
     pendingFocusHeadingRef.current = false;
+    if (document.activeElement !== document.body) return;
     const action = location.hash === "#edition-action" && root.querySelector<HTMLElement>("#edition-action");
     const target = action || root.querySelector<HTMLElement>("h1");
     if (target) {
