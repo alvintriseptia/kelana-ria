@@ -34,7 +34,7 @@
 .recap-alias-group { display: grid; gap: 8px; margin: 0; padding: 10px; border: 1px solid #87aa9b; border-radius: 10px; background: #ffffffb3; }
 .recap-alias-group legend { font-weight: 800; color: #104a40; padding: 0 4px; }
 .recap-alias-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.recap-alias-presets button { min-height: 38px; font-size: .82rem; }
+.recap-alias-presets button { min-height: 44px; font-size: .82rem; }
 .recap-alias-fields { display: grid; gap: 8px; }
 .recap-alias-field { display: grid; gap: 4px; font-size: .85rem; font-weight: 700; color: #1b3b32; }
 .recap-alias-field small { font-weight: 500; color: #406354; }

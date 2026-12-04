@@ -3,7 +3,7 @@ import type { RefObject } from "preact";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   AuthMeReply, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
-  ClaimTeamChallengeResponse, ClaimTeamRoomMode,
+  ClaimTeamChallengeResponse, ClaimTeamPhotoSummary, ClaimTeamRoomMode,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
@@ -22,6 +22,7 @@ import { TabletopRewards } from "./TabletopRewards";
 import { ClaimInviteLobby, JoinClaimTeam } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
 import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
+import { ClaimPostGame, ClaimStandings } from "./ClaimPostGame";
 import "./claim-tabletop.css";
 import "./claim-player-board.css";
 
@@ -295,6 +296,32 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     return Boolean(team?.isCaptain && team.attempt?.id === id && team.attempt.deadline > team.now);
   }
 
+  async function loadPostGameHistory() {
+    const epoch = accountEpoch;
+    try {
+      const reply = await sendTabletop(key, "read-claim-team-history", {}, lifetime);
+      if (lifetime.aborted || epoch !== accountEpoch || !reply.ok || !reply.data.events) return false;
+      history.value = reply.data.events;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function loadPostGamePhotos() {
+    const epoch = accountEpoch;
+    try {
+      const reply = await sendTabletop(key, "list-claim-team-photos", {}, lifetime);
+      if (!lifetime.aborted && epoch === accountEpoch && reply.ok) return reply.data.photos;
+    } catch {
+      return undefined;
+    }
+  }
+
+  function postGamePhotoHref(photo: ClaimTeamPhotoSummary) {
+    return `/api/rulebooks/claim-team/photos/${packId}/${version}/${encodeURIComponent(photo.attemptId)}/${photo.photoIndex}${roomQuery}`;
+  }
+
   const renewQueuePresence: QueuePresenceCheck = async (rightId, cleanup, manual) => {
     const signal = AbortSignal.any([lifetime, cleanup]);
     const epoch = accountEpoch;
@@ -335,6 +362,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const teamNames = new Map(current?.lobby.teams.map(team => [team.teamId, team.name]));
     const playerLobby = publicMode && !current?.board;
     const playerBoard = publicMode && current?.board && !current.board.match.ended;
+    const fieldResult = fieldMode && current?.board?.match.ended;
     const playerTeam = current?.board?.scope === "team" ? current.board.match : undefined;
     const isOrganizer = current?.lobby.isOrganizer;
     const lobbyTitle = current?.lobby.invite?.title ?? current?.info.title ?? invite?.title ?? title;
@@ -364,7 +392,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     }
 
     const body = <>
-      {!playerLobby && <header class="tabletop-header">
+      {!playerLobby && !fieldResult && <header class="tabletop-header">
         <div><h1>{playerBoard ? lobbyTitle : current?.lobby.invite?.title ?? invite?.title ?? title}</h1><p>
           {playerBoard ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}`
           : fieldMode ? "Claim the City · GPS kapten" :
@@ -397,6 +425,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       {current && <ClaimTeamNames.Provider value={id => teamNames.get(id) ?? teamName(id)}>
         {current.board
           ? <Board key={accountEpoch} room={current} board={current.board} act={act} publicMode={publicMode}
+            title={lobbyTitle} packId={packId} loadPostGameHistory={loadPostGameHistory}
+            loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync} connection={connection.value} onExit={onExit}
             verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
             fieldError={fieldError.value} queueError={queueError.value} cardError={cardError.value}
             busy={busy.value} cardBusy={cardBusy.value} events={history.value} audit={audit.value} />
@@ -552,9 +582,18 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
 }
 
 function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, verifyAttempt, refreshTeam,
+  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, connection, onExit,
   renewQueuePresence, fieldError, queueError, cardError }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
   audit: ClaimSandboxAuditEntry[] | null; publicMode: boolean;
+  title: string;
+  packId: string;
+  loadPostGameHistory: () => Promise<boolean>;
+  loadPostGamePhotos: () => Promise<ClaimTeamPhotoSummary[] | undefined>;
+  photoHref: (photo: ClaimTeamPhotoSummary) => string;
+  refresh: () => void;
+  connection: string;
+  onExit: () => void;
   verifyAttempt: (id: string) => Promise<boolean>;
   refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
   renewQueuePresence: QueuePresenceCheck;
@@ -713,6 +752,16 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
       </div> : <button type="button" class="secondary" ref={abandonButton} disabled={!playing || expired}
         onClick={() => confirmAbandon(current.id)}>Hentikan tantangan</button>)}
     </>;
+  }
+
+  if (fieldMode && match.ended) {
+    const history = events && <History events={events} name={name} headingRef={historyTitle} fieldMode
+      postGame teamIds={match.standings.map(standing => standing.teamId)}
+      startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />;
+    return <ClaimPostGame title={title} packId={packId} result={match.result} firstClaim={firstClaim}
+      teamId={team?.teamId} teamName={teamName} history={history} loadHistory={loadPostGameHistory}
+      refresh={refresh} connection={connection} onArena={onExit} loadPhotos={loadPostGamePhotos} photoHref={photoHref}
+      placeName={name} queueEnded={team?.lastClaimRightOutcome?.reason === "game-ended"} />;
   }
 
   return <>
@@ -902,19 +951,8 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
         <h3>{match.result.winnerTeamIds.length > 1 ? "Menang bersama" : "Pemenang"}</h3>
         <p>{match.result.winnerTeamIds.map(teamName).join(", ")}</p>
       </header>}
-      {playerBoard ? <table aria-label="Klasemen tim" class="claim-player-standings">
-        <thead><tr><th scope="col">Peringkat</th><th scope="col">Tim</th>
-          <th scope="col">{firstClaim ? "Poin" : "Dikuasai"}</th>{!firstClaim && <th scope="col">Penemuan</th>}</tr></thead>
-        <tbody>{match.standings.map(item => {
-          const tied = match.standings.some(other => other.teamId !== item.teamId && other.rank === item.rank);
-          const isOwn = item.teamId === team?.teamId;
-          return <tr key={item.teamId} data-rank={item.rank} data-own={isOwn || undefined}>
-            <td><strong>{item.rank}</strong>{tied && <small>Seri</small>}</td>
-            <th scope="row">{teamName(item.teamId)}{isOwn && <small>Tim kamu</small>}</th>
-            <td><strong>{item.ownedLandmarks}</strong></td>{!firstClaim && <td>{item.uniqueDiscoveries}</td>}
-          </tr>;
-        })}</tbody>
-      </table> : <ul class="tabletop-ranking" role="list" aria-label="Klasemen tim">
+      {playerBoard ? <ClaimStandings standings={match.standings} firstClaim={firstClaim} teamId={team?.teamId} teamName={teamName} />
+      : <ul class="tabletop-ranking" role="list" aria-label="Klasemen tim">
         {match.standings.map(item => {
           const isOwn = item.teamId === team?.teamId;
           return <li class="tabletop-standing" data-rank={item.rank} data-own={isOwn || undefined} key={item.teamId}>
@@ -1245,38 +1283,45 @@ const facts: Record<string, string> = {
   "ownership/presence-verified": "Kehadiran terverifikasi",
 };
 
-function History({ events, name, startedAt, headingRef, fieldMode }: {
+function History({ events, name, startedAt, headingRef, fieldMode, postGame, teamIds }: {
   events: ClaimTeamHistoryEvent[]; name: (id: string) => string; startedAt: number; headingRef: RefObject<HTMLHeadingElement | null>;
   fieldMode: boolean;
+  postGame?: boolean;
+  teamIds?: readonly string[];
 }) {
   const teamName = useContext(ClaimTeamNames);
   const [team, setTeam] = useState("");
   const [activity, setActivity] = useState("");
-  const teams = [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
+  const teams = teamIds ?? [...new Set(events.flatMap(event => "teamId" in event ? [event.teamId] : []))];
   const filtered = events.filter(event => (!team || ("teamId" in event && event.teamId === team) ||
     ("targetTeamId" in event && event.targetTeamId === team)) && (!activity || event.activity === activity));
+  if (postGame) filtered.sort((a, b) => a.at - b.at || a.sequence - b.sequence);
   const effectEnd = { "signal-seen": "menangkap aktivitas terlihat", "next-discovery": "terpakai pada penemuan berikutnya", "discovered-elsewhere": "berakhir karena penemuan di landmark lain", expired: "berakhir", countered: "diakhiri oleh Counter", "game-ended": "berakhir saat pertandingan ditutup" };
   return <section aria-labelledby="tabletop-history">
-    <h3 id="tabletop-history" ref={headingRef} tabIndex={-1}>{fieldMode ? "Riwayat pertandingan" : "Riwayat virtual"}</h3>
-    <div class="tabletop-actions">
-      <label>Tim<select value={team} onChange={event => setTeam(event.currentTarget.value)}>
+    <h3 id="tabletop-history" ref={headingRef} tabIndex={-1}>{postGame ? "Aktivitas pertandingan" : fieldMode ? "Riwayat pertandingan" : "Riwayat virtual"}</h3>
+    <div class={postGame ? "player-result-filters" : "tabletop-actions"}>
+      <label><span id="tabletop-history-team-label">Tim</span><select aria-labelledby="tabletop-history-team-label"
+        value={team} onChange={event => setTeam(event.currentTarget.value)}>
         <option value="">Semua tim</option>
         {teams.map(id => <option key={id} value={id}>{teamName(id)}</option>)}
       </select></label>
-      <label>Aktivitas<select name="activity" value={activity} onChange={event => setActivity(event.currentTarget.value)}>
+      <label><span id="tabletop-history-activity-label">Aktivitas</span><select name="activity" aria-labelledby="tabletop-history-activity-label"
+        value={activity} onChange={event => setActivity(event.currentTarget.value)}>
         <option value="">Semua aktivitas</option><option value="match">Pertandingan</option>
         <option value="team">Tim</option><option value="movement">Perjalanan</option>
         <option value="challenge">Tantangan</option><option value="ownership">Kepemilikan</option>
         <option value="tactical">Kartu</option>
       </select></label>
     </div>
-    {filtered.length ? <ol class="tabletop-history">{filtered.map(event => <li key={event.sequence}>
+    {filtered.length ? <ol class={postGame ? "player-result-list player-result-timeline" : "tabletop-history"}>{filtered.map(event => <li key={event.sequence}>
       <time>{duration(event.at - startedAt)}</time> · {"teamId" in event && `${teamName(event.teamId)} · `}
       {"landmarkId" in event && event.landmarkId && `${name(event.landmarkId)} · `}
       {event.activity === "tactical" ? <>
         {cardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
         {event.targetTeamId && ` · Target ${teamName(event.targetTeamId)}`}
       </> : "reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
+      {postGame && event.activity === "challenge" && event.kind === "succeeded" && event.photoCount > 0 &&
+        <small>Foto diterima · {event.photoCount} bukti</small>}
     </li>)}</ol> : <>
       <p role="status">{events.length ? "Belum ada catatan yang cocok." : "Belum ada catatan pertandingan."}</p>
       {events.length > 0 && <button type="button" class="secondary" onClick={() => {

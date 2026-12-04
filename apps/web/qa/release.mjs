@@ -238,9 +238,14 @@ try {
       await host.page.locator(`${askClue}[data-item="rad-500m"]:enabled`).waitFor();
 
       now += 24 * 60 * 60_000;
+      const confirmed = (await host.context.request.get(`${origin}/api/rulebooks/rooms/${roomCode}`).then(r => r.json())).room;
+      assert.equal(confirmed.outcome.reason, "scored");
+      const winner = confirmed.seats.find(seat => seat.seatId === confirmed.outcome.winnerSeatId);
       for (const page of [host.page, guest.page]) {
-        await refreshSeekRoom(page);
-        await page.getByRole("heading", { name: "Hasil permainan" }).waitFor();
+        await page.reload();
+        const result = page.getByTestId("seek-outcome");
+        await result.getByRole("heading", { name: winner ? `${winner.name} menang` : "Seri", exact: true }).waitFor();
+        assert.equal(await result.getByRole("list", { name: "Skor giliran" }).getByRole("listitem").count(), 2);
       }
       if (board === "jakarta-wide") {
         await host.page.screenshot({ path: join(results, "release-wide-seek-finish.png"), fullPage: true });
@@ -255,6 +260,75 @@ try {
         verifiedRoleSwapAndResults: true,
         verifiedSingleUseQuestions: true,
       });
+    } finally {
+      await host.context.close();
+      await guest.context.close();
+    }
+  }
+
+  // Isolated compact matches cover a true draw and an early exit.
+  for (const terminal of ["draw", "forfeit"]) {
+    const host = await openDevice();
+    const guest = await openDevice();
+    try {
+      async function post(device, data) {
+        const response = await device.context.request.post(`${origin}/api/rulebooks`, { data });
+        const body = await response.json();
+        assert.equal(response.status(), 200, JSON.stringify(body));
+        return body;
+      }
+      const { listings } = await host.context.request.get(`${origin}/api/rulebooks?format=hide-and-seek`).then(r => r.json());
+      const compact = listings.find(listing => listing.packId === "official-jakarta-compact-seek");
+      const { roomCode } = await post(host, {
+        type: "create-free-room", packId: compact.packId, version: compact.version, hostName: "Kapten QA",
+      });
+      await post(guest, { type: "join-room", roomCode, name: "Pencari QA" });
+      const read = device => device.context.request.get(`${origin}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
+      let sequence = 0;
+      const action = (device, fields) => post(device, {
+        type: "room-action", roomCode, action: { ...fields, actionId: `terminal-${++sequence}` },
+      });
+      const { publicBoard } = await read(host);
+      const fix = point => ({ latitude: point.latitude, longitude: point.longitude, accuracy: 10, timestamp: now });
+      for (const player of [host, guest]) {
+        await action(player, { type: "check-in-start", fix: fix(publicBoard.startPoint) });
+        await action(player, { type: "ready", ready: true });
+      }
+      await action(host, { type: "start" });
+      if (terminal === "forfeit") {
+        await action(guest, { type: "leave" });
+      } else {
+        const station = publicBoard.stations.find(point => point.id === "mrt-blok-m");
+        for (const hider of [host, guest]) {
+          await action(hider, { type: "lock-anchor", stationId: station.id, fix: fix(station) });
+          now = (await read(hider)).room.releaseAt;
+          now = (await read(hider)).room.phaseEndsAt;
+          const { room } = await read(hider);
+          if (room.phase === "regroup") {
+            for (const player of [host, guest]) {
+              await action(player, { type: "regroup-check-in", fix: fix(room.regroupPoint) });
+            }
+          }
+        }
+      }
+      const { room } = await read(host);
+      await host.page.goto(`${origin}/?play=rulebook-seek&room=${roomCode}`);
+      const result = host.page.getByTestId("seek-outcome");
+      if (terminal === "draw") {
+        assert.equal(room.outcome.winnerSeatId, null);
+        assert.equal(room.outcome.reason, "scored");
+        await result.getByRole("heading", { name: "Seri", exact: true }).waitFor();
+        assert.equal(await result.getByRole("listitem").count(), 2);
+        assert.equal(await result.locator("[data-winner]").count(), 0);
+        await host.page.getByRole("button", { name: "Riwayat", exact: true }).press("Enter");
+        await host.page.getByRole("button", { name: "Lihat giliran 2", exact: true }).press("Enter");
+        await host.page.getByText("Lokasi sembunyi tetap privat.").waitFor();
+      } else {
+        assert.equal(room.outcome.reason, "forfeit");
+        const winner = room.seats.find(seat => seat.seatId === room.outcome.winnerSeatId);
+        await result.getByRole("heading", { name: `${winner.name} menang`, exact: true }).waitFor();
+        await result.getByText(/Seorang pemain mengakhiri pertandingan lebih awal/).waitFor();
+      }
     } finally {
       await host.context.close();
       await guest.context.close();

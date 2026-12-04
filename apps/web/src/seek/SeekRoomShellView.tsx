@@ -1,4 +1,3 @@
-import { FieldFeedbackButton } from "../field-feedback-entry";
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
@@ -8,13 +7,13 @@ import {
   LobbyInviteCard,
   LobbySeatItem,
   OutdoorReadinessStrip,
-  PostMatchActions,
 } from "../lobby-ui";
 import { LobbyNextAction, PlayerLobby } from "../player-lobby";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { DirectionsLink, DistanceMeter, StartPointCard } from "../ui/LocationWidgets";
 import { PhaseCueStrip } from "../ui/PhaseCueStrip";
 import { SeekActivityPanel } from "./SeekActivityPanel";
+import { SeekPostGame } from "./SeekPostGame";
 import { SeekDeadline, SeekQaPanel, SeekRoomMenu, SeekSlotAlert } from "./SeekShared";
 import {
   answerText,
@@ -195,6 +194,13 @@ export function SeekRoomShellView({
     for (const s of room.seats) seenSeatIdsRef.current.add(s.seatId);
   }, [room.code, room.seats]);
 
+  if (room.phase === "finished" || room.phase === "void" || room.phase === "incomplete") {
+    return <SeekPostGame payload={payload} busy={busy} error={inlineError}
+      allowNextRoom={!isDraft && !payload.fieldPlaytest}
+      canPlayAgain={!pass.paid || isHost || ownedPackIds.includes(pass.packId)}
+      onPlayAgain={onPlayAgain} onJoin={onJoinNewRoom} onArena={onNavigateCatalog} refresh={onRefresh} />;
+  }
+
   const lobbyMenu = (
     <SeekRoomMenu
       payload={payload} busy={busy} onOpenQuickGuide={onOpenQuickGuide} onOpenActivity={() => {}}
@@ -202,7 +208,7 @@ export function SeekRoomShellView({
     />
   );
   const body = (
-    <section class={`rb-shell${room.phase === "regroup" || room.outcome ? " sg-turn-shell" : ""}`} aria-label="Permainan Hide & Seek">
+    <section class={`rb-shell${room.phase === "regroup" ? " sg-turn-shell" : ""}`} aria-label="Permainan Hide & Seek">
       <div class={playerLobby ? "player-lobby-meta" : "rb-card"}>
         <div class="sg-room-header">
           <div class="rb-badges">
@@ -272,7 +278,7 @@ export function SeekRoomShellView({
         )}
       </div>
 
-      {(room.outcome || room.phase === "regroup") && payload.activity.events.length > 0 && (
+      {room.phase === "regroup" && payload.activity.events.length > 0 && (
         <details class="rb-card rb-accordion">
           <summary>Aktivitas terbaru</summary>
           <SeekActivityPanel feed={payload.activity} clockNowSig={clockNowSig} />
@@ -487,48 +493,6 @@ export function SeekRoomShellView({
               </button>
             </div>
           )}
-        </div>
-      )}
-
-      {room.outcome && (
-        <div class="rb-card" data-testid="seek-outcome">
-          <h3 ref={resultHeadingRef} tabIndex={-1}>{room.outcome.reason === "missed_lock" ? "Batas kunci terlewat" :
-            room.outcome.reason === "regroup_timeout" ? "Waktu berkumpul habis" : "Hasil permainan"}</h3>
-          {room.outcome.reason === "missed_lock" && <p class="sg-action-note" role="status">
-            Giliran berakhir karena titik sembunyi belum dikunci saat pencarian dijadwalkan mulai.
-          </p>}
-          {room.outcome.reason === "regroup_timeout" && <p class="sg-action-note" role="status">
-            Pertandingan belum lengkap. Skor giliran yang selesai tetap tersimpan.
-          </p>}
-          <p>
-            {room.seats.find((seat) => seat.seatId === room.outcome?.winnerSeatId)?.name ??
-              "Tidak ada pemenang"}
-          </p>
-          <ul class="rb-list">
-            {room.turns.map((turn, idx) => (
-              <li key={`${turn.hiderSeatId}-${idx}`}>
-                <strong>
-                  {room.seats.find((seat) => seat.seatId === turn.hiderSeatId)?.name ??
-                    "Penyembunyi"}
-                </strong>
-                <span>{clockText(turn.adjustedMs)}</span>
-              </li>
-            ))}
-          </ul>
-          {payload.fieldPlaytest && room.startedAt !== null && (
-            <FieldFeedbackButton roomCode={room.code} mode="survey" />
-          )}
-          <PostMatchActions
-            roomCode={room.code}
-            packId={pass.packId}
-            version={pass.version}
-            started={room.startedAt !== null}
-            canPlayAgain={!pass.paid || isHost || ownedPackIds.includes(pass.packId)}
-            busy={busy}
-            onPlayAgain={onPlayAgain}
-            onJoinNewRoom={onJoinNewRoom}
-            onBackToCatalog={onNavigateCatalog}
-          />
         </div>
       )}
 

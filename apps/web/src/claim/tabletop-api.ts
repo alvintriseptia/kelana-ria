@@ -2,6 +2,7 @@ import type {
   ClaimPlaytestReport, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement,
   ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo, ClaimTeamRoomMode,
+  ClaimTeamPhotoSummary,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
@@ -24,6 +25,7 @@ export type TabletopReply = {
   sandboxAudit?: ClaimSandboxAuditEntry[];
   report?: ClaimPlaytestReport;
   events?: ClaimTeamHistoryEvent[];
+  photos?: ClaimTeamPhotoSummary[];
 } & ({
   scope: "team"; match: ClaimTeamChallengeView;
   tabletop?: { map: ClaimTabletopMap; movement: ClaimTabletopMovement };
