@@ -923,6 +923,7 @@ export type ClaimTeamChallengeView = {
     canRequestDecoy: boolean;
     eligibility: "available" | "game-ended" | "landmark-locked" | "landmark-claimed" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
+    challengeTimeLimitMs?: number;
     rewardPreview?: { draw: number; keep: number };
     narrativeHook?: string;
     imageUrl?: string;

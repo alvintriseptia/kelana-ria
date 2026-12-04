@@ -10,6 +10,7 @@ import { verifyClaimTabletop } from "./claim-tabletop.mjs";
 import { verifyClaimTeamReconnect } from "./claim-team-reconnect.mjs";
 import { verifyClaimFieldPreview } from "./claim-field-preview.mjs";
 import { verifyClaimInviteLobby } from "./claim-invite-lobby.mjs";
+import { verifyBlokMPlayerBoard } from "./claim-player-board.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -135,6 +136,7 @@ try {
   await verifyClaimTeamReconnect(browser, join(root, "dist"));
   await verifyClaimFieldPreview(browser, join(root, "dist"), results);
   await verifyClaimInviteLobby(browser, origin, results);
+  await verifyBlokMPlayerBoard(browser, join(root, "dist"), results);
   await verifyClaimTabletop(browser, join(root, "dist"), results);
   console.log("qa:rulebook-claim passed (public admission denial and authorized private team SSE reconnect)");
 } finally {

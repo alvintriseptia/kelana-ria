@@ -40,8 +40,9 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
 }
 
-export function TabletopRewards({ team, now, name, duration, enabled, visible, restored, source,
+export function TabletopRewards({ team, now, name, duration, enabled, visible, restored, source, publicMode,
   onResolve, onShield, onSecondChance, onCurseCard, onEspionageCard, onExtraDraw, onRecycle, onFilteringCard }: {
+  publicMode?: boolean;
   team: ClaimTeamChallengeView;
   now: number;
   name: (id: string) => string;
@@ -246,17 +247,21 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
         </li>)}
       </ul>
     </section>}
-    <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu.</p>
+    {!publicMode && <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu.</p>}
+    <section class="claim-player-rewards" aria-label="Penawaran hadiah">
     <h3>Penawaran hadiah</h3>
-    {pending.length > 1 && <div class="tabletop-actions" aria-label="Pilih penawaran hadiah">
+    {pending.length > 1 && <div class="tabletop-actions" role="group" aria-label="Pilih penawaran hadiah">
       {pending.map(item => <button type="button" class="secondary" key={item.id} aria-pressed={offer?.id === item.id}
-        onClick={() => select(item.id)}>{offerTitle(item)} · {duration(item.expiresAt - now)}</button>)}
+        onClick={() => select(item.id)}>{offerTitle(item)} · <span>{duration(item.expiresAt - now)}</span></button>)}
     </div>}
     {!pending.length && <p>Belum ada penawaran aktif.</p>}
     {offer?.status === "pending" && <section class="tabletop-place tabletop-offer" aria-label={`Hadiah ${offerTitle(offer)}`}>
       <h3 ref={offerHeading} tabIndex={-1}>{offerTitle(offer)}</h3>
-      <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
-        `${duration(offer.expiresAt - now)} tersisa · ${offer.drawCount} kartu tersedia · simpan hingga ${keepLimit}`}</p>
+      {publicMode ? <div class="claim-player-offer-summary">
+        <p>{offer.drawCount} kartu tersedia · Simpan hingga {keepLimit}</p>
+        <time>{expired ? "Waktu hadiah habis" : `${duration(offer.expiresAt - now)} tersisa`}</time>
+      </div> : <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
+        `${duration(offer.expiresAt - now)} tersisa · ${offer.drawCount} kartu tersedia · simpan hingga ${keepLimit}`}</p>}
       {offer.drawCount < offer.drawLimit && <p>Tarikan singkat · {offer.drawCount} dari {offer.drawLimit} kartu tersedia.</p>}
       <div class="tabletop-card-grid" role="group" aria-label="Kartu yang ditawarkan">
         {visible && offer.cards.map((card, index) => {
@@ -264,12 +269,14 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
           const descriptionId = `tabletop-offered-${card.instanceId}`;
           return <RewardDrawCard key={card.instanceId} index={index} deal={deal} selected={selected} sourcePanel="cards" source={source} skipOnIntent
             onPresented={() => presented.current?.add(offer.id)}>
-            <button type="button" class="tabletop-card" aria-label={cardNames[card.cardType]} aria-describedby={`${descriptionId}-kind ${descriptionId}`}
+            {publicMode && !team.isCaptain ? <div class="tabletop-card claim-player-offered-card">
+              <TabletopCardFace type={card.cardType} />
+            </div> : <button type="button" class="tabletop-card" aria-label={cardNames[card.cardType]} aria-describedby={`${descriptionId}-kind ${descriptionId}`}
               aria-pressed={selected} disabled={!canChoose || (keep.length >= keepLimit && !selected)}
               onClick={() => {
                 const next = toggle(keep, card.instanceId);
                 change(offer.id, { keep: next, replace: replace.slice(0, Math.max(0, hand.length + next.length - CLAIM_TEAM_HAND_CAP)) });
-              }}><TabletopCardFace type={card.cardType} descriptionId={descriptionId} /></button>
+              }}><TabletopCardFace type={card.cardType} descriptionId={descriptionId} /></button>}
           </RewardDrawCard>;
         })}
       </div>
@@ -289,7 +296,12 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
           onClick={event => void settle(event.currentTarget, offer.id, [], [])}>Lewati hadiah</button>
       </div>}
     </section>}
-    <h3 ref={handTitle} tabIndex={-1}>Inventaris tim</h3>
+    </section>
+    <section class="claim-player-hand" aria-label="Kartu di tangan">
+    <header class="claim-player-hand-heading">
+      <h3 ref={handTitle} tabIndex={-1}>Inventaris tim</h3>
+      {publicMode && <p>{hand.length} dari {CLAIM_TEAM_HAND_CAP} kartu</p>}
+    </header>
     {hand.length > 0 && <ul ref={handList} class="tabletop-card-grid tabletop-inventory" role="list" aria-label="Inventaris tim">
       {hand.map(card => {
         const playable = isPlayable(card.cardType) && team.isCaptain && !team.ended;
@@ -494,6 +506,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
           }
         }} />}
     </div>
+    </section>
     {team.revealedOpponentHands.map(({ teamId, cards }) => <section class="tabletop-place" key={teamId}
       aria-label={`Open Hand · ${teamName(teamId)}`}>
       <h3>Open Hand · {teamName(teamId)}</h3>
