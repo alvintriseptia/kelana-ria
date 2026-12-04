@@ -13,7 +13,7 @@ import type {
   SeekMapPreview,
   SeekPublicBoard,
 } from "@kelana-ria/contracts";
-import { batch, signal, type Signal } from "@preact/signals";
+import { batch, computed, signal, type Signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { clearActiveRoom, saveActiveRoom } from "./active-room-storage";
 import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
@@ -22,7 +22,7 @@ import { getLocation } from "./device-location";
 import { motionAllowed, playGameMotion } from "./game-motion";
 import { createGameFxController, GameFxOverlay } from "./game-fx-overlay";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
-import { createLiveLocationWatcher, type LiveLocationStatus } from "./live-location";
+import { createLiveLocationWatcher, haversineMeters, type LiveLocationStatus } from "./live-location";
 import {
   canUseWebShare,
   closeLobbyDialog,
@@ -51,11 +51,13 @@ import { SeekHud } from "./seek/SeekHud";
 import { SeekRoomShellView } from "./seek/SeekRoomShellView";
 import { SeekQaPanel } from "./seek/SeekShared";
 import {
+  answerText,
   destructiveExitSpec,
   inlineSlotForSeekAction,
   isBoardPhase,
   orderedSeekSeats,
   qaPoint,
+  questionNames,
   readSessionId,
   writeSessionId,
   type CapturedLocation,
@@ -138,6 +140,9 @@ class SeekController {
   readonly familySig = signal<HideSeekQuestionFamily | null>(null);
   readonly optionSig = signal("");
   readonly stationIdSig = signal("");
+  readonly anchorCheckSig = signal<{ stationId: string; validUntil?: number; fix: CapturedLocation }>();
+  readonly checkingAnchorSig = signal(false);
+  readonly askUncertainSig = signal(false);
   readonly radiusDraftSig = signal("");
   readonly answerChoiceSig = signal("");
   readonly keepIdsSig = signal<Set<string>>(new Set());
@@ -155,6 +160,10 @@ class SeekController {
     typeof navigator === "undefined" || navigator.onLine ? "connected" : "offline",
   );
   readonly clockNowSig = signal<number>(Date.now());
+  readonly freshMapPreviewSig = computed(() => {
+    const preview = this.draftPreviewSig.value;
+    return preview && (preview.validUntil === undefined || this.clockNowSig.value <= preview.validUntil) ? preview : undefined;
+  });
   readonly cueRevisionSig = signal(0);
 
   readonly lifecycle = new AbortController();
@@ -173,6 +182,7 @@ class SeekController {
     | undefined;
   actionPending = false;
   pendingAction: PendingSeekAction | null = null;
+  uncertainAsk: PendingSeekAction | null = null;
   pendingEffects: RoomActivityEvent[] = [];
   pendingCardFlights: SeekCardFlight[] = [];
   pendingRoleMotion: number | null = null;
@@ -375,15 +385,25 @@ class SeekController {
   }
 
   reconcilePendingAction(payload: SeekRoomPayload): void {
-    if (!this.pendingAction) return;
     const { room, deck } = payload;
+    if (this.uncertainAsk) {
+      const ask = this.uncertainAsk;
+      if (room.code !== ask.roomCode || room.phase !== "seeking" || room.turnNumber !== ask.turnNumber || room.questions.some(question =>
+        question.askedBySeatId === room.seatId && question.family === ask.family && question.itemId === ask.itemId &&
+        !ask.previousQuestionIds?.includes(question.id))) {
+        this.uncertainAsk = null;
+        this.askUncertainSig.value = false;
+        if (this.pendingAction === ask) this.pendingAction = null;
+        this.toast.clear();
+        this.toast.resetDedupe();
+      }
+    }
+    if (!this.pendingAction) return;
     const {
       kind,
       cardInstanceId,
       stationId: pendingStation,
       questionId,
-      family: qFamily,
-      itemId,
       drawKey: pendingDraw,
     } = this.pendingAction;
     let resolvedOnServer = false;
@@ -402,10 +422,6 @@ class SeekController {
     ) {
       resolvedOnServer = !room.questions.some(
         (q) => q.id === questionId && q.status === "pending",
-      );
-    } else if (kind === "ask" && qFamily && itemId) {
-      resolvedOnServer = room.questions.some(
-        (q) => q.status === "pending" && q.family === qFamily && q.itemId === itemId,
       );
     } else if (kind === "start") {
       resolvedOnServer = room.phase !== "lobby";
@@ -636,7 +652,7 @@ class SeekController {
   activeDraftPreview(): DraftPreviewState | undefined {
     const preview = this.draftPreviewSig.peek();
     const draft = this.selectedMapQuestion();
-    return preview && draft && preview.key === draft.key ? preview : undefined;
+    return preview && draft && preview.key === draft.key && this.previewIsFresh(preview.validUntil) ? preview : undefined;
   }
 
   previewIsFresh(validUntil?: number): boolean {
@@ -736,6 +752,9 @@ class SeekController {
       if (!isBoardPhase(room)) {
         this.renderedTurn = "";
         this.dealActiveSig.value = null;
+        this.anchorCheckSig.value = undefined;
+        this.askUncertainSig.value = false;
+        this.uncertainAsk = null;
         return;
       }
 
@@ -749,9 +768,9 @@ class SeekController {
       const deal = openDraw && motionAllowed()
         ? this.pendingEffects.filter(event => event.kind === "draw").at(-1)?.sequence ?? null
         : null;
-      const incoming = isHider && nextPending !== "" && nextPending !== this.pendingId;
 
       if (this.renderedTurn !== turn) {
+        if (previous?.room.code === room.code && previous.room.phase !== room.phase) this.pendingFocusPanelTitle = true;
         this.renderedTurn = turn;
         this.foundCodeDraftSig.value = "";
         this.statusMsgSig.value = "";
@@ -764,15 +783,15 @@ class SeekController {
         this.familySig.value = null;
         this.optionSig.value = "";
         this.stationIdSig.value = "";
+        this.anchorCheckSig.value = undefined;
+        this.askUncertainSig.value = false;
         this.thermometerEndSig.value = undefined;
         this.radiusDraftSig.value = "";
       }
 
       const currentPanel = this.panelSig.peek();
-      const openIncoming =
-        incoming && (currentPanel === null || currentPanel === "hand" || currentPanel === "question");
-      if (openDraw || openIncoming) {
-        this.panelSig.value = openDraw ? "hand" : "question";
+      if (openDraw) {
+        this.panelSig.value = "hand";
         this.pendingFocusPanelTitle = true;
       } else if (isHider && currentPanel === "question" && !nextPending) {
         this.panelSig.value = "hand";
@@ -788,6 +807,7 @@ class SeekController {
         )
       ) {
         this.panelSig.value = null;
+        this.pendingFocusPanelTitle = true;
         this.familySig.value = null;
         this.optionSig.value = "";
       }
@@ -1068,8 +1088,10 @@ class SeekController {
     const qFamily = typeof action.family === "string" ? action.family : undefined;
     const itemId = typeof action.itemId === "string" ? action.itemId : undefined;
     const targetKey = qId ?? stId ?? itemId ?? qFamily;
+    const currentRoom = this.liveSig.peek()?.room;
     const signature = JSON.stringify([
       this.roomCode,
+      currentRoom?.turnNumber,
       type,
       stId,
       qId,
@@ -1080,17 +1102,32 @@ class SeekController {
       action.name,
       action.ready,
       action.turnOrder,
+      action.customRadiusMeters,
     ]);
-    const pending = this.ensurePendingAction(signature, type, {
+    const retryAsk = type === "ask" ? this.uncertainAsk : null;
+    if (retryAsk && retryAsk.signature !== signature) {
+      this.askUncertainSig.value = true;
+      return false;
+    }
+    const pending = retryAsk ?? this.ensurePendingAction(signature, type, {
       stationId: stId,
       questionId: qId,
       family: qFamily,
       itemId,
+      ...(type === "ask" && {
+        roomCode: this.roomCode,
+        turnNumber: currentRoom?.turnNumber,
+        previousQuestionIds: currentRoom?.questions.map(question => question.id),
+      }),
     });
     const slot = inlineSlotForSeekAction(action, this.liveSig.peek()?.room.phase);
 
     ++this.seq;
     this.busySig.value = true;
+    if (type === "ask") {
+      this.pendingAction = pending;
+      this.askUncertainSig.value = false;
+    }
     try {
       const { ok, status, data: res } = await fetchApiJson<{
         room?: SeekEngineRoomView;
@@ -1104,6 +1141,7 @@ class SeekController {
         },
       });
       this.clearPendingAction();
+      if (type === "ask") this.uncertainAsk = null;
       if (res.error || !ok) {
         this.reportError(
           { error: res.error ?? "invalid-request", status },
@@ -1123,6 +1161,11 @@ class SeekController {
       if (this.lifecycle.signal.aborted) return false;
       const resolved = this.reportError(error, { action: type, target: targetKey }, slot);
       if (!resolved.uncertain) this.clearPendingAction();
+      if (type === "ask" && resolved.uncertain) {
+        this.uncertainAsk = pending;
+        this.askUncertainSig.value = true;
+        await this.refreshRoom(false, true).catch(() => {});
+      }
       return false;
     } finally {
       this.flushPendingPayloadAndUnlock();
@@ -1194,7 +1237,7 @@ class SeekController {
       action.approve,
     ]);
     const pending = this.ensurePendingAction(signature, kind, { drawKey: this.drawKey });
-    const slot: SeekInlineSlot = curseId ? "curse-action" : "board-checkin";
+    const slot: SeekInlineSlot = curseId ? "curse-action" : "hand";
 
     ++this.seq;
     this.busySig.value = true;
@@ -1450,6 +1493,7 @@ class SeekController {
           : undefined,
       onSelect: (id: string) => {
         if (this.busySig.peek() || this.actionPending) return;
+        if (id !== this.stationIdSig.peek()) this.anchorCheckSig.value = undefined;
         this.stationIdSig.value = id;
         if (this.panelSig.peek() === "ask" && this.familySig.peek()) {
           void this.updateDraftPreview();
@@ -2179,7 +2223,7 @@ class SeekController {
     if (this.busySig.peek() || this.actionPending) return;
     const current = this.panelSig.peek();
     const target = next === current ? null : next;
-    if (target === "found-code" || target === "question") this.pendingFocusPanelTitle = true;
+    if (target) this.pendingFocusPanelTitle = true;
     this.panelSig.value = target;
     if (target === "activity") {
       queueMicrotask(() => {
@@ -2187,6 +2231,49 @@ class SeekController {
       });
     }
     void this.updateDraftPreview();
+  };
+
+  handleBoardStation = (id: string) => {
+    if (id !== this.stationIdSig.peek()) this.anchorCheckSig.value = undefined;
+    this.stationIdSig.value = id;
+    void this.updateDraftPreview();
+  };
+
+  handleVerifyAnchor = (stationId: string) => {
+    void this.runGuardedAction("verify-anchor", "board-checkin", stationId, async () => {
+      const payload = this.liveSig.peek();
+      const station = payload?.publicBoard.stations.find(point => point.id === stationId);
+      if (!payload || !station) return;
+      const { room, publicBoard } = payload;
+      this.anchorCheckSig.value = undefined;
+      this.checkingAnchorSig.value = true;
+      try {
+        const fix = await this.locationFix(station);
+        const current = this.liveSig.peek()?.room;
+        if (current?.code !== room.code || current.turnNumber !== room.turnNumber ||
+            current.phase !== room.phase || current.ownAnchorStationId !== room.ownAnchorStationId) return;
+        const validUntil = fix.qaLocationId || publicBoard.maxGpsFixAgeMs === undefined ? undefined :
+          fix.timestamp + publicBoard.maxGpsFixAgeMs;
+        if (!this.previewIsFresh(validUntil)) throw { code: "stale-fix" };
+        if (fix.accuracy > publicBoard.maxGpsAccuracyMeters) throw { code: "inaccurate-fix" };
+        if (Math.round(haversineMeters(fix, station) * 10) / 10 > publicBoard.checkInRadiusMeters) {
+          throw { code: "outside-radius" };
+        }
+        this.anchorCheckSig.value = { stationId, validUntil, fix };
+        queueMicrotask(() => this.root.querySelector<HTMLButtonElement>('[data-action="lock-anchor"]')?.focus());
+      } finally {
+        this.checkingAnchorSig.value = false;
+      }
+    });
+  };
+
+  handleLockAnchor = (stationId: string) => {
+    const check = this.anchorCheckSig.peek();
+    if (check?.stationId !== stationId || !this.previewIsFresh(check.validUntil)) return;
+    void this.runGuardedAction("lock-anchor", "board-checkin", stationId, async () => {
+      const locked = await this.postRoomAction({ type: "lock-anchor", stationId, fix: check.fix });
+      if (locked || !this.pendingAction) this.anchorCheckSig.value = undefined;
+    });
   };
 
   handleSelectFamily = (nextFamily: HideSeekQuestionFamily) => {
@@ -2247,7 +2334,7 @@ class SeekController {
       current?.room.role === "hider" ? (current.deck as SeekDeckHiderView).activeDraw : null;
     const keepIds = this.keepIdsSig.peek();
     if (!activeDraw || keepIds.size !== activeDraw.keepCount) return;
-    void this.runGuardedAction("confirm-draw", "board-checkin", undefined, async () => {
+    void this.runGuardedAction("confirm-draw", "hand", undefined, async () => {
       await this.postDeckAction({ kind: "choose-draw", keepInstanceIds: [...keepIds] });
     });
   };
@@ -2442,7 +2529,7 @@ class SeekController {
   };
 
   handlePlayCard = (cardInstanceId: string, primitive: string) => {
-    void this.runGuardedAction("play-card", "board-checkin", cardInstanceId, async () => {
+    void this.runGuardedAction("play-card", "hand", cardInstanceId, async () => {
       const params: Record<string, unknown> = { cardInstanceId };
       if (primitive === "time_trap") {
         params.targetStationId =
@@ -2526,7 +2613,14 @@ function SeekActiveGame({
         question.overlay &&
         question.askedAt >= (room.deductionResetAt ?? 0),
     );
+  const showClueResult = Boolean(!isHider && latest && panel === null);
   const hasMapResult = Boolean(latest && panel !== "history" && !mapFailed);
+  const pendingQuestion = room.questions.find(question => question.status === "pending");
+  const asking = busy && ctrl.pendingAction?.kind === "ask";
+  const activeOffer = isHider ? (deck as SeekDeckHiderView).activeDraw : undefined;
+  const detailPanel = panel === "question" || panel === "found-code" || (panel === "hand" && Boolean(activeOffer));
+  const showPhaseCue = !detailPanel && !family && !showClueResult &&
+    !(room.phase === "head_start" && (stationId || room.ownAnchorStationId));
   const activeScreenAlert =
     inlineError && (inlineError.slot === "lobby" || inlineError.slot === "catalog")
       ? inlineError
@@ -2545,6 +2639,7 @@ function SeekActiveGame({
 
   const draft = ctrl.selectedMapQuestion();
   const activePreview = draftPreview && draft && draftPreview.key === draft.key ? draftPreview : undefined;
+  const mapPreview = ctrl.freshMapPreviewSig.value === activePreview ? activePreview : undefined;
 
   const nextMapKey = JSON.stringify([
     room.code,
@@ -2651,7 +2746,7 @@ function SeekActiveGame({
           }
         });
       } else {
-        ctrl.mapHandle?.setQuestionPreview(activePreview?.data, ctrl.previewPadding(mapHost));
+        ctrl.mapHandle?.setQuestionPreview(mapPreview?.data, ctrl.previewPadding(mapHost));
       }
     }
 
@@ -2688,7 +2783,7 @@ function SeekActiveGame({
     };
   }, [ctrl]);
 
-  const showSheet = Boolean(panel || activeScreenAlert || statusMsg);
+  const showSheet = Boolean(panel || activeScreenAlert || statusMsg || showClueResult);
 
   // Read radiusDraft so activePreview stays aligned if user types a custom radius.
   void radiusDraft;
@@ -2706,8 +2801,6 @@ function SeekActiveGame({
         <SeekHud
           payload={payload}
           panel={panel}
-          hasMapResult={hasMapResult}
-          latestResult={latest}
           busy={busy}
           clockNowSig={ctrl.clockNowSig}
           connectionStateSig={ctrl.connectionStateSig}
@@ -2721,12 +2814,16 @@ function SeekActiveGame({
 
         <div class="play-map-stage" data-map-failed={mapFailed || undefined}>
           <MapHost id="sg-map" className="sg-board" onMount={handleMountMapHost} />
+          {!mapFailed && mapPreview?.data.radiusMeters !== undefined && family === "radar" &&
+            <p class="sg-map-key"><span aria-hidden="true">┄</span> Pratinjau Radar</p>}
+          {!mapFailed && !mapPreview && !isHider && latest?.overlay?.type === "circle" &&
+            <p class="sg-map-key"><span aria-hidden="true">━</span> Radar terkonfirmasi</p>}
           <div ref={activityHostRef} class="room-activity-host" />
         </div>
 
-        <div class="sg-dock">
+        <div class="sg-dock" data-detail={detailPanel || undefined}>
           <PlayPressSpark />
-          {activeCueKey && (
+          {activeCueKey && showPhaseCue && (
             <PhaseCueStrip
               cueKey={activeCueKey}
               cueRevision={cueRevision}
@@ -2741,6 +2838,16 @@ function SeekActiveGame({
                 <InlineAlert message={activeScreenAlert.message} tone={activeScreenAlert.tone} />
               )}
               {statusMsg && <p role="status">{statusMsg}</p>}
+              {showClueResult && latest && <>
+                <h2 id="sg-panel-title" tabIndex={-1}>{answerText(latest.answerLabel ?? "")}</h2>
+                <p class="sg-action-note sg-map-result" role="status">{questionNames[latest.family]} · {
+                  latest.status === "timeout" ? "Jawaban otomatis setelah waktu habis" : "Petunjuk terkonfirmasi"
+                }{latest.overlay?.type === "circle" && (latest.overlay.inside ?
+                  " · Lanjutkan di dalam lingkaran." : " · Lanjutkan di luar lingkaran.")}</p>
+                <div class="sg-action-pair"><button type="button" class="sg-main" data-press-spark
+                  onClick={() => ctrl.handleTogglePanel("board")}>Lanjut mencari</button>
+                  <button type="button" class="sg-quiet" onClick={() => ctrl.handleTogglePanel("history")}>Buka riwayat</button></div>
+              </>}
               {panel === "activity" && (
                 <SeekActivityPanel feed={payload.activity} clockNowSig={ctrl.clockNowSig} />
               )}
@@ -2758,6 +2865,7 @@ function SeekActiveGame({
                   <h2 id="sg-panel-title" tabIndex={-1}>Kode temuan</h2>
                   <div class="sg-found-code" data-testid="hider-found-code">{foundCode}</div>
                   <p>Berikan kode ini saat pencari menemukanmu.</p>
+                  <button type="button" class="sg-quiet" onClick={() => ctrl.handleTogglePanel("board")}>Kembali ke zona</button>
                 </>
               )}
               {panel === "board" && (
@@ -2771,21 +2879,14 @@ function SeekActiveGame({
                   foundCodeDraftSig={ctrl.foundCodeDraftSig}
                   inlineError={inlineError}
                   busy={busy}
+                  anchorCheck={ctrl.anchorCheckSig.value}
+                  checkingAnchor={ctrl.checkingAnchorSig.value}
+                  clockNowSig={ctrl.clockNowSig}
                   onEnableLocation={() => ctrl.liveLocation.start()}
                   onRetryMap={ctrl.handleRetryMap}
-                  onSelectStation={(id) => {
-                    ctrl.stationIdSig.value = id;
-                    void ctrl.updateDraftPreview();
-                  }}
-                  onLockAnchor={(stId) => {
-                    void ctrl.runGuardedAction("lock-anchor", "board-checkin", stId, async () => {
-                      await ctrl.postRoomAction({
-                        type: "lock-anchor",
-                        stationId: stId,
-                        fix: await ctrl.locationFix(ctrl.pointById(stId)),
-                      });
-                    });
-                  }}
+                  onSelectStation={ctrl.handleBoardStation}
+                  onVerifyAnchor={ctrl.handleVerifyAnchor}
+                  onLockAnchor={ctrl.handleLockAnchor}
                   onSeekerCheckIn={() => {
                     void ctrl.runGuardedAction("seeker-check-in", "board-checkin", undefined, async () => {
                       await ctrl.postRoomAction({
@@ -2854,6 +2955,8 @@ function SeekActiveGame({
                   previewError={previewError}
                   inlineError={inlineError}
                   busy={busy}
+                  asking={asking}
+                  uncertain={ctrl.askUncertainSig.value}
                   mapFailed={mapFailed}
                   clockNowSig={ctrl.clockNowSig}
                   onSelectFamily={ctrl.handleSelectFamily}
@@ -2870,6 +2973,8 @@ function SeekActiveGame({
                   }}
                   onStartThermometer={ctrl.handleStartThermometer}
                   onMarkThermometerEnd={ctrl.handleMarkThermometerEnd}
+                  onOpenBoard={() => ctrl.handleTogglePanel("board")}
+                  onOpenHistory={() => ctrl.handleTogglePanel("history")}
                   onAskClue={ctrl.handleAskClue}
                 />
               )}
@@ -2915,7 +3020,7 @@ function SeekActiveGame({
           </SeekDockSheet>
 
           <nav class="sg-nav" aria-label="Aksi permainan">
-            {isHider && room.questions.some(question => question.status === "pending") && (
+            {isHider && pendingQuestion && (
               <button
                 type="button"
                 data-action="game-panel"
@@ -2933,7 +3038,7 @@ function SeekActiveGame({
               data-action="game-panel"
               data-panel={selectedNav}
               aria-pressed={panel === selectedNav ? "true" : "false"}
-              disabled={busy}
+              disabled={busy || (!isHider && room.phase !== "seeking")}
               onClick={() => ctrl.handleTogglePanel(selectedNav)}
             >
               <span class="sg-nav-icon" aria-hidden="true">

@@ -358,10 +358,11 @@ try {
     const mapCanvas = await page.locator("#sg-map .maplibregl-canvas").elementHandle();
     const anchor = publicBoard.stations[0];
     await page.locator(`button[data-map-point="${anchor.id}"]`).press("Enter");
+    const verifyAnchor = page.locator('button[data-action="verify-anchor"]');
     const lock = page.locator('button[data-action="lock-anchor"]');
     await setGeoResult(page, { latitude: -6.10, longitude: 106.90, timestamp: now });
     await resetAlertLog(page);
-    await roomPost(page, lock);
+    await verifyAnchor.click();
     const rangeAlert = page.locator('[data-error-slot="board-checkin"][role="alert"]');
     await rangeAlert.waitFor();
     const rangeMessage = (await rangeAlert.innerText()).replace(/^[▲◆●]\s*/, "").trim();
@@ -374,6 +375,7 @@ try {
     await page.screenshot({ path: path.join(results, "errors-out-of-range.png") });
 
     await setGeoResult(page, fixAt(anchor));
+    await verifyAnchor.click();
     assert.equal((await roomPost(page, lock)).status(), 200);
     now = (await readRoom()).room.releaseAt;
     await act(guest, { type: "seeker-check-in", fix: fixAt(room.turnStartPoint) });

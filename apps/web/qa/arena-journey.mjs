@@ -25,6 +25,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       const firstCatalog = new Promise(resolve => { resolveCatalog = resolve; });
       let firstLoad = true;
       let removed;
+      let removeOnDetail;
       let hideJakarta = false;
       await page.route(`**${catalog}`, async route => {
         if (route.request().method() !== "GET") return route.continue();
@@ -33,6 +34,9 @@ export async function exerciseArenaJourney(browser, origin, results) {
           await firstCatalog;
         }
         if (fail) return route.fulfill({ status: 503, json: { error: "fixture-offline" } });
+        if (removeOnDetail && new URL(page.url()).searchParams.get("edition") === removeOnDetail) {
+          removed = removeOnDetail;
+        }
         const response = await route.fetch();
         const data = await response.json();
         const seek = data.editions.find(edition => edition.packId === seekIds[0]);
@@ -207,8 +211,8 @@ export async function exerciseArenaJourney(browser, origin, results) {
       assert.equal(await mode.inputValue(), "hide-and-seek");
       assert.equal(await area.inputValue(), "Tangerang");
 
-      removed = "qa-seek-25";
       await row.press("Enter");
+      removeOnDetail = "qa-seek-25";
       await action.getByRole("link", { name: "Detail edisi" }).press("Enter");
       await page.getByText("Edisi sudah tidak tersedia.", { exact: false }).waitFor();
       await page.goBack();

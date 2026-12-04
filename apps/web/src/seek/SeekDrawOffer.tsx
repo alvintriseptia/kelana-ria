@@ -25,8 +25,9 @@ export function SeekDrawOffer({
   return (
     <>
       <GameMoveHeader symbol="▣" id="sg-panel-title" tabIndex={-1} title="Pilih kartu untuk disimpan"
-        context={<>Simpan {activeDraw.keepCount} dari {activeDraw.cards.length} ·{" "}
-          <SeekDeadline deadline={activeDraw.deadline} clockNowSig={clockNowSig} /></>} />
+        context={`Ambil ${activeDraw.cards.length} · Simpan ${activeDraw.keepCount}`} />
+      <p class="sg-time-band sg-time-band--response"><span>Waktu memilih</span>
+        <SeekDeadline deadline={activeDraw.deadline} clockNowSig={clockNowSig} /></p>
       <div
         class={`sg-reward-grid${deal !== null && motionAllowed() ? " sg-deal" : ""}`}
         data-count={activeDraw.cards.length}

@@ -125,7 +125,7 @@ try {
     try {
       await selectEdition(host.page, "hide-and-seek", board);
       await host.page.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
-      await host.page.getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
+      await host.page.locator('.player-lobby.hide-and-seek').waitFor();
       const inviteHref = await host.page.getAttribute('[data-testid="invite-link"]', "href");
       assert.ok(inviteHref && inviteHref.includes("room=RB-"), "Hide & Seek invite link must be present");
       const roomCode = new URL(inviteHref).searchParams.get("room");
@@ -143,6 +143,7 @@ try {
       await host.page.waitForFunction(() => document.body.textContent.includes("Waktu Sembunyi"));
 
       await host.page.locator('button[data-map-point="mrt-blok-m"]').press("Enter");
+      await host.page.locator('[data-action="verify-anchor"]').click();
       await clickAndWaitPost(host.page, 'button[data-action="lock-anchor"]');
       now += headStartMinutes * 60_000;
       await refreshSeekRoom(guest.page);
@@ -170,6 +171,7 @@ try {
       const originalAsk = (await clickAndWaitPost(guest.page, askClue)).request().postDataJSON();
 
       await refreshSeekRoom(host.page);
+      await host.page.getByRole("button", { name: "Jawab", exact: true }).click();
       await host.page.locator('button[data-answer="yes"]').click();
       await clickAndWaitPost(host.page, 'button[data-action="answer-pending"]');
       await host.page.locator('button[data-action="choose-draw"]').first().click();
@@ -201,6 +203,9 @@ try {
       await usedRadar.getByText("Sudah dipakai", { exact: true }).waitFor();
       assert.ok(await guest.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await guest.page.screenshot({ path: join(results, `release-${board}-seek-used-question.png`) });
+      await guest.page.getByRole("button", { name: "Lihat jawaban sebelumnya" }).click();
+      await history.getByText("Ya, di dalam radar", { exact: true }).waitFor();
+      await guest.page.locator('[data-panel="ask"]').click();
 
       await guest.page.locator('button[data-action="question-option"][data-item="rad-1km"]').click();
       await guest.page.locator(`${askClue}[data-item="rad-1km"]:enabled`).waitFor();
@@ -218,6 +223,7 @@ try {
       await guest.page.locator('.sg-game[data-role="hider"]').waitFor();
       const secondStart = guest.page.locator('.board-map-pin-start[data-map-point="mrt-blok-m"]');
       await secondStart.press("Enter");
+      await guest.page.locator('[data-action="verify-anchor"]').click();
       await clickAndWaitPost(guest.page, 'button[data-action="lock-anchor"]');
       now += headStartMinutes * 60_000;
       await refreshSeekRoom(host.page);

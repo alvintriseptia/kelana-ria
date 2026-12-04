@@ -3,8 +3,8 @@ import type { Signal } from "@preact/signals";
 import type { PreparedPhoto } from "../photo-capture";
 import { SeekDrawOffer } from "./SeekDrawOffer";
 import { SeekIncomingQuestion } from "./SeekIncomingQuestion";
-import { SeekRewardCard } from "./SeekShared";
-import type { SeekInlineError, SeekPanel, SeekRoomPayload } from "./types";
+import { SeekRewardCard, SeekSlotAlert } from "./SeekShared";
+import { roomPoints, type SeekInlineError, type SeekPanel, type SeekRoomPayload } from "./types";
 
 const PLAYABLE_HAND_PRIMITIVES = new Set([
   "expand_hand",
@@ -59,28 +59,17 @@ export function SeekHandPanel({
   const { activeDraw, hand, currentHandLimit } = deck as SeekDeckHiderView;
   const pending = room.questions.find((q) => q.status === "pending");
 
-  if (activeDraw && panel === "hand") {
-    return (
-      <SeekDrawOffer
-        activeDraw={activeDraw}
-        deal={deal}
-        keepIds={keepIds}
-        busy={busy}
-        clockNowSig={clockNowSig}
-        onToggleKeep={onToggleKeep}
-        onConfirmDraw={onConfirmDraw}
-      />
-    );
-  }
-
   if (panel === "question") {
     if (!pending) return null;
+    const reference = roomPoints(payload).find(point => point.id === pending.referenceStationId ||
+      (point.latitude === pending.referencePoint.latitude && point.longitude === pending.referencePoint.longitude));
     return (
       <SeekIncomingQuestion
         room={room}
         question={pending}
         selectedAnswer={selectedAnswer}
         pois={publicBoard.pois}
+        referenceName={reference?.name}
         photoDraft={photoDraft}
         inlineError={inlineError}
         busy={busy}
@@ -96,19 +85,22 @@ export function SeekHandPanel({
 
   return (
     <>
-      <h2 id="sg-panel-title" tabIndex={-1}>
+      {activeDraw && <SeekDrawOffer activeDraw={activeDraw} deal={deal} keepIds={keepIds} busy={busy}
+        clockNowSig={clockNowSig} onToggleKeep={onToggleKeep} onConfirmDraw={onConfirmDraw} />}
+      <SeekSlotAlert error={inlineError} slot="hand" />
+      <h2 id={activeDraw ? undefined : "sg-panel-title"} tabIndex={-1}>
         Kartu di Tangan ({hand.length}/{currentHandLimit})
       </h2>
       {hand.length === 0 ? (
-        <p>Jawab pertanyaan untuk mengambil kartu.</p>
+        <p>{activeDraw ? "Belum ada kartu tersimpan." : "Jawab pertanyaan untuk mengambil kartu."}</p>
       ) : (
         <div class="sg-reward-grid" data-count={hand.length}>
           {hand.map((card) => {
             const primitive = card.effect.primitive;
             const needsQuestion = primitive === "veto" || primitive === "randomize";
             const requiresClearQuestion = primitive === "duplicate" || primitive === "discard_draw";
-            const canPlay = needsQuestion ? Boolean(pending)
-              : PLAYABLE_HAND_PRIMITIVES.has(primitive) && !(pending && requiresClearQuestion);
+            const canPlay = !activeDraw && (needsQuestion ? Boolean(pending)
+              : PLAYABLE_HAND_PRIMITIVES.has(primitive) && !(pending && requiresClearQuestion));
             return (
               <SeekRewardCard
                 key={card.instanceId}

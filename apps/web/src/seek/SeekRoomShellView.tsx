@@ -1,7 +1,7 @@
 import { FieldFeedbackButton } from "../field-feedback-entry";
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { evaluateCheckInProximity, type LiveLocationStatus } from "../live-location";
 import {
   CanceledRoomCard,
@@ -121,7 +121,12 @@ export function SeekRoomShellView({
 }) {
   const { room, pass } = payload;
   const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const resultHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const seenSeatIdsRef = useRef<Set<string>>(new Set());
+
+  useLayoutEffect(() => {
+    resultHeadingRef.current?.focus();
+  }, [room.code, room.phase]);
 
   useEffect(() => {
     if (editingName) {
@@ -179,6 +184,8 @@ export function SeekRoomShellView({
         payload.publicBoard.maxGpsAccuracyMeters,
       )
     : null;
+  const regroupedCount = room.seats.filter(seat => seat.regrouped).length;
+  const completedTurn = room.turns.at(-1);
 
   const isKnownSeat = (seatId: string) => {
     if (seenSeatIdsRef.current.size === 0) return true;
@@ -195,7 +202,7 @@ export function SeekRoomShellView({
     />
   );
   const body = (
-    <section class="rb-shell" aria-label="Permainan Hide & Seek">
+    <section class={`rb-shell${room.phase === "regroup" || room.outcome ? " sg-turn-shell" : ""}`} aria-label="Permainan Hide & Seek">
       <div class={playerLobby ? "player-lobby-meta" : "rb-card"}>
         <div class="sg-room-header">
           <div class="rb-badges">
@@ -485,7 +492,14 @@ export function SeekRoomShellView({
 
       {room.outcome && (
         <div class="rb-card" data-testid="seek-outcome">
-          <h3>Hasil permainan</h3>
+          <h3 ref={resultHeadingRef} tabIndex={-1}>{room.outcome.reason === "missed_lock" ? "Batas kunci terlewat" :
+            room.outcome.reason === "regroup_timeout" ? "Waktu berkumpul habis" : "Hasil permainan"}</h3>
+          {room.outcome.reason === "missed_lock" && <p class="sg-action-note" role="status">
+            Giliran berakhir karena titik sembunyi belum dikunci saat pencarian dijadwalkan mulai.
+          </p>}
+          {room.outcome.reason === "regroup_timeout" && <p class="sg-action-note" role="status">
+            Pertandingan belum lengkap. Skor giliran yang selesai tetap tersimpan.
+          </p>}
           <p>
             {room.seats.find((seat) => seat.seatId === room.outcome?.winnerSeatId)?.name ??
               "Tidak ada pemenang"}
@@ -520,15 +534,20 @@ export function SeekRoomShellView({
 
       {room.phase === "regroup" && (
         <div class="rb-card" data-testid="seek-regroup-card">
-          <h3>Berkumpul Kembali</h3>
-          {room.regroupPoint && (
-            <p>
-              Titik awal berikutnya · <strong>{room.regroupPoint.name}</strong>
-            </p>
-          )}
+          <h3 ref={resultHeadingRef} tabIndex={-1}>{completedTurn?.reason === "found" ? "Temuan terkonfirmasi" :
+            completedTurn?.reason === "timeout" ? "Waktu pencarian habis" : "Batas kunci terlewat"}</h3>
+          {completedTurn && <div class="sg-action-note" role="status">
+            <strong>{room.seats.find(seat => seat.seatId === completedTurn.hiderSeatId)?.name ?? "Penyembunyi"}</strong>
+            <p>Durasi sembunyi {clockText(completedTurn.rawHidingMs)}
+              {completedTurn.bonusMs + completedTurn.trapBonusMs > 0 && ` · Bonus ${clockText(completedTurn.bonusMs + completedTurn.trapBonusMs)}`}
+              {completedTurn.penaltyMs > 0 && ` · Penalti ${clockText(completedTurn.penaltyMs)}`}
+              {` · Skor giliran ${clockText(completedTurn.adjustedMs)}`}</p>
+          </div>}
+          <div class="sg-regroup-point"><strong>{room.regroupPoint ? "Titik kumpul berikutnya" : "Siap lanjut"}</strong>
+            <p>{room.regroupPoint?.name ?? "Konfirmasi kesiapan untuk memulai giliran berikutnya dari lokasimu."}</p></div>
           {room.phaseEndsAt !== null && (
-            <p>
-              Sisa waktu berkumpul ·{" "}
+            <p class="sg-time-band sg-time-band--response">
+              <span>Sisa waktu berkumpul</span>
               <SeekDeadline deadline={room.phaseEndsAt} clockNowSig={clockNowSig} />
             </p>
           )}
@@ -548,15 +567,17 @@ export function SeekRoomShellView({
             </div>
           )}
           <SeekSlotAlert error={inlineError} slot="regroup-checkin" />
-          <button
+          <p role="status">{regroupedCount} dari {room.seats.length} pemain sudah konfirmasi.
+            {ownSeat?.regrouped ? " Menunggu pemain lain untuk berganti peran." : ""}</p>
+          {!ownSeat?.regrouped && <button
             type="button"
             class={`primary${regroupProximity?.state === "ready" ? " loc-btn-ready" : ""}`}
             data-action="regroup"
             disabled={busy}
             onClick={onRegroupCheckIn}
           >
-            Check-in untuk giliran berikutnya
-          </button>
+            {room.regroupPoint ? "Check-in untuk giliran berikutnya" : "Siap untuk giliran berikutnya"}
+          </button>}
         </div>
       )}
 
