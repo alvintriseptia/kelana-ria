@@ -11,7 +11,7 @@ import type {
   SeekMatchRecap,
 } from "@kelana-ria/contracts";
 import { useSignal } from "@preact/signals";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
 import {
   animateCountUp,
@@ -20,6 +20,7 @@ import {
   attachPress,
 } from "./game-motion";
 import { claimDecidingMetric, claimResultReasons } from "./rulebook-claim-result";
+import { closeLobbyDialog, openConfirmDialog } from "./lobby-ui";
 import { AccountChip } from "./ui/AccountChip";
 import { mountPreact } from "./ui/mount";
 import "./rulebook-recap.css";
@@ -587,7 +588,11 @@ function SharedRecapView({ sharedId, signal }: { sharedId: string; signal: Abort
 }
 
 function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: AbortSignal }) {
-  const back = matchId ? "/?recaps=1" : "/catalog";
+  const fromSeekResult = matchId && /^RB-[A-Z0-9-]+$/i.test(matchId)
+    && new URLSearchParams(location.search).get("from") === "seek-result";
+  const back = fromSeekResult
+    ? `/?play=rulebook-seek&room=${encodeURIComponent(matchId)}`
+    : matchId ? "/?recaps=1" : "/catalog";
   const title = matchId ? "Ringkasan pertandingan" : "Riwayat pertandingan";
 
   const authSig = useSignal<AuthMeReply | null>(getCachedAuth());
@@ -723,6 +728,8 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
   }
 
   const shellRef = useRef<HTMLElement | null>(null);
+  const shareHeading = useRef<HTMLHeadingElement | null>(null);
+  const enteredShareSection = useRef(false);
   const animatedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -737,6 +744,7 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
       });
     }
     void load();
+    return closeLobbyDialog;
   }, [matchId]);
 
   const current = loadStateSig.value;
@@ -744,6 +752,12 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
   const isShared = Boolean(share);
   const publicPath = share ? `/?shared=${encodeURIComponent(share.shareId)}` : "";
   const status = statusSig.value;
+
+  useLayoutEffect(() => {
+    if (current.kind !== "detail" || location.hash !== "#bagikan" || enteredShareSection.current) return;
+    enteredShareSection.current = true;
+    shareHeading.current?.focus();
+  }, [current.kind]);
 
   useEffect(() => {
     if (!shellRef.current) return;
@@ -793,7 +807,7 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
     <article ref={shellRef} class="recap-shell">
       <div class="recap-topbar">
         <a class="recap-back" href={back}>
-          ‹ {matchId ? "Riwayat" : "Katalog"}
+          ‹ {fromSeekResult ? "Kembali ke hasil" : matchId ? "Riwayat" : "Katalog"}
         </a>
         <AccountChip
           auth={authSig.value}
@@ -864,9 +878,9 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
               <SeekResultPanels recap={recap} />
             )}
 
-            <section class="recap-panel recap-share-card" aria-labelledby="recap-share-heading">
+            <section id="bagikan" class="recap-panel recap-share-card" aria-labelledby="recap-share-heading">
               <div class="recap-head-row">
-                <h2 id="recap-share-heading">Bagikan ke komunitas</h2>
+                <h2 id="recap-share-heading" ref={shareHeading} tabIndex={-1}>Bagikan ke komunitas</h2>
                 <span
                   class={`recap-badge ${isShared ? "recap-badge-public" : "recap-badge-private"}`}
                 >
@@ -983,9 +997,9 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
                 class={`recap-status ${status.error ? "recap-status-error" : ""}`}
                 role={status.error ? "alert" : "status"}
                 aria-live="polite"
-                hidden={!status.message}
+                hidden={!status.message && !busySig.value}
               >
-                {status.message}
+                {busySig.value ? "Menyimpan perubahan ringkasan…" : status.message}
               </p>
 
               <div class="recap-share-actions">
@@ -1004,7 +1018,16 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
                     class="secondary recap-unshare-btn"
                     data-recap-action="unshare"
                     disabled={busySig.value}
-                    onClick={() => void unshare()}
+                    onClick={() => openConfirmDialog({
+                      title: "Tarik ringkasan publik?",
+                      body: "Tautan publik akan berhenti berfungsi. Ringkasan privat tetap tersedia di Riwayat.",
+                      confirmLabel: "Tarik ringkasan",
+                      danger: true,
+                      onConfirm: () => {
+                        shareHeading.current?.focus({ preventScroll: true });
+                        void unshare();
+                      },
+                    })}
                   >
                     Tarik dari komunitas
                   </button>

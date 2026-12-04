@@ -417,6 +417,27 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     const pack = JSON.parse(await readFile(new URL("../../api/packs/official/rediscover-blok-m/v1/pack.json", import.meta.url)));
     await verifyProtectedQueue({ room, origin, roomUrl, point: pack.geography.landmarks[0], owner: captain,
       head: rival, teammate: rivalMember, tail: north, clock: () => clock, advance: next => { clock = next; }, results });
+    const next = pack.geography.landmarks.slice(1).find(point =>
+      point.challenge?.steps.every(step => step.primitive === "observation_mcq"));
+    const action = fields => send(captain.context, origin, { ...room, type: "claim-team-match-action", action: fields });
+    const fix = { latitude: next.latitude, longitude: next.longitude, accuracy: 12, timestamp: clock };
+    const { attemptId } = await action({ type: "start", actionId: "final-next-start", landmarkId: next.id, fix });
+    await action({ type: "submit", actionId: "final-next-submit", attemptId, fix,
+      responses: next.challenge.steps.map(step => ({ choiceId: step.correctChoiceId })) });
+    const read = () => send(captain.context, origin, { ...room, type: "read-claim-team-match" });
+    clock = (await read()).match.deadline;
+    const { result } = (await read()).match;
+    assert.equal(result.endedAt, clock);
+    assert.deepEqual(result.winnerTeamIds, ["east"]);
+    assert.deepEqual(result.standings.map(row => [row.rank, row.ownedLandmarks, row.uniqueDiscoveries]),
+      [[1, 1, 2], [2, 1, 1], [3, 0, 1]]);
+    await rival.page.reload();
+    await rival.page.getByRole("heading", { name: "Tim Timur menang", exact: true }).waitFor();
+    await rival.page.getByText("2–1 penemuan", { exact: true }).waitFor();
+    await rival.page.getByText(/Kepemilikan sama.*unggul pada penemuan unik/).waitFor();
+    assert.equal(await rival.page.getByRole("table", { name: "Klasemen tim" }).locator("[data-winner]").count(), 1);
+    await assertFits(rival.page);
+    await rival.page.screenshot({ path: join(results, "claim-blok-m-result-320.png"), fullPage: true });
   } finally {
     await Promise.all(contexts.map(context => context.close()));
     await new Promise(resolve => server.close(resolve));

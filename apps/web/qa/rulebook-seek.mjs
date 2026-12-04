@@ -519,7 +519,13 @@ async function refreshSeekRoom(page) {
   await pageG2.locator('[data-confirmed-radar-count="1"]').waitFor();
   assert.equal(await canvas.evaluate(element => element.isConnected), true);
   assert.match(await pageG2.locator('[data-activity-announcement][role="status"]').textContent(), /Jawaban sudah masuk/);
-  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png") });
+  await answerNotice.getByRole("button", { name: "Buka", exact: true }).press("Enter");
+  await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
+  await refreshSeekRoom(pageG2);
+  assert.equal(await answerNotice.isVisible(), false);
+  assert.equal(await pageG2.locator('.sg-map-result[data-game-motion]').count(), 0);
+  await pageG2.locator('button[data-panel="history"]').press("Enter");
+  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png"), animations: "disabled" });
   await pageG2.setViewportSize({ width: 1280, height: 900 });
   const continueSearch = pageG2.getByRole("button", { name: "Lanjut mencari", exact: true });
   assert.ok((await continueSearch.boundingBox()).height >= 44);
@@ -527,15 +533,9 @@ async function refreshSeekRoom(page) {
   assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-desktop.png") });
   await pageG2.setViewportSize({ width: 390, height: 844 });
-  await answerNotice.getByRole("button", { name: "Buka", exact: true }).click();
-  await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
-  await refreshSeekRoom(pageG2);
-  assert.equal(await answerNotice.isVisible(), false);
-  assert.equal(await pageG2.locator('.sg-map-result[data-game-motion]').count(), 0);
   const answerFeed = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json()).then(data => data.activity);
   assert.equal(answerFeed.events.filter(event => event.kind === "answer").length, 1);
   assert.doesNotMatch(JSON.stringify(answerFeed), /"overlay"|"answerCode"|"photoId"/);
-  await pageG2.locator('button[data-panel="history"]').click();
   await pageCreator.waitForSelector('button[data-action="choose-draw"]');
   await assertCleanUiCopy(pageCreator, "seek reward card draw offer");
   await pageCreator.screenshot({ path: path.join(results, "rulebook-seek-reward-draw.png"), animations: "disabled" });
@@ -813,15 +813,26 @@ async function refreshSeekRoom(page) {
   assert.equal(nextHider.deck.hand.length, 0);
   assert.equal(nextHider.deck.activeDraw ?? null, null);
   now = next.releaseAt + 24 * 60 * 60 * 1000;
-  await refreshSeekRoom(pageG2);
-  // #144: Non-host paid guest sees Gabung Ruang Baru + Lihat Paket Ini + Buka ringkasan (NO Main Lagi)
+  await pageG2.reload();
+  const result = pageG2.getByTestId("seek-outcome");
+  await result.getByRole("heading", { name: "Batas kunci terlewat" }).waitFor();
+  assert.equal((await snapshot()).room.outcome.reason, "missed_lock");
+  const resultTabs = pageG2.getByRole("navigation", { name: "Tampilan setelah pertandingan" });
+  await resultTabs.getByRole("button", { name: "Riwayat" }).press("Enter");
+  await pageG2.getByRole("button", { name: "Lihat giliran 1", exact: true }).press("Enter");
+  await pageG2.getByRole("heading", { name: "Petunjuk terkonfirmasi" }).waitFor();
+  assert.equal(await pageG2.getByRole("region", { name: "Riwayat privat" }).locator("ol li").count(), 3);
+  await pageG2.getByRole("button", { name: "Kembali ke riwayat" }).press("Enter");
+  await resultTabs.getByRole("button", { name: "Hasil", exact: true }).press("Enter");
+  await pageG2.waitForFunction(() => document.activeElement?.textContent === "Batas kunci terlewat");
+  // A paid guest joins a new room using a host's invitation.
   assert.equal(await pageG2.getByTestId("postmatch-play-again").count(), 0, "Non-host paid Seek guest must not see Main Lagi");
   await pageG2.getByTestId("postmatch-join-new-room").waitFor();
   assert.equal(await pageG2.getByTestId("postmatch-view-pack").getAttribute("href"), "/catalog?edition=pack-senopati-seek&version=1");
   assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Zero overflow on Seek finished screen for paid guest (390x844)");
 
   // Paid Host refreshes finished room -> sees Main Lagi + Buka ringkasan + Kembali ke Katalog -> taps Main Lagi -> brand-new paid Seek lobby!
-  await refreshSeekRoom(pageCreator);
+  await pageCreator.reload();
   const seekPlayAgainBtn = pageCreator.getByTestId("postmatch-play-again");
   await seekPlayAgainBtn.waitFor();
   const seekPlayAgainBox = await seekPlayAgainBtn.boundingBox();
@@ -845,6 +856,16 @@ async function refreshSeekRoom(page) {
   }
   await pageCreator.setViewportSize({ width: 390, height: 844 });
   await seekPlayAgainBtn.press("Enter");
+  await pageCreator.getByRole("heading", { name: "Buat ruang baru?" }).waitFor();
+  const confirmReplay = pageCreator.getByRole("button", { name: "Buat ruang", exact: true });
+  await pageCreator.route("**/api/rulebooks", route => route.request().postDataJSON()?.type === "create-owned-room"
+    ? route.fulfill({ status: 409, json: { ok: false, error: "pack-unavailable" } }) : route.continue());
+  await confirmReplay.click();
+  await pageCreator.getByTestId("seek-outcome").getByRole("alert").filter({ hasText: /Edisi ini sudah tidak tersedia/ }).waitFor();
+  await pageCreator.getByTestId("seek-outcome").getByRole("heading", { name: "Batas kunci terlewat" }).waitFor();
+  assert.equal(new URL(pageCreator.url()).searchParams.get("room"), roomCode);
+  await pageCreator.unroute("**/api/rulebooks");
+  await confirmReplay.click();
   await pageCreator.waitForFunction((oldCode) => {
     const code = new URL(location.href).searchParams.get("room");
     return Boolean(code && code !== oldCode && document.body.textContent.includes("Ruang Tunggu"));
@@ -856,7 +877,7 @@ async function refreshSeekRoom(page) {
 
   // Non-host paid guest on 320x640 taps Gabung Ruang Baru -> enters Host's new room code -> joins new lobby cleanly
   await pageG3.setViewportSize({ width: 320, height: 640 });
-  await refreshSeekRoom(pageG3);
+  await pageG3.reload();
   assert.equal(await pageG3.getByTestId("postmatch-play-again").count(), 0);
   assert.ok(await pageG3.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Zero overflow on Seek finished screen for paid guest (320x640)");
   await pageG3.getByTestId("postmatch-join-new-room").click();
@@ -869,8 +890,12 @@ async function refreshSeekRoom(page) {
   }, seekReplayCode);
   await ctxG3.close();
 
-  await pageG2.getByRole("link", { name: "Buka ringkasan" }).click();
+  await resultTabs.getByRole("button", { name: "Riwayat" }).press("Enter");
+  await pageG2.getByTestId("postmatch-recap-link").click();
   await pageG2.getByRole("heading", { name: "Giliran sembunyi" }).waitFor();
+  await pageG2.waitForFunction(() => document.activeElement?.id === "recap-share-heading");
+  assert.equal(await pageG2.getByRole("link", { name: /Kembali ke hasil/ }).getAttribute("href"),
+    `/?play=rulebook-seek&room=${roomCode}`);
   assert.match(await pageG2.locator(".recap-shell").innerText(), /Giliran 1 · Ditemukan · 3 pertanyaan dijawab/);
   await assertCleanUiCopy(pageG2, "seek recap");
   assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -896,7 +921,15 @@ async function refreshSeekRoom(page) {
     const alias = "Penjelajah Transit";
     await pageG2.locator("input[data-alias-seat]").nth(1).fill(alias);
     assert.match(await preview.innerText(), new RegExp(alias));
-    await pageG2.getByRole("button", { name: "Bagikan ke komunitas", exact: true }).click();
+    const publish = pageG2.getByRole("button", { name: "Bagikan ke komunitas", exact: true });
+    await pageG2.route("**/api/rulebooks/recaps/*/share", route =>
+      route.fulfill({ status: 503, json: { ok: false } }));
+    await publish.click();
+    await pageG2.getByRole("alert").filter({ hasText: /Gagal membagikan ringkasan/ }).waitFor();
+    assert.match(await badge.innerText(), /Privat/);
+    assert.match(await preview.innerText(), new RegExp(alias));
+    await pageG2.unroute("**/api/rulebooks/recaps/*/share");
+    await publish.click();
     await badge.filter({ hasText: /Publik/ }).waitFor();
     const sharedPath = await pageG2.getByTestId("public-recap-link").getAttribute("href");
     assert.match(sharedPath, /^\/\?shared=SR-[\dA-F]{12}$/);
@@ -916,6 +949,7 @@ async function refreshSeekRoom(page) {
     await communityResults.locator(`a[data-share-id="${shareId}"]`).waitFor();
 
     await pageG2.getByRole("button", { name: "Tarik dari komunitas", exact: true }).click();
+    await pageG2.getByRole("button", { name: "Tarik ringkasan", exact: true }).click();
     await badge.filter({ hasText: /Privat/ }).waitFor();
     await pageG2.getByRole("heading", { name: "Giliran sembunyi" }).waitFor();
     await visitor.goto(new URL(sharedPath, baseUrl).href);
@@ -1149,6 +1183,13 @@ async function refreshSeekRoom(page) {
     const regroupDir = await locSeeker.getByTestId("regroup-directions-link").getAttribute("href");
     assert.ok(regroupDir?.startsWith("https://www.google.com/maps/dir/?api=1&destination="), `Seek regroup directions invalid: ${regroupDir}`);
     assert.ok(await locSeeker.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Zero overflow on Seek regroup card (320x640)");
+    now = (await locSeekerCtx.request.get(`${baseUrl}/api/rulebooks/rooms/${locCode}`).then(r => r.json())).room.phaseEndsAt;
+    await locSeeker.reload();
+    const incomplete = locSeeker.getByTestId("seek-outcome");
+    await incomplete.getByRole("heading", { name: "Waktu berkumpul habis", exact: true }).waitFor();
+    await incomplete.getByText("1 dari 2 giliran selesai.").waitFor();
+    assert.equal(await incomplete.getByRole("listitem").count(), 1);
+    assert.equal(await incomplete.locator("[data-winner]").count(), 0);
   } finally {
     await locHiderCtx.close();
     await locSeekerCtx.close();

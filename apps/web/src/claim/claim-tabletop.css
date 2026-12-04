@@ -8,6 +8,8 @@
   overflow-wrap: anywhere;
 }
 
+.claim-tabletop[data-post-game] { padding-inline: 0; }
+
 .claim-tabletop h1, .claim-tabletop h2, .claim-tabletop h3, .tabletop-setup h4 {
   margin-block: 0 0.35rem;
   line-height: 1.15;

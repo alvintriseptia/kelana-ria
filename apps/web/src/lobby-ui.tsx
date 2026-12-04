@@ -327,6 +327,7 @@ export function PostMatchActions({
   onPlayAgain,
   onJoinNewRoom,
   onBackToCatalog,
+  arenaLabel = "Kembali ke Katalog",
 }: {
   roomCode: string;
   packId: string;
@@ -337,6 +338,7 @@ export function PostMatchActions({
   onPlayAgain: () => void;
   onJoinNewRoom: () => void;
   onBackToCatalog: () => void;
+  arenaLabel?: string;
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const recapHref = `/?recap=${encodeURIComponent(roomCode)}`;
@@ -381,7 +383,7 @@ export function PostMatchActions({
             disabled={busy}
             onClick={onBackToCatalog}
           >
-            Kembali ke Katalog
+            {arenaLabel}
           </button>
         </div>
       </div>
@@ -417,7 +419,7 @@ export function PostMatchActions({
           disabled={busy}
           onClick={onBackToCatalog}
         >
-          Kembali ke Katalog
+          {arenaLabel}
         </button>
       </div>
     </div>

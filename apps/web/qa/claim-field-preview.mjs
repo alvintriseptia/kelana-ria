@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { createSoloServer } from "../../api/dist/index.js";
 import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
+import { buildLargeTestPhotoFile } from "./photo-fixtures.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
 export async function verifyClaimFieldPreview(browser, staticDir, results) {
@@ -21,8 +22,16 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     point.district = "Uji";
     point.challenge = {
       effortMinutes: 19, timeLimitMs: 3 * 60_000,
-      steps: [{ primitive: "observation_input", prompt: "Jawaban sintetis", inputMode: "text", acceptedAnswers: ["taman"] }],
+      steps: [
+        { primitive: "observation_input", prompt: "Jawaban sintetis", inputMode: "text", acceptedAnswers: ["taman"] },
+        { primitive: "photo_proof", prompt: "Foto sintetis" },
+      ],
     };
+    const second = {
+      ...point, id: "q2", name: "Taman Kedua", longitude: 106.805,
+      challenge: { ...point.challenge, steps: point.challenge.steps.slice(0, 1) },
+    };
+    bundle.pack.geography.landmarks.push(second);
     const field = `${origin}/?play=claim-field-preview&pack=${packId}&version=1`;
     const makeActor = async name => {
       clock += 16 * 60_000;
@@ -31,6 +40,7 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
       const { user } = await signInQaContext(context, origin, `jakarta-field-${name}@kelana.test`);
       return {
         id: user.userId,
+        context,
         page: await context.newPage(),
         send: async (type, extra = {}, status = 200) => {
           const response = await context.request.post(`${origin}/api/rulebooks`, {
@@ -107,6 +117,7 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     await east.page.evaluate(() => { window.fixtureGpsGranted = true; });
     await east.page.getByRole("button", { name: "Mulai tantangan" }).click();
     await east.page.getByLabel("Jawaban sintetis").fill("taman");
+    await east.page.getByLabel("Foto sintetis").setInputFiles(buildLargeTestPhotoFile(64, 64));
     const fix = { latitude: point.latitude, longitude: point.longitude, accuracy: 15, timestamp: clock };
     await west.send("claim-team-match-action", { action: { type: "start", actionId: "west-start", landmarkId: point.id, fix } });
     await east.page.getByRole("button", { name: "Kirim jawaban" }).click();
@@ -116,16 +127,76 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     await west.page.getByLabel("Daftar landmark").getByRole("button", { name: new RegExp(point.name) }).click();
     await west.page.getByText("Sudah diklaim permanen. Pilih landmark lain.").waitFor();
     assert.ok(await west.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
+    const secondFix = { ...fix, longitude: second.longitude };
+    const { attemptId } = await west.send("claim-team-match-action", { action: {
+      type: "start", actionId: "west-second-start", landmarkId: second.id, fix: secondFix,
+    } });
+    await west.send("claim-team-match-action", { action: {
+      type: "submit", actionId: "west-second-submit", attemptId, fix: secondFix, responses: [{ inputValue: "taman" }],
+    } });
     await west.page.reload();
     await west.page.getByLabel("Daftar landmark").getByRole("button", { name: new RegExp(point.name) }).waitFor();
     assert.ok(await west.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     clock = started.match.deadline;
-    await west.page.getByText("Lainnya", { exact: true }).click();
-    await west.page.getByRole("button", { name: "Perbarui ruang" }).click();
-    await west.page.getByRole("heading", { name: "Pemenang" }).waitFor();
-    assert.deepEqual((await west.send("read-claim-team-match")).match.result.winnerTeamIds, ["east"]);
+    const result = (await west.send("read-claim-team-match")).match.result;
+    assert.equal(result.endedAt, started.match.deadline);
+    assert.deepEqual(new Set(result.winnerTeamIds), new Set(["east", "west"]));
+    await west.page.reload();
+    const summary = west.page.getByRole("region", { name: "Hasil akhir" });
+    await summary.getByRole("heading", { name: /Tim Timur.*Tim Barat.*menang bersama|Tim Barat.*Tim Timur.*menang bersama/ }).waitFor();
+    assert.equal(await summary.locator("tr[data-winner] small").filter({ hasText: "Seri" }).count(), 2);
+    assert.deepEqual(await summary.getByRole("columnheader").allTextContents(), ["Peringkat", "Tim", "Poin"]);
+    const openHistory = page => page.getByRole("button", { name: "Riwayat", exact: true }).press("Enter");
+    const history = west.page.getByRole("region", { name: "Riwayat privat" });
+    const pending = Promise.withResolvers();
+    await west.page.route("**/api/rulebooks", async route => {
+      if (route.request().postDataJSON()?.type !== "read-claim-team-history") return route.continue();
+      await pending.promise;
+      await route.fulfill({ status: 503, json: { ok: false } });
+    });
+    try {
+      await openHistory(west.page);
+      await history.getByRole("status").filter({ hasText: "Memuat riwayat" }).waitFor();
+    } finally {
+      pending.resolve();
+    }
+    await history.getByRole("alert").filter({ hasText: "Riwayat belum dimuat" }).waitFor();
+    await west.page.unroute("**/api/rulebooks");
+    await history.getByRole("button", { name: "Coba muat ulang" }).press("Enter");
+    const accepted = west.page.getByText("Foto diterima · 1 bukti", { exact: true });
+    await accepted.waitFor();
+    await history.getByLabel("Tim", { exact: true }).selectOption("west");
+    await history.getByLabel("Aktivitas", { exact: true }).selectOption("movement");
+    await history.getByText("Belum ada catatan yang cocok.").waitFor();
+    await history.getByRole("button", { name: "Tampilkan semua catatan" }).press("Enter");
+    await accepted.waitFor();
+    await history.getByRole("button", { name: "Lihat foto yang tersedia" }).click();
+    await history.getByText("Tidak ada foto yang tersedia untuk ditampilkan.").waitFor();
+    await west.page.getByRole("button", { name: "Hasil", exact: true }).press("Enter");
+    await west.page.waitForFunction(() => document.activeElement?.textContent.endsWith("menang bersama"));
+    assert.ok(await west.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await west.page.screenshot({ path: join(results, "claim-jakarta-result-shared-390.png"), fullPage: true });
+
+    await eastMember.page.setViewportSize({ width: 1120, height: 850 });
+    await eastMember.page.goto(field);
+    await openHistory(eastMember.page);
+    await eastMember.page.getByRole("button", { name: "Lihat foto yang tersedia" }).click();
+    const photo = eastMember.page.getByRole("link", { name: /^Buka foto 1/ });
+    await photo.waitFor();
+    const photoUrl = origin + await photo.getAttribute("href");
+    const authorized = await eastMember.context.request.get(photoUrl);
+    assert.equal(authorized.status(), 200);
+    assert.match(authorized.headers()["cache-control"], /private.*no-store/);
+    assert.equal((await west.context.request.get(photoUrl)).status(), 403);
+    assert.equal((await fetch(photoUrl)).status, 401);
+    await eastMember.page.screenshot({ path: join(results, "claim-jakarta-history-desktop.png"), fullPage: true });
+    clock += 24 * 60 * 60 * 1000;
+    await eastMember.page.getByRole("button", { name: "Perbarui daftar foto" }).click();
+    await eastMember.page.getByText("Tidak ada foto yang tersedia untuk ditampilkan.").waitFor();
+    await eastMember.page.getByText("Foto diterima · 1 bukti", { exact: true }).waitFor();
+    assert.equal((await eastMember.context.request.get(photoUrl)).status(), 404);
     await outsider.send("read-claim-team-match", {}, 404);
-    console.log("J05 private field host, briefing, mock GPS, claim, reconnect and cutoff passed at 390 × 844");
+    console.log("Private Jakarta field briefing, mock GPS, shared win, history and photo expiry passed");
   } finally {
     await Promise.all(contexts.map(context => context.close()));
     await new Promise(resolve => server.close(resolve));
