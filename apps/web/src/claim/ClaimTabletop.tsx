@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
 import type { RefObject } from "preact";
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   AuthMeReply, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
   ClaimTeamChallengeResponse, ClaimTeamRoomMode,
@@ -587,6 +587,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   const abandonButton = useRef<HTMLButtonElement>(null);
   const lockButton = useRef<HTMLButtonElement>(null);
   const mapTab = useRef<HTMLButtonElement>(null);
+  const restorePlaceFocus = useRef<HTMLElement | null | undefined>(undefined);
   const cardsTab = useRef<HTMLButtonElement>(null);
   const tabs = useRef<HTMLElement>(null);
   const historyTitle = useRef<HTMLHeadingElement>(null);
@@ -601,6 +602,13 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     if (selection?.focusPlace && tab === "map") {
       (playerBoard && attempt ? activeTitle : placeTitle).current?.focus();
     }
+  }, [selection]);
+  useLayoutEffect(() => {
+    const trigger = restorePlaceFocus.current;
+    if (selection || trigger === undefined) return;
+    restorePlaceFocus.current = undefined;
+    if (trigger && trigger !== document.body && trigger.isConnected && trigger.getClientRects().length) trigger.focus();
+    else mapTab.current?.focus();
   }, [selection]);
   useEffect(() => {
     if (previousAttempt.current !== attempt?.id && playerBoard && tab === "map" && selected) {
@@ -673,14 +681,10 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   }
 
   function closePlace() {
+    restorePlaceFocus.current = selection?.trigger ?? null;
     select(undefined);
     confirmLock(undefined);
     confirmAbandon(undefined);
-    const trigger = selection?.trigger;
-    requestAnimationFrame(() => {
-      if (trigger && trigger !== document.body && trigger.isConnected && trigger.getClientRects().length) trigger.focus();
-      else mapTab.current?.focus();
-    });
   }
 
   function renderAttempt(current: NonNullable<typeof active>) {
