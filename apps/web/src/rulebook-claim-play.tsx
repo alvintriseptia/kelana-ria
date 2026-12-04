@@ -920,7 +920,10 @@ function ClaimPlayApp({
 
   async function loadCatalog() {
     const restoreCode = roomCodeSig.peek();
-    if (restoreCode) await refreshRoom();
+    if (restoreCode) {
+      await refreshRoom();
+      if (!liveSig.peek()) return;
+    }
     const { data } = await fetchApiJson<{
       listings?: ClaimPublicListing[];
       ownedPackIds?: string[];
@@ -1700,7 +1703,7 @@ function ClaimPlayApp({
     if (!getCachedAuth()) {
       void fetchAuthMe(lifetime.signal).then((fresh) => {
         if (!lifetime.signal.aborted) applySignedInJoinName(fresh.user?.displayName);
-      });
+      }).catch(() => {});
     }
 
     void isSimulatedLocationAllowed(lifetime.signal).then((allowed) => {
@@ -1708,7 +1711,7 @@ function ClaimPlayApp({
     });
 
     void loadCatalog().catch((error) => {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || roomCodeSig.peek()) return;
       reportError(error, { surface: "catalog", action: "load-catalog" }, "catalog");
     });
 

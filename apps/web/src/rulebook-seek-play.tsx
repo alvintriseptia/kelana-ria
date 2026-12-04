@@ -343,7 +343,7 @@ class SeekController {
         if (!this.lifecycle.signal.aborted) {
           this.applySignedInJoinName(fresh.user?.displayName);
         }
-      });
+      }).catch(() => {});
     }
 
     this.ticker = window.setInterval(() => {
@@ -353,7 +353,7 @@ class SeekController {
     }, 1000);
 
     void this.loadCatalog().catch((error) => {
-      if (!this.lifecycle.signal.aborted) {
+      if (!this.lifecycle.signal.aborted && !this.roomCode) {
         this.reportError(error, { surface: "catalog", action: "load-catalog" }, "catalog");
       }
     });
@@ -836,7 +836,10 @@ class SeekController {
   }
 
   async loadCatalog(): Promise<void> {
-    if (this.roomCode) await this.refreshRoom();
+    if (this.roomCode) {
+      await this.refreshRoom();
+      if (!this.liveSig.peek()) return;
+    }
     const params = new URLSearchParams(location.search);
     const launchPackId = params.get("pack");
     const shouldLaunch = !this.roomCode && params.get("launch") === "1" && Boolean(launchPackId);

@@ -108,7 +108,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     signal: lifetime,
     revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${eventPath}${packId}/${version}/events${roomQuery}` },
     getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: publicRoom ?? packId, stateRev: revision } : null,
-    isBusy: () => busy.value || cardBusy.value,
+    isBusy: () => busy.value || (publicMode && cardBusy.value),
     onSync: () => sync(),
     onConnectionChange: state => {
       if (state !== "connected") recovering = true;
@@ -260,7 +260,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const reconcileAction = Boolean(publicMode && (action?.actionId || type === "start-claim-team-match"));
     if (connection.peek() !== "connected" && !type.startsWith("read-")) return;
     const pending = cardAction ? cardBusy : busy;
-    if (pending.value || (!type.startsWith("read-") && (busy.value || cardBusy.value))) return;
+    if (pending.value || (publicMode && !type.startsWith("read-") && (busy.value || cardBusy.value))) return;
     const signature = reconcileAction ? JSON.stringify([type, action?.type,
       action?.type === "submit" ? action.attemptId
         : action && Object.entries(action).filter(([key]) => key !== "actionId" && key !== "fix")]) : "";
@@ -421,7 +421,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const isOrganizer = current?.lobby.isOrganizer;
     const lobbyTitle = current?.lobby.invite?.title ?? current?.info.title ?? invite?.title ?? title;
     const recoveryState = connection.value;
-    const actionBusy = busy.value || cardBusy.value || recoveryState !== "connected";
+    const actionBusy = busy.value || (publicMode && cardBusy.value) || recoveryState !== "connected";
     const action = lobbyErrorAction.value;
     const joinError = action === "join-claim-invite" ? error.value : undefined;
     const scopedError = playerLobby && ((invite || current?.lobby.invite) &&
