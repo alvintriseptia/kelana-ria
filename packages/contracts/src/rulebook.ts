@@ -300,6 +300,10 @@ export type HideSeekRulebookValidationResult = {
 };
 export type RulebookPlayMode = "solo" | "group";
 
+export type RulebookRoomActionReceipt =
+  | { outcome: "accepted" | "missing" }
+  | { outcome: "rejected"; error: string };
+
 export type ActiveRulebookRoomPhase =
   | "lobby"
   | "active"
@@ -309,6 +313,7 @@ export type ActiveRulebookRoomPhase =
 
 export type ActiveRulebookRoomSummary = {
   roomCode: string;
+  roomKind?: "claim-team";
   format: RulebookFormat;
   packId: string;
   version: number;

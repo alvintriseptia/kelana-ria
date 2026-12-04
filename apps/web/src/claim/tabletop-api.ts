@@ -16,6 +16,7 @@ export type TabletopReply = {
   error?: string;
   revision?: number;
   started?: boolean;
+  actionAccepted?: boolean;
   publicRoom?: string;
   invitation?: ClaimRoomInvitation;
   lobby?: ClaimTeamLobbyView;

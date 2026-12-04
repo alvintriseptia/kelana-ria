@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
@@ -33,6 +34,7 @@ export function SeekRoomShellView({
   payload,
   ownedPackIds,
   allowHideSeekQa,
+  recovery,
   statusMsg,
   inlineError,
   busy,
@@ -77,6 +79,7 @@ export function SeekRoomShellView({
   payload: SeekRoomPayload;
   ownedPackIds: string[];
   allowHideSeekQa: boolean;
+  recovery?: ComponentChildren;
   statusMsg: string;
   inlineError: SeekInlineError;
   busy: boolean;
@@ -259,6 +262,7 @@ export function SeekRoomShellView({
             <DraftStudioLink format="hide-and-seek" pass={pass} />
           </div>
         )}
+        {recovery}
         {statusMsg && <p role="status">{statusMsg}</p>}
         {!playerLobby && <SeekSlotAlert error={inlineError} slot="lobby" />}
         {allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (

@@ -162,6 +162,8 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   } finally {
     pause.resolve();
   }
+  await page.locator(".room-recovery").getByRole("status")
+    .filter({ hasText: firstClaim ? "Aksi terakhir diterima" : "Aksi terakhir belum tercatat" }).waitFor();
   if (!firstClaim) {
     await task.getByText(/Jawaban tetap tersimpan/).waitFor();
     assert.ok(await answer.isChecked());

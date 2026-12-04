@@ -1,6 +1,9 @@
+import { createRoomRecovery } from "./room-recovery";
+import { RoomRecoveryStatus } from "./ui/RoomRecoveryStatus";
 import { reportFieldDeviceError } from "./field-metrics-client";
 import type { FieldExit } from "./field-feedback-entry";
 import type {
+  RulebookRoomActionReceipt,
   GeoCoordinate,
   HideSeekQuestionFamily,
   LocationFix,
@@ -142,7 +145,6 @@ class SeekController {
   readonly stationIdSig = signal("");
   readonly anchorCheckSig = signal<{ stationId: string; validUntil?: number; fix: CapturedLocation }>();
   readonly checkingAnchorSig = signal(false);
-  readonly askUncertainSig = signal(false);
   readonly radiusDraftSig = signal("");
   readonly answerChoiceSig = signal("");
   readonly keepIdsSig = signal<Set<string>>(new Set());
@@ -181,8 +183,10 @@ class SeekController {
     | { roomCode: string; step: string; expectedDeadline: number | null; actionId: string }
     | undefined;
   actionPending = false;
+  readonly recovery = createRoomRecovery();
+  readonly restoreFailure = signal<"retry" | "sign-in" | "unavailable">();
+  restoredRoom?: SeekEngineRoomView;
   pendingAction: PendingSeekAction | null = null;
-  uncertainAsk: PendingSeekAction | null = null;
   pendingEffects: RoomActivityEvent[] = [];
   pendingCardFlights: SeekCardFlight[] = [];
   pendingRoleMotion: number | null = null;
@@ -313,8 +317,22 @@ class SeekController {
     });
     this.liveLocationStatusSig.value = this.liveLocation.getStatus();
 
+    let previousAuth = getCachedAuth();
     onAuthChange((next) => {
       this.applySignedInJoinName(next.user?.displayName);
+      const nextAccount = next.user?.userId;
+      if (previousAuth && previousAuth.user?.userId !== nextAccount && this.roomCode) {
+        this.liveSig.value = null;
+        this.pendingLivePayload = null;
+        this.renderedTurn = "";
+        this.drawKey = "";
+        this.pendingId = "";
+        this.roomEtag = null;
+        this.cachedBoard = null;
+        this.roomEvents.sync();
+        void this.refreshRoom();
+      }
+      previousAuth = next;
       if (!this.liveSig.peek() && !this.roomCode && !this.catalogLaunching) {
         void this.loadCatalog();
       }
@@ -381,63 +399,43 @@ class SeekController {
 
   clearPendingAction(persistKey?: string): void {
     this.pendingAction = null;
+    this.recovery.forget();
     if (persistKey) writeSessionId(persistKey);
   }
 
-  reconcilePendingAction(payload: SeekRoomPayload): void {
+  trackRoomAction(id: string) {
+    const room = this.liveSig.peek()?.room;
+    if (room) this.recovery.track(id, room);
+  }
+
+  reconcilePendingAction(payload: SeekRoomPayload, receipt?: RulebookRoomActionReceipt): void {
+    const pending = this.pendingAction;
+    if (!receipt) return;
     const { room, deck } = payload;
-    if (this.uncertainAsk) {
-      const ask = this.uncertainAsk;
-      if (room.code !== ask.roomCode || room.phase !== "seeking" || room.turnNumber !== ask.turnNumber || room.questions.some(question =>
-        question.askedBySeatId === room.seatId && question.family === ask.family && question.itemId === ask.itemId &&
-        !ask.previousQuestionIds?.includes(question.id))) {
-        this.uncertainAsk = null;
-        this.askUncertainSig.value = false;
-        if (this.pendingAction === ask) this.pendingAction = null;
-        this.toast.clear();
-        this.toast.resetDedupe();
-      }
+    if (!pending) {
+      this.recovery.reconcile(room, receipt, undefined, error => resolvePlayerError(error, { surface: this.currentSurface() }).message);
+      return;
     }
-    if (!this.pendingAction) return;
-    const {
-      kind,
-      cardInstanceId,
-      stationId: pendingStation,
-      questionId,
-      drawKey: pendingDraw,
-    } = this.pendingAction;
-    let resolvedOnServer = false;
-    if (kind === "play-card" && cardInstanceId && room.role === "hider") {
-      const hiderDeck = deck as SeekDeckHiderView;
-      resolvedOnServer = !hiderDeck.hand.some((card) => card.instanceId === cardInstanceId);
-    } else if (kind === "choose-draw" && room.role === "hider") {
-      const activeDraw = (deck as SeekDeckHiderView).activeDraw;
-      const nextDrawKey = activeDraw?.cards.map((c) => c.instanceId).join(":") ?? "";
-      resolvedOnServer = !activeDraw || nextDrawKey !== pendingDraw;
-    } else if (kind === "lock-anchor" && pendingStation) {
-      resolvedOnServer = room.ownAnchorStationId === pendingStation;
-    } else if (
-      (kind === "answer-question" || kind === "answer-photo") &&
-      questionId
-    ) {
-      resolvedOnServer = !room.questions.some(
-        (q) => q.id === questionId && q.status === "pending",
-      );
-    } else if (kind === "start") {
-      resolvedOnServer = room.phase !== "lobby";
-    } else if (kind === "ready") {
-      resolvedOnServer = room.seats.some((seat) => seat.seatId === room.seatId && seat.ready);
-    } else if (kind === "check-in-start") {
-      resolvedOnServer = room.seats.some(
-        (seat) => seat.seatId === room.seatId && seat.startVerifiedUntil !== null,
-      );
-    } else if (kind === "submit-found-code") {
-      resolvedOnServer = room.phase !== "seeking";
+    const hiderDeck = room.role === "hider" ? deck as SeekDeckHiderView : undefined;
+    let eligible = true;
+    if (pending.kind === "play-card") eligible = Boolean(hiderDeck?.hand.some(card => card.instanceId === pending.cardInstanceId));
+    if (pending.kind === "choose-draw") {
+      const draw = hiderDeck?.activeDraw;
+      eligible = Boolean(draw && draw.cards.map(card => card.instanceId).join(":") === pending.drawKey);
     }
-    if (resolvedOnServer) {
-      this.pendingAction = null;
+    if (pending.kind === "ask") eligible = !room.questions.some(question => question.status === "pending");
+    if (pending.questionId) eligible = room.questions.some(question => question.id === pending.questionId && question.status === "pending");
+    const result = this.recovery.reconcile(room, receipt, eligible,
+      error => resolvePlayerError(error, { surface: this.currentSurface(), action: pending.kind }).message);
+    if (result === "closed") this.clearPendingAction();
+    if (result) {
+      this.inlineErrorSig.value = null;
       this.toast.clear();
       this.toast.resetDedupe();
+      if (receipt.outcome === "accepted" && pending.kind === "submit-found-code") this.foundCodeDraftSig.value = "";
+      if (receipt.outcome === "missing" && pending.kind === "choose-draw" && hiderDeck && !eligible) {
+        this.recovery.notice.value = "Penawaran kartu sudah ditutup. Lihat kartu yang tersimpan di Kartu.";
+      }
     }
   }
 
@@ -446,6 +444,7 @@ class SeekController {
     context: { action: string; target?: string; surface?: PlayerErrorSurface },
     inlineSlot: SeekInlineSlot,
     targetId?: string,
+    recoverRoom = false,
   ) {
     const resolved = resolvePlayerError(input, {
       surface: context.surface ?? this.currentSurface(),
@@ -453,6 +452,7 @@ class SeekController {
       target: context.target,
     });
     reportFieldDeviceError(this.liveSig.peek(), input, resolved.code, this.lifecycle.signal);
+    if (recoverRoom && resolved.uncertain) return resolved;
     batch(() => {
       if (resolved.staleTarget) {
         this.stationIdSig.value = "";
@@ -738,10 +738,10 @@ class SeekController {
   commitLivePayload(payload: SeekRoomPayload): void {
     const room = payload.room;
     const previous = this.liveSig.peek();
-    this.activityUi.update(room, payload.activity);
+    this.activityUi.update(room, payload.activity, this.restoredRoom === room);
 
     batch(() => {
-      this.updateBoardMotion(previous, payload);
+      this.updateBoardMotion(this.restoredRoom === room ? null : previous, payload);
       this.liveSig.value = payload;
       this.clockNowSig.value = this.currentNow();
 
@@ -753,8 +753,6 @@ class SeekController {
         this.renderedTurn = "";
         this.dealActiveSig.value = null;
         this.anchorCheckSig.value = undefined;
-        this.askUncertainSig.value = false;
-        this.uncertainAsk = null;
         return;
       }
 
@@ -784,7 +782,6 @@ class SeekController {
         this.optionSig.value = "";
         this.stationIdSig.value = "";
         this.anchorCheckSig.value = undefined;
-        this.askUncertainSig.value = false;
         this.thermometerEndSig.value = undefined;
         this.radiusDraftSig.value = "";
       }
@@ -839,6 +836,7 @@ class SeekController {
   }
 
   async loadCatalog(): Promise<void> {
+    if (this.roomCode) await this.refreshRoom();
     const params = new URLSearchParams(location.search);
     const launchPackId = params.get("pack");
     const shouldLaunch = !this.roomCode && params.get("launch") === "1" && Boolean(launchPackId);
@@ -913,9 +911,6 @@ class SeekController {
         }
       }
 
-      if (this.roomCode) {
-        await this.refreshRoom();
-      }
     } finally {
       if (shouldLaunch) this.catalogLaunching = false;
     }
@@ -925,23 +920,40 @@ class SeekController {
     if (!this.roomCode) return;
     const code = this.roomCode;
     const request = ++this.roomRequest;
+    const epoch = this.roomEvents.beginRead();
+    const receiptId = this.recovery.receiptQuery(code);
+    this.restoreFailure.value = undefined;
     const requestAction = this.seq;
     const currentLive = this.liveSig.peek();
     const hasBoard = Boolean(currentLive && this.cachedBoard && this.cachedBoard.code === code);
     const includeBoard = !hasBoard;
-    const path = includeBoard
-      ? `/api/rulebooks/rooms/${encodeURIComponent(code)}`
-      : `/api/rulebooks/rooms/${encodeURIComponent(code)}?includeBoard=0`;
-    const reqHeaders: Record<string, string> = {};
-    if (this.roomEtag && this.roomEtag.code === code && this.roomEtag.includeBoard === includeBoard) {
+    const query = new URLSearchParams();
+    if (!includeBoard) query.set("includeBoard", "0");
+    if (receiptId) query.set("action", receiptId);
+    const path = `/api/rulebooks/rooms/${encodeURIComponent(code)}${query.size ? `?${query}` : ""}`;
+    const reqHeaders: Record<string, string> = { "X-Room-Restore": "1" };
+    if (!receiptId && this.roomEtag && this.roomEtag.code === code && this.roomEtag.includeBoard === includeBoard) {
       reqHeaders["If-None-Match"] = this.roomEtag.value;
     }
-    const { status, data, headers, notModified } = await fetchApiJson<
-      Omit<SeekRoomPayload, "publicBoard"> & { publicBoard?: SeekPublicBoard; error?: string }
-    >(path, { signal: this.lifecycle.signal, headers: reqHeaders, cache: "no-store" });
-
+    const reply = await fetchApiJson<Omit<SeekRoomPayload, "publicBoard"> & {
+      publicBoard?: SeekPublicBoard;
+      actionReceipt?: RulebookRoomActionReceipt;
+      format?: string;
+      signedIn?: boolean;
+      error?: string;
+    }>(path, { signal: AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(8000)]), headers: reqHeaders, cache: "no-store" })
+      .catch(() => {
+        if (request === this.roomRequest && !this.lifecycle.signal.aborted && epoch === this.roomEvents.getRecoveryEpoch()) {
+          this.restoreFailure.value = "retry";
+          this.roomEvents.markUnavailable();
+        }
+        return undefined;
+      });
+    if (!reply) return;
+    const { status, data, headers, notModified } = reply;
     if (
       request !== this.roomRequest ||
+      epoch !== this.roomEvents.getRecoveryEpoch() ||
       code !== this.roomCode ||
       this.lifecycle.signal.aborted ||
       (background && (this.busySig.peek() || requestAction !== this.seq))
@@ -958,7 +970,7 @@ class SeekController {
       this.roomEvents.markSynced();
       return;
     }
-    if ("room" in data && data.room) {
+    if (data.format === "hide-and-seek" && data.room) {
       const board =
         data.publicBoard ?? (this.cachedBoard?.code === code ? this.cachedBoard.board : undefined);
       if (!board) {
@@ -985,7 +997,8 @@ class SeekController {
       );
       this.roomNow = now;
       this.clockBase = performance.now();
-      this.reconcilePendingAction(payload);
+      this.reconcilePendingAction(payload, data.actionReceipt);
+      if (this.connectionStateSig.peek() !== "connected") this.restoredRoom = payload.room;
       if (
         (payload.room.phase === "lobby" ||
           payload.room.phase === "head_start" ||
@@ -1016,9 +1029,9 @@ class SeekController {
         this.qaAdvanceRetry = undefined;
       }
       this.syncRoomUrl(this.roomCode);
-      this.roomEvents.markSynced();
       if (unchanged) {
         this.clockNowSig.value = this.currentNow();
+        this.roomEvents.markSynced();
         return;
       }
       if (deferCommit) {
@@ -1026,12 +1039,18 @@ class SeekController {
       } else {
         this.commitLivePayload(payload);
       }
-    } else if (!background) {
-      this.reportError(
-        { error: data.error ?? "room-not-found", status },
-        { surface: "lobby", action: "load-room", target: code },
-        "catalog",
-      );
+      this.roomEvents.markSynced();
+    } else if (status === 401 || status === 403 || status === 404 || (data.format && data.format !== "hide-and-seek")) {
+      this.liveSig.value = null;
+      this.roomEtag = null;
+      this.cachedBoard = null;
+      this.recovery.clear();
+      this.clearPendingAction();
+      this.restoreFailure.value = status === 401 || data.signedIn === false ? "sign-in" : "unavailable";
+      this.roomEvents.sync();
+    } else {
+      this.restoreFailure.value = "retry";
+      this.roomEvents.markUnavailable();
     }
   }
 
@@ -1059,7 +1078,7 @@ class SeekController {
       this.actionPending = false;
       if (!this.lifecycle.signal.aborted) {
         this.root.removeAttribute("aria-busy");
-        if (!this.pendingAction) this.roomEvents.sync();
+        this.roomEvents.sync();
         if (
           triggerEl &&
           triggerEl.isConnected &&
@@ -1081,7 +1100,7 @@ class SeekController {
   }
 
   async postRoomAction(action: Record<string, unknown>): Promise<boolean> {
-    if (!this.roomCode) return false;
+    if (!this.roomCode || this.connectionStateSig.peek() !== "connected") return false;
     const type = String(action.type ?? "action");
     const qId = typeof action.questionId === "string" ? action.questionId : undefined;
     const stId = typeof action.stationId === "string" ? action.stationId : undefined;
@@ -1104,36 +1123,19 @@ class SeekController {
       action.turnOrder,
       action.customRadiusMeters,
     ]);
-    const retryAsk = type === "ask" ? this.uncertainAsk : null;
-    if (retryAsk && retryAsk.signature !== signature) {
-      this.askUncertainSig.value = true;
-      return false;
-    }
-    const pending = retryAsk ?? this.ensurePendingAction(signature, type, {
-      stationId: stId,
-      questionId: qId,
-      family: qFamily,
-      itemId,
-      ...(type === "ask" && {
-        roomCode: this.roomCode,
-        turnNumber: currentRoom?.turnNumber,
-        previousQuestionIds: currentRoom?.questions.map(question => question.id),
-      }),
-    });
+    this.recovery.clear();
+    const pending = this.ensurePendingAction(signature, type, { stationId: stId, questionId: qId });
     const slot = inlineSlotForSeekAction(action, this.liveSig.peek()?.room.phase);
+    this.trackRoomAction(pending.id);
 
     ++this.seq;
     this.busySig.value = true;
-    if (type === "ask") {
-      this.pendingAction = pending;
-      this.askUncertainSig.value = false;
-    }
     try {
       const { ok, status, data: res } = await fetchApiJson<{
         room?: SeekEngineRoomView;
         error?: string;
       }>("/api/rulebooks", {
-        signal: this.lifecycle.signal,
+        signal: AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(8000)]),
         body: {
           type: "room-action",
           roomCode: this.roomCode,
@@ -1141,7 +1143,6 @@ class SeekController {
         },
       });
       this.clearPendingAction();
-      if (type === "ask") this.uncertainAsk = null;
       if (res.error || !ok) {
         this.reportError(
           { error: res.error ?? "invalid-request", status },
@@ -1159,13 +1160,9 @@ class SeekController {
       return true;
     } catch (error) {
       if (this.lifecycle.signal.aborted) return false;
-      const resolved = this.reportError(error, { action: type, target: targetKey }, slot);
-      if (!resolved.uncertain) this.clearPendingAction();
-      if (type === "ask" && resolved.uncertain) {
-        this.uncertainAsk = pending;
-        this.askUncertainSig.value = true;
-        await this.refreshRoom(false, true).catch(() => {});
-      }
+      const resolved = this.reportError(error, { action: type, target: targetKey }, slot, undefined, true);
+      if (resolved.uncertain) this.roomEvents.markUnavailable();
+      else this.clearPendingAction();
       return false;
     } finally {
       this.flushPendingPayloadAndUnlock();
@@ -1225,7 +1222,8 @@ class SeekController {
   }
 
   async postDeckAction(action: Record<string, unknown>): Promise<void> {
-    if (!this.roomCode) return;
+    if (!this.roomCode || this.connectionStateSig.peek() !== "connected") return;
+    this.recovery.clear();
     const kind = String(action.kind ?? "deck-action");
     const curseId = typeof action.curseInstanceId === "string" ? action.curseInstanceId : undefined;
     const signature = JSON.stringify([
@@ -1238,6 +1236,7 @@ class SeekController {
     ]);
     const pending = this.ensurePendingAction(signature, kind, { drawKey: this.drawKey });
     const slot: SeekInlineSlot = curseId ? "curse-action" : "hand";
+    this.trackRoomAction(pending.id);
 
     ++this.seq;
     this.busySig.value = true;
@@ -1245,7 +1244,7 @@ class SeekController {
       const { ok, status, data: res } = await fetchApiJson<{ ok?: boolean; error?: string }>(
         "/api/rulebooks",
         {
-          signal: this.lifecycle.signal,
+          signal: AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(8000)]),
           body: {
             type: "deck-action",
             roomCode: this.roomCode,
@@ -1269,15 +1268,17 @@ class SeekController {
       await this.refreshRoom(false, true).catch(() => {});
     } catch (error) {
       if (this.lifecycle.signal.aborted) return;
-      const resolved = this.reportError(error, { action: kind, target: curseId }, slot, curseId);
-      if (!resolved.uncertain) this.clearPendingAction();
+      const resolved = this.reportError(error, { action: kind, target: curseId }, slot, curseId, true);
+      if (resolved.uncertain) this.roomEvents.markUnavailable();
+      else this.clearPendingAction();
     } finally {
       this.flushPendingPayloadAndUnlock();
     }
   }
 
   async postPlayCard(params: Record<string, unknown>): Promise<void> {
-    if (!this.roomCode) return;
+    if (!this.roomCode || this.connectionStateSig.peek() !== "connected") return;
+    this.recovery.clear();
     const cardInstanceId =
       typeof params.cardInstanceId === "string" ? params.cardInstanceId : undefined;
     const targetStationId =
@@ -1288,13 +1289,14 @@ class SeekController {
       stationId: targetStationId,
     });
 
+    this.trackRoomAction(pending.id);
     ++this.seq;
     this.busySig.value = true;
     try {
       const { ok, status, data: res } = await fetchApiJson<{ ok?: boolean; error?: string }>(
         "/api/rulebooks",
         {
-          signal: this.lifecycle.signal,
+          signal: AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(8000)]),
           body: {
             type: "play-card",
             roomCode: this.roomCode,
@@ -1322,8 +1324,11 @@ class SeekController {
         error,
         { action: "play-card", target: cardInstanceId ?? targetStationId },
         "board-checkin",
+        undefined,
+        true,
       );
-      if (!resolved.uncertain) this.clearPendingAction();
+      if (resolved.uncertain) this.roomEvents.markUnavailable();
+      else this.clearPendingAction();
     } finally {
       this.flushPendingPayloadAndUnlock();
     }
@@ -1656,7 +1661,7 @@ class SeekController {
       this.actionPending = false;
       if (!this.lifecycle.signal.aborted) {
         this.root.removeAttribute("aria-busy");
-        if (!this.pendingAction) this.roomEvents.sync();
+        this.roomEvents.sync();
       }
     }
   }
@@ -1683,7 +1688,7 @@ class SeekController {
       this.actionPending = false;
       if (!this.lifecycle.signal.aborted) {
         this.root.removeAttribute("aria-busy");
-        if (!this.pendingAction) this.roomEvents.sync();
+        this.roomEvents.sync();
       }
     }
   }
@@ -2402,11 +2407,15 @@ class SeekController {
         this.reportError("photo-required", { action: "answer-photo", target: questionId }, "answer-photo");
         return;
       }
+      if (this.connectionStateSig.peek() !== "connected") return;
+      this.recovery.clear();
+      if (this.connectionStateSig.peek() !== "connected") return;
       const pending = this.ensurePendingAction(
         JSON.stringify([this.roomCode, "answer-photo", questionId]),
         "answer-photo",
         { questionId },
       );
+      this.trackRoomAction(pending.id);
       ++this.seq;
       batch(() => {
         this.busySig.value = true;
@@ -2416,7 +2425,7 @@ class SeekController {
         const { ok, status, data: response } = await fetchApiJson<{ error?: string }>(
           "/api/rulebooks/seek-photo",
           {
-            signal: this.lifecycle.signal,
+            signal: AbortSignal.any([this.lifecycle.signal, AbortSignal.timeout(8000)]),
             body: {
               roomCode: this.roomCode,
               questionId,
@@ -2447,8 +2456,11 @@ class SeekController {
             error,
             { action: "answer-photo", target: questionId },
             "answer-photo",
+            undefined,
+            true,
           );
-          if (!resolved.uncertain) this.clearPendingAction();
+          if (resolved.uncertain) this.roomEvents.markUnavailable();
+          else this.clearPendingAction();
         }
       } finally {
         this.seekPhotoUploadingSig.value = false;
@@ -2588,7 +2600,7 @@ function SeekActiveGame({
   const seekPhotoUploading = ctrl.seekPhotoUploadingSig.value;
   const inlineError = ctrl.inlineErrorSig.value;
   const statusMsg = ctrl.statusMsgSig.value;
-  const busy = ctrl.busySig.value;
+  const busy = ctrl.busySig.value || ctrl.connectionStateSig.value !== "connected";
   const mapFailed = ctrl.mapFailedSig.value;
   const qaStationId = ctrl.qaStationIdSig.value;
   const selfFix = ctrl.selfFixSig.value;
@@ -2801,9 +2813,12 @@ function SeekActiveGame({
         <SeekHud
           payload={payload}
           panel={panel}
-          busy={busy}
+          busy={ctrl.busySig.value}
           clockNowSig={ctrl.clockNowSig}
+          lastServerNow={ctrl.roomNow}
           connectionStateSig={ctrl.connectionStateSig}
+          recoveryNotice={ctrl.recovery.notice.value}
+          onRetryConnection={() => ctrl.roomEvents.retry()}
           onToggleQaPanel={() => ctrl.handleTogglePanel("qa")}
           onOpenQuickGuide={ctrl.handleOpenQuickGuide}
           onOpenActivity={() => ctrl.handleTogglePanel("activity")}
@@ -2956,7 +2971,6 @@ function SeekActiveGame({
                   inlineError={inlineError}
                   busy={busy}
                   asking={asking}
-                  uncertain={ctrl.askUncertainSig.value}
                   mapFailed={mapFailed}
                   clockNowSig={ctrl.clockNowSig}
                   onSelectFamily={ctrl.handleSelectFamily}
@@ -3026,7 +3040,7 @@ function SeekActiveGame({
                 data-action="game-panel"
                 data-panel="question"
                 aria-pressed={panel === "question"}
-                disabled={busy}
+                disabled={ctrl.busySig.value}
                 onClick={() => ctrl.handleTogglePanel("question")}
               >
                 <span class="sg-nav-icon" aria-hidden="true">✦</span>
@@ -3038,7 +3052,7 @@ function SeekActiveGame({
               data-action="game-panel"
               data-panel={selectedNav}
               aria-pressed={panel === selectedNav ? "true" : "false"}
-              disabled={busy || (!isHider && room.phase !== "seeking")}
+              disabled={ctrl.busySig.value || (!isHider && room.phase !== "seeking")}
               onClick={() => ctrl.handleTogglePanel(selectedNav)}
             >
               <span class="sg-nav-icon" aria-hidden="true">
@@ -3051,7 +3065,7 @@ function SeekActiveGame({
               data-action="game-panel"
               data-panel="history"
               aria-pressed={panel === "history" ? "true" : "false"}
-              disabled={busy}
+              disabled={ctrl.busySig.value}
               onClick={() => ctrl.handleTogglePanel("history")}
             >
               <span class="sg-nav-icon" aria-hidden="true">
@@ -3064,7 +3078,7 @@ function SeekActiveGame({
               data-action="game-panel"
               data-panel="board"
               aria-pressed={panel === "board" ? "true" : "false"}
-              disabled={busy}
+              disabled={ctrl.busySig.value}
               onClick={() => ctrl.handleTogglePanel("board")}
             >
               <span class="sg-nav-icon" aria-hidden="true">
@@ -3079,7 +3093,7 @@ function SeekActiveGame({
                 data-panel="found-code"
                 aria-label="Kode temuan"
                 aria-pressed={panel === "found-code"}
-                disabled={busy}
+                disabled={ctrl.busySig.value}
                 onClick={() => ctrl.handleTogglePanel("found-code")}
               >
                 <span class="sg-nav-icon" aria-hidden="true">#</span>
@@ -3109,7 +3123,8 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
   }, [boardPhase, live, ctrl]);
 
   if (!live && ctrl.roomCode) {
-    return <RestoreRulebookRoom error={inlineError?.message} onBack={ctrl.onBack} />;
+    return <RestoreRulebookRoom failure={ctrl.restoreFailure.value} onRetry={() => void ctrl.refreshRoom()} onBack={ctrl.onBack}
+      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void ctrl.refreshRoom() })} />;
   }
 
   if (!live) {
@@ -3145,12 +3160,14 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
   if (!boardPhase) {
     return (
       <SeekRoomShellView
+        recovery={<RoomRecoveryStatus state={ctrl.connectionStateSig.value} notice={ctrl.recovery.notice.value}
+          onRetry={() => ctrl.roomEvents.retry()} />}
         payload={live}
         ownedPackIds={ctrl.ownedPackIdsSig.value}
         allowHideSeekQa={ctrl.allowHideSeekQaSig.value}
         statusMsg={statusMsg}
         inlineError={inlineError}
-        busy={busy}
+        busy={busy || ctrl.connectionStateSig.value !== "connected"}
         starting={busy && ctrl.pendingAction?.kind === "start"}
         copiedCode={ctrl.copiedCodeSig.value}
         copiedLink={ctrl.copiedLinkSig.value}

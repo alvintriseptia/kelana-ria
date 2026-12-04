@@ -1072,6 +1072,8 @@ export async function fetchApiJson<T extends Record<string, unknown>>(
     );
   }
 
+  if (response.status === 408) throw new ApiTransportError("network-error", response.status, "request-timeout");
+
   if (response.status === 304) {
     return {
       ok: true,
@@ -1092,6 +1094,9 @@ export async function fetchApiJson<T extends Record<string, unknown>>(
         response.status,
         error instanceof Error ? error.message : "non-json-5xx",
       );
+    }
+    if (response.ok && options.body !== undefined) {
+      throw new ApiTransportError("network-error", response.status, "unreadable-action-response");
     }
     parsed = { error: "invalid-request" };
   }

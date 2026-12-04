@@ -453,7 +453,7 @@ async function refreshSeekRoom(page) {
   };
   await pageG2.route(rulebooksEndpoint, loseAcceptedAskReply);
   await pageG2.locator('button[data-action="ask-clue"]').click();
-  await pageG2.getByText(/Pengiriman belum terkonfirmasi/).waitFor();
+  await pageG2.locator(".room-recovery").getByRole("status").filter({ hasText: "Aksi terakhir belum tercatat" }).waitFor();
   const notSent = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());
   assert.equal(notSent.room.questions.length, 0);
   await pageG2.locator('button[data-action="ask-clue"]').click();
@@ -461,6 +461,7 @@ async function refreshSeekRoom(page) {
   const askSentAt = Date.now();
   releaseAsk();
   await pageG2.getByRole("heading", { name: "Menunggu jawaban" }).waitFor();
+  await pageG2.locator(".room-recovery").getByRole("status").filter({ hasText: "Aksi terakhir diterima" }).waitFor();
   await pageG2.unroute(rulebooksEndpoint, loseAcceptedAskReply);
   assert.deepEqual(askIds, [askIds[0], askIds[0]]);
   await drawnPreview.waitFor({ state: "detached" });

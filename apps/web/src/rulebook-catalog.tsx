@@ -437,7 +437,7 @@ function ResumeRoomBanner({
           data-format={room.format}
           onClick={() => onResume(room.format, room.roomCode)}
         >
-          Lanjutkan Permainan
+          Lanjutkan permainan
         </button>
       </div>
     </section>
@@ -552,12 +552,7 @@ function CatalogApp({
   const authSig = useSignal<AuthMeReply | null>(
     hydrateAuthFromCatalog(initialCatalog?.auth) ?? getCachedAuth(),
   );
-  const activeRoomSig = useSignal<ActiveRulebookRoomSummary | undefined>(
-    readStoredActiveRoom() ??
-      (initialCatalog?.activeRooms
-        ? reconcileActiveRoomsFromServer(initialCatalog.activeRooms)
-        : undefined),
-  );
+  const activeRoomSig = useSignal<ActiveRulebookRoomSummary | undefined>(undefined);
   const modeSig = useSignal<RulebookPlayMode>(params.get("mode") === "group" ? "group" : "solo");
   const freshSig = useSignal(false);
   const loadingSig = useSignal(true);
@@ -1400,7 +1395,11 @@ function CatalogApp({
       {!communityBrowser && activeRoomSig.value && (
         <ResumeRoomBanner
           room={activeRoomSig.value}
-          onResume={(fmt, code) => options.openRoom(fmt, code)}
+          onResume={(fmt, code) => {
+            const room = activeRoomSig.peek();
+            if (room?.roomKind === "claim-team") options.navigate(tabletopLink({ ...room, publicRoom: code }));
+            else options.openRoom(fmt, code);
+          }}
           onDismiss={(code) => {
             dismissActiveRoom(code);
             activeRoomSig.value = catalogSig.value?.activeRooms

@@ -38,13 +38,15 @@ export function ClaimSlotAlert({
 export function ClaimCountdown({
   deadline,
   clockNowSig,
+  now,
   as = "strong",
 }: {
   deadline: number;
-  clockNowSig: Signal<number>;
+  clockNowSig?: Signal<number>;
+  now?: number;
   as?: "strong" | "span";
 }) {
-  const label = clockLabel(deadline - clockNowSig.value);
+  const label = clockLabel(deadline - (clockNowSig?.value ?? now ?? deadline));
   if (as === "span") {
     return <span data-cg-countdown={String(deadline)}>{label}</span>;
   }

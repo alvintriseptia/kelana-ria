@@ -11,7 +11,8 @@ import { getLocation, LocationError } from "../device-location";
 import { closeLobbyDialog, openConfirmDialog } from "../lobby-ui";
 import { LobbyNextAction, PlayerLobby } from "../player-lobby";
 import { fetchMapConfig } from "../map-config";
-import { createRoomEventBridge } from "../room-events";
+import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
+import { createRoomEventBridge, type RoomConnectionState } from "../room-events";
 import { MapHost } from "../ui/MapHost";
 import { mountPreact } from "../ui/mount";
 import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
@@ -87,7 +88,15 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const lobbyErrorAction = signal("");
   const focusTeam = signal<string>();
   const accountCopied = signal(false);
-  const connection = signal("");
+  const connection = signal<RoomConnectionState>(navigator.onLine ? "connected" : "offline");
+  const notice = signal("");
+  let uncertain: {
+    type: string;
+    signature: string;
+    actionId?: string;
+    attemptId?: string;
+    rightId?: string;
+  } | undefined;
   let revision = 0;
   let syncFlight: Promise<void> | undefined;
   let accountEpoch = 0;
@@ -99,20 +108,21 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     signal: lifetime,
     revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${eventPath}${packId}/${version}/events${roomQuery}` },
     getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: publicRoom ?? packId, stateRev: revision } : null,
-    isBusy: () => busy.value,
+    isBusy: () => busy.value || cardBusy.value,
     onSync: () => sync(),
     onConnectionChange: state => {
       if (state !== "connected") recovering = true;
-      connection.value = state === "connected" ? "" : state === "offline" ? "Offline. Menunggu sambungan kembali." : "Menyambung kembali ke ruang…";
+      connection.value = state;
     },
     heartbeatMs: 4000,
   });
 
   function sync() {
     if (syncFlight) return syncFlight;
-    if ((!inviteMode && !auth.value?.authenticated) || lifetime.aborted) return Promise.resolve();
+    if ((!publicMode && !auth.value?.authenticated) || lifetime.aborted) return Promise.resolve();
     const epoch = accountEpoch;
-    const current = () => !lifetime.aborted && epoch === accountEpoch;
+    const recoveryEpoch = bridge.beginRead();
+    const current = () => !lifetime.aborted && epoch === accountEpoch && recoveryEpoch === bridge.getRecoveryEpoch();
     syncFlight = (async () => {
       try {
         const reply = await sendTabletop(key, "read-claim-team-lobby", {}, lifetime);
@@ -127,11 +137,13 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
               const result = await sendTabletop(key, "read-claim-invite", {}, lifetime);
               if (!current()) return;
               invitation.value = result.data.invitation ?? null;
-              connection.value = "";
+              bridge.markSynced();
               if (!invitation.value) error.value = tabletopError("claim-invite-closed");
-            } else error.value = tabletopError(reply.data.error);
+            } else error.value = !auth.value?.authenticated && publicMode
+              ? "Ruang tidak tersedia. Masuk kembali jika kursimu terhubung ke akun."
+              : tabletopError(reply.data.error);
             if (reply.status === 401) void fetchAuthMe(lifetime).catch(() => {});
-          } else connection.value = tabletopError(reply.data.error);
+          } else bridge.markUnavailable();
           return;
         }
         const { lobby, room: info, started } = reply.data;
@@ -143,9 +155,13 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         }
         let board: TabletopMatch | null = null;
         let sandbox: ClaimSandboxView | undefined;
+        let actionAccepted = false;
+        const pending = uncertain;
         revision = Math.max(revision, reply.data.revision ?? 0);
         if (started) {
-          const state = await sendTabletop(key, "read-claim-team-match", {}, lifetime);
+          const state = await sendTabletop(key, "read-claim-team-match", {
+            ...(pending?.actionId && { receiptActionId: pending.actionId }),
+          }, lifetime);
           if (!current()) return;
           const data = state.data;
           if (!state.ok || !data.scope) {
@@ -155,9 +171,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
               history.value = null;
               audit.value = null;
               error.value = tabletopError(data.error);
-            } else connection.value = tabletopError(data.error);
+            } else bridge.markUnavailable();
             return;
           }
+          actionAccepted = data.actionAccepted === true;
           const map = fieldMode ? data.field?.map : data.tabletop?.map;
           if (!map) throw new Error("Missing Claim room map");
           const movement = data.tabletop?.movement ?? null;
@@ -166,17 +183,31 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           sandbox = data.sandbox;
           revision = Math.max(revision, data.revision ?? 0);
         }
-        const restored = recovering || !admitted || Boolean(connection.value);
+        const restored = recovering || !admitted;
         if (!admitted) error.value = "";
         admitted = true;
         recovering = false;
-        connection.value = "";
         invitation.value = null;
         room.value = { lobby, info, board, received: performance.now(), restored, sandbox };
+        if (pending && pending === uncertain) {
+          const start = pending.type === "start-claim-team-match";
+          if (actionAccepted || (start && started)) {
+            notice.value = start ? "Pertandingan sudah dimulai." : "Aksi terakhir diterima. Ruang sudah diperbarui.";
+            uncertain = undefined;
+          } else if (start) {
+            notice.value = "Lobi sudah diperiksa. Pertandingan belum dimulai. Kamu bisa mencoba lagi.";
+          } else if (board?.scope === "team" && board.match.isCaptain && !board.match.ended &&
+            (!pending.attemptId || board.match.attempt?.id === pending.attemptId) &&
+            (!pending.rightId || board.match.claimRight?.id === pending.rightId)) {
+            notice.value = "Aksi terakhir belum tercatat. Periksa tugas yang tersedia sebelum mengirim ulang.";
+          } else {
+            notice.value = "Tugas terakhir sudah berakhir atau izin tim berubah.";
+            uncertain = undefined;
+          }
+        }
+        bridge.markSynced();
       } catch {
-        if (current()) connection.value = "Ruang belum dapat diperbarui. Periksa koneksi lalu coba lagi.";
-      } finally {
-        if (current()) bridge.markSynced();
+        if (current()) bridge.markUnavailable();
       }
     })().finally(() => { syncFlight = undefined; });
     return syncFlight;
@@ -190,6 +221,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       admitted = false;
       revision = 0;
       room.value = null;
+      uncertain = undefined;
+      notice.value = "";
       invitation.value = null;
       history.value = null;
       audit.value = null;
@@ -213,20 +246,37 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   }).catch(() => {
     if (!lifetime.aborted) {
       auth.value = { authenticated: false, user: null, allowSandboxOtp: false };
-      connection.value = "Status masuk belum dapat diperiksa. Coba lagi saat tersambung.";
+      bridge.markUnavailable();
       if (inviteMode) void sync();
     }
   });
 
   const act: Act = async (type, fields = {}) => {
-    const action = fields.action as { type?: string; landmarkId?: string; attemptId?: string; rightId?: string } | undefined;
+    let action = fields.action as { actionId?: string; type?: string; landmarkId?: string; attemptId?: string; rightId?: string } | undefined;
     const cardAction = type === "claim-team-match-action" &&
       (action?.type === "resolve-reward" || action?.type?.startsWith("activate-"));
     const fieldAction = publicMode && action && ["start", "submit", "abandon", "permanent-lock"].includes(action.type ?? "") ? action : undefined;
     const rightId = publicMode && (action?.type === "wait" || action?.type === "leave-queue") ? action.rightId : undefined;
-    const reconcileAction = fieldAction?.type === "submit" || Boolean(rightId);
+    const reconcileAction = Boolean(publicMode && (action?.actionId || type === "start-claim-team-match"));
+    if (connection.peek() !== "connected" && !type.startsWith("read-")) return;
     const pending = cardAction ? cardBusy : busy;
-    if (pending.value) return;
+    if (pending.value || (!type.startsWith("read-") && (busy.value || cardBusy.value))) return;
+    const signature = reconcileAction ? JSON.stringify([type, action?.type,
+      action?.type === "submit" ? action.attemptId
+        : action && Object.entries(action).filter(([key]) => key !== "actionId" && key !== "fix")]) : "";
+    if (action && uncertain?.signature === signature && uncertain.actionId) {
+      action = { ...action, actionId: uncertain.actionId };
+      fields = { ...fields, action };
+    }
+    const submitted = { type, signature, actionId: action?.actionId, attemptId: action?.attemptId, rightId };
+    if (reconcileAction) {
+      uncertain = undefined;
+      notice.value = "";
+    }
+    function markUncertain() {
+      if (reconcileAction) uncertain = submitted;
+      bridge.markUnavailable();
+    }
     const epoch = accountEpoch;
     pending.value = true;
     const report = (message: string) => {
@@ -251,7 +301,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       }
       const result = await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
-      if (reconcileAction && (result.status === 408 || result.status >= 500)) return;
+      if (reconcileAction && (result.status === 408 || result.status >= 500)) {
+        markUncertain();
+        return;
+      }
       if (!result.ok) report(tabletopError(result.data.error));
       if (result.ok && inviteMode && typeof fields.teamId === "string" &&
           (type === "join-claim-invite" || (type === "move-claim-invite-player" && fields.memberId === undefined))) {
@@ -268,12 +321,13 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           report(cause.message);
           return false;
         }
+        markUncertain();
         if (!reconcileAction) report(tabletopError());
       }
     } finally {
       if (!lifetime.aborted) {
         await syncFlight;
-        if (epoch === accountEpoch) await sync();
+        if (epoch === accountEpoch && navigator.onLine) await sync();
         pending.value = false;
         if (inPlayerLobby) pendingLobbyAction.value = "";
         bridge.sync();
@@ -328,7 +382,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     function queuedTeam() {
       const board = room.value?.board;
       if (signal.aborted || epoch !== accountEpoch || document.hidden || !navigator.onLine ||
-          board?.scope !== "team" || !board.match.isCaptain || board.match.ended) return;
+          connection.peek() !== "connected" || board?.scope !== "team" || !board.match.isCaptain || board.match.ended) return;
       const right = board.match.claimRight;
       return right?.status === "queued" && right.id === rightId ? right : undefined;
     }
@@ -366,6 +420,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const playerTeam = current?.board?.scope === "team" ? current.board.match : undefined;
     const isOrganizer = current?.lobby.isOrganizer;
     const lobbyTitle = current?.lobby.invite?.title ?? current?.info.title ?? invite?.title ?? title;
+    const recoveryState = connection.value;
+    const actionBusy = busy.value || cardBusy.value || recoveryState !== "connected";
     const action = lobbyErrorAction.value;
     const joinError = action === "join-claim-invite" ? error.value : undefined;
     const scopedError = playerLobby && ((invite || current?.lobby.invite) &&
@@ -404,12 +460,16 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           <button type="button" class="secondary" onClick={onExit}>Keluar</button>
         </details>
       </header>}
-      {connection.value && <p role="status">{connection.value}</p>}
+      {!fieldResult && <RoomRecoveryStatus state={recoveryState} notice={notice.value}
+        onRetry={() => { if (admitted) bridge.retry(); else void sync(); }} />}
+      {fieldResult && notice.value && <p role="status">{notice.value}</p>}
       {error.value && !scopedError && <p class="tabletop-error" role="alert">{error.value}</p>}
       {!auth.value && <p role="status">Memeriksa akun…</p>}
+      {publicMode && auth.value && !current && !invite && !error.value && recoveryState === "connected" &&
+        <p role="status">Memeriksa kursi dan keadaan permainan…</p>}
       {invite && !current && <JoinClaimTeam teams={invite.teams} busy={busy.value} act={act}
         accountName={auth.value?.user?.displayName} error={joinError} focus />}
-      {auth.value && !auth.value.authenticated && !current && !invite && !inviteMode && <button type="button" class="primary"
+      {auth.value && !auth.value.authenticated && !current && !invite && <button type="button" class="primary"
         onClick={() => openAuthModal({ reason: `Masuk dengan akun yang diundang ke ${title}.` })}>Masuk dengan Email</button>}
       {auth.value?.user && !current && !inviteMode && <section>
           <p>Bagikan ID akun ini secara privat kepada {publicMode ? "penyelenggara" : "kreator"} agar dapat dimasukkan ke tim.</p>
@@ -426,18 +486,18 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         {current.board
           ? <Board key={accountEpoch} room={current} board={current.board} act={act} publicMode={publicMode}
             title={lobbyTitle} packId={packId} loadPostGameHistory={loadPostGameHistory}
-            loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync} connection={connection.value} onExit={onExit}
+            loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync} onExit={onExit}
             verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
             fieldError={fieldError.value} queueError={queueError.value} cardError={cardError.value}
-            busy={busy.value} cardBusy={cardBusy.value} events={history.value} audit={audit.value} />
+            connection={recoveryState} busy={actionBusy} cardBusy={cardBusy.value || recoveryState !== "connected"} events={history.value} audit={audit.value} />
           : current.lobby.invite
-            ? <ClaimInviteLobby lobby={{ ...current.lobby, invite: current.lobby.invite }} info={current.info} busy={busy.value}
+            ? <ClaimInviteLobby lobby={{ ...current.lobby, invite: current.lobby.invite }} info={current.info} busy={actionBusy}
               act={act} accountName={auth.value?.user?.displayName}
               pending={pendingLobbyAction.value} error={error.value ? { action, message: error.value } : undefined}
               focusTeam={Boolean(current.lobby.teamId && current.lobby.teamId === focusTeam.value)}>
-              <CaptainTransfer lobby={current.lobby} act={act} busy={busy.value} />
+              <CaptainTransfer lobby={current.lobby} act={act} busy={actionBusy} />
             </ClaimInviteLobby>
-            : <Lobby room={current} act={act} busy={busy.value} publicMode={publicMode}
+            : <Lobby room={current} act={act} busy={actionBusy} publicMode={publicMode}
               startPending={pendingLobbyAction.value === "start-claim-team-match"}
               startError={action === "start-claim-team-match" ? error.value : undefined} />}
       </ClaimTeamNames.Provider>}
@@ -581,8 +641,8 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
   return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
 }
 
-function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, verifyAttempt, refreshTeam,
-  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, connection, onExit,
+function Board({ room, board, act, connection, busy, cardBusy, events, audit, publicMode, verifyAttempt, refreshTeam,
+  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit,
   renewQueuePresence, fieldError, queueError, cardError }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
   audit: ClaimSandboxAuditEntry[] | null; publicMode: boolean;
@@ -592,7 +652,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   loadPostGamePhotos: () => Promise<ClaimTeamPhotoSummary[] | undefined>;
   photoHref: (photo: ClaimTeamPhotoSummary) => string;
   refresh: () => void;
-  connection: string;
+  connection: RoomConnectionState;
   onExit: () => void;
   verifyAttempt: (id: string) => Promise<boolean>;
   refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
@@ -664,7 +724,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     focusHistory.current = false;
     historyTitle.current?.focus();
   }, [events]);
-  const now = match.now + (paused ? 0 : Math.min(Math.max(0, frame - room.received), 8000) * room.info.speed);
+  const now = match.now + (paused || connection !== "connected" ? 0 : Math.min(Math.max(0, frame - room.received), 8000) * room.info.speed);
   const point = match.landmarks.find(point => point.id === selected);
   const placeInfo = board.map.landmarks.find(landmark => landmark.id === selected);
   const teamPoint = team?.landmarks.find(point => point.id === selected);
@@ -760,13 +820,13 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
       startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />;
     return <ClaimPostGame title={title} packId={packId} result={match.result} firstClaim={firstClaim}
       teamId={team?.teamId} teamName={teamName} history={history} loadHistory={loadPostGameHistory}
-      refresh={refresh} connection={connection} onArena={onExit} loadPhotos={loadPostGamePhotos} photoHref={photoHref}
+      refresh={refresh} connection={connection === "offline" ? "Sambungan terputus. Coba perbarui hasil." : undefined} onArena={onExit} loadPhotos={loadPostGamePhotos} photoHref={photoHref}
       placeName={name} queueEnded={team?.lastClaimRightOutcome?.reason === "game-ended"} />;
   }
 
   return <>
     {playerBoard ? <dl class="claim-player-hud">
-      <div><dt>Sisa ronde</dt><dd><span aria-label="Sisa waktu permainan">{roundDuration(match.deadline - now)}</span></dd></div>
+      <div><dt>{connection === "connected" ? "Sisa ronde" : "Waktu terakhir"}</dt><dd><span aria-label={connection === "connected" ? "Sisa waktu permainan" : "Waktu terakhir diterima"}>{roundDuration(match.deadline - now)}</span></dd></div>
       {own && <>
         <div><dt>Peringkat</dt><dd>#{own.rank}{ownTied && <small>Seri</small>}</dd></div>
         <div><dt>Landmark dikuasai</dt><dd>{own.ownedLandmarks}</dd></div>
@@ -774,7 +834,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     </dl> : !match.ended && <div class="tabletop-hud"><p>Kuasai landmark terbanyak.</p><p>
       {team ? `${teamName(team.teamId)} · ${team.isCaptain ? "Kapten" : "Hanya lihat"}` : "Pengamat kreator"}
       {own && ` · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai`}
-      {" · "}<span aria-label="Sisa waktu permainan">{duration(match.deadline - now)} tersisa</span>
+      {" · "}<span>{connection !== "connected" && "Waktu terakhir · "}{duration(match.deadline - now)} tersisa</span>
     </p></div>}
     {!match.ended && paused && <p role="status">Waktu permainan dijeda</p>}
     {room.sandbox?.facilitator && <SandboxControls
@@ -788,7 +848,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
       </button>}
       <button type="button" class="secondary" aria-pressed={tab === "score" || (match.ended && tab !== "cards")} onClick={() => showTab("score")}>Skor</button>
     </nav>}
-    {team && playerQueue && <ClaimPlayerQueue team={team} now={now} busy={busy} roundEnded={match.ended} headingRef={queueTitle}
+    {team && playerQueue && <ClaimPlayerQueue team={team} now={now} busy={busy} connected={connection === "connected"} roundEnded={match.ended} headingRef={queueTitle}
       detailOpen={Boolean(queue && tab === "map" && queueDetails === queue.id)} duration={duration}
       ownershipLabel={point => ownershipLabel(point, teamName)}
       error={queueError?.rightId === team.claimRight?.id ? queueError?.message : undefined}
