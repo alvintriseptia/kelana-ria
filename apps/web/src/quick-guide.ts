@@ -227,6 +227,7 @@ async function resolvePracticeEdition(ctx: QuickGuideContext): Promise<CatalogEd
     return {
       format: "claim-the-city",
       packId: ctx.packId,
+      isOfficial: false,
       version: ctx.version,
       title: ctx.title || "Claim the City",
       cityLabel: "",
@@ -244,6 +245,7 @@ async function resolvePracticeEdition(ctx: QuickGuideContext): Promise<CatalogEd
   return {
     format: "hide-and-seek",
     packId: ctx.packId,
+    isOfficial: false,
     version: ctx.version,
     title: ctx.title || "Hide & Seek",
     cityLabel: "",

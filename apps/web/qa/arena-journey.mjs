@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { join } from "node:path";
+import { contrastRatio } from "./contrast.mjs";
+import { guardChooser } from "./profile.mjs";
+
+const catalog = "/api/rulebooks/catalog";
+const claimIds = ["official-rediscover-blok-m", "official-jakarta-edition"];
+const seekIds = ["official-jakarta-compact-seek", "official-jakarta-wide-seek"];
+
+export async function exerciseArenaJourney(browser, origin, results) {
+  for (const width of [320, 390, 1100]) {
+    const mobile = width < 701;
+    const context = await browser.newContext({
+      viewport: { width, height: width === 320 ? 640 : 844 },
+      reducedMotion: "reduce",
+      serviceWorkers: "block",
+    });
+    const page = await context.newPage();
+    try {
+      const traffic = await guardChooser(context);
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      let fail = false;
+      let resolveCatalog;
+      const firstCatalog = new Promise(resolve => { resolveCatalog = resolve; });
+      let firstLoad = true;
+      let removed;
+      let hideJakarta = false;
+      await page.route(`**${catalog}`, async route => {
+        if (route.request().method() !== "GET") return route.continue();
+        if (firstLoad) {
+          firstLoad = false;
+          await firstCatalog;
+        }
+        if (fail) return route.fulfill({ status: 503, json: { error: "fixture-offline" } });
+        const response = await route.fetch();
+        const data = await response.json();
+        const seek = data.editions.find(edition => edition.packId === seekIds[0]);
+        const claim = data.editions.find(edition => edition.packId === claimIds[0]);
+        assert.ok(seek && claim, "Expected official published editions in local runtime fixture");
+        const community = Array.from({ length: 27 }, (_, index) => ({
+          ...seek,
+          packId: `qa-seek-${index}`,
+          isOfficial: false,
+          title: `Rute Pasar ${index + 1}`,
+          cityLabel: "Tangerang",
+          byline: "Rute Sabtu",
+          version: 1,
+        })).filter(edition => edition.packId !== removed);
+        community.push({ ...claim, packId: "qa-claim-bandung", isOfficial: false, title: "Jelajah Braga", cityLabel: "Bandung", byline: "Rute Minggu" });
+        const lineup = data.editions.filter(edition => edition.isOfficial && (!hideJakarta || edition.packId !== claimIds[1]));
+        return route.fulfill({ response, json: { ...data, editions: [...lineup, ...community] } });
+      });
+
+      const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const official = page.getByRole("region", { name: "Edisi resmi" });
+      const community = page.getByRole("region", { name: "Edisi komunitas", exact: true });
+      const action = page.getByRole("article", { name: "Edisi terpilih" });
+      const assertCover = async (id, asset) => {
+        const row = official.locator(`[data-pack-id="${id}"]`);
+        await row.press("Enter");
+        await official.locator(`[data-pack-id="${id}"][aria-pressed="true"]`).waitFor();
+        const image = action.locator("img");
+        assert.match(await image.getAttribute("src"), asset);
+        await image.evaluate(el => el.decode());
+        assert.ok(await noOverflow(), `Arena overflows at ${width}px`);
+      };
+      await page.goto(`${origin}/catalog?view=community`);
+      await page.getByText("Memuat edisi…", { exact: true }).waitFor();
+      resolveCatalog();
+      await page.getByText("1–12 dari 28 edisi").waitFor();
+      await page.getByRole("link", { name: /Kembali ke Arena/ }).press("Enter");
+      await official.locator(`[data-pack-id="${seekIds[0]}"]`).waitFor();
+      await assertCover(seekIds[0], /jakarta-selatan-starter/);
+      assert.ok(await contrastRatio(action.locator(".arena-nameplate")) >= 4.5);
+      assert.ok(await contrastRatio(action.getByRole("button", { name: "Buat ruang gratis" })) >= 4.5);
+      assert.ok(await contrastRatio(official.locator("[aria-pressed=true]")) >= 4.5);
+      await assertCover(seekIds[1], /jakarta-transit-hunt-wide/);
+      await page.getByRole("button", { name: "Claim the City", exact: true }).press("Enter");
+      await community.locator('[data-pack-id="qa-claim-bandung"]').waitFor();
+      assert.equal(await official.getByRole("button").count(), 2);
+      assert.equal(await community.locator("li").count(), 1);
+      await assertCover(claimIds[0], /rediscover-blok-m/);
+      await action.getByRole("button", { name: "Buat ruang gratis" }).press("Enter");
+      const signIn = page.getByTestId("auth-modal");
+      await signIn.waitFor();
+      await page.keyboard.press("Escape");
+      await signIn.waitFor({ state: "hidden" });
+      await assertCover(claimIds[1], /jakarta-edition/);
+
+      for (const [id, result, policy] of [
+        [claimIds[0], "Landmark dikuasai!", /dilindungi selama 5 menit/],
+        [claimIds[1], "Klaim permanen", /sampai permainan selesai/],
+      ]) {
+        await official.locator(`[data-pack-id="${id}"]`).press("Enter");
+        await action.getByRole("link", { name: "Detail edisi" }).click();
+        const detail = page.getByRole("article", { name: "Detail edisi" });
+        const guide = detail.getByRole("region", { name: "Cara bermain" });
+        const toggle = guide.getByRole("button", { name: "Coba Panduan" });
+        const play = detail.getByRole("button", { name: "Buat ruang gratis" });
+        await play.waitFor();
+        assert.equal(await detail.locator("#edition-action").evaluate((node) =>
+          Boolean(node.compareDocumentPosition(document.querySelector("#edition-how-to")) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
+        assert.equal(await detail.getByRole("button", { name: /Studio Kreator|Tabletop Privat/ }).count(), 0);
+
+        await toggle.press("Enter");
+        const practice = page.getByTestId("edition-practice");
+        await practice.getByRole("button", { name: "Pilih landmark latihan" }).click();
+        await practice.getByRole("button", { name: "Check-in latihan" }).click();
+        assert.match(await practice.getByRole("alert").innerText(), /masih terlalu jauh/);
+        await practice.getByRole("button", { name: "Dekati titik latihan" }).click();
+        await practice.getByRole("button", { name: "Check-in latihan" }).click();
+        await practice.getByRole("button", { name: "Tiga arah" }).click();
+        await practice.getByRole("button", { name: "Kirim jawaban" }).click();
+        assert.match(await practice.getByRole("alert").innerText(), /Hitung kembali/);
+        await practice.getByRole("button", { name: "Dua arah" }).click();
+        await practice.getByRole("button", { name: "Kirim jawaban" }).click();
+        await practice.getByRole("heading", { name: result, exact: true }).waitFor();
+        assert.match(await practice.innerText(), policy);
+        assert.ok(await noOverflow(), `Practice overflows at ${width}px`);
+        if (width === 390) await page.screenshot({ path: join(results, `arena-practice-${id}.png`), fullPage: true });
+        await practice.getByRole("button", { name: "Ulangi latihan" }).click();
+        await practice.getByRole("heading", { name: "Pilih landmark" }).waitFor();
+        await page.keyboard.press("Escape");
+        await toggle.waitFor();
+        assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
+        await detail.getByRole("link", { name: "‹ Arena", exact: true }).click();
+        await page.waitForFunction(packId => document.activeElement?.getAttribute("data-pack-id") === packId, id);
+        await official.locator(`[data-pack-id="${id}"][aria-pressed="true"]`).waitFor();
+      }
+
+      if (width === 390) {
+        hideJakarta = true;
+        await page.reload();
+        await official.locator(`[data-pack-id="${claimIds[0]}"]`).waitFor();
+        await official.locator(`[data-pack-id="${claimIds[1]}"]`).waitFor({ state: "detached" });
+        assert.equal(await official.getByRole("button").count(), 1, "Artwork must not publish an edition");
+      }
+
+      await page.getByRole("button", { name: "Hide & Seek", exact: true }).press("Enter");
+      await community.locator("li").nth(2).waitFor();
+      assert.equal(await community.locator("li").count(), 3);
+      const browse = page.getByRole("link", { name: /Jelajahi edisi komunitas/ });
+      await browse.press("Enter");
+      await page.waitForURL(url => url.searchParams.get("view") === "community" && url.searchParams.get("format") === "hide-and-seek");
+      await page.getByRole("heading", { name: "Edisi komunitas", level: 1 }).waitFor();
+      const search = page.getByRole("searchbox", { name: "Cari edisi" });
+      const mode = page.getByRole("combobox", { name: "Mode", exact: true });
+      const area = page.getByRole("combobox", { name: "Area", exact: true });
+      const list = page.getByRole("region", { name: "Hasil edisi komunitas" });
+      const rows = () => list.locator(".arena-row");
+      assert.equal(await mode.inputValue(), "hide-and-seek");
+      await page.getByText("1–12 dari 27 edisi").waitFor();
+      assert.equal(await rows().count(), 12);
+      await search.fill("Tidak ditemukan");
+      await page.getByText("0 edisi ditemukan").waitFor();
+      await search.fill("Rute Pasar 27");
+      await page.getByText("1 dari 1 edisi").waitFor();
+      await search.fill("Tangerang");
+      await page.getByText("1–12 dari 27 edisi").waitFor();
+      await search.fill("Rute Sabtu");
+      await area.selectOption("Tangerang");
+      await page.getByRole("button", { name: "Berikutnya" }).click();
+      await page.getByRole("button", { name: "Berikutnya" }).click();
+      await page.getByText("25–27 dari 27 edisi").waitFor();
+      assert.ok(await contrastRatio(search) >= 4.5);
+      assert.ok(await contrastRatio(mode) >= 4.5);
+      assert.equal(await rows().count(), 3);
+      assert.equal(await page.getByRole("button", { name: "Berikutnya" }).isDisabled(), true);
+
+      const row = list.locator('[data-pack-id="qa-seek-25"]');
+      await row.evaluate(el => el.scrollIntoView({ block: "center" }));
+      const before = await page.evaluate(() => scrollY);
+      const preview = page.getByRole("dialog", { name: "Pratinjau edisi" });
+      await row.press("Enter");
+      if (mobile) {
+        await preview.waitFor();
+        assert.ok(await preview.evaluate(el => el.scrollWidth <= el.clientWidth));
+        await page.keyboard.press("Escape");
+        await preview.waitFor({ state: "hidden" });
+        assert.equal(await row.evaluate(el => el === document.activeElement), true);
+        assert.equal(await page.evaluate(() => scrollY), before);
+        await row.press("Enter");
+        await preview.waitFor();
+      } else {
+        assert.equal(await preview.isVisible(), false);
+        await action.getByRole("heading", { name: "Rute Pasar 26" }).waitFor();
+      }
+      assert.ok(await noOverflow(), `Community browser overflows at ${width}px`);
+      await page.screenshot({ path: join(results, `arena-community-${width}.png`), fullPage: !mobile });
+      await action.getByRole("link", { name: "Detail edisi" }).evaluate(link => link.focus({ preventScroll: true }));
+      const scrollBeforeDetail = await page.evaluate(() => scrollY);
+      await page.keyboard.press("Enter");
+      await page.getByRole("heading", { name: "Rute Pasar 26", level: 1 }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches(".arena-detail h1"));
+      await page.getByRole("link", { name: /Kembali ke edisi komunitas/ }).press("Enter");
+      await page.waitForURL(url => url.searchParams.get("q") === "Rute Sabtu" && !url.searchParams.has("edition"));
+      await row.waitFor({ state: "visible" });
+      await page.waitForFunction(() => document.activeElement?.getAttribute("data-pack-id") === "qa-seek-25");
+      const restoredScroll = await page.evaluate(top => ({
+        actual: scrollY,
+        expected: Math.min(top, document.scrollingElement.scrollHeight - innerHeight),
+      }), scrollBeforeDetail);
+      assert.equal(restoredScroll.actual, restoredScroll.expected);
+      assert.equal(await row.getAttribute("aria-pressed"), "true");
+      assert.equal(await search.inputValue(), "Rute Sabtu");
+      assert.equal(await mode.inputValue(), "hide-and-seek");
+      assert.equal(await area.inputValue(), "Tangerang");
+
+      removed = "qa-seek-25";
+      await row.press("Enter");
+      await action.getByRole("link", { name: "Detail edisi" }).press("Enter");
+      await page.getByText("Edisi sudah tidak tersedia.", { exact: false }).waitFor();
+      await page.goBack();
+      await page.getByText("Edisi sudah tidak tersedia. Pilih edisi lain dari hasil ini.").waitFor();
+      assert.equal(await search.inputValue(), "Rute Sabtu");
+      assert.equal(await area.inputValue(), "Tangerang");
+      await page.getByText("25–26 dari 26 edisi").waitFor();
+
+      fail = true;
+      await page.reload();
+      await page.getByText("Edisi gagal dimuat", { exact: true }).waitFor();
+      assert.equal(await search.inputValue(), "Rute Sabtu");
+      fail = false;
+      await page.getByRole("button", { name: "Coba lagi" }).press("Enter");
+      await page.getByText("Edisi gagal dimuat", { exact: true }).waitFor({ state: "detached" });
+      assert.equal(await list.locator('[aria-current="page"]').innerText(), "3 dari 3");
+      assert.equal(await search.inputValue(), "Rute Sabtu");
+      assert.equal(await area.inputValue(), "Tangerang");
+
+      assert.deepEqual(traffic.locationCalls, [], "Practice and browsing never invoke live location");
+      assert.equal(traffic.requests.filter(request => request.method !== "GET").length, 0,
+        "Practice and browsing never submit a live action");
+      assert.deepEqual(errors, []);
+
+      if (width === 390) {
+        await page.goto(`${origin}/catalog?format=hide-and-seek&selected=${seekIds[0]}%403`);
+        const [reply] = await Promise.all([
+          page.waitForResponse(response => response.url().endsWith(catalog) && response.request().method() === "POST"),
+          action.getByRole("button", { name: "Buat ruang gratis" }).click(),
+        ]);
+        assert.equal(reply.ok(), true);
+        assert.equal(reply.request().postDataJSON().edition, seekIds[0]);
+        assert.equal(reply.request().postDataJSON().mode, "group");
+        await page.waitForURL(url => url.searchParams.get("play") === "rulebook-seek" && url.searchParams.has("room"));
+      }
+    } catch (error) {
+      await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });
+      throw new Error(`Arena journey failed at ${width}px on ${new URL(page.url()).pathname}${new URL(page.url()).search}`, { cause: error });
+    } finally {
+      await context.close();
+    }
+  }
+}

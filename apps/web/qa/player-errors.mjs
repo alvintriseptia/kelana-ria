@@ -16,6 +16,7 @@ mkdirSync(results, { recursive: true });
 let now = 1_800_000_000_000;
 const server = createSoloServer({
   databasePath: ":memory:",
+  runtimeMode: "staging",
   now: () => now,
   staticDir: distDir,
   midtrans: createRecordedMidtransAdapter(),
@@ -169,7 +170,7 @@ try {
     const page = await freeContext.newPage();
     await page.goto(catalogUrl(baseUrl));
     await openEdition(page, "hide-and-seek");
-    const play = page.getByRole("button", { name: "Main Grup", exact: true });
+    const play = page.getByRole("button", { name: "Buat ruang gratis", exact: true });
     await installAlertObserver(page);
 
     let createdRoomCode;

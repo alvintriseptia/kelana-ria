@@ -7,6 +7,7 @@ export type { GameConfiguration } from "@kelana-ria/contracts";
 initPwaInstallCapture();
 
 const guide = document.querySelector<HTMLDialogElement>("#guide")!;
+const roomPractice = document.querySelector<HTMLDialogElement>("#edition-practice")!;
 const landing = document.getElementById("landing-root")!;
 const app = document.getElementById("app-main")!;
 const mast = document.querySelector<HTMLElement>("header.mast")!;
@@ -16,10 +17,11 @@ let unmountPlay: (() => void) | undefined;
 let navigation = 0;
 let landingLocation = "";
 let routeEvents = new AbortController();
-const practice = document.querySelector<HTMLDialogElement>("#edition-practice")!;
 
-function navigateRoute(href: string) {
-  history.pushState(null, "", href);
+function navigateRoute(href: string, fromArenaListing = false) {
+  history.pushState(fromArenaListing ? { fromArenaListing } : null, "", href);
+  history.scrollRestoration = "auto";
+  if (fromArenaListing) window.scrollTo({ top: 0, behavior: "instant" });
   void showRoute(true);
 }
 
@@ -48,7 +50,7 @@ async function showRoute(focusHeading = false) {
   routeEvents = new AbortController();
   unmountPlay?.();
   unmountPlay = undefined;
-  if (practice.open) practice.close();
+  if (roomPractice.open) roomPractice.close();
   landingLocation = "";
   landing.hidden = true;
   app.hidden = false;
@@ -130,19 +132,6 @@ async function showRoute(focusHeading = false) {
         unmountPlay = mountRulebookCatalog(setup, {
           navigate: navigateRoute,
           openRoom,
-          async openPractice(edition, selectedMode) {
-            const { mountEditionPractice } = await import("./edition-practice");
-            if (currentNavigation === navigation && !practice.open) {
-              mountEditionPractice(practice, edition, selectedMode, {
-                onReady: () => {
-                  const primaryCta = setup.querySelector<HTMLButtonElement>(
-                    '.cat-actions button.primary:not(:disabled)',
-                  );
-                  primaryCta?.focus({ preventScroll: true });
-                },
-              });
-            }
-          },
           openStudio,
         }, focusHeading);
         const surveyRoomCode = history.state?.surveyRoomCode as unknown;

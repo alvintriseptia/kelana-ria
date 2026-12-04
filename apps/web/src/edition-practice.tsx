@@ -1,11 +1,11 @@
 import type { HideSeekQuestionFamily, RulebookPlayMode } from "@kelana-ria/contracts";
 import { useSignal } from "@preact/signals";
 import { render } from "preact";
+import { playerRange } from "./arena-catalog";
 import { useEffect, useRef } from "preact/hooks";
 import {
   cardKindNames,
   clueNames,
-  playerRange,
   type CatalogEdition,
   type PracticeCardExample,
 } from "./rulebook-catalog";
@@ -119,17 +119,19 @@ function PracticeCardFace({ card }: { card: PracticeCardExample }) {
 }
 
 function EditionPracticeView({
-  dialog,
+  container,
   edition,
   mode,
-  options,
-  onMarkReady,
+  fromRoom,
+  inline,
+  onClose,
 }: {
-  dialog: HTMLDialogElement;
+  container: HTMLElement;
   edition: CatalogEdition;
   mode: RulebookPlayMode;
-  options?: PracticeOptions;
-  onMarkReady: () => void;
+  fromRoom?: boolean;
+  inline?: boolean;
+  onClose: (ready: boolean) => void;
 }) {
   const seek = edition.format === "hide-and-seek" ? edition : undefined;
   const claim = edition.format === "claim-the-city" ? edition : undefined;
@@ -165,18 +167,30 @@ function EditionPracticeView({
 
   const focusSelector = (selector: string) => {
     queueMicrotask(() => {
-      dialog.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+      container.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
     });
   };
 
   const range = claim?.checkInRadiusMeters
     ? `dalam radius ${claim.checkInRadiusMeters} meter`
     : "dalam radius landmark";
-  const players = claim?.inviteLobby ? "Tim fleksibel" : playerRange(Math.max(2, edition.minPlayers), edition.maxPlayers);
+  const players = claim?.inviteLobby ? "Tim fleksibel" :
+    claim?.minTeams && claim.maxTeams ? `${claim.minTeams}–${claim.maxTeams} tim` :
+      playerRange(edition.minPlayers, edition.maxPlayers);
   const duration = claim ? formatTime(claim.durationMs ?? claim.durationMinutes * 60_000) : "";
-  const goal = `Kuasai landmark terbanyak dalam ${duration}. ${claim?.ownershipPolicy === "first-claim" ?
-    "Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan." : "Jika seri, bandingkan jumlah penemuan unik tim."}`;
-  const claimResultText = "Landmark ini dicatat sebagai penemuan unik dan menambah kepemilikan timmu.";
+  const firstClaim = claim?.ownershipPolicy === "first-claim";
+  const teamClaim = claim?.schemaVersion === "claim-city-rulebook-v2" || claim?.zoneFree;
+  const target = mode === "solo" && claim?.soloTargets;
+  const goal = target
+    ? `Kunci ${target.lockedLandmarks} landmark di setidaknya ${target.distinctZones} zona dalam ${duration}.`
+    : `Kuasai landmark terbanyak dalam ${duration}.` +
+      (firstClaim ? " Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan." :
+        teamClaim ? " Jika seri, bandingkan jumlah penemuan unik tim." : "");
+  const claimResultText = firstClaim
+    ? "Tim pertama yang berhasil menguasai landmark ini sampai permainan selesai. Tim lain tidak bisa merebutnya."
+    : teamClaim
+      ? "Landmark ini dilindungi selama 5 menit. Setelah itu, tim lain bisa mengambil alih."
+      : "Landmark ini dicatat sebagai penemuan unik dan menambah kepemilikanmu.";
 
   const family = familySig.value;
   const clue = family ? clues[family] : undefined;
@@ -306,7 +320,7 @@ function EditionPracticeView({
         label: "Kirim jawaban",
       },
       {
-        title: "Landmark dikuasai!",
+        title: firstClaim ? "Klaim permanen" : "Landmark dikuasai!",
         text: `Jawaban tepat. ${claimResultText}`,
         ...boardAction,
       },
@@ -322,12 +336,11 @@ function EditionPracticeView({
 
   function handleAction(action: string) {
     if (action === "close" || action === "finish" || action === "skip") {
-      dialog.close();
+      onClose(false);
       return;
     }
     if (action === "ready") {
-      onMarkReady();
-      dialog.close();
+      onClose(true);
       return;
     }
     flippedSig.value = undefined;
@@ -342,6 +355,7 @@ function EditionPracticeView({
     }
     if (action === "replay") {
       stepSig.value = 0;
+      familySig.value = families[0];
       nearSig.value = false;
       choiceSig.value = null;
       messageSig.value = "";
@@ -371,7 +385,8 @@ function EditionPracticeView({
     }
     if (action === "answer" && choiceSig.value !== 0) {
       messageSig.value = claim
-        ? "Hitung kembali panah pada papan latihan."
+        ? "Hitung kembali panah pada papan latihan." +
+          (teamClaim ? " Dalam permainan, jawaban akhir yang salah memicu jeda 20 menit di landmark ini." : "")
         : "Periksa posisi atau bukti latihan, lalu pilih jawaban lagi.";
       focusSelector('[data-practice-action="answer"]');
       return;
@@ -387,7 +402,7 @@ function EditionPracticeView({
   const preview = Boolean(seek && family && step >= 2 && family !== "photo");
   const boardLabel = !seek
     ? finished
-      ? "Landmark terkunci"
+      ? firstClaim ? "Klaim permanen" : "Landmark dikuasai"
       : "Peta latihan"
     : !preview
       ? "Peta latihan"
@@ -626,14 +641,14 @@ function EditionPracticeView({
 
   return (
     <div ref={shellRef} class="ep-shell">
-      <header class="ep-top">
+      {!inline && <header class="ep-top">
         <button
           type="button"
           class="ep-back"
           data-practice-action="close"
           onClick={() => handleAction("close")}
         >
-          {options?.fromRoom ? "‹ Kembali ke ruang" : "‹ Detail edisi"}
+          {fromRoom ? "‹ Kembali ke ruang" : "‹ Detail edisi"}
         </button>
         <button
           type="button"
@@ -643,11 +658,11 @@ function EditionPracticeView({
         >
           {step === finalStep ? "Tutup" : "Lewati latihan"}
         </button>
-      </header>
+      </header>}
 
       <div class="ep-title">
         <p>
-          Latihan · {edition.title} · v{edition.version}
+          Simulasi · {edition.title} · v{edition.version}
         </p>
         <div
           class="ep-progress"
@@ -886,15 +901,26 @@ export function mountEditionPractice(
 
   render(
     <EditionPracticeView
-      dialog={dialog}
+      container={dialog}
       edition={edition}
       mode={mode}
-      options={options}
-      onMarkReady={() => {
-        finishedViaReady = true;
+      fromRoom={options?.fromRoom}
+      onClose={ready => {
+        finishedViaReady = ready;
+        dialog.close();
       }}
     />,
     dialog,
   );
   dialog.showModal();
+}
+
+export function mountInlineEditionPractice(
+  container: HTMLElement,
+  edition: CatalogEdition,
+  mode: RulebookPlayMode,
+  onClose: () => void,
+) {
+  render(<EditionPracticeView container={container} edition={edition} mode={mode} inline onClose={onClose} />, container);
+  return () => render(null, container);
 }

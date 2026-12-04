@@ -64,7 +64,7 @@ try {
 
   async function selectEdition(page, format, board) {
     await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+    await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
     await openEdition(page, format, board);
   }
 
@@ -95,12 +95,12 @@ try {
     const { context, page } = await openDevice();
     try {
       await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
       for (const [board, packId] of [
         ["compact", "official-jakarta-compact-claim"],
         ["jakarta-wide", "official-jakarta-wide-claim"],
       ]) {
-        assert.equal(await page.locator(`.cat-card[data-pack-id="${packId}"]`).count(), 0, `${packId} must not appear in catalog`);
+        assert.equal(await page.locator(`.arena-row[data-pack-id="${packId}"]`).count(), 0, `${packId} must not appear in catalog`);
         for (const mode of ["solo", "group"]) {
           const response = await context.request.post(`${origin}/api/rulebooks/catalog`, {
             data: { type: "play", edition: packId, version: 1, mode, requestId: `release-claim-${board}-${mode}-0001`, hostName: "QA Host" },
@@ -124,7 +124,7 @@ try {
     const guest = await openDevice();
     try {
       await selectEdition(host.page, "hide-and-seek", board);
-      await host.page.getByRole("button", { name: "Main Grup", exact: true }).click();
+      await host.page.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
       await host.page.getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
       const inviteHref = await host.page.getAttribute('[data-testid="invite-link"]', "href");
       assert.ok(inviteHref && inviteHref.includes("room=RB-"), "Hide & Seek invite link must be present");

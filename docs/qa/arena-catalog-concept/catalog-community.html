@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kelana Ria · Arena and Community Editions</title>
+  <style>html {color-scheme:light dark} body {margin:0}</style>
+</head>
+<body>
+<article id="kr-lineup-board" aria-labelledby="kr-board-title">
+  <style>
+    @font-face {font-family:"Kelana Lineup";src:url("assets/barlow-condensed-800-italic.woff2") format("woff2");font-weight:800;font-style:italic;font-display:swap}
+    #kr-lineup-board {--ink:#0b192a;--muted:#2a3c51;--navy:#102548;--blue:#17428d;--paper:#fff9ec;--light:#fffdf8;--yellow:#ffdc53;--line:#8a97a7;--pale:#e4edff;--board-ink:light-dark(#0b192a,#fffdf8);--board-muted:light-dark(#2a3c51,#cbd7e9);--board-rule:light-dark(#b0bccc,#596a82);color-scheme:light dark;max-width:1024px;margin:auto;padding:8px 8px 20px;font:15px/1.4 system-ui,sans-serif;--text:var(--board-ink)}
+    #kr-lineup-board,#kr-lineup-board * {box-sizing:border-box;color:var(--text) !important}
+    #kr-lineup-board :is(h1,h2,h3,h4,p,figure,ol,ul,dl,dd) {margin:0}
+    #kr-lineup-board :is(h1,h2,h3,h4,.mark) {font-family:"Kelana Lineup","Arial Narrow",sans-serif;font-style:italic;font-weight:800;line-height:1.03}
+    #kr-lineup-board h1 {font-size:clamp(35px,6vw,65px)}
+    #kr-lineup-board h2 {font-size:clamp(25px,4.2vw,36px)}
+    #kr-lineup-board h3 {font-size:25px}
+    #kr-lineup-board h4 {font-size:23px}
+    #kr-lineup-board .board-head {display:grid;gap:10px;padding:8px 2px 18px;border-bottom:1px solid var(--board-rule)}
+    #kr-lineup-board .board-head p {--text:var(--board-muted);font-size:14px}
+    #kr-lineup-board .path {display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;list-style:none;padding:0;font-weight:760;font-size:13px}
+    #kr-lineup-board .path li+li::before {content:"→";margin-right:8px}
+    #kr-lineup-board .path a {display:inline-flex;align-items:center;min-height:44px;text-underline-offset:3px}
+    #kr-lineup-board .block {display:grid;gap:12px;margin-top:22px;scroll-margin-top:8px}
+    #kr-lineup-board .block-title {display:grid;gap:4px}
+    #kr-lineup-board .block-title p,#kr-lineup-board figcaption {--text:var(--board-muted);font-size:13px}
+    #kr-lineup-board .screen {--text:var(--ink);color-scheme:light;min-width:0;border:1px solid var(--navy);border-radius:11px;overflow:hidden;background:var(--paper)}
+    #kr-lineup-board .mast {--text:var(--light);display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 14px;background:var(--navy)}
+    #kr-lineup-board .mark {font-size:27px}
+    #kr-lineup-board .mast .back {--text:var(--light);border-color:#b5c5da;background:var(--navy)}
+    #kr-lineup-board .frame-head {display:grid;gap:9px;padding:13px 14px;background:var(--light);border-bottom:1px solid var(--line)}
+    #kr-lineup-board .frame-head h3 {font-size:34px}
+    #kr-lineup-board .lineup-view {display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);align-items:start}
+    #kr-lineup-board .spotlight {min-width:0;background:var(--light);border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+    #kr-lineup-board .cover {width:100%;aspect-ratio:1.82;background-color:var(--pale);background-size:cover;background-position:center 44%}
+    #kr-lineup-board .cover.compact {aspect-ratio:2.4}
+    #kr-lineup-board .nameplate {--text:var(--light);display:grid;gap:7px;background:var(--navy);padding:12px 14px 13px}
+    #kr-lineup-board .nameplate .edition-name {font-size:clamp(30px,4.5vw,42px);overflow-wrap:anywhere}
+    #kr-lineup-board .nameplate p {--text:#e3edff;font-size:13px;font-weight:680}
+    #kr-lineup-board .edition-facts {display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;list-style:none;padding:0;font-size:13px}
+    #kr-lineup-board .edition-facts b {display:block;font-size:15px;overflow-wrap:anywhere}
+    #kr-lineup-board .edition-facts span {--text:var(--muted);display:block;margin-top:2px}
+    #kr-lineup-board .stage-body {display:grid;gap:12px;padding:12px 14px 14px;background:var(--light)}
+    #kr-lineup-board .actions {display:flex;gap:7px;flex-wrap:wrap}
+    #kr-lineup-board .actions .start {flex:1 1 auto}
+    #kr-lineup-board button {--text:var(--ink);appearance:none;opacity:1;min-width:0;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:5px;border:1px solid var(--line);border-radius:5px;background:var(--light);padding:6px 10px;text-align:center;font:770 13px/1.25 system-ui,sans-serif;overflow-wrap:anywhere}
+    #kr-lineup-board button.start {background:var(--yellow);border-color:#857019;font-weight:850}
+    #kr-lineup-board button.is-on {--text:var(--light);background:var(--blue);border-color:var(--blue)}
+    #kr-lineup-board button.unavailable {--text:var(--muted);background:#e8edf3}
+    #kr-lineup-board .badge {display:inline-block;width:max-content;border-radius:3px;padding:2px 5px;font-size:11px;font-weight:850;--text:#123c2b;background:#e5f1e6}
+    #kr-lineup-board .badge.paid {--text:#56290f;background:#ffead1}
+    #kr-lineup-board .badge.owned {--text:#17386d;background:#e3edff}
+    #kr-lineup-board .list-pane {display:grid;gap:10px;min-width:0;padding:12px 14px 14px}
+    #kr-lineup-board .filters {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+    #kr-lineup-board .mode-strip {display:grid;grid-template-columns:.7fr 1fr 1.1fr;gap:6px}
+    #kr-lineup-board .search {display:grid;gap:4px;min-width:0;font-weight:750;font-size:13px}
+    #kr-lineup-board .search input {width:100%;min-width:0;border:1px solid var(--line);border-radius:5px;background:var(--light);padding:9px;min-height:44px;opacity:1;font:16px/1.25 system-ui,sans-serif}
+    #kr-lineup-board .search input::placeholder {color:var(--muted);opacity:1}
+    #kr-lineup-board .result-count {--text:var(--muted);font-size:13px;font-weight:740}
+    #kr-lineup-board .results {list-style:none;padding:0}
+    #kr-lineup-board .row {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr) auto;gap:9px;min-height:62px;padding:7px 5px;border:1px solid transparent;border-bottom-color:#b7c2cf}
+    #kr-lineup-board .row:first-child {border-top-color:#b7c2cf}
+    #kr-lineup-board .row.selected {background:var(--pale);border-color:var(--blue);box-shadow:inset 3px 0 var(--blue)}
+    #kr-lineup-board .row-art {width:100%;aspect-ratio:1.4;border-radius:3px;background-color:var(--pale);background-size:cover;background-position:center}
+    #kr-lineup-board .row-copy {min-width:0;overflow-wrap:anywhere}
+    #kr-lineup-board .row-copy strong {display:block;font-size:14px;line-height:1.2}
+    #kr-lineup-board .row-copy small {--text:var(--muted);display:block;font-size:12px;font-weight:660;line-height:1.24;margin-top:3px}
+    #kr-lineup-board .row-copy .picked {--text:var(--blue);font-weight:830}
+    #kr-lineup-board .row-side {display:flex;gap:8px;align-items:center}
+    #kr-lineup-board .row-chevron {width:7px;height:7px;margin:0 4px 0 0;border:solid var(--ink);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+    #kr-lineup-board .pagination {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:6px;align-items:center}
+    #kr-lineup-board .pagination span {font-size:13px;font-weight:740;text-align:center}
+    #kr-lineup-board .figs {display:grid;align-items:start;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+    #kr-lineup-board .figs figure {display:grid;gap:7px;max-width:410px;width:100%;justify-self:center;min-width:0}
+    #kr-lineup-board .mobile .mast,#kr-lineup-board .mobile .frame-head,#kr-lineup-board .mobile .nameplate,#kr-lineup-board .mobile .stage-body {padding-inline:11px}
+    #kr-lineup-board .mobile .row {grid-template-columns:47px minmax(0,1fr) auto;min-height:50px;padding:5px 5px;gap:7px}
+    #kr-lineup-board .mobile .nameplate .edition-name {font-size:34px}
+    #kr-lineup-board .mobile .list-pane {padding-inline:11px;gap:8px}
+    #kr-lineup-board .arena-preview .more {--text:var(--blue);justify-content:space-between;border-color:var(--blue);text-align:left}
+    #kr-lineup-board .under-preview {padding:11px 12px 16px;background:var(--pale);display:grid;gap:6px}
+    #kr-lineup-board .under-preview p {font-size:13px;font-weight:750}
+    #kr-lineup-board .sheet {position:relative;background:var(--light);border-top:1px solid var(--navy);border-radius:10px 10px 0 0;overflow:hidden;box-shadow:0 -4px 0 #10254824}
+    #kr-lineup-board .sheet-head {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 11px;font-size:13px;font-weight:780}
+    #kr-lineup-board .return-view {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px 14px;align-items:center;padding:11px 14px}
+    #kr-lineup-board .return-view p {--text:var(--muted);font-size:13px;margin-top:5px}
+    #kr-lineup-board .cover-change {display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:7px;align-items:center}
+    #kr-lineup-board .swap-state {display:grid;grid-template-columns:minmax(58px,30%) minmax(0,1fr);gap:9px;align-items:center;padding:8px;font-size:13px}
+    #kr-lineup-board .swap-state p {--text:var(--muted);font-size:12px;margin-top:2px}
+    #kr-lineup-board .swap-arrow {font-size:18px;font-weight:750}
+    #kr-lineup-board .rules {padding-top:9px;border-top:1px solid var(--line);display:grid;gap:5px}
+    #kr-lineup-board .rules h4 {font:820 15px/1.3 system-ui,sans-serif}
+    #kr-lineup-board .rules p {--text:var(--muted);font-size:14px}
+    #kr-lineup-board .rules dl {margin-top:3px;display:grid;gap:6px;font-size:13px}
+    #kr-lineup-board .rules dl div {display:grid;grid-template-columns:106px minmax(0,1fr);gap:7px;padding-top:5px;border-top:1px solid #b7c2cf}
+    #kr-lineup-board .rules dt {font-weight:800;overflow-wrap:anywhere}
+    #kr-lineup-board .rules dd {--text:var(--muted)}
+    #kr-lineup-board .edge-grid {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+    #kr-lineup-board .edge {display:grid;align-content:start;gap:8px;background:var(--light);padding:12px}
+    #kr-lineup-board .edge h3 {font-size:24px}
+    #kr-lineup-board .edge p {--text:var(--muted);font-size:13px;overflow-wrap:anywhere}
+    #kr-lineup-board .edge .edge-context {border-bottom:1px solid #b7c2cf;padding-bottom:6px;font-size:12px;font-weight:780}
+    #kr-lineup-board .edge button {justify-self:start;text-align:left}
+    #kr-lineup-board .edge .pending-lines {display:grid;gap:5px}
+    #kr-lineup-board .edge .pending-lines span {display:block;height:6px;background:#dce5f3;border-radius:2px}
+    #kr-lineup-board .edge .pending-lines span:nth-child(2) {width:75%}
+    #kr-lineup-board .action-states {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+    #kr-lineup-board .action-state {display:grid;gap:7px;justify-items:start;padding:11px;background:var(--light);font-size:13px}
+    #kr-lineup-board .action-state strong {line-height:1.2}
+    #kr-lineup-board a:focus-visible {outline:2px solid currentColor;outline-offset:3px;border-radius:2px}
+    @media(max-width:690px) {
+      #kr-lineup-board .lineup-view {grid-template-columns:minmax(0,1fr)}
+      #kr-lineup-board .browse-layout .spotlight {display:none}
+      #kr-lineup-board .spotlight {border-right:0}
+      #kr-lineup-board .lineup-view .cover {aspect-ratio:2.1}
+      #kr-lineup-board .figs {grid-template-columns:minmax(0,1fr)}
+      #kr-lineup-board .return-view {grid-template-columns:minmax(0,1fr)}
+      #kr-lineup-board .action-states,#kr-lineup-board .edge-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+    }
+    @media(max-width:435px) {
+      #kr-lineup-board {padding-inline:4px}
+      #kr-lineup-board .edge-grid,#kr-lineup-board .action-states {grid-template-columns:minmax(0,1fr)}
+      #kr-lineup-board .mast,#kr-lineup-board .list-pane,#kr-lineup-board .frame-head,#kr-lineup-board .nameplate,#kr-lineup-board .stage-body {padding-inline:10px}
+      #kr-lineup-board .row {grid-template-columns:48px minmax(0,1fr) auto;gap:7px}
+      #kr-lineup-board .cover-change {grid-template-columns:minmax(0,1fr)}
+      #kr-lineup-board .swap-arrow {justify-self:center;transform:rotate(90deg)}
+    }
+    #kr-lineup-board .art-starter {background-image:url("assets/jakarta-selatan-starter.webp")}
+    #kr-lineup-board .art-wide {background-image:url("assets/jakarta-transit-hunt-wide.webp")}
+    #kr-lineup-board .art-pasar {background-image:url("assets/example-jejak-pasar-lama.webp")}
+    #kr-lineup-board .art-gang {background-image:url("assets/example-gang-cikini.webp")}
+    #kr-lineup-board .art-kota {background-image:url("assets/example-cari-di-kota-tua.webp")}
+  </style>
+
+  <header class="board-head" lang="id">
+    <h1 id="kr-board-title">Kelana Ria · Edisi komunitas</h1>
+    <p>Alur pemilihan edisi · Data komunitas contoh</p>
+    <nav aria-label="Alur pemilihan edisi">
+      <ol class="path">
+        <li><a href="#kr-entry">Arena</a></li>
+        <li><a href="#kr-browse">Jelajahi</a></li>
+        <li><a href="#kr-pick">Pilih edisi</a></li>
+        <li><a href="#kr-play">Buat ruang</a></li>
+      </ol>
+    </nav>
+  </header>
+
+  <section class="block" id="kr-entry" lang="id" aria-labelledby="kr-entry-label">
+    <div class="block-title"><h2 id="kr-entry-label">Arena</h2><p>Tiga edisi komunitas ditampilkan. Jelajahi membuka daftar lengkap dalam mode yang sama.</p></div>
+    <div class="screen">
+      <header class="mast"><span class="mark">Kelana Ria</span><button type="button" disabled>Gabung ruang</button></header>
+      <div class="frame-head">
+        <h3>Arena</h3>
+        <div class="mode-strip" aria-label="Mode permainan"><button type="button" disabled>Semua</button><button type="button" class="is-on" aria-pressed="true" disabled>Hide &amp; Seek</button><button type="button" disabled>Claim the City</button></div>
+      </div>
+      <div class="lineup-view">
+        <article class="spotlight">
+          <div class="cover art-starter" aria-hidden="true"></div>
+          <header class="nameplate"><h4 class="edition-name">Jakarta Selatan Starter</h4><p>Hide &amp; Seek · Blok M · Senayan · Kebayoran · Fatmawati</p><span class="badge">Gratis</span></header>
+          <div class="stage-body">
+            <ul class="edition-facts"><li><b>2–4 pemain</b><span>Peserta</span></li><li><b>16 stasiun</b><span>Area main</span></li><li><b>60 mnt</b><span>per pencarian</span></li></ul>
+            <div class="actions"><button type="button" class="start" disabled>Buat ruang gratis</button><button type="button" disabled>Detail edisi</button></div>
+          </div>
+        </article>
+        <aside class="list-pane arena-preview" aria-label="Pilihan edisi">
+          <h4>Edisi resmi</h4>
+          <ul class="results"><li class="row selected"><span class="row-art art-starter" aria-hidden="true"></span><span class="row-copy"><strong>Jakarta Selatan Starter</strong><small>Hide &amp; Seek</small><small>2–4 pemain · 60 mnt per pencarian</small><small class="picked">✓ Dipilih</small></span><span class="row-side"><span class="row-chevron" aria-hidden="true"></span></span></li><li class="row"><span class="row-art art-wide" aria-hidden="true"></span><span class="row-copy"><strong>Jakarta Transit Hunt (Wide)</strong><small>Hide &amp; Seek</small><small>2–6 pemain · 120 mnt per pencarian</small></span><span class="row-side"><span class="row-chevron" aria-hidden="true"></span></span></li></ul>
+          <h4>Edisi komunitas</h4>
+          <ul class="results"><li class="row"><span class="row-art art-pasar" aria-hidden="true"></span><span class="row-copy"><strong>Jejak Pasar Lama</strong><small>Rute Sabtu · Tangerang</small><small>2–4 pemain · 45 mnt per pencarian</small></span><span class="row-side"><span class="badge">Gratis</span><span class="row-chevron" aria-hidden="true"></span></span></li><li class="row"><span class="row-art art-gang" aria-hidden="true"></span><span class="row-copy"><strong>Gang Cikini</strong><small>Jalan Sore · Jakarta Pusat</small><small>2–4 pemain · 40 mnt per pencarian</small></span><span class="row-side"><span class="badge paid">Rp25.000</span><span class="row-chevron" aria-hidden="true"></span></span></li><li class="row"><span class="row-art art-kota" aria-hidden="true"></span><span class="row-copy"><strong>Cari di Kota Tua</strong><small>Kota Rame · Jakarta Barat</small><small>2–5 pemain · 50 mnt per pencarian</small></span><span class="row-side"><span class="badge owned">Dimiliki</span><span class="row-chevron" aria-hidden="true"></span></span></li></ul>
+          <button type="button" class="more" disabled>Jelajahi edisi komunitas <span aria-hidden="true">→</span></button>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="kr-browse" lang="id" aria-labelledby="kr-browse-label">
+    <div class="block-title"><h2 id="kr-browse-label">Jelajahi edisi komunitas</h2><p>Contoh halaman terakhir dari 27 edisi Hide &amp; Seek. Pilihan tetap terlihat saat pemain membandingkan edisi.</p></div>
+    <div class="screen">
+      <header class="mast"><button type="button" class="back" disabled>← Kembali ke Arena</button><button type="button" disabled>Gabung ruang</button></header>
+      <div class="frame-head"><h3>Edisi komunitas</h3></div>
+      <div class="lineup-view browse-layout">
+        <article class="spotlight" aria-label="Edisi terpilih">
+          <div class="cover art-pasar" aria-hidden="true"></div>
+          <header class="nameplate"><h4 class="edition-name">Jejak Pasar Lama</h4><p>Hide &amp; Seek · Tangerang · Oleh Rute Sabtu</p><span class="badge">Gratis</span></header>
+          <div class="stage-body"><ul class="edition-facts"><li><b>2–4 pemain</b><span>Peserta</span></li><li><b>12 checkpoint</b><span>Area main</span></li><li><b>45 mnt</b><span>per pencarian</span></li></ul> <div class="actions"><button type="button" class="start" disabled>Buat ruang gratis</button><button type="button" disabled>Detail edisi</button></div></div>
+        </article>
+        <div class="list-pane">
+          <label class="search">Cari edisi<input type="search" placeholder="Nama edisi, area, atau kreator" readonly></label>
+          <div class="filters" aria-label="Filter edisi"><button type="button" class="is-on" disabled>Hide &amp; Seek <span aria-hidden="true">▾</span></button><button type="button" disabled>Semua area <span aria-hidden="true">▾</span></button></div>
+          <p class="result-count">25–27 dari 27 edisi</p>
+          <ul class="results"><li class="row"><span class="row-art art-gang" aria-hidden="true"></span><span class="row-copy"><strong>Gang Cikini</strong><small>Jalan Sore · Jakarta Pusat</small><small>2–4 pemain · 40 mnt per pencarian</small></span><span class="row-side"><span class="badge paid">Rp25.000</span><span class="row-chevron" aria-hidden="true"></span></span></li><li class="row selected"><span class="row-art art-pasar" aria-hidden="true"></span><span class="row-copy"><strong>Jejak Pasar Lama</strong><small>Rute Sabtu · Tangerang</small><small>2–4 pemain · 45 mnt per pencarian</small><small class="picked">✓ Dipilih</small></span><span class="row-side"><span class="badge">Gratis</span><span class="row-chevron" aria-hidden="true"></span></span></li><li class="row"><span class="row-art art-kota" aria-hidden="true"></span><span class="row-copy"><strong>Cari di Kota Tua</strong><small>Kota Rame · Jakarta Barat</small><small>2–5 pemain · 50 mnt per pencarian</small></span><span class="row-side"><span class="badge owned">Dimiliki</span><span class="row-chevron" aria-hidden="true"></span></span></li></ul>
+          <nav class="pagination" aria-label="Halaman hasil"><button type="button" disabled>Sebelumnya</button><span aria-current="page">3 dari 3</span><button type="button" class="unavailable" disabled>Berikutnya</button></nav>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="kr-pick" lang="id" aria-labelledby="kr-pick-label">
+    <div class="block-title"><h2 id="kr-pick-label">Pilih, lihat, atau langsung main</h2><p>Di ponsel, pilihan membuka pratinjau. Tutup atau kembali untuk melanjutkan dari edisi yang sama.</p></div>
+    <div class="cover-change" aria-label="Sampul dan aksi berubah saat memilih edisi lain">
+      <div class="screen swap-state"><span class="row-art art-gang" aria-hidden="true"></span><div><strong>Gang Cikini</strong><p>Beli edisi · Rp25.000</p></div></div>
+      <span class="swap-arrow" aria-hidden="true">→</span>
+      <div class="screen swap-state"><span class="row-art art-pasar" aria-hidden="true"></span><div><strong>Jejak Pasar Lama</strong><p>Buat ruang gratis</p></div></div>
+    </div>
+    <div class="figs viz-dotted-background">
+      <figure>
+        <div class="screen mobile">
+          <header class="mast"><button type="button" class="back" disabled>← Arena</button><span class="mark">Kelana Ria</span></header>
+          <div class="under-preview"><h3>Edisi komunitas</h3><p>Hide &amp; Seek · Halaman 3 dari 3</p></div>
+          <div class="sheet">
+            <div class="sheet-head"><span>Pratinjau edisi</span><button type="button" disabled>Tutup</button></div>
+            <div class="cover compact art-pasar" aria-hidden="true"></div>
+            <header class="nameplate"><h4 class="edition-name">Jejak Pasar Lama</h4><p>Tangerang · Oleh Rute Sabtu</p><span class="badge">Gratis</span></header>
+            <div class="stage-body"><ul class="edition-facts"><li><b>2–4 pemain</b><span>Peserta</span></li><li><b>12 checkpoint</b><span>Area main</span></li><li><b>45 mnt</b><span>per pencarian</span></li></ul> <div class="actions"><button type="button" class="start" disabled>Buat ruang gratis</button><button type="button" disabled>Detail edisi</button></div></div>
+          </div>
+        </div>
+        <figcaption>Pratinjau ponsel · tombol buat ruang langsung tersedia.</figcaption>
+      </figure>
+      <figure>
+        <div class="screen mobile">
+          <header class="mast"><button type="button" class="back" disabled>← Kembali ke edisi komunitas</button></header>
+          <div class="cover compact art-pasar" aria-hidden="true"></div>
+          <header class="nameplate"><h4 class="edition-name">Jejak Pasar Lama</h4><p>Hide &amp; Seek · Tangerang · Oleh Rute Sabtu</p><span class="badge">Gratis</span></header>
+          <div class="stage-body">
+            <ul class="edition-facts"><li><b>2–4 pemain</b><span>Peserta</span></li><li><b>12 checkpoint</b><span>Area main</span></li><li><b>45 mnt</b><span>per pencarian</span></li></ul>
+            <section class="rules"><h4>Cara menang</h4><p>Waktu sembunyi akhir terlama menang.</p><dl><div><dt>Waktu sembunyi</dt><dd>20 menit</dd></div><div><dt>Giliran</dt><dd>Setiap pemain bersembunyi sekali</dd></div></dl></section>
+            <div class="actions"><button type="button" class="start" disabled>Buat ruang gratis</button></div>
+          </div>
+        </div>
+        <figcaption>Detail edisi · kembali ke hasil, sorotan, dan posisi yang sama.</figcaption>
+      </figure>
+    </div>
+    <div class="screen return-view">
+      <div><h3>Kembali ke hasil</h3><p>Hide &amp; Seek · Halaman 3 dari 3 · Pilihan dipulihkan</p></div>
+      <ul class="results" aria-label="Posisi daftar saat kembali"><li class="row selected"><span class="row-art art-pasar" aria-hidden="true"></span><span class="row-copy"><strong>Jejak Pasar Lama</strong><small>Rute Sabtu · Tangerang</small><small>2–4 pemain · 45 mnt per pencarian</small><small class="picked">✓ Dipilih</small></span><span class="row-side"><span class="badge">Gratis</span><span class="row-chevron" aria-hidden="true"></span></span></li></ul>
+    </div>
+  </section>
+
+  <section class="block" id="kr-play" lang="id" aria-labelledby="kr-play-label">
+    <div class="block-title"><h2 id="kr-play-label">Mulai bermain</h2><p>Aksi utama mengikuti status akses edisi.</p></div>
+    <div class="action-states">
+      <div class="screen action-state"><span class="badge">Gratis</span><strong>Jejak Pasar Lama</strong><button type="button" class="start" disabled>Buat ruang gratis</button></div>
+      <div class="screen action-state"><span class="badge owned">Dimiliki</span><strong>Cari di Kota Tua</strong><button type="button" class="start" disabled>Buat ruang</button></div>
+      <div class="screen action-state"><span class="badge paid">Rp25.000</span><strong>Gang Cikini</strong><button type="button" class="start" disabled>Beli edisi · Rp25.000</button></div>
+    </div>
+    <div class="edge-grid">
+      <section class="screen edge"><p class="edge-context">Jejak Pasar Lama</p><h3>Membuat ruang…</h3><p>Pilihan tetap terlihat selama ruang disiapkan.</p><button type="button" class="unavailable" disabled>Memproses…</button></section>
+      <section class="screen edge"><p class="edge-context">Jejak Pasar Lama</p><h3>Ruang dibuat</h3><p>Lanjut ke lobi edisi terpilih.</p></section>
+      <section class="screen edge"><p class="edge-context">Jejak Pasar Lama</p><h3>Ruang belum dibuat</h3><p>Pilihan edisi tersimpan.</p><button type="button" class="start" disabled>Coba buat ruang lagi</button></section>
+    </div>
+  </section>
+
+  <section class="block" lang="id" aria-labelledby="kr-recover-label">
+    <div class="block-title"><h2 id="kr-recover-label">Saat hasil belum tersedia</h2></div>
+    <div class="edge-grid">
+      <section class="screen edge"><p class="edge-context">Hide &amp; Seek · Semua area</p><h3>Memuat edisi…</h3><div class="pending-lines" aria-hidden="true"><span></span><span></span></div></section>
+      <section class="screen edge"><p class="edge-context">“Glodok” · Area Tangerang</p><h3>0 edisi ditemukan</h3><p>Coba cari di semua area. Kata pencarian tetap tersedia.</p><button type="button" disabled>Semua area</button></section>
+      <section class="screen edge"><p class="edge-context">Semua mode · Semua area</p><h3>Belum ada edisi komunitas</h3><p>Edisi resmi tersedia di Arena.</p><button type="button" disabled>Kembali ke Arena</button></section>
+      <section class="screen edge"><p class="edge-context">“Pasar” · Hide &amp; Seek</p><h3>Edisi gagal dimuat</h3><p>Coba lagi dengan pencarian dan filter yang sama.</p><button type="button" disabled>Coba lagi</button></section>
+      <section class="screen edge"><p class="edge-context">Jejak Pasar Lama</p><h3>Edisi sudah tidak tersedia</h3><p>Kembali ke daftar untuk memilih edisi lain.</p><button type="button" disabled>Kembali ke hasil</button></section>
+      <section class="screen edge"><p class="edge-context">Claim the City · Semua area</p><h3>Belum ada edisi di mode ini</h3><p>Lihat edisi komunitas dari mode lain.</p><button type="button" disabled>Semua mode</button></section>
+    </div>
+  </section>
+</article>
+</body>
+</html>
