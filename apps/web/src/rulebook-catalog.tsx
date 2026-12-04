@@ -789,6 +789,10 @@ function CatalogApp({
   useEffect(() => {
     toastRef.current = createPlayerToast({ signal, layout: "page" });
     onAuthChange((next) => {
+      if (authSig.peek()?.user?.userId !== next.user?.userId) {
+        activeRoomSig.value = undefined;
+        ++loadSeqRef.current;
+      }
       authSig.value = next;
       if (handlingSignInRef.current) return;
       const selected = selectedEdition();

@@ -49,6 +49,7 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
   const [editions, setEditions] = useState<EditionLink[]>();
   const [catalogFailed, setCatalogFailed] = useState(false);
   const retry = useRef(0);
+  const account = useRef(auth?.user?.userId);
   const install = useRef((el: HTMLElement | null) => {
     if (el) mountPwaInstallPrompt(el, signal);
   });
@@ -63,7 +64,9 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
       }>("/api/rulebooks/catalog", { signal });
       if (!reply.ok || !Array.isArray(reply.data.editions)) throw Error();
       if (signal.aborted || attempt !== retry.current) return;
-      setAuth(hydrateAuthFromCatalog(reply.data.auth));
+      const verifiedAuth = hydrateAuthFromCatalog(reply.data.auth);
+      account.current = verifiedAuth?.user?.userId;
+      setAuth(verifiedAuth);
       setRoom(reconcileActiveRoomsFromServer(reply.data.activeRooms ?? []));
       setEditions(
         reply.data.editions.map((e) => ({
@@ -85,7 +88,13 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
     }
   }
   useEffect(() => {
-    onAuthChange(setAuth, signal);
+    onAuthChange(next => {
+      setAuth(next);
+      if (account.current === next.user?.userId) return;
+      account.current = next.user?.userId;
+      setRoom(undefined);
+      void loadCatalog();
+    }, signal);
     void loadCatalog();
     void resolveDemoVideoYoutubeId(signal).then((value) => {
       if (!signal.aborted) setVideo(value);

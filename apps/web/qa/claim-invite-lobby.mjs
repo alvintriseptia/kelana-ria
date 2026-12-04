@@ -201,6 +201,22 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     await late.page.goto(inviteUrl);
     await late.page.getByRole("alert").filter({ hasText: "Undangan sudah ditutup" }).waitFor();
     await verifyClaimPlayerMove(host, teammate, inviteUrl, "jakarta-edition", results);
+
+    await host.page.goto(origin + "/catalog");
+    const hostResume = host.page.getByTestId("resume-room-banner");
+    await hostResume.waitFor();
+    await host.page.getByTestId("auth-chip-account").click();
+    const refreshing = Promise.withResolvers();
+    await host.page.route("**/api/rulebooks/catalog", async route => {
+      await refreshing.promise;
+      await route.continue();
+    });
+    try {
+      await host.page.getByTestId("auth-logout").click();
+      await hostResume.waitFor({ state: "hidden" });
+    } finally {
+      refreshing.resolve();
+    }
   } finally {
     await Promise.all(contexts.map(context => context.close()));
   }
