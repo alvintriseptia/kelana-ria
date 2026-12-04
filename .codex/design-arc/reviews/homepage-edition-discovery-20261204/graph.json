@@ -1,0 +1,30 @@
+{
+  "schema": "design-arc.graph/v1",
+  "project_id": "alvintriseptia/kelana-ria",
+  "review_id": "homepage-edition-discovery-20261204",
+  "nodes": [
+    {
+      "id": "objective",
+      "type": "confirmed_objective",
+      "label": "Compare both modes and discover four equal editions."
+    },
+    {
+      "id": "lineup",
+      "type": "design_decision",
+      "label": "Four equal covers after hero, catalog-driven actions."
+    }
+  ],
+  "edges": [
+    {
+      "id": "r1",
+      "type": "supports",
+      "from": "lineup",
+      "to": "objective",
+      "active": true,
+      "provenance_kind": "design_arc_judgment",
+      "source_ref": "Objective Confirmation; Opening.tsx and Explore.tsx audit",
+      "observed_at": "2026-12-04T04:04:32.291Z",
+      "support_status": "supported"
+    }
+  ]
+}
