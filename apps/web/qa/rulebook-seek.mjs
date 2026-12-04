@@ -519,7 +519,13 @@ async function refreshSeekRoom(page) {
   await pageG2.locator('[data-confirmed-radar-count="1"]').waitFor();
   assert.equal(await canvas.evaluate(element => element.isConnected), true);
   assert.match(await pageG2.locator('[data-activity-announcement][role="status"]').textContent(), /Jawaban sudah masuk/);
-  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png") });
+  await answerNotice.getByRole("button", { name: "Buka", exact: true }).press("Enter");
+  await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
+  await refreshSeekRoom(pageG2);
+  assert.equal(await answerNotice.isVisible(), false);
+  assert.equal(await pageG2.locator('.sg-map-result[data-game-motion]').count(), 0);
+  await pageG2.locator('button[data-panel="history"]').press("Enter");
+  await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-confirmed.png"), animations: "disabled" });
   await pageG2.setViewportSize({ width: 1280, height: 900 });
   const continueSearch = pageG2.getByRole("button", { name: "Lanjut mencari", exact: true });
   assert.ok((await continueSearch.boundingBox()).height >= 44);
@@ -527,11 +533,6 @@ async function refreshSeekRoom(page) {
   assert.ok(await pageG2.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await pageG2.screenshot({ path: path.join(results, "rulebook-seek-radar-desktop.png") });
   await pageG2.setViewportSize({ width: 390, height: 844 });
-  await answerNotice.getByRole("button", { name: "Buka", exact: true }).click();
-  await pageG2.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
-  await refreshSeekRoom(pageG2);
-  assert.equal(await answerNotice.isVisible(), false);
-  assert.equal(await pageG2.locator('.sg-map-result[data-game-motion]').count(), 0);
   const answerFeed = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json()).then(data => data.activity);
   assert.equal(answerFeed.events.filter(event => event.kind === "answer").length, 1);
   assert.doesNotMatch(JSON.stringify(answerFeed), /"overlay"|"answerCode"|"photoId"/);

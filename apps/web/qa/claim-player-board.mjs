@@ -432,7 +432,7 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     assert.deepEqual(result.standings.map(row => [row.rank, row.ownedLandmarks, row.uniqueDiscoveries]),
       [[1, 1, 2], [2, 1, 1], [3, 0, 1]]);
     await rival.page.reload();
-    await rival.page.getByRole("heading", { name: "Jelajah Kota dan Ruang Baca menang" }).waitFor();
+    await rival.page.getByRole("heading", { name: "Tim Timur menang", exact: true }).waitFor();
     await rival.page.getByText("2–1 penemuan", { exact: true }).waitFor();
     await rival.page.getByText(/Kepemilikan sama.*unggul pada penemuan unik/).waitFor();
     assert.equal(await rival.page.getByRole("table", { name: "Klasemen tim" }).locator("[data-winner]").count(), 1);
