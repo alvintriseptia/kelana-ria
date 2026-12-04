@@ -3046,6 +3046,7 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
         statusMsg={statusMsg}
         inlineError={inlineError}
         busy={busy}
+        starting={busy && ctrl.pendingAction?.kind === "start"}
         copiedCode={ctrl.copiedCodeSig.value}
         copiedLink={ctrl.copiedLinkSig.value}
         editingName={ctrl.editingNameSig.value}

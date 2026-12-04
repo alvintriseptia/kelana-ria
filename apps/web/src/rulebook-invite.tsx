@@ -3,13 +3,14 @@ import { render } from "preact";
 import { getCachedAuth } from "./auth-modal";
 import { fieldFeedbackAvailability, type FieldFeedbackAvailability } from "./field-feedback-entry";
 import { readRememberedGuestName, saveRememberedGuestName } from "./guest-name";
-import { fetchApiJson } from "./player-errors";
+import { fetchApiJson, resolvePlayerError } from "./player-errors";
 import { RulebookInviteView } from "./rulebook-invite-view";
 
 type InviteResponse = {
   status?: "open" | "member" | "full" | "closed";
   format?: RulebookFormat;
   title?: string;
+  packId?: string;
   error?: string;
 };
 
@@ -26,6 +27,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
   const roomCode = route.roomCode.trim().replace(/\s+/g, "").toUpperCase();
   let format = route.format;
   let title: string | undefined;
+  let packId: string | undefined;
   let state: "loading" | "ready" | "missing" | "full" | "closed" | "error" = "loading";
   let joining = false;
   let errorMessage: string | undefined;
@@ -39,6 +41,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
       format={format}
       roomCode={roomCode}
       title={title}
+      packId={packId}
       state={state}
       playerName={playerName}
       joining={joining}
@@ -74,6 +77,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
           return;
         }
         title = data.title;
+        packId = data.packId;
         state = data.status === "open" ? "ready"
           : data.status === "full" || data.status === "closed" ? data.status : "error";
       } else {
@@ -109,7 +113,7 @@ export function mountRulebookInvite(root: HTMLElement, route: InviteRoute) {
         await readInvite();
         return;
       }
-      errorMessage = "Belum bisa bergabung. Periksa nama pemain dan coba lagi.";
+      errorMessage = resolvePlayerError(data.error ?? "join-failed", { surface: "lobby", action: "join-room" }).message;
     } catch {
       errorMessage = "Koneksi terputus. Coba gabung lagi untuk memeriksa kursimu.";
     } finally {

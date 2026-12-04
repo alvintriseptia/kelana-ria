@@ -1121,7 +1121,7 @@ function CatalogApp({
     return <button type="button" class="primary" data-cat-action={roomCode ? "resume-room" : "play"}
       data-room-code={roomCode} data-format={roomCode ? edition.format : undefined}
       disabled={busySig.value || !freshSig.value} onClick={onClick}>
-      {busySig.value ? "Memproses…" : roomCode ? `Lanjutkan Ruang (${roomCode})` :
+      {busySig.value ? "Membuat ruang…" : roomCode ? `Lanjutkan Ruang (${roomCode})` :
         edition.priceIdr === 0 ? "Buat ruang gratis" : "Buat ruang"}
     </button>;
   }
@@ -1244,7 +1244,6 @@ function CatalogApp({
         )}
 
         {offlineNode}
-        {screenAlert}
 
         <div class="cat-actions arena-actions" id="edition-action" aria-busy={busySig.value}>
           {item.priceIdr === 0 || owned ? (
@@ -1306,6 +1305,7 @@ function CatalogApp({
           )}
         </div>
 
+        {screenAlert}
         {roomSetup(item)}
 
         <section class="arena-how" aria-labelledby="edition-how-to">

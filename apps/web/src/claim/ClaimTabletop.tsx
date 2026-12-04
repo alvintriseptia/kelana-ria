@@ -8,6 +8,8 @@ import type {
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
+import { closeLobbyDialog, openConfirmDialog } from "../lobby-ui";
+import { LobbyNextAction, PlayerLobby } from "../player-lobby";
 import { fetchMapConfig } from "../map-config";
 import { createRoomEventBridge } from "../room-events";
 import { MapHost } from "../ui/MapHost";
@@ -46,7 +48,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const publicRoom = publicMode ? params.get("claimRoom") ?? "" : undefined;
   if (!/^[\w-]{1,100}$/.test(packId) || !Number.isSafeInteger(version) || version <= 0 ||
       (publicMode && !/^C-[a-f0-9]{32}$/.test(publicRoom ?? ""))) {
-    return mountPreact(root, () => <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
+    return mountPreact(root, () => publicMode
+      ? <PlayerLobby format="claim-the-city" title="Undangan Ruang" context="Undangan">
+        <p class="player-lobby-error" role="alert">Tautan undangan tidak lengkap. Periksa kembali tautan atau minta undangan baru dari penyelenggara.</p>
+        <button class="secondary" type="button" onClick={onExit}>Kembali ke Arena</button>
+      </PlayerLobby>
+      : <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
   }
   const sandboxMode = params.get("play") === "claim-sandbox";
   const fieldMode = publicMode || params.get("play") === "claim-field-preview";
@@ -65,6 +72,9 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const busy = signal(false);
   const cardBusy = signal(false);
   const error = signal("");
+  const pendingLobbyAction = signal("");
+  const lobbyErrorAction = signal("");
+  const focusTeam = signal<string>();
   const accountCopied = signal(false);
   const connection = signal("");
   let revision = 0;
@@ -173,6 +183,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       history.value = null;
       audit.value = null;
       error.value = "";
+      focusTeam.value = undefined;
+      lobbyErrorAction.value = "";
       accountCopied.value = false;
       bridge.sync();
       const pending = syncFlight ?? Promise.resolve();
@@ -201,6 +213,11 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const epoch = accountEpoch;
     pending.value = true;
     error.value = "";
+    const inPlayerLobby = publicMode && !room.value?.board;
+    if (inPlayerLobby) {
+      pendingLobbyAction.value = type;
+      lobbyErrorAction.value = type;
+    }
     try {
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (fieldMode && action?.type && requiresLocation.has(action.type)) {
@@ -211,6 +228,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       const result = await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (!result.ok) error.value = tabletopError(result.data.error);
+      if (result.ok && inviteMode && typeof fields.teamId === "string" &&
+          (type === "join-claim-invite" || (type === "move-claim-invite-player" && fields.memberId === undefined))) {
+        focusTeam.value = fields.teamId;
+      }
       if (type === "read-claim-team-history" && result.ok) {
         history.value = result.data.events ?? [];
         audit.value = result.data.sandboxAudit ?? null;
@@ -223,6 +244,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         await syncFlight;
         if (epoch === accountEpoch) await sync();
         pending.value = false;
+        if (inPlayerLobby) pendingLobbyAction.value = "";
         bridge.sync();
       }
     }
@@ -232,22 +254,50 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const current = room.value;
     const invite = invitation.value;
     const teamNames = new Map(current?.lobby.teams.map(team => [team.teamId, team.name]));
-    return <div class="claim-tabletop" data-testid="claim-tabletop">
-      <header class="tabletop-header">
+    const playerLobby = publicMode && !current?.board;
+    const isOrganizer = current?.lobby.isOrganizer;
+    const lobbyTitle = current?.lobby.invite?.title ?? current?.info.title ?? invite?.title ?? title;
+    const action = lobbyErrorAction.value;
+    const joinError = action === "join-claim-invite" ? error.value : undefined;
+    const scopedError = playerLobby && ((invite || current?.lobby.invite) &&
+      ["join-claim-invite", "set-claim-team-ready", "start-claim-team-match"].includes(action) ||
+      current && action === "start-claim-team-match");
+    function leavePlayerLobby() {
+      const seated = current?.lobby.invite && current.lobby.teamId;
+      if (!isOrganizer && !seated) {
+        onExit();
+        return;
+      }
+      openConfirmDialog({
+        title: isOrganizer ? "Tutup ruang untuk semua pemain?" : "Keluar dari ruang?",
+        body: isOrganizer ? "Undangan ini akan ditutup dan semua pemain keluar dari ruang tunggu."
+          : "Kursimu akan dilepas. Perubahan anggota membatalkan kesiapan tim.",
+        confirmLabel: isOrganizer ? "Tutup ruang" : "Keluar dari ruang",
+        danger: true,
+        onConfirm: async () => {
+          if (await act(isOrganizer ? "close-claim-team-lobby" : "move-claim-invite-player", isOrganizer ? {} : { teamId: null })) {
+            onExit();
+          }
+        },
+      });
+    }
+
+    const body = <>
+      {!playerLobby && <header class="tabletop-header">
         <div><h1>{current?.lobby.invite?.title ?? invite?.title ?? title}</h1><p>{fieldMode ? "Claim the City · GPS kapten" :
-          `Claim the City · Uji privat virtual${room.value ? ` · ${room.value.info.speed}×` : ""}`}</p></div>
+          `Claim the City · Uji privat virtual${current ? ` · ${current.info.speed}×` : ""}`}</p></div>
         <details class="tabletop-menu">
           <summary>Lainnya</summary>
           <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
           <button type="button" class="secondary" onClick={onExit}>Keluar</button>
         </details>
-      </header>
+      </header>}
       {connection.value && <p role="status">{connection.value}</p>}
-      {error.value && <p class="tabletop-error" role="alert">{error.value}</p>}
+      {error.value && !scopedError && <p class="tabletop-error" role="alert">{error.value}</p>}
       {!auth.value && <p role="status">Memeriksa akun…</p>}
       {invite && !current && <JoinClaimTeam teams={invite.teams} busy={busy.value} act={act}
-        accountName={auth.value?.user?.displayName} focus />}
-      {auth.value && !auth.value.authenticated && !current && !invite && (!inviteMode || error.value) && <button type="button" class={inviteMode ? "secondary" : "primary"}
+        accountName={auth.value?.user?.displayName} error={joinError} focus />}
+      {auth.value && !auth.value.authenticated && !current && !invite && !inviteMode && <button type="button" class="primary"
         onClick={() => openAuthModal({ reason: `Masuk dengan akun yang diundang ke ${title}.` })}>Masuk dengan Email</button>}
       {auth.value?.user && !current && !inviteMode && <section>
           <p>Bagikan ID akun ini secara privat kepada {publicMode ? "penyelenggara" : "kreator"} agar dapat dimasukkan ke tim.</p>
@@ -266,25 +316,46 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             busy={busy.value} cardBusy={cardBusy.value} events={history.value} audit={audit.value} />
           : current.lobby.invite
             ? <ClaimInviteLobby lobby={{ ...current.lobby, invite: current.lobby.invite }} info={current.info} busy={busy.value}
-              act={act} accountName={auth.value?.user?.displayName} onClose={onExit}>
+              act={act} accountName={auth.value?.user?.displayName}
+              pending={pendingLobbyAction.value} error={error.value ? { action, message: error.value } : undefined}
+              focusTeam={Boolean(current.lobby.teamId && current.lobby.teamId === focusTeam.value)}>
               <CaptainTransfer lobby={current.lobby} act={act} busy={busy.value} />
             </ClaimInviteLobby>
-            : <Lobby room={current} act={act} busy={busy.value} publicMode={publicMode} />}
+            : <Lobby room={current} act={act} busy={busy.value} publicMode={publicMode}
+              startPending={pendingLobbyAction.value === "start-claim-team-match"}
+              startError={action === "start-claim-team-match" ? error.value : undefined} />}
       </ClaimTeamNames.Provider>}
+    </>;
+
+    return <div class="claim-tabletop" data-testid="claim-tabletop" data-player-lobby={playerLobby || undefined}>
+      {playerLobby ? <PlayerLobby title={lobbyTitle} packId={packId} format="claim-the-city"
+        context={invite && !current ? "Undangan · Pilih tim" :
+          `Ruang tunggu${isOrganizer ? " · Penyelenggara" :
+            current?.lobby.teamId ? current.lobby.isCaptain ? " · Kapten" : " · Anggota" : ""}`}
+        actions={<>
+          <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
+          <button type="button" class="secondary" disabled={busy.value} onClick={leavePlayerLobby}>
+            {isOrganizer ? "Tutup ruang" : current?.lobby.teamId ? "Keluar" : "Tutup"}
+          </button>
+        </>}>{body}</PlayerLobby> : body}
     </div>;
   }
   const unmount = mountPreact(root, () => <TabletopRoom />);
   return () => {
     controller.abort();
     closeAuthModal();
+    if (publicMode) closeLobbyDialog();
     unmount();
   };
 }
 
-function Lobby({ room, act, busy, publicMode }: { room: Room; act: Act; busy: boolean; publicMode: boolean }) {
+function Lobby({ room, act, busy, publicMode, startPending, startError }: {
+  room: Room; act: Act; busy: boolean; publicMode: boolean; startPending?: boolean; startError?: string;
+}) {
   const { lobby } = room;
   const team = lobby.teams.find(team => team.teamId === lobby.teamId);
   const [copied, setCopied] = useState(false);
+  const waiting = lobby.teams.filter(item => !item.ready);
   return <section>
     <h2>Lobi {lobby.teams.length} tim</h2>
     {room.info.ownershipPolicy === "first-claim"
@@ -295,6 +366,7 @@ function Lobby({ room, act, busy, publicMode }: { room: Room; act: Act; busy: bo
       <p>Rencanakan perjalanan saat terang. Cek jam buka, akses dan tarif MRT, KRL atau Transjakarta sebelum berangkat.</p>
       <p>Berhenti di tempat aman sebelum memakai ponsel. Tim boleh beristirahat dan beribadah kapan saja. Waktu tetap berjalan.</p>
     </section>}
+    {publicMode && room.info.startName && <p>Titik kumpul {room.info.startName}.</p>}
     {room.info.mode === "real-gps"
       ? <p>Kapten memulai tantangan dan mengirim jawaban setelah tiba. Jika lokasi tutup atau sudah diklaim, pilih landmark lain.</p>
       : <>
@@ -326,13 +398,22 @@ function Lobby({ room, act, busy, publicMode }: { room: Room; act: Act; busy: bo
       </>}
       {lobby.isCaptain && <button type="button" class="primary" disabled={busy}
         onClick={() => void act("set-claim-team-ready", { ready: !team?.ready })}>{team?.ready ? "Batalkan kesiapan" : "Tim siap"}</button>}
-      {lobby.isOrganizer && <button type="button" class="primary" disabled={busy || lobby.teams.some(team => !team.ready)}
+      {!publicMode && lobby.isOrganizer && <button type="button" class="primary" disabled={busy || waiting.length > 0}
         onClick={() => void act("start-claim-team-match")}>Mulai pertandingan</button>}
-      {lobby.isOrganizer && <button type="button" class="secondary" disabled={busy} onClick={() => {
-        if (window.confirm(publicMode ? "Tutup lobi ini?" : "Tutup lobi ini dan lepaskan draf untuk disunting?")) void act("close-claim-team-lobby");
+      {!publicMode && lobby.isOrganizer && <button type="button" class="secondary" disabled={busy} onClick={() => {
+        if (window.confirm("Tutup lobi ini dan lepaskan draf untuk disunting?")) void act("close-claim-team-lobby");
       }}>Tutup lobi</button>}
     </div>
-    {lobby.isOrganizer && lobby.teams.some(team => !team.ready) && <p role="status">Semua kapten harus menyatakan siap sebelum mulai.</p>}
+    {publicMode && lobby.isOrganizer && <LobbyNextAction
+      label={`${lobby.teams.length - waiting.length} dari ${lobby.teams.length} tim siap`}
+      reason={waiting.length ? `Menunggu kapten ${waiting.map(team => teamName(team.teamId)).join(", ")}.` : "Semua tim siap."}
+      error={startError}>
+      <button type="button" class="primary" disabled={busy || waiting.length > 0}
+        aria-label="Mulai pertandingan" onClick={() => void act("start-claim-team-match")}>
+        {startPending ? "Memulai pertandingan…" : "Mulai pertandingan"}
+      </button>
+    </LobbyNextAction>}
+    {!publicMode && lobby.isOrganizer && waiting.length > 0 && <p role="status">Semua kapten harus menyatakan siap sebelum mulai.</p>}
     <CaptainTransfer lobby={lobby} act={act} busy={busy} />
   </section>;
 }

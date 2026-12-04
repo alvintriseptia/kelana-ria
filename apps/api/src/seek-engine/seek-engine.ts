@@ -683,6 +683,7 @@ export function viewSeekEngineMatch(match: SeekEngineMatch, seatId: string, now:
     canMoveZone: match.phase === "seeking" && match.moveZoneUntil === null,
     regroupPoint: match.regroupPoint,
     turnStartPoint: match.turnStartPoint ?? match.snapshot.startPoint,
+    ...(match.phase === "lobby" && { requireStartCheckIn: match.pack.session.requireStartCheckIn }),
     ...(playPhase && match.seekerPosition ? { seekerPosition: match.seekerPosition } : {}),
     ...(playPhase ? { candidateStationIds: candidateStations(match) } : {}),
     ...(match.deductionResetAt !== undefined ? { deductionResetAt: match.deductionResetAt } : {}),

@@ -34,7 +34,7 @@ function preview(client, roomCode) {
 test("Rulebook invitation previews show display metadata without taking a seat", async t => {
   const client = await listen(t);
   for (const edition of [compact, wide]) {
-    const { format, title } = edition;
+    const { format, title, packId } = edition;
     const host = client();
     const guest = client();
     const { roomCode } = await openRoom(host, edition);
@@ -42,7 +42,7 @@ test("Rulebook invitation previews show display metadata without taking a seat",
     const previewCode = ` ${roomCode.toLowerCase().replace("-", " - ")} `;
     const invite = await preview(guest, previewCode);
     assert.equal(invite.status, 200);
-    assert.deepEqual(invite.body, { status: "open", format, title });
+    assert.deepEqual(invite.body, { status: "open", format, title, packId });
     assert.equal(invite.headers.get("cache-control"), "no-store");
     assert.ok(guest.cookies.has("kelana_rulebook"));
 
@@ -55,7 +55,7 @@ test("Rulebook invitation previews show display metadata without taking a seat",
     assert.equal(joined.status, 200, JSON.stringify(joined.body));
     assert.equal(joined.body.seatId, "seat-2");
     assert.deepEqual(joined.setCookies, []);
-    assert.deepEqual((await preview(guest, roomCode)).body, { status: "member", format, title });
+    assert.deepEqual((await preview(guest, roomCode)).body, { status: "member", format, title, packId });
   }
 });
 
@@ -67,7 +67,7 @@ test("Rulebook invitation previews distinguish missing, full and closed rooms wh
   assert.deepEqual(missing.body, { error: "room-not-found" });
 
   for (const edition of [compact, wide]) {
-    const { format, title } = edition;
+    const { format, title, packId } = edition;
     const host = client();
     const { roomCode, pass } = await openRoom(host, edition);
     for (let seats = 1; seats < pass.maxPlayers; seats++) {
@@ -75,15 +75,15 @@ test("Rulebook invitation previews distinguish missing, full and closed rooms wh
       assert.equal(joined.status, 200, JSON.stringify(joined.body));
     }
 
-    assert.deepEqual((await preview(stranger, roomCode)).body, { status: "full", format, title });
-    assert.deepEqual((await preview(host, roomCode)).body, { status: "member", format, title });
+    assert.deepEqual((await preview(stranger, roomCode)).body, { status: "full", format, title, packId });
+    assert.deepEqual((await preview(host, roomCode)).body, { status: "member", format, title, packId });
 
     const canceled = await host.post(rulebooks, {
       type: "room-action", roomCode, action: { type: "leave", actionId: "cancel-invite-test" },
     });
     assert.equal(canceled.body.room.phase, "canceled");
-    assert.deepEqual((await preview(stranger, roomCode)).body, { status: "closed", format, title });
-    assert.deepEqual((await preview(host, roomCode)).body, { status: "member", format, title });
+    assert.deepEqual((await preview(stranger, roomCode)).body, { status: "closed", format, title, packId });
+    assert.deepEqual((await preview(host, roomCode)).body, { status: "member", format, title, packId });
   }
 
 });
@@ -104,9 +104,9 @@ test("Draft playtest invite previews withhold the title until the caller has a s
   assert.equal(playtest.status, 200, JSON.stringify(playtest.body));
   const { roomCode } = playtest.body;
   assert.deepEqual((await preview(guest, roomCode)).body, { status: "open", format: "hide-and-seek" });
-  assert.deepEqual((await preview(creator, roomCode)).body, { status: "member", format: "hide-and-seek", title });
+  assert.deepEqual((await preview(creator, roomCode)).body, { status: "member", format: "hide-and-seek", title, packId });
   assert.equal((await guest.post(rulebooks, { type: "join-room", roomCode })).status, 200);
-  assert.deepEqual((await preview(guest, roomCode)).body, { status: "member", format: "hide-and-seek", title });
+  assert.deepEqual((await preview(guest, roomCode)).body, { status: "member", format: "hide-and-seek", title, packId });
 });
 
 test("Stored passes identify closed rooms after restart while keeping draft titles private", async t => {
@@ -141,7 +141,7 @@ test("Stored passes identify closed rooms after restart while keeping draft titl
   const invite = await preview(client(), roomCode);
   assert.equal(invite.status, 200);
   assert.deepEqual(invite.body, {
-    status: "closed", format: compact.format, title: compact.title,
+    status: "closed", format: compact.format, title: compact.title, packId: compact.packId,
   });
   assert.deepEqual((await preview(client(), playtestCode)).body, { status: "closed", format: "hide-and-seek" });
 });

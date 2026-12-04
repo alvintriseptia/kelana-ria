@@ -3311,6 +3311,7 @@ export function rulebookStore(
     status: "open" | "member" | "full" | "closed";
     format: RulebookFormat;
     title?: string;
+    packId?: string;
   } | undefined {
     const session = liveRooms.get(roomCode);
     if (!session) {
@@ -3319,7 +3320,7 @@ export function rulebookStore(
       return {
         status: "closed",
         format: pass.format,
-        title: pass.draftPlaytest ? undefined : getRecord(pass.packId, pass.version)?.pack.meta.title,
+        ...(!pass.draftPlaytest && { packId: pass.packId, title: getRecord(pass.packId, pass.version)?.pack.meta.title }),
       };
     }
     const { format, match, pass } = session;
@@ -3327,12 +3328,12 @@ export function rulebookStore(
     const seatId = session.format === "claim-the-city"
       ? authorizedRoomSeat(session, credHash)
       : findSeekEngineSeat(session.match, credHash);
-    const title = !pass.draftPlaytest || seatId ? match.pack.meta.title : undefined;
-    if (seatId) return { status: "member", format, title };
+    const edition = !pass.draftPlaytest || seatId ? { title: match.pack.meta.title, packId: pass.packId } : {};
+    if (seatId) return { status: "member", format, ...edition };
     if (pass.fieldTestId) return undefined;
-    if (match.phase !== "lobby") return { status: "closed", format, title };
-    if (match.seats.length >= pass.maxPlayers) return { status: "full", format, title };
-    return { status: "open", format, title };
+    if (match.phase !== "lobby") return { status: "closed", format, ...edition };
+    if (match.seats.length >= pass.maxPlayers) return { status: "full", format, ...edition };
+    return { status: "open", format, ...edition };
   }
 
   function viewRoom(
