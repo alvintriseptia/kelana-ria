@@ -110,7 +110,8 @@ export function createClaimTeamQueue({
 
   function finish(right: Right, reason: ClaimTeamClaimRightOutcome["reason"], at: number) {
     rights.delete(right.teamId);
-    outcomes.set(right.teamId, { rightId: right.id, landmarkId: right.landmarkId, reason, at });
+    outcomes.set(right.teamId, { rightId: right.id, landmarkId: right.landmarkId, reason, at,
+      ...(reason === "abandoned" ? { wasQueued: right.queued } : {}) });
     record({ activity: "ownership", kind: "right-closed", teamId: right.teamId, landmarkId: right.landmarkId, reason, at });
     const entries = queues.get(right.landmarkId);
     if (entries && right.queued) {
@@ -267,6 +268,7 @@ export function createClaimTeamQueue({
       id: right.id,
       landmarkId: right.landmarkId,
       estimatedWaitMs: unverifiedAhead || presence.status === "unverified" || at + waitMs >= deadline ? null : waitMs,
+      ...(unverifiedAhead ? { blockedByUnverifiedTeam: true as const } : {}),
       presence,
     };
     return right.queued ? { ...common, status: "queued", position: ahead + 1 }

@@ -145,6 +145,7 @@ test("C08 explicit abandon, queue exit and decision expiry preserve earned outco
   assert.equal(f.abandon("b2", b).error, "captain-only");
   assert.equal(f.abandon("b", b, "leave-b").ok, true);
   assert.equal(f.abandon("b", b, "leave-b").ok, true);
+  assert.equal(f.view("b").lastClaimRightOutcome.wasQueued, false);
   assert.equal(f.wait("b", b).error, "claim-right-closed");
   f.at(30 * second);
   assert.equal(f.wait("c", c).error, "claim-right-closed");
@@ -163,6 +164,7 @@ test("C08 explicit abandon, queue exit and decision expiry preserve earned outco
   assert.equal(exit.right("c").id, tail);
   assert.equal(exit.right("c").position, 1);
   assert.equal(exit.view("b").lastClaimRightOutcome.reason, "abandoned");
+  assert.equal(exit.view("b").lastClaimRightOutcome.wasQueued, true);
   assert.equal(exit.view("b").discoveries[0].landmarkId, "L1");
 });
 
@@ -204,6 +206,7 @@ test("C09 a disconnected head keeps its position and re-verification can immedia
   assert.equal(f.ping("b", b, cached).error, "stale-fix");
   assert.deepEqual(f.right("b2").presence, { status: "unverified", graceExpiresAt: epoch + lostAt + minute });
   assert.equal(f.right("c").estimatedWaitMs, null);
+  assert.equal(f.right("c").blockedByUnverifiedTeam, true);
   f.keepPresent(5 * minute, ["c", c]);
   assert.deepEqual(f.owner(), { status: "claimed", ownerTeamId: "A" });
   assert.equal(f.right("b").position, 1);
