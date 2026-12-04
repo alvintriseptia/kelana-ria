@@ -1,0 +1,106 @@
+@font-face {
+  font-family: "Barlow Condensed";
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-800-italic.woff2") format("woff2");
+  font-weight: 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+.player-lobby {
+  --lobby-navy: #112647;
+  --lobby-paper: #fffdf6;
+  --lobby-sand: #f9f3e2;
+  --lobby-ink: #18263b;
+  --lobby-muted: #404d61;
+  --lobby-blue: #184582;
+  --lobby-border: #8995a6;
+  --lobby-active: #e3ecfc;
+  --lobby-yellow: #ffdf60;
+  display: grid; gap: 0; width: min(100%, 620px); min-width: 0; margin-inline: auto;
+  border: 1px solid var(--lobby-border); border-radius: 12px;
+  background: var(--lobby-sand); color: var(--lobby-ink); overflow-wrap: anywhere;
+}
+.player-lobby-hero { overflow: hidden; border-radius: 10px 10px 0 0; }
+.player-lobby-tools:has(+ .player-lobby-hero) + .player-lobby-hero { border-radius: 0; }
+.player-lobby-hero img {
+  width: 100%; aspect-ratio: 3.25; object-fit: cover; display: block;
+}
+.player-lobby.claim-the-city .player-lobby-hero img { object-position: center top; }
+.player-lobby-name, .player-lobby-tools {
+  background: var(--lobby-navy); color: #fffdf4; padding: 10px 14px;
+}
+.player-lobby-name h1, .player-lobby .player-lobby-heading, .player-lobby .claim-lobby-panel h2 {
+  margin: 0; font: italic 800 clamp(1.65rem, 4vw, 2.1rem)/1 "Barlow Condensed", sans-serif;
+}
+.player-lobby-name h1 { font-size: clamp(2rem, 6vw, 3rem); }
+.player-lobby-name p { color: #edf2ff; font-size: .86rem; font-weight: 750; margin: 4px 0 0; }
+.player-lobby-tools {
+  display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap;
+  gap: 8px; border-radius: 10px 10px 0 0;
+}
+.player-lobby-tools > :is(button, .tabletop-menu, .sg-room-menu) { color: var(--lobby-ink); }
+.player-lobby-tools > :is(button, .tabletop-menu, .sg-room-menu) > summary,
+.player-lobby-tools > button { background: var(--lobby-paper); }
+.player-lobby-content, .player-lobby-next { display: grid; min-width: 0; gap: 10px; }
+.player-lobby-content { padding: clamp(9px, 2.5vw, 16px); }
+.player-lobby-content > *, .player-lobby .rb-shell > * { min-width: 0; }
+.player-lobby .rb-shell { max-width: none; padding: 0; }
+.player-lobby .rb-card, .player-lobby .claim-lobby-panel {
+  border-color: var(--lobby-border); background: var(--lobby-paper); color: var(--lobby-ink);
+  box-shadow: none;
+}
+.player-lobby :is(button, input, select, summary) { min-height: 44px; min-width: 0; max-width: 100%; }
+.player-lobby .lobby-invite-card {
+  border-color: var(--lobby-border); background: var(--lobby-active); color: var(--lobby-ink); box-shadow: none;
+}
+.player-lobby .lobby-invite-card :is(button, .lobby-invite-code, .lobby-invite-label) { color: var(--lobby-ink); }
+.player-lobby .lobby-invite-card .lobby-invite-code { overflow-wrap: anywhere; }
+.player-lobby .lobby-invite-card button {
+  background: var(--lobby-paper); border: 1px solid var(--lobby-border); box-shadow: none;
+}
+.player-lobby .lobby-turn-badge { background: var(--lobby-blue); color: #fff; border-radius: 5px; }
+.player-lobby .lobby-seat-main { min-width: 0; }
+.player-lobby .player-lobby-status {
+  background: var(--lobby-paper); border: 1px solid var(--lobby-border); border-radius: 7px;
+  padding: 8px 10px; color: var(--lobby-ink);
+}
+.player-lobby .player-lobby-status p { margin: 0; }
+.player-lobby-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.player-lobby-actions > button { flex: 1 1 138px; overflow-wrap: anywhere; }
+.player-lobby :is(.player-lobby-actions, .player-lobby-join) > .primary {
+  background: var(--lobby-yellow); color: var(--lobby-ink); border: 1px solid #806821;
+  box-shadow: inset 0 -2px #c7a241; border-radius: 6px;
+}
+.player-lobby :is(.player-lobby-actions, .player-lobby-join) > .primary:disabled {
+  opacity: 1; background: #e7ebef; color: #404d61; box-shadow: none; cursor: default;
+}
+.player-lobby .player-lobby-error {
+  border: 1px solid #9b3022; background: #fff3eb; color: #6f2417; padding: 8px 10px; border-radius: 6px;
+}
+.claim-pick-team {
+  position: relative; display: grid; gap: 5px; padding: 0; border: 0; min-width: 0;
+}
+.claim-pick-team legend { padding: 0; font-size: .9rem; font-weight: 750; }
+.player-lobby .claim-team-choice {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px;
+  min-height: 44px; padding: 5px 9px; border: 1px solid var(--lobby-border); border-radius: 6px; cursor: pointer;
+}
+.claim-team-choice input { position: absolute; opacity: 0; pointer-events: none; }
+.claim-team-choice:has(:checked) { background: var(--lobby-active); border-color: var(--lobby-blue); box-shadow: inset 3px 0 var(--lobby-blue); }
+.claim-team-choice:has(:focus-visible) { outline: 3px solid #9b4713; outline-offset: 2px; }
+.claim-team-choice:has(:disabled) { cursor: default; }
+.player-lobby:focus-within :is(h1, h2):focus-visible { outline-offset: 2px; }
+
+.claim-tabletop[data-player-lobby] { padding: 0; }
+.player-lobby .claim-lobby-panel { margin: 0; min-width: 0; }
+.player-lobby .claim-team-choice { display: flex; }
+.player-lobby .claim-lobby-team-summary { overflow-wrap: anywhere; }
+.player-lobby .claim-lobby-team-summary > span { font-size: .86rem; color: var(--lobby-muted); }
+.player-lobby [data-ready="true"] { color: #22502a; }
+.player-lobby .lobby-seat-main small { flex-basis: 100%; color: var(--lobby-muted); }
+.player-lobby .lobby-seat-main .rb-badge { color: var(--lobby-ink); }
+@media (max-width: 360px) {
+  .player-lobby .lobby-seat-controls { flex-basis: 100%; }
+  .player-lobby-content > .rb-shell { padding: 0; }
+}
+.player-lobby .claim-captain-name { font-size: .86rem; color: var(--lobby-muted); margin: 0; }

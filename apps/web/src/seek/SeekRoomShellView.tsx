@@ -10,6 +10,7 @@ import {
   OutdoorReadinessStrip,
   PostMatchActions,
 } from "../lobby-ui";
+import { LobbyNextAction, PlayerLobby } from "../player-lobby";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { DirectionsLink, DistanceMeter, StartPointCard } from "../ui/LocationWidgets";
 import { PhaseCueStrip } from "../ui/PhaseCueStrip";
@@ -36,6 +37,7 @@ export function SeekRoomShellView({
   statusMsg,
   inlineError,
   busy,
+  starting = false,
   copiedCode,
   copiedLink,
   editingName,
@@ -79,6 +81,7 @@ export function SeekRoomShellView({
   statusMsg: string;
   inlineError: SeekInlineError;
   busy: boolean;
+  starting?: boolean;
   copiedCode: boolean;
   copiedLink: boolean;
   editingName: boolean;
@@ -127,13 +130,16 @@ export function SeekRoomShellView({
   }, [editingName]);
 
   if (room.phase === "canceled") {
-    return (
-      <CanceledRoomCard
-        roomCode={room.code}
-        title={room.packMeta.title}
-        fieldFeedback={payload.fieldPlaytest ? { started: room.startedAt !== null } : undefined}
-        onBackToCatalog={onNavigateCatalog}
-      />
+    const result = <CanceledRoomCard
+      roomCode={room.code}
+      title={room.packMeta.title}
+      fieldFeedback={payload.fieldPlaytest ? { started: room.startedAt !== null } : undefined}
+      onBackToCatalog={onNavigateCatalog}
+    />;
+    return isDraftPlaytest(payload) || payload.fieldPlaytest ? result : (
+      <PlayerLobby format="hide-and-seek" title={room.packMeta.title} packId={pass.packId} context="Ruang ditutup">
+        {result}
+      </PlayerLobby>
     );
   }
 
@@ -146,6 +152,18 @@ export function SeekRoomShellView({
   const inviteUrl = `${location.origin}/?play=rulebook-seek&room=${encodeURIComponent(room.code)}`;
   const exitSpec = destructiveExitSpec(payload);
   const isDraft = isDraftPlaytest(payload);
+  const playerLobby = room.phase === "lobby" && !isDraft && !payload.fieldPlaytest;
+  const requiresCheckIn = room.requireStartCheckIn !== false;
+  const now = room.phase === "lobby" ? Math.max(room.now, clockNowSig.value) : room.now;
+  const needsCheckIn = (seat: (typeof room.seats)[number]) => requiresCheckIn && (seat.startVerifiedUntil ?? -Infinity) < now;
+  const pendingCheckIn = seatsOrdered.filter(needsCheckIn);
+  const pendingReady = seatsOrdered.filter(seat => !needsCheckIn(seat) && !seat.ready);
+  const readyCount = seatsOrdered.length - pendingCheckIn.length - pendingReady.length;
+  const canStart = enoughPlayers && readyCount === room.seats.length;
+  const blockedNames = [...pendingCheckIn, ...pendingReady].map(seat => seat.name).join(", ");
+  const startStatus = !enoughPlayers ? `Undang pemain hingga ruang berisi setidaknya ${minPlayers} pemain.`
+    : canStart ? "Semua pemain siap." : `Menunggu ${blockedNames}. Periksa status setiap pemain di urutan sembunyi.`;
+  const selfNeedsCheckIn = ownSeat && needsCheckIn(ownSeat);
 
   const startProximity = evaluateCheckInProximity(
     selfFix,
@@ -170,19 +188,23 @@ export function SeekRoomShellView({
     for (const s of room.seats) seenSeatIdsRef.current.add(s.seatId);
   }, [room.code, room.seats]);
 
-  return (
+  const lobbyMenu = (
+    <SeekRoomMenu
+      payload={payload} busy={busy} onOpenQuickGuide={onOpenQuickGuide} onOpenActivity={() => {}}
+      onRefresh={onRefresh} onNavigateCatalog={onNavigateCatalog} onConfirmLeave={onConfirmLeave}
+    />
+  );
+  const body = (
     <section class="rb-shell" aria-label="Permainan Hide & Seek">
-      <div class="rb-card">
+      <div class={playerLobby ? "player-lobby-meta" : "rb-card"}>
         <div class="sg-room-header">
           <div class="rb-badges">
-            <span class="rb-badge">Kode: {room.code}</span>
-            <span class="rb-badge">{phaseLabels[room.phase]}</span>
-            <span class="rb-badge">
-              Giliran {room.turnNumber}/{room.totalPlannedTurns}
-            </span>
-            <span class="rb-badge">
-              Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}
-            </span>
+            {!playerLobby && <span class="rb-badge">Kode: {room.code}</span>}
+            {!playerLobby && <>
+              <span class="rb-badge">{phaseLabels[room.phase]}</span>
+              <span class="rb-badge">Giliran {room.turnNumber}/{room.totalPlannedTurns}</span>
+              <span class="rb-badge">Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}</span>
+            </>}
             {payload.fieldPlaytest ? (
               <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
             ) : isDraft ? (
@@ -214,26 +236,18 @@ export function SeekRoomShellView({
                 ? Panduan
               </button>
             )}
-            <SeekRoomMenu
-              payload={payload}
-              busy={busy}
-              onOpenQuickGuide={onOpenQuickGuide}
-              onOpenActivity={() => {}}
-              onRefresh={onRefresh}
-              onNavigateCatalog={onNavigateCatalog}
-              onConfirmLeave={onConfirmLeave}
-            />
+            {!playerLobby && lobbyMenu}
           </div>
         </div>
-        <h2>{room.packMeta.title}</h2>
-        {room.phase === "lobby" && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
+        {!playerLobby && <h2>{room.packMeta.title}</h2>}
+        {room.phase === "lobby" && !playerLobby && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
         {isDraft && !payload.fieldPlaytest && (
           <div class="cg-draft-bar-head" data-testid="draft-playtest-bar">
             <DraftStudioLink format="hide-and-seek" pass={pass} />
           </div>
         )}
         {statusMsg && <p role="status">{statusMsg}</p>}
-        <SeekSlotAlert error={inlineError} slot="lobby" />
+        {!playerLobby && <SeekSlotAlert error={inlineError} slot="lobby" />}
         {allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
           <div class="rb-actions">
             <button
@@ -272,28 +286,6 @@ export function SeekRoomShellView({
 
       {room.phase === "lobby" && (
         <div class="rb-card">
-          <PhaseCueStrip
-            cueKey="seek-lobby"
-            cueRevision={cueRevision}
-            onDismiss={onDismissCue}
-          />
-          <OutdoorReadinessStrip
-            fix={selfFix}
-            status={liveLocationStatus}
-            onEnableLocation={onEnableLocation}
-          />
-          <StartPointCard
-            startPoint={room.turnStartPoint}
-            fix={selfFix}
-            checkInRadiusMeters={payload.publicBoard.checkInRadiusMeters}
-            maxGpsAccuracyMeters={payload.publicBoard.maxGpsAccuracyMeters}
-            status={liveLocationStatus}
-            mapExpanded={startMapExpanded}
-            mapHostId="sg-start-minimap"
-            onEnableLocation={onEnableLocation}
-            onToggleMap={onToggleStartMap}
-            onMountMiniMap={onMountStartMiniMap}
-          />
           {payload.fieldPlaytest ? (
             <p>Gunakan tautan undangan dari koordinator untuk bergabung.</p>
           ) : (
@@ -308,9 +300,10 @@ export function SeekRoomShellView({
             />
           )}
           <div class="lobby-team-head">
-            <h3>
-              Kursi Pemain ({room.seats.length}/{pass.maxPlayers})
-            </h3>
+            <div>
+              <h2 class="player-lobby-heading">Urutan sembunyi</h2>
+              <p>Kursi Pemain ({room.seats.length}/{pass.maxPlayers})</p>
+            </div>
             {isHost && seatsOrdered.length >= 2 && (
               <button
                 type="button"
@@ -324,6 +317,7 @@ export function SeekRoomShellView({
               </button>
             )}
           </div>
+          {isHost && seatsOrdered.length >= 2 && <p>Mengubah urutan membatalkan kesiapan semua pemain.</p>}
           <ul class="rb-list" data-testid="seek-turn-list">
             {seatsOrdered.map((s, idx) => {
               const isSelf = s.seatId === room.seatId;
@@ -334,7 +328,11 @@ export function SeekRoomShellView({
                       <span class="lobby-turn-badge">Giliran {idx + 1}</span>
                       <strong>{s.name}</strong>
                       {s.isHost ? " · Host" : ""}
-                      {isSelf ? " · Kamu" : ""} · {s.ready ? "Siap" : "Belum siap"}
+                      {isSelf ? " · Kamu" : ""}
+                      <small>{idx === 0 ? "Penyembunyi pertama" : "Pencari saat giliran pertama"}</small>
+                      <span class="rb-badge" data-ready={!needsCheckIn(s) && s.ready}>
+                        {needsCheckIn(s) ? s.startVerifiedUntil ? "Check-in kedaluwarsa" : "Belum check-in" : s.ready ? "Siap ✓" : "Belum siap"}
+                      </span>
                     </div>
                     <div class="lobby-seat-controls">
                       {isSelf && !editingName && (
@@ -419,60 +417,56 @@ export function SeekRoomShellView({
               );
             })}
           </ul>
+          <PhaseCueStrip
+            cueKey="seek-lobby"
+            cueRevision={cueRevision}
+            onDismiss={onDismissCue}
+          />
+          <OutdoorReadinessStrip
+            fix={selfFix}
+            status={liveLocationStatus}
+            onEnableLocation={onEnableLocation}
+          />
+          <StartPointCard
+            startPoint={room.turnStartPoint}
+            fix={selfFix}
+            checkInRadiusMeters={payload.publicBoard.checkInRadiusMeters}
+            maxGpsAccuracyMeters={payload.publicBoard.maxGpsAccuracyMeters}
+            status={liveLocationStatus}
+            mapExpanded={startMapExpanded}
+            mapHostId="sg-start-minimap"
+            onEnableLocation={onEnableLocation}
+            onToggleMap={onToggleStartMap}
+            onMountMiniMap={onMountStartMiniMap}
+          />
           <SeekSlotAlert error={inlineError} slot="lobby-checkin" />
-          <div class="rb-actions">
-            <button
-              type="button"
-              class={`secondary${startProximity.state === "ready" ? " loc-btn-ready" : ""}`}
-              data-action="sim-start-checkin"
-              disabled={busy}
-              onClick={onStartCheckIn}
-            >
+          <SeekSlotAlert error={inlineError} slot="lobby" />
+          <LobbyNextAction label={`${readyCount} dari ${room.seats.length} pemain siap`}
+            reason={isHost ? startStatus : selfNeedsCheckIn ? "Check-in untuk mengonfirmasi kedatangan." :
+              ownSeat?.ready ? "Menunggu Host memulai…" : "Tandai siap ketika kamu sudah siap bermain."}>
+            {(requiresCheckIn || !playerLobby) && <button type="button"
+              class={selfNeedsCheckIn ? "primary" : `secondary${startProximity.state === "ready" ? " loc-btn-ready" : ""}`}
+              data-action="sim-start-checkin" disabled={busy} onClick={onStartCheckIn}>
               Check-in di {room.turnStartPoint.name}
-            </button>
+            </button>}
             {ownSeat?.ready ? (
-              <button
-                type="button"
-                class="secondary"
-                data-action="unmark-ready"
-                disabled={busy}
-                onClick={onUnmarkReady}
-              >
+              <button type="button" class="secondary" data-action="unmark-ready" disabled={busy} onClick={onUnmarkReady}>
                 Batal Siap
               </button>
             ) : (
-              <button
-                type="button"
-                class="primary"
-                data-action="mark-ready"
-                disabled={busy}
-                onClick={onMarkReady}
-              >
+              <button type="button" class={selfNeedsCheckIn ? "secondary" : "primary"}
+                data-action="mark-ready" disabled={busy || Boolean(selfNeedsCheckIn)} onClick={onMarkReady}>
                 Tandai Siap
               </button>
             )}
-            {isHost ? (
-              <button
-                type="button"
-                class="primary"
-                data-action="start-match"
-                disabled={busy || !enoughPlayers}
-                onClick={onStartMatch}
-              >
-                Mulai Permainan
-              </button>
-            ) : (
-              <span class="lobby-wait-pill" role="status" data-testid="seek-wait-host">
-                Menunggu Host memulai…
-              </span>
-            )}
-          </div>
-          {!enoughPlayers && (
-            <p role="status">
-              Undang pemain hingga ruang berisi setidaknya {minPlayers} pemain.
-            </p>
-          )}
-          {exitSpec && (
+            {isHost && <button type="button" class={ownSeat?.ready && !selfNeedsCheckIn ? "primary" : "secondary"}
+              data-action="start-match" disabled={busy || !canStart} onClick={onStartMatch}
+              aria-label="Mulai Permainan">
+              {starting ? "Memulai permainan…" : "Mulai Permainan"}
+            </button>}
+          </LobbyNextAction>
+          {!isHost && <p data-testid="seek-wait-host">Host akan memulai setelah semua pemain siap.</p>}
+          {exitSpec && !playerLobby && (
             <div class="lobby-footer-exit">
               <button
                 type="button"
@@ -588,4 +582,13 @@ export function SeekRoomShellView({
       </div>
     </section>
   );
+  return playerLobby ? <PlayerLobby format="hide-and-seek" title={room.packMeta.title} packId={pass.packId}
+    context={`Ruang Tunggu · ${isHost ? "Host" : "Pemain"}`}
+    actions={<>
+      {lobbyMenu}
+      {exitSpec && <button type="button" class="secondary" data-action="confirm-leave" data-testid="lobby-leave-btn"
+        disabled={busy} onClick={onConfirmLeave}>{exitSpec.label}</button>}
+    </>}>
+    {body}
+  </PlayerLobby> : body;
 }

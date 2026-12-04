@@ -185,9 +185,8 @@ try {
   await pageCreator.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
   await assertCleanUiCopy(pageCreator, "seek paid lobby");
 
-  const codeMatch = (await pageCreator.textContent("body")).match(/Kode:\s*(RB-[A-F0-9]+)/);
-  assert.ok(codeMatch, "Paid room code should be displayed after Midtrans settlement");
-  const roomCode = codeMatch[1];
+  const roomCode = (await pageCreator.getByTestId("lobby-room-code").innerText()).trim();
+  assert.match(roomCode, /^RB-[A-F0-9]+$/, "Paid room code should be displayed after Midtrans settlement");
 
   // 2. Two guests join the paid room in isolated browser contexts (3 players total under 1 pass!)
   const ctxG2 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block", recordVideo });
@@ -262,7 +261,41 @@ async function refreshSeekRoom(page) {
     await clickAndWaitPost(p, 'button[data-action="sim-start-checkin"]');
     await clickAndWaitPost(p, 'button[data-action="mark-ready"]');
   }
-  await clickAndWaitPost(pageCreator, 'button[data-action="start-match"]');
+  const start = pageCreator.locator('button[data-action="start-match"]');
+  const rejectedStart = Promise.withResolvers();
+  let startRequests = 0;
+  await pageCreator.route("**/api/rulebooks", async route => {
+    if (route.request().method() === "POST" && route.request().postDataJSON().action?.type === "start") {
+      startRequests++;
+      await rejectedStart.promise;
+      await route.fulfill({ status: 409, json: { error: "players-not-ready" } });
+      return;
+    }
+    await route.continue();
+  });
+  try {
+    await start.press("Enter");
+    await pageCreator.getByText("Memulai permainan…", { exact: true }).waitFor();
+    assert.ok(await start.isDisabled());
+    await pageCreator.keyboard.press("Enter");
+  } finally {
+    rejectedStart.resolve();
+  }
+  await pageCreator.locator('[data-error-slot="lobby"][role="alert"]').filter({ hasText: "Belum semua pemain siap" }).waitFor();
+  assert.equal(startRequests, 1);
+  await pageCreator.unroute("**/api/rulebooks");
+  const [acceptedStart] = await Promise.all([
+    pageCreator.waitForResponse(response => response.request().method() === "POST" &&
+      response.request().postDataJSON()?.action?.type === "start"),
+    start.click(),
+  ]);
+  const acceptedRoom = (await acceptedStart.json()).room;
+  assert.equal(acceptedRoom.phase, "head_start");
+  const replayStart = await ctxCreator.request.post(`${baseUrl}/api/rulebooks`, { data: acceptedStart.request().postDataJSON() });
+  assert.ok(replayStart.ok());
+  const replayRoom = (await replayStart.json()).room;
+  assert.equal(replayRoom.startedAt, acceptedRoom.startedAt);
+  assert.equal(replayRoom.turnNumber, 1);
   await pageCreator.waitForFunction(() => document.body.textContent.includes("Waktu Sembunyi"));
   await pageCreator.locator("[data-map-ready=true]").waitFor();
   // #150: Distinct Hider vs Seeker head_start cues
@@ -854,8 +887,8 @@ async function refreshSeekRoom(page) {
     }
   }
   // #142: Hide & Seek Home Gabung Ruang modal, offline SVG QR, Host start gate, turn-order reorder/shuffle, and Host cancel SSE
-  const sHostCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  const sGuestCtx = await browser.newContext({ viewport: { width: 320, height: 640 } });
+  const sHostCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  const sGuestCtx = await browser.newContext({ viewport: { width: 320, height: 640 }, reducedMotion: "reduce" });
   const sHost = await sHostCtx.newPage();
   const sGuest = await sGuestCtx.newPage();
   try {
@@ -882,7 +915,7 @@ async function refreshSeekRoom(page) {
     await sGuest.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
     await sGuest.getByTestId("home-join-room-btn").click();
     await sGuest.fill("#cat-join-code", sCode.toLowerCase());
-    await sGuest.fill("#cat-join-name", "Raka");
+    await sGuest.fill("#cat-join-name", "Raka Pengamat Jalur Kota Panjang");
     await sGuest.getByTestId("join-modal-submit").click();
     await sGuest.getByTestId("seek-turn-list").waitFor();
     assert.equal(await sGuest.locator('button[data-action="start-match"]').count(), 0, "Non-host guest must not see Mulai Permainan in Seek lobby");
@@ -893,10 +926,31 @@ async function refreshSeekRoom(page) {
     await sHost.waitForFunction(() => document.body.textContent.includes("Kursi Pemain (2/4)"));
     const orderBefore = await sHost.locator('[data-testid="seek-turn-list"] > li').evaluateAll((els) => els.map((e) => e.getAttribute("data-seat-row")));
     assert.deepEqual(orderBefore, ["seat-1", "seat-2"]);
+    assert.ok(await contrastRatio(sHost.locator(".player-lobby-name")) >= 4.5);
+    await sHost.screenshot({ path: path.join(results, "seek-player-lobby-390.png") });
+    await sHost.setViewportSize({ width: 1140, height: 850 });
+    assert.ok(await sHost.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await sHost.setViewportSize({ width: 390, height: 844 });
+    assert.ok(await sHost.getByText("Penyembunyi pertama", { exact: true }).isVisible());
+    assert.equal(await sGuest.locator('[data-action="move-turn"]').count(), 0);
+    for (const player of [sHost, sGuest]) {
+      await clickAndWaitPost(player, '[data-action="sim-start-checkin"]');
+      await clickAndWaitPost(player, '[data-action="mark-ready"]');
+    }
+    await sHost.getByText("Semua pemain siap.", { exact: true }).waitFor();
     await sHost.getByTestId("shuffle-turns-btn").click();
+    await sHost.getByText("0 dari 2 pemain siap", { exact: true }).waitFor();
+    assert.equal(await sHost.locator('[data-action="start-match"]').isDisabled(), true);
     await sHost.waitForFunction(() => document.querySelector('[data-testid="seek-turn-list"] > li')?.getAttribute("data-seat-row") === "seat-2");
     await sHost.locator('button[data-action="move-turn"][data-seat="seat-1"][data-dir="-1"]').click();
     await sHost.waitForFunction(() => document.querySelector('[data-testid="seek-turn-list"] > li')?.getAttribute("data-seat-row") === "seat-1");
+
+    now += 120_000;
+    await sHost.reload();
+    await sHost.getByText("Check-in kedaluwarsa", { exact: true }).first().waitFor();
+    assert.ok(await sHost.locator('[data-action="mark-ready"]').isDisabled());
+    await clickAndWaitPost(sHost, '[data-action="sim-start-checkin"]');
+    assert.equal(await sHost.locator('[data-action="mark-ready"]').isDisabled(), false);
 
     // Host cancels room -> Guest sees canceled-room-card live via SSE
     await sHost.getByTestId("lobby-leave-btn").click();

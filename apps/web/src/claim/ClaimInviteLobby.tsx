@@ -1,39 +1,60 @@
 import type { ClaimInviteTeam, ClaimTeamLobbyView, ClaimTeamRoomInfo } from "@kelana-ria/contracts";
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "../guest-name";
+import { LobbyNextAction } from "../player-lobby";
 import { copyToClipboard, LobbyInviteCard, openQrModal } from "../lobby-ui";
 
 type Act = (type: string, fields?: Record<string, unknown>) => Promise<boolean | undefined>;
 type NamedLobby = ClaimTeamLobbyView & { invite: NonNullable<ClaimTeamLobbyView["invite"]> };
 
-export function JoinClaimTeam({ teams, busy, act, accountName, focus }: {
-  teams: ClaimInviteTeam[]; busy: boolean; act: Act; accountName?: string; focus?: boolean;
+export function JoinClaimTeam({ teams, busy, act, accountName, focus, error }: {
+  teams: ClaimInviteTeam[]; busy: boolean; act: Act; accountName?: string; focus?: boolean; error?: string;
 }) {
   const [name, setName] = useState(() => resolveDefaultPlayerName(accountName, ""));
   const [team, setTeam] = useState("");
+  const [validation, setValidation] = useState("");
+  const selected = teams.find(candidate => candidate.teamId === team);
   const input = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (focus) input.current?.focus({ preventScroll: true }); }, [focus]);
+  const teamChoices = useRef<HTMLFieldSetElement>(null);
+  useLayoutEffect(() => { if (focus) input.current?.focus({ preventScroll: true }); }, [focus]);
   return <section class="claim-lobby-panel" aria-labelledby="claim-join-title">
     <h2 id="claim-join-title">Gabung Tim</h2>
-    {teams.length ? <form class="claim-invite-form" onSubmit={async event => {
+    {teams.length ? <form class="claim-invite-form player-lobby-join" onSubmit={async event => {
       event.preventDefault();
-      if (await act("join-claim-invite", { name, teamId: team }) && !accountName) saveRememberedGuestName(name.trim());
+      if (busy) return;
+      if (!selected) {
+        setValidation("Pilih tim yang tersedia.");
+        teamChoices.current?.querySelector("input")?.focus();
+        return;
+      }
+      if (await act("join-claim-invite", { name, teamId: selected.teamId }) && !accountName) {
+        saveRememberedGuestName(name.trim());
+      }
     }}>
       <label>Nama Pemain<input ref={input} value={name} required maxLength={32} autoComplete="nickname"
         onInput={event => setName(event.currentTarget.value)} disabled={busy} /></label>
-      <label>Tim<select value={team} required onChange={event => setTeam(event.currentTarget.value)} disabled={busy}>
-        <option value="">Pilih tim</option>
-        {teams.map(team => <option key={team.teamId} value={team.teamId}>{team.name} · {team.memberCount} pemain</option>)}
-      </select></label>
-      <button type="submit" class="primary" disabled={busy}>{busy ? "Bergabung…" : "Gabung Tim"}</button>
+      <fieldset class="claim-pick-team" disabled={busy} ref={teamChoices}>
+        <legend>Pilih tim</legend>
+        {teams.map(candidate => <label class="claim-team-choice" key={candidate.teamId}>
+          <input type="radio" name="claim-team" value={candidate.teamId}
+            checked={candidate.teamId === selected?.teamId}
+            onChange={() => { setTeam(candidate.teamId); setValidation(""); }} />
+          <strong>{candidate.name}</strong>
+          <span>{candidate.teamId === selected?.teamId ? "✓ Dipilih · " : ""}{candidate.memberCount} pemain</span>
+        </label>)}
+      </fieldset>
+      {(validation || error) && <p class="player-lobby-error" role="alert">{validation || error}</p>}
+      <button type="submit" class="primary" disabled={busy} aria-label="Gabung Tim">
+        {busy ? "Bergabung…" : selected ? `Gabung ${selected.name}` : "Gabung Tim"}
+      </button>
     </form> : <p role="status">Menunggu penyelenggara menambahkan tim. Perbarui ruang untuk melihat tim yang tersedia.</p>}
   </section>;
 }
 
-export function ClaimInviteLobby({ lobby, info, busy, act, accountName, onClose, children }: {
+export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, pending, focusTeam, children }: {
   lobby: NamedLobby; info: ClaimTeamRoomInfo; busy: boolean; act: Act; accountName?: string;
-  onClose: () => void; children: ComponentChildren;
+  error?: { action: string; message: string }; pending?: string; focusTeam?: boolean; children: ComponentChildren;
 }) {
   const { invite, teams, isOrganizer } = lobby;
   const [copiedCode, setCopiedCode] = useState(false);
@@ -44,10 +65,22 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, onClose,
   const requestId = useRef<string | undefined>(undefined);
   const newNameInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
+  const ownHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (focusTeam) ownHeading.current?.focus();
+  }, [focusTeam, lobby.teamId]);
   useEffect(() => { if (adding) newNameInput.current?.focus(); }, [adding]);
   const own = teams.find(team => team.teamId === lobby.teamId);
   const otherTeams = teams.filter(team => team !== own);
-  const canStart = teams.length >= invite.minTeams && teams.every(team => team.ready && team.memberCount >= invite.minTeamSize);
+  const waitingTeams = teams.filter(team => !team.ready || team.memberCount < invite.minTeamSize);
+  const reason = teams.length < invite.minTeams ? `Buat minimal ${invite.minTeams} tim.`
+    : waitingTeams.map(team => team.memberCount < invite.minTeamSize
+      ? `${team.name} butuh ${invite.minTeamSize - team.memberCount} pemain lagi.`
+      : `${team.name} menunggu kapten menyatakan siap.`).join(" ");
+  const canStart = !reason;
+  const joinError = error?.action === "join-claim-invite" ? error.message : undefined;
+  const readyError = error?.action === "set-claim-team-ready" ? error.message : undefined;
+  const startError = error?.action === "start-claim-team-match" ? error.message : undefined;
   const url = location.href;
 
   async function copy(value: string, confirm: (done: boolean) => void) {
@@ -69,36 +102,13 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, onClose,
         }} onShowQr={() => openQrModal({ roomCode: invite.code, inviteUrl: url, title: invite.title })} />
       {shareError && <label>Tautan undangan<input readOnly value={url} onFocus={event => event.currentTarget.select()} /></label>}
     </div>}
-    {own ? <section class="claim-lobby-panel" aria-label="Tim kamu">
-      <h2>{own.name}</h2>
-      <p>{lobby.isCaptain ? "Kamu kapten" : "Kamu anggota"} · {own.memberCount} pemain</p>
-      {lobby.isCaptain && <>
-        <p>Kuasai landmark terbanyak bersama tim. Cek akses dan jam buka, lalu berhenti di tempat aman sebelum memakai GPS atau menjawab tantangan.</p>
-        <button type="button" class="primary" disabled={busy || own.memberCount < invite.minTeamSize}
-          onClick={() => void act("set-claim-team-ready", { ready: !own.ready })}>{own.ready ? "Batalkan kesiapan" : "Tim siap"}</button>
-      </>}
-      <details class="tabletop-menu">
-        <summary>Pindah atau keluar dari tim</summary>
-        {otherTeams.length > 0 && <MovePlayer teams={otherTeams} busy={busy} act={act} />}
-        <button type="button" class="secondary" disabled={busy}
-          onClick={() => void act("move-claim-invite-player", { teamId: null })}>Keluar dari tim</button>
-      </details>
-    </section> : <JoinClaimTeam teams={teams.map(team => ({ ...team, name: team.name ?? team.teamId }))}
-      accountName={accountName} busy={busy} act={act} />}
-
-    {isOrganizer && <section class="claim-lobby-panel" aria-label="Mulai permainan">
-      <p role="status">{canStart ? "Semua tim siap." : `Siapkan minimal ${invite.minTeams} tim dengan ${invite.minTeamSize} pemain per tim. Setiap kapten perlu menyatakan siap.`}</p>
-      <button type="button" class="primary" disabled={busy || !canStart}
-        onClick={() => void act("start-claim-team-match")}>Mulai pertandingan</button>
-    </section>}
-
     <section class="claim-lobby-panel" aria-labelledby="claim-lobby-teams">
       <div class="claim-lobby-team-summary">
         <h2 id="claim-lobby-teams">Tim di Ruang</h2>
         <span>{teams.length} tim · {teams.reduce((total, team) => total + team.memberCount, 0)} pemain</span>
       </div>
       {isOrganizer && <>
-        <p>Disarankan 2–4 tim dengan 2–3 pemain per tim untuk 13 landmark. Untuk rombongan besar, beberapa ruang memberi setiap tim lebih banyak pilihan landmark.</p>
+        <p>Memindahkan pemain atau mengganti kapten membatalkan kesiapan tim yang berubah.</p>
         {adding ? <form class="claim-invite-form" onSubmit={async event => {
           event.preventDefault();
           requestId.current ??= crypto.randomUUID();
@@ -129,12 +139,16 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, onClose,
         {teams.map(team => {
           const roster = lobby.roster.find(item => item.teamId === team.teamId);
           const label = team.name ?? team.teamId;
+          const captainName = roster && invite.names[roster.captainId];
           const status = team.memberCount < invite.minTeamSize
             ? `Butuh ${invite.minTeamSize - team.memberCount} pemain lagi` : team.ready ? "Siap" : "Menunggu kapten";
           return <li key={team.teamId}>
             <div class="claim-lobby-team-summary">
-              <strong>{label}{team === own && <small> · Tim kamu</small>}</strong>
-              <span>{team.memberCount} pemain · {status}</span>
+              <div>
+                <strong>{label}{team === own && <small> · Tim kamu</small>}</strong>
+                {captainName && <p class="claim-captain-name">Kapten {captainName}</p>}
+              </div>
+              <span data-ready={team.ready}>{team.memberCount} pemain · {team.ready ? "✓ " : ""}{status}</span>
             </div>
             {(isOrganizer || roster) && <TeamDetails lobby={lobby} team={team} roster={roster} busy={busy} act={act} />}
           </li>;
@@ -143,16 +157,46 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, onClose,
       {children}
     </section>
 
+    {own ? <section class="claim-lobby-panel" aria-label="Tim kamu">
+      <h2 ref={ownHeading} tabIndex={-1}>{own.name}</h2>
+      <p role="status">{lobby.isCaptain ? "Kamu kapten" : "Kamu anggota"} · {own.memberCount} pemain</p>
+      {lobby.isCaptain && <>
+        <p>Kuasai landmark terbanyak bersama tim. Cek akses dan jam buka, lalu berhenti di tempat aman sebelum memakai GPS atau menjawab tantangan.</p>
+        <LobbyNextAction reason={own.memberCount < invite.minTeamSize
+          ? `Tambahkan ${invite.minTeamSize - own.memberCount} pemain sebelum menyatakan siap.` : undefined}
+          error={readyError}>
+          <button type="button" class="primary" disabled={busy || own.memberCount < invite.minTeamSize}
+            onClick={() => void act("set-claim-team-ready", { ready: !own.ready })}>{own.ready ? "Batalkan kesiapan" : "Tim siap"}</button>
+        </LobbyNextAction>
+      </>}
+      <details class="tabletop-menu">
+        <summary>Pindah atau keluar dari tim</summary>
+        {otherTeams.length > 0 && <MovePlayer teams={otherTeams} busy={busy} act={act} />}
+        <button type="button" class="secondary" disabled={busy}
+          onClick={() => void act("move-claim-invite-player", { teamId: null })}>Keluar dari tim</button>
+      </details>
+    </section> : <JoinClaimTeam teams={teams.map(team => ({ ...team, name: team.name ?? team.teamId }))}
+      accountName={accountName} busy={busy} act={act} error={joinError} />}
+
+    {isOrganizer ? <LobbyNextAction
+      label={`${teams.length - waitingTeams.length} dari ${teams.length} tim siap`}
+      reason={reason || "Semua tim siap."} error={startError}>
+      <button type="button" class="primary" disabled={busy || !canStart}
+        aria-label="Mulai pertandingan" onClick={() => void act("start-claim-team-match")}>
+        {pending === "start-claim-team-match" ? "Memulai pertandingan…" : "Mulai pertandingan"}
+      </button>
+    </LobbyNextAction> : <p role="status">Menunggu penyelenggara memulai pertandingan.</p>}
+
     <section class="claim-lobby-panel" aria-label="Persiapan pertandingan">
       <details class="tabletop-menu">
         <summary>Aturan dan panduan keberangkatan</summary>
-        <p>Kuasai landmark terbanyak. Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan.</p>
+        <p>{info.ownershipPolicy === "first-claim"
+          ? "Kuasai landmark terbanyak. Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan."
+          : "Kuasai landmark terbanyak. Penemuan unik menjadi penentu jika seri."}</p>
         {info.briefing && <p>Tim boleh berangkat dari lokasi masing-masing. Waktu berjalan selama {info.briefing.durationMs / 3_600_000} jam sejak pertandingan dimulai.</p>}
+        {info.startName && <p>Titik kumpul {info.startName}.</p>}
         <p>Cek akses, jam buka, dan tarif perjalanan. Berhenti di tempat aman sebelum memakai ponsel. Kapten menggunakan GPS saat bermain.</p>
       </details>
-      {isOrganizer ? <button type="button" class="secondary" disabled={busy} onClick={async () => {
-        if (window.confirm("Tutup lobi ini?") && await act("close-claim-team-lobby")) onClose();
-      }}>Tutup lobi</button> : <p role="status">Menunggu penyelenggara memulai pertandingan.</p>}
     </section>
   </>;
 }

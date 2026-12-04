@@ -36,7 +36,7 @@ function JoinRoomModal({
   const codeDraft = useSignal("");
   const nameDraft = useSignal(resolveDefaultPlayerName(authState?.user?.displayName, ""));
   const joining = useSignal(false);
-  const modalError = useSignal<{ message: string; tone: PlayerErrorTone } | null>(null);
+  const modalError = useSignal<{ message: string; tone: PlayerErrorTone; field?: "name" } | null>(null);
   const codeInputRef = useRef<HTMLInputElement | null>(null);
   const submitAbortRef = useRef<AbortController | null>(null);
 
@@ -80,7 +80,7 @@ function JoinRoomModal({
         );
         if (requestAbort.signal.aborted) return;
         if (!ok || !data.invitation) {
-          modalError.value = { message: "Undangan tidak tersedia. Periksa kode atau minta tautan baru.", tone: "warn" };
+          modalError.value = { message: "Kode undangan tidak tersedia atau sudah kedaluwarsa. Periksa kode atau minta tautan baru.", tone: "warn" };
           return;
         }
         const href = tabletopLink(data.invitation, true);
@@ -104,7 +104,8 @@ function JoinRoomModal({
           { error: data.error ?? "room-not-found", status },
           { surface: "lobby", action: "join-room", target: normalizedCode },
         );
-        modalError.value = { message: resolved.message, tone: resolved.tone };
+        modalError.value = { message: resolved.message, tone: resolved.tone,
+          ...(resolved.code === "invalid-seat-name" && { field: "name" }) };
         return;
       }
       if (!authState?.authenticated) saveRememberedGuestName(chosenName);
@@ -130,6 +131,13 @@ function JoinRoomModal({
   }
 
   const err = modalError.value;
+  const errorNode = err && (
+    <p id="join-room-error" class={`pt-inline-alert pt-inline-alert--${err.tone}`} role="alert"
+      aria-atomic="true" data-testid="join-modal-alert">
+      <span class="pt-inline-alert-mark" aria-hidden="true">{toneIcons[err.tone]}</span>
+      <span>{err.message}</span>
+    </p>
+  );
   return (
     <Dialog
       titleId="cat-join-title"
@@ -142,19 +150,6 @@ function JoinRoomModal({
       <p class="cat-modal-note">
         Masukkan kode undangan dari penyelenggara.
       </p>
-      {err && (
-        <p
-          class={`pt-inline-alert pt-inline-alert--${err.tone}`}
-          role="alert"
-          aria-atomic="true"
-          data-testid="join-modal-alert"
-        >
-          <span class="pt-inline-alert-mark" aria-hidden="true">
-            {toneIcons[err.tone]}
-          </span>
-          <span>{err.message}</span>
-        </p>
-      )}
       <form class="cat-modal-form" data-join-form onSubmit={(event) => void handleSubmit(event)}>
         <label class="cat-modal-field">
           <span>Kode Ruang</span>
@@ -175,8 +170,10 @@ function JoinRoomModal({
               codeDraft.value = cleaned;
               if (input.value !== cleaned) input.value = cleaned;
             }}
+            aria-describedby={err && !err.field ? "join-room-error" : undefined}
           />
         </label>
+        {!err?.field && errorNode}
         {!codeDraft.value.startsWith("C-") && <label class="cat-modal-field">
           <span>Nama Pemain</span>
           <input
@@ -190,8 +187,10 @@ function JoinRoomModal({
             onInput={(event) => {
               nameDraft.value = event.currentTarget.value;
             }}
+            aria-describedby={err?.field ? "join-room-error" : undefined}
           />
         </label>}
+        {err?.field && errorNode}
         <div class="cat-modal-actions">
           <button
             type="button"
