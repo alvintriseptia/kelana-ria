@@ -91,6 +91,10 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
   const info: ClaimTeamRoomInfo = state.tabletop
     ? { mode: state.sandbox ? "sandbox" : "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
+  if (state.organizerId !== undefined) {
+    info.title = state.pack.meta.title;
+    if (state.pack.session.startPolicy !== "dispersed") info.startName = state.snapshot.startPoint.name;
+  }
   if (state.pack.session.ownershipPolicy === "first-claim") info.ownershipPolicy = "first-claim";
   if (state.pack.session.startPolicy === "dispersed") {
     info.briefing = { startPolicy: "dispersed", durationMs: state.pack.session.durationMs };

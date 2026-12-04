@@ -557,6 +557,8 @@ export type ClaimTabletopManifestInput = {
   challenges?: { landmarkId: string; durationMs: number; successProbability: number }[];
 };
 export type ClaimTeamRoomInfo = {
+  title?: string;
+  startName?: string;
   ownershipPolicy?: ClaimTeamOwnershipPolicy;
   briefing?: { startPolicy: "dispersed"; durationMs: number };
 } & (

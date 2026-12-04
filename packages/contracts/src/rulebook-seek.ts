@@ -195,6 +195,7 @@ export type SeekEngineRoomView = {
   canMoveZone: boolean;
   regroupPoint: { id: string; name: string; latitude: number; longitude: number } | null;
   turnStartPoint: SeekBoardPoint;
+  requireStartCheckIn?: boolean;
   seekerPosition?: GeoCoordinate & { at: number; seatId: string; stationId?: string };
   candidateStationIds?: string[];
   deductionResetAt?: number;
