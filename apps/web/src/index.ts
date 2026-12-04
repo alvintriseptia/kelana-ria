@@ -35,7 +35,7 @@ function openRoom(format: "claim-the-city" | "hide-and-seek", code: string) {
     play: format === "hide-and-seek" ? "rulebook-seek" : "rulebook-claim",
     room: code,
   });
-  history.pushState({ fromCatalog: true }, "", `/?${query}`);
+  history.pushState({ resumeRoom: code }, "", `/?${query}`);
   void showRoute();
 }
 
@@ -225,7 +225,8 @@ async function showRoute(focusHeading = false) {
   }
 
   const roomCode = params.get("room");
-  if (roomCode === null || rulebookStudio || claimTabletop) {
+  const resume = params.get("resume") === "1" || history.state?.resumeRoom === roomCode;
+  if (roomCode === null || resume || rulebookStudio || claimTabletop) {
     await mountGame(mode);
     return;
   }
@@ -246,7 +247,7 @@ async function showRoute(focusHeading = false) {
         params.set("room", code);
         params.delete("launch");
         params.delete("pack");
-        history.replaceState(history.state, "", url);
+        history.replaceState({ ...history.state, resumeRoom: code }, "", url);
         void mountGame(selected);
       },
       cancel: returnToSetup,

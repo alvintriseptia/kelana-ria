@@ -31,6 +31,7 @@ function roomHref(format: RulebookFormat, room: string) {
     new URLSearchParams({
       play: format === "hide-and-seek" ? "rulebook-seek" : "rulebook-claim",
       room,
+      resume: "1",
     })
   );
 }

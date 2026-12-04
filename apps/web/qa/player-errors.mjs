@@ -492,6 +492,22 @@ try {
     await guest.close();
   }
 
+  // Resume treats an expired session as a sign-in gate. A public invitation still uses admission.
+  const expiredSession = await browser.newContext(phone);
+  try {
+    const page = await expiredSession.newPage();
+    for (const mode of ["rulebook-claim", "rulebook-seek"]) {
+      const path = `${baseUrl}/?play=${mode}&room=EXPIRED`;
+      await page.goto(`${path}&resume=1`);
+      await page.getByRole("button", { name: "Masuk dengan Email" }).waitFor();
+      assert.equal(await page.locator(".play-board-shell").count(), 0);
+      await page.goto(path);
+      await page.getByRole("heading", { name: "Undangan Ruang" }).waitFor();
+    }
+  } finally {
+    await expiredSession.close();
+  }
+
   // The browser fixture exercises the public catalog projection without opening Snap.
   const paymentContext = await browser.newContext(phone);
   try {
