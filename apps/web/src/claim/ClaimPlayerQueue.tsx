@@ -30,7 +30,7 @@ export function claimQueueOutcomeLabel(outcome: ClaimTeamClaimRightOutcome) {
   return outcome.wasQueued ? "Tim keluar dari antrean" : "Tim memilih lanjut eksplorasi";
 }
 
-function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck) {
+function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck, checkNowOnMount: boolean) {
   const [status, setStatus] = useState<{ id: string; pending: boolean; error?: string }>();
   const checkNow = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
@@ -60,13 +60,13 @@ function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck
     checkNow.current = () => void run(true);
     document.addEventListener("visibilitychange", wake, { signal });
     window.addEventListener("online", wake, { signal });
-    timer = window.setTimeout(() => void run(), checkIntervalMs);
+    timer = window.setTimeout(() => void run(), checkNowOnMount ? 0 : checkIntervalMs);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
       checkNow.current = undefined;
     };
-  }, [rightId, renew]);
+  }, [rightId, renew, checkNowOnMount]);
   return {
     check: () => checkNow.current?.(),
     pending: status?.id === rightId && Boolean(status?.pending),
@@ -74,11 +74,12 @@ function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck
   };
 }
 
-export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, headingRef: title, ownershipLabel, duration,
+export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, roundEnded, headingRef: title, ownershipLabel, duration,
   error, decide, refresh, renew, onOpen, onCloseDetail, onDismiss }: {
   team: ClaimTeamChallengeView;
   now: number;
   busy: boolean;
+  connected: boolean;
   detailOpen: boolean;
   roundEnded: boolean;
   headingRef: RefObject<HTMLHeadingElement | null>;
@@ -102,7 +103,7 @@ export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, head
   const openButton = useRef<HTMLButtonElement>(null);
   const waiting = right?.status === "queued";
   const captain = team.isCaptain && !roundEnded;
-  const location = useQueuePresence(captain && waiting ? right.id : undefined, renew);
+  const location = useQueuePresence(captain && waiting && connected ? right.id : undefined, renew, right?.presence.status === "unverified");
   const point = team.landmarks.find(item => item.id === (right?.landmarkId ?? outcome?.landmarkId));
   const protection = point?.ownership.status === "protected" ? point.ownership.protectedUntil : undefined;
   const owner = point && "ownerTeamId" in point.ownership ? point.ownership.ownerTeamId : undefined;
@@ -234,7 +235,7 @@ export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, head
       </div> : !waiting && <p>Kapten memilih langkah tim.</p>}
       {waiting && captain && (detailOpen || grace !== undefined || location.error) && <div class="tabletop-actions">
         <button type="button" class="secondary"
-          disabled={location.pending} onClick={location.check}>{location.pending ? "Memeriksa lokasi…" : "Periksa lokasi"}</button>
+          disabled={!connected || location.pending} onClick={location.check}>{location.pending ? "Memeriksa lokasi…" : "Periksa lokasi"}</button>
         {detailOpen && !pending && !confirming && <button type="button" class="secondary" ref={leaveButton}
           disabled={busy} onClick={() => setLeaveId(right.id)}>Keluar dari antrean</button>}
       </div>}

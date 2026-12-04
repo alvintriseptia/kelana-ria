@@ -5,7 +5,7 @@ export interface ActiveRoomSnapshot {
   stateRev: number;
 }
 
-export type RoomConnectionState = "connected" | "polling" | "offline";
+export type RoomConnectionState = "connected" | "checking" | "offline";
 
 export interface RoomEventBridgeOptions {
   signal: AbortSignal;
@@ -23,6 +23,10 @@ export interface RoomEventBridgeOptions {
 export interface RoomEventBridge {
   sync: () => void;
   markSynced: () => void;
+  markUnavailable: () => void;
+  beginRead: () => number;
+  retry: () => void;
+  getRecoveryEpoch: () => number;
   destroy: () => void;
   isConnected: () => boolean;
   getConnectionState: () => RoomConnectionState;
@@ -53,6 +57,8 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
   let deferredRev = 0;
   let lastSyncAt = Date.now();
   let nextReconnectAt = 0;
+  let recoveryEpoch = 0;
+  let needsSync = typeof navigator !== "undefined" && !navigator.onLine;
   let networkOnline = typeof navigator === "undefined" ? true : navigator.onLine;
   let connectionState: RoomConnectionState = networkOnline ? "connected" : "offline";
   const isOnline = () => networkOnline && navigator.onLine;
@@ -73,13 +79,31 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
     if (nextState) setConnectionState(nextState);
   }
 
+  function requireSync(state: RoomConnectionState) {
+    recoveryEpoch++;
+    needsSync = true;
+    setConnectionState(state);
+  }
+
+  function markUnavailable() {
+    requireSync("offline");
+  }
+
+  function beginRead() {
+    if (needsSync && isOnline()) setConnectionState("checking");
+    return recoveryEpoch;
+  }
+
   function triggerSync() {
     if (signal.aborted || syncInFlight || isBusy() || document.hidden || !isOnline()) return;
     if (!getActiveRoom()) return;
     syncInFlight = true;
     lastSyncAt = Date.now();
+    const epoch = beginRead();
     void onSync()
-      .catch(() => {})
+      .catch(() => {
+        if (!signal.aborted && epoch === recoveryEpoch) markUnavailable();
+      })
       .finally(() => {
         syncInFlight = false;
         if (signal.aborted) return;
@@ -125,14 +149,14 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
       if (source !== es || signal.aborted) return;
       connected = true;
       nextReconnectAt = 0;
-      setConnectionState("connected");
+      if (needsSync) triggerSync();
     });
 
     es.addEventListener("rev", (event) => {
       if (source !== es || signal.aborted) return;
       connected = true;
       nextReconnectAt = 0;
-      setConnectionState("connected");
+      if (needsSync) triggerSync();
       let rev = 0;
       try {
         const parsed = JSON.parse((event as MessageEvent<string>).data) as { stateRev?: unknown; revision?: unknown };
@@ -159,8 +183,8 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
       if (source !== es || signal.aborted) return;
       connected = true;
       nextReconnectAt = 0;
-      setConnectionState("connected");
-      if (!onPresence) return;
+      if (needsSync) triggerSync();
+      if (needsSync || !onPresence) return;
       try {
         const parsed = JSON.parse((event as MessageEvent<string>).data) as {
           positions?: ClaimSeatPosition[];
@@ -182,9 +206,14 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
     es.addEventListener("error", () => {
       if (source !== es || signal.aborted) return;
       connected = false;
-      setConnectionState(isOnline() ? "polling" : "offline");
+      if (isOnline()) {
+        if (!needsSync) requireSync("checking");
+        triggerSync();
+      } else if (connectionState !== "offline") {
+        markUnavailable();
+      }
       if (es.readyState === EventSource.CLOSED) {
-        closeSource(isOnline() ? "polling" : "offline");
+        closeSource();
         nextReconnectAt = Date.now() + reconnectBackoffMs;
       }
     });
@@ -193,7 +222,7 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
   function sync() {
     ensureStream(false);
     const active = getActiveRoom();
-    if (active && deferredRev > active.stateRev && !isBusy() && !syncInFlight && isOnline()) {
+    if (active && (needsSync || deferredRev > active.stateRev) && !isBusy() && !syncInFlight && isOnline()) {
       deferredRev = 0;
       triggerSync();
     }
@@ -201,13 +230,16 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
 
   function markSynced() {
     lastSyncAt = Date.now();
+    if (!isOnline()) return;
+    needsSync = false;
+    setConnectionState("connected");
     sync();
   }
 
   window.addEventListener("online", () => {
     networkOnline = true;
     if (signal.aborted || document.hidden) return;
-    setConnectionState("polling");
+    requireSync("checking");
     nextReconnectAt = 0;
     ensureStream(true);
     triggerSync();
@@ -215,7 +247,8 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
 
   window.addEventListener("offline", () => {
     networkOnline = false;
-    closeSource("offline");
+    markUnavailable();
+    closeSource();
   }, { signal });
 
   document.addEventListener("visibilitychange", () => {
@@ -225,6 +258,7 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
       return;
     }
     if (isOnline()) {
+      requireSync("checking");
       nextReconnectAt = 0;
       ensureStream(true);
       triggerSync();
@@ -241,7 +275,7 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
     if (!source && Date.now() >= nextReconnectAt) {
       ensureStream(false);
     }
-    const interval = connected ? heartbeatMs : fallbackPollMs;
+    const interval = connected && !needsSync ? heartbeatMs : fallbackPollMs;
     if (!isBusy() && !syncInFlight && Date.now() - lastSyncAt >= interval - 100) {
       triggerSync();
     }
@@ -257,6 +291,10 @@ export function createRoomEventBridge(options: RoomEventBridgeOptions): RoomEven
   return {
     sync,
     markSynced,
+    markUnavailable,
+    beginRead,
+    retry: triggerSync,
+    getRecoveryEpoch: () => recoveryEpoch,
     destroy,
     isConnected: () => connected,
     getConnectionState: () => connectionState,

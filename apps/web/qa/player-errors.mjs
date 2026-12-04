@@ -406,6 +406,7 @@ try {
       if (cardAttempts.length === 2) return route.fulfill({ status: 500, json: { error: "SQLITE_BUSY: database locked" } });
       const realReply = await route.fetch();
       assert.equal(realReply.status(), 200, await realReply.text());
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
       return route.abort("failed");
     });
 
@@ -438,27 +439,49 @@ try {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await resetAlertLog(page);
     await playCard.press("Enter");
-    await toast.filter({ hasText: "kendala sementara di server" }).waitFor();
-    assertNoRawErrorLeaks(await toast.innerText(), "Unexpected HTTP 500 toast");
-    assert.equal((await readAlertLog(page)).length, 1);
-    assert.equal(await toast.evaluate((el) => getComputedStyle(el).animationName), "none");
-    assert.equal(await playCard.evaluate((el) => el === document.activeElement), true);
-    await page.keyboard.press("Escape");
-    await toast.waitFor({ state: "hidden" });
+    const recovery = page.locator(".room-recovery").getByRole("status");
+    await recovery.filter({ hasText: "Aksi terakhir belum tercatat" }).waitFor();
+    assert.ok(await playCard.isEnabled());
 
     await resetAlertLog(page);
-    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await playCard.click();
-    await toast.filter({ hasText: "Koneksi terganggu" }).waitFor();
-    assert.equal((await readAlertLog(page)).length, 1);
-    await Promise.all([
-      page.waitForResponse((reply) => new URL(reply.url()).pathname === new URL(roomUrl).pathname &&
-        reply.request().method() === "GET" && reply.status() === 200),
-      page.evaluate(() => window.dispatchEvent(new Event("online"))),
-    ]);
+    await recovery.filter({ hasText: "Sambungan terputus" }).waitFor();
+    assert.equal(await playCard.isDisabled(), true);
+    const timer = page.locator(".sg-timer");
+    const lastTimer = await timer.innerText();
+    assert.equal(await timer.getAttribute("aria-label"), "Waktu terakhir diterima");
+    assert.equal(await page.getByRole("button", { name: "Riwayat", exact: true }).isEnabled(), true);
+    assert.equal(await toast.count(), 0, "The recovery region is the only announcement for a lost acknowledgement");
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.screenshot({ path: path.join(results, "seek-recovery-offline-390.png") });
+
+    const beforeFirstCheck = Promise.withResolvers();
+    const releaseFirstCheck = Promise.withResolvers();
+    let reads = 0;
+    await page.route(url => url.pathname === new URL(roomUrl).pathname && url.searchParams.has("action"), async route => {
+      if (++reads === 1) {
+        beforeFirstCheck.resolve();
+        await releaseFirstCheck.promise;
+      }
+      await route.continue();
+    });
+    try {
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await beforeFirstCheck.promise;
+      await recovery.filter({ hasText: "Memeriksa ruang dan aksi terakhir" }).waitFor();
+      assert.equal(await playCard.isDisabled(), true);
+      assert.equal(await timer.innerText(), lastTimer);
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    } finally {
+      releaseFirstCheck.resolve();
+    }
+    await recovery.filter({ hasText: "Sambungan terputus" }).waitFor();
+    assert.equal(await playCard.isDisabled(), true);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await recovery.filter({ hasText: "Aksi terakhir diterima" }).waitFor();
     await playCard.waitFor({ state: "hidden" });
     await toast.waitFor({ state: "hidden" });
-    assert.equal((await readAlertLog(page)).length, 1, "Reconnect does not repeat the alert");
+    assert.equal(cardAttempts[1].actionId, cardAttempts[2].actionId);
     assert.equal(cardAttempts.length, 3, "Reconnect does not send a duplicate play");
     const finalRoom = await readRoom();
     assert.equal(finalRoom.deck.currentHandLimit, deck.currentHandLimit + 1);
@@ -467,6 +490,22 @@ try {
   } finally {
     await host.close();
     await guest.close();
+  }
+
+  // Resume treats an expired session as a sign-in gate. A public invitation still uses admission.
+  const expiredSession = await browser.newContext(phone);
+  try {
+    const page = await expiredSession.newPage();
+    for (const mode of ["rulebook-claim", "rulebook-seek"]) {
+      const path = `${baseUrl}/?play=${mode}&room=EXPIRED`;
+      await page.goto(`${path}&resume=1`);
+      await page.getByRole("button", { name: "Masuk dengan Email" }).waitFor();
+      assert.equal(await page.locator(".play-board-shell").count(), 0);
+      await page.goto(path);
+      await page.getByRole("heading", { name: "Undangan Ruang" }).waitFor();
+    }
+  } finally {
+    await expiredSession.close();
   }
 
   // The browser fixture exercises the public catalog projection without opening Snap.

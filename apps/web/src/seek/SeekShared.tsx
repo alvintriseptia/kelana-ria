@@ -46,11 +46,13 @@ export function SeekSlotAlert({
 export function SeekDeadline({
   deadline,
   clockNowSig,
+  now,
   className,
   ariaLabel,
 }: {
   deadline: number;
-  clockNowSig: Signal<number>;
+  clockNowSig?: Signal<number>;
+  now?: number;
   className?: string;
   ariaLabel?: string;
 }) {
@@ -60,7 +62,7 @@ export function SeekDeadline({
       aria-label={ariaLabel}
       data-deadline={String(deadline)}
     >
-      {clockText(deadline - clockNowSig.value)}
+      {clockText(deadline - (clockNowSig?.value ?? now ?? deadline))}
     </span>
   );
 }

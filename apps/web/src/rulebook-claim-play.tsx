@@ -1,6 +1,9 @@
+import { createRoomRecovery } from "./room-recovery";
+import { RoomRecoveryStatus } from "./ui/RoomRecoveryStatus";
 import { reportFieldDeviceError } from "./field-metrics-client";
 import type { FieldExit } from "./field-feedback-entry";
 import type {
+  RulebookRoomActionReceipt,
   ClaimEngineRoomView,
   ClaimSeatPosition,
   GeoCoordinate,
@@ -172,8 +175,12 @@ function ClaimPlayApp({
   const claimMapHostRef = useRef<HTMLElement | null>(null);
   const refreshSeqRef = useRef(0);
   const serverOffsetRef = useRef(0);
+  const lastServerNow = useRef(0);
   const photoDraftsRef = useRef(new Map<string, PhotoDraftState>());
   const photoDraftSeqRef = useRef(0);
+  const [recovery] = useState(createRoomRecovery);
+  const restoreFailure = useSignal<"retry" | "sign-in" | "unavailable">();
+  const restoredRoomRef = useRef<ClaimEngineRoomView | undefined>(undefined);
   const pendingActionRef = useRef<PendingClaimAction | null>(null);
   const pendingEffectsRef = useRef<RoomActivityEvent[]>([]);
   const lastProcessedActivityKeyRef = useRef("");
@@ -654,40 +661,36 @@ function ClaimPlayApp({
 
   function clearPendingAction(persistKey?: string) {
     pendingActionRef.current = null;
+    recovery.forget();
     if (persistKey) writeSessionId(persistKey);
   }
 
-  function reconcilePendingAction(room: ClaimEngineRoomView) {
+  function reconcilePendingAction(room: ClaimEngineRoomView, receipt?: RulebookRoomActionReceipt) {
+    if (!receipt) return;
     const pending = pendingActionRef.current;
-    if (!pending) return;
-    const { kind, cardInstanceId, landmarkId, offerId } = pending;
-    let resolvedOnServer = false;
-    if (kind === "play-card" && cardInstanceId) {
-      resolvedOnServer = !room.ownHand.some((card) => card.instanceId === cardInstanceId);
-      if (resolvedOnServer && selectedCardIdSig.value === cardInstanceId) {
-        selectedCardIdSig.value = "";
-      }
-    } else if (kind === "choose-claim-reward" && offerId) {
-      resolvedOnServer = room.ownClaimReward?.offerId !== offerId;
-    } else if (kind === "check-in-landmark" && landmarkId) {
-      resolvedOnServer = room.ownActiveAttempt?.landmarkId === landmarkId;
-    } else if (kind === "start") {
-      resolvedOnServer = room.phase !== "lobby";
-    } else if (kind === "ready") {
-      resolvedOnServer = room.seats.some((seat) => seat.seatId === room.seatId && seat.ready);
-    } else if (kind === "check-in-start") {
-      resolvedOnServer = room.seats.some(
-        (seat) => seat.seatId === room.seatId && seat.startVerifiedUntil !== null,
-      );
-    } else if ((kind === "bail-challenge" || kind === "submit-challenge") && landmarkId) {
-      resolvedOnServer = room.ownActiveAttempt?.landmarkId !== landmarkId;
-    } else if (kind === "submit-photo" && landmarkId) {
-      resolvedOnServer = !room.ownActiveAttempt || Boolean(room.ownActiveAttempt.pendingPhoto);
+    if (!pending) {
+      recovery.reconcile(room, receipt, undefined, error => resolvePlayerError(error, { surface: currentSurface() }).message);
+      return;
     }
-    if (resolvedOnServer) {
-      pendingActionRef.current = null;
+    const attempt = room.ownActiveAttempt;
+    let eligible = true;
+    if (pending.kind === "play-card") eligible = room.ownHand.some(card => card.instanceId === pending.cardInstanceId);
+    if (pending.kind === "choose-claim-reward") eligible = room.ownClaimReward?.offerId === pending.offerId;
+    if (["submit-challenge", "submit-photo", "bail-challenge"].includes(pending.kind) && pending.landmarkId) {
+      eligible = attempt?.landmarkId === pending.landmarkId && !attempt.pendingPhoto;
+    }
+    if (pending.kind === "check-in-landmark") eligible = !attempt;
+    const result = recovery.reconcile(room, receipt, eligible,
+      error => resolvePlayerError(error, { surface: currentSurface(), action: pending.kind }).message);
+    if (result === "closed") clearPendingAction();
+    if (result) {
+      inlineErrorSig.value = null;
       toastRef.current?.clear();
       toastRef.current?.resetDedupe();
+      if (receipt.outcome === "accepted" && pending.kind === "check-in-landmark" && attempt?.landmarkId === pending.landmarkId) {
+        panelSig.value = "challenge";
+        foldedSig.value = false;
+      }
     }
   }
 
@@ -696,6 +699,7 @@ function ClaimPlayApp({
     context: { action: string; target?: string; surface?: PlayerErrorSurface },
     inlineSlot: ClaimInlineSlot,
     targetId?: string,
+    recoverRoom = false,
   ) {
     const resolved = resolvePlayerError(input, {
       surface: context.surface ?? currentSurface(),
@@ -703,6 +707,7 @@ function ClaimPlayApp({
       target: context.target,
     });
     reportFieldDeviceError(liveSig.peek(), input, resolved.code, lifetime.signal);
+    if (recoverRoom && resolved.uncertain) return resolved;
     batch(() => {
       if (resolved.staleTarget) {
         selectedIdSig.value = "";
@@ -755,29 +760,44 @@ function ClaimPlayApp({
     const code = roomCodeSig.value;
     if (!code) return;
     const req = ++refreshSeqRef.current;
+    const epoch = roomEventsRef.current?.beginRead();
+    const receiptId = recovery.receiptQuery(code);
+    restoreFailure.value = undefined;
     const hasBoard = Boolean(
       liveSig.value && cachedBoardRef.current && cachedBoardRef.current.code === code,
     );
     const includeBoard = !hasBoard;
-    const path = includeBoard
-      ? `/api/rulebooks/rooms/${encodeURIComponent(code)}`
-      : `/api/rulebooks/rooms/${encodeURIComponent(code)}?includeBoard=0`;
-    const reqHeaders: Record<string, string> = {};
+    const query = new URLSearchParams();
+    if (!includeBoard) query.set("includeBoard", "0");
+    if (receiptId) query.set("action", receiptId);
+    const path = `/api/rulebooks/rooms/${encodeURIComponent(code)}${query.size ? `?${query}` : ""}`;
+    const reqHeaders: Record<string, string> = { "X-Room-Restore": "1" };
     if (
-      roomEtagRef.current &&
+      !receiptId && roomEtagRef.current &&
       roomEtagRef.current.code === code &&
       roomEtagRef.current.includeBoard === includeBoard
     ) {
       reqHeaders["If-None-Match"] = roomEtagRef.current.value;
     }
-    const { status, data, headers, notModified } = await fetchApiJson<
-      Omit<ClaimRoomPayload, "publicBoard"> & {
-        publicBoard?: ClaimRoomPayload["publicBoard"];
-        error?: string;
-      }
-    >(path, { signal: lifetime.signal, headers: reqHeaders, cache: "no-store" });
+    const reply = await fetchApiJson<Omit<ClaimRoomPayload, "publicBoard"> & {
+      publicBoard?: ClaimRoomPayload["publicBoard"];
+      actionReceipt?: RulebookRoomActionReceipt;
+      format?: string;
+      signedIn?: boolean;
+      error?: string;
+    }>(path, { signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]), headers: reqHeaders, cache: "no-store" })
+      .catch(() => {
+        if (req === refreshSeqRef.current && !lifetime.signal.aborted && epoch === roomEventsRef.current?.getRecoveryEpoch()) {
+          restoreFailure.value = "retry";
+          roomEventsRef.current?.markUnavailable();
+        }
+        return undefined;
+      });
+    if (!reply) return;
+    const { status, data, headers, notModified } = reply;
     if (
       req !== refreshSeqRef.current ||
+      epoch !== roomEventsRef.current?.getRecoveryEpoch() ||
       code !== roomCodeSig.value ||
       lifetime.signal.aborted ||
       (background && busySig.value)
@@ -787,13 +807,14 @@ function ClaimPlayApp({
     if (notModified) {
       const serverNow = Number(headers.get("x-server-now"));
       if (Number.isFinite(serverNow) && serverNow > 0) {
+        lastServerNow.current = serverNow;
         serverOffsetRef.current = serverNow - Date.now();
         clockNowSig.value = serverNow;
       }
       roomEventsRef.current?.markSynced();
       return;
     }
-    if ("room" in data && data.room) {
+    if (data.format === "claim-the-city" && data.room) {
       const board =
         data.publicBoard ??
         (cachedBoardRef.current?.code === code ? cachedBoardRef.current.board : undefined);
@@ -806,9 +827,11 @@ function ClaimPlayApp({
       const etag = headers.get("etag");
       if (etag) roomEtagRef.current = { code, includeBoard, value: etag };
       const payload: ClaimRoomPayload = { ...data, publicBoard: board };
+      lastServerNow.current = payload.room.now;
       serverOffsetRef.current = payload.room.now - Date.now();
       clockNowSig.value = payload.room.now;
-      reconcilePendingAction(payload.room);
+      reconcilePendingAction(payload.room, data.actionReceipt);
+      if (connectionStateSig.peek() !== "connected") restoredRoomRef.current = payload.room;
       if (
         (payload.room.phase === "lobby" || payload.room.phase === "active") &&
         !payload.room.outcome
@@ -881,18 +904,26 @@ function ClaimPlayApp({
       });
       syncRoomUrl(code);
       roomEventsRef.current?.markSynced();
-    } else if (background) {
-      return;
+    } else if (status === 401 || status === 403 || status === 404 || (data.format && data.format !== "claim-the-city")) {
+      liveSig.value = null;
+      roomEtagRef.current = null;
+      cachedBoardRef.current = null;
+      recovery.clear();
+      clearPendingAction();
+      restoreFailure.value = status === 401 || data.signedIn === false ? "sign-in" : "unavailable";
+      roomEventsRef.current?.sync();
     } else {
-      reportError(
-        { error: data.error ?? "room-not-found", status },
-        { surface: "lobby", action: "load-room", target: code },
-        "catalog",
-      );
+      restoreFailure.value = "retry";
+      roomEventsRef.current?.markUnavailable();
     }
   }
 
   async function loadCatalog() {
+    const restoreCode = roomCodeSig.peek();
+    if (restoreCode) {
+      await refreshRoom();
+      if (!liveSig.peek()) return;
+    }
     const { data } = await fetchApiJson<{
       listings?: ClaimPublicListing[];
       ownedPackIds?: string[];
@@ -960,9 +991,6 @@ function ClaimPlayApp({
         );
       }
     }
-    if (roomCodeSig.value) {
-      await refreshRoom();
-    }
   }
 
   function inlineSlotForRoomAction(action: Record<string, unknown>): {
@@ -991,7 +1019,7 @@ function ClaimPlayApp({
 
   async function postRoomAction(action: Record<string, unknown>): Promise<boolean> {
     const code = roomCodeSig.value;
-    if (!code) return false;
+    if (!code || connectionStateSig.peek() !== "connected") return false;
     const type = String(action.type ?? "action");
     const landmarkId = typeof action.landmarkId === "string" ? action.landmarkId : undefined;
     const cardInstanceId =
@@ -1017,8 +1045,11 @@ function ClaimPlayApp({
       action.name,
       action.ready,
     ]);
+    recovery.clear();
     const pending = ensurePendingAction(signature, type, { cardInstanceId, landmarkId, offerId });
-    const previousAttempt = liveSig.value?.room.ownActiveAttempt;
+    const currentRoom = liveSig.peek()?.room;
+    if (currentRoom) recovery.track(pending.id, currentRoom);
+    const previousAttempt = currentRoom?.ownActiveAttempt;
     const { slot, targetId } = inlineSlotForRoomAction(action);
 
     try {
@@ -1027,7 +1058,7 @@ function ClaimPlayApp({
         error?: string;
         distanceMeters?: number;
       }>("/api/rulebooks", {
-        signal: lifetime.signal,
+        signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
         body: {
           type: "room-action",
           roomCode: code,
@@ -1071,8 +1102,9 @@ function ClaimPlayApp({
       return succeeded;
     } catch (error) {
       if (lifetime.signal.aborted) return false;
-      const resolved = reportError(error, { action: type, target: targetKey }, slot, targetId);
-      if (!resolved.uncertain) clearPendingAction();
+      const resolved = reportError(error, { action: type, target: targetKey }, slot, targetId, true);
+      if (resolved.uncertain) roomEventsRef.current?.markUnavailable();
+      else clearPendingAction();
       return false;
     }
   }
@@ -1147,6 +1179,7 @@ function ClaimPlayApp({
   }
 
   async function submitPhoto(targetId: string, isCurse: boolean) {
+    if (connectionStateSig.peek() !== "connected") return;
     const landmarkId = isCurse ? undefined : targetId;
     const curseInstanceId = isCurse ? targetId : undefined;
     const slot: ClaimInlineSlot = isCurse ? "curse-action" : "challenge-photo";
@@ -1191,13 +1224,16 @@ function ClaimPlayApp({
       prepared.byteLength,
       prepared.base64.slice(0, 32),
     ]);
+    recovery.clear();
     const pending = ensurePendingAction(signature, "submit-photo", { landmarkId });
+    const currentRoom = liveSig.peek()?.room;
+    if (currentRoom) recovery.track(pending.id, currentRoom);
     uploadingPhotoTargetSig.value = targetId;
     try {
       const { ok, status, data: res } = await fetchApiJson<{ error?: string }>(
         "/api/rulebooks/claim-photo",
         {
-          signal: lifetime.signal,
+          signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(8000)]),
           body: {
             roomCode: code,
             actionId: pending.id,
@@ -1230,8 +1266,10 @@ function ClaimPlayApp({
         { action: "submit-photo", target: targetId },
         slot,
         targetId,
+        true,
       );
-      if (!resolved.uncertain) clearPendingAction();
+      if (resolved.uncertain) roomEventsRef.current?.markUnavailable();
+      else clearPendingAction();
     } finally {
       uploadingPhotoTargetSig.value = "";
     }
@@ -1267,7 +1305,7 @@ function ClaimPlayApp({
         busySig.value = false;
         if (lifetime.signal.aborted) return;
         root.removeAttribute("aria-busy");
-        if (!pendingActionRef.current) roomEventsRef.current?.sync();
+        roomEventsRef.current?.sync();
         // Restore focus if disabling the button during the request caused blur to <body>.
         queueMicrotask(() => {
           if (lifetime.signal.aborted) return;
@@ -1597,6 +1635,7 @@ function ClaimPlayApp({
         ) {
           return;
         }
+        lastServerNow.current = eventNow;
         serverOffsetRef.current = eventNow - Date.now();
         clockNowSig.value = eventNow;
         liveSig.value = {
@@ -1647,15 +1686,24 @@ function ClaimPlayApp({
       joinNameSig.value = displayName;
     };
 
+    let previousAuth = getCachedAuth();
     onAuthChange((next) => {
       applySignedInJoinName(next.user?.displayName);
-      if (!liveSig.value) void loadCatalog();
+      const nextAccount = next.user?.userId;
+      if (previousAuth && previousAuth.user?.userId !== nextAccount && roomCodeSig.peek()) {
+        liveSig.value = null;
+        cachedBoardRef.current = null;
+        roomEtagRef.current = null;
+        roomEventsRef.current?.sync();
+        void refreshRoom();
+      }
+      previousAuth = next;
     }, lifetime.signal);
 
     if (!getCachedAuth()) {
       void fetchAuthMe(lifetime.signal).then((fresh) => {
         if (!lifetime.signal.aborted) applySignedInJoinName(fresh.user?.displayName);
-      });
+      }).catch(() => {});
     }
 
     void isSimulatedLocationAllowed(lifetime.signal).then((allowed) => {
@@ -1663,7 +1711,7 @@ function ClaimPlayApp({
     });
 
     void loadCatalog().catch((error) => {
-      if (lifetime.signal.aborted) return;
+      if (lifetime.signal.aborted || roomCodeSig.peek()) return;
       reportError(error, { surface: "catalog", action: "load-catalog" }, "catalog");
     });
 
@@ -1720,7 +1768,7 @@ function ClaimPlayApp({
       : "";
     if (activityKey !== lastProcessedActivityKeyRef.current) {
       lastProcessedActivityKeyRef.current = activityKey;
-      activityUiRef.current?.update(live?.room, live?.activity);
+      activityUiRef.current?.update(live?.room, live?.activity, restoredRoomRef.current === live?.room);
     }
     if (isActiveView && activityHostRef.current) {
       activityUiRef.current?.mount(activityHostRef.current);
@@ -1859,7 +1907,8 @@ function ClaimPlayApp({
   }
 
   if (!live && roomCodeSig.value) {
-    return <RestoreRulebookRoom error={inlineErrorSig.value?.message} onBack={onBack} />;
+    return <RestoreRulebookRoom failure={restoreFailure.value} onRetry={() => void refreshRoom()} onBack={onBack}
+      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void refreshRoom() })} />;
   }
 
   if (!live) {
@@ -2121,6 +2170,8 @@ function ClaimPlayApp({
     const inviteUrl = `${location.origin}/?play=rulebook-claim&room=${encodeURIComponent(live.room.code)}`;
     return (
       <ClaimLobbyView
+        recovery={<RoomRecoveryStatus state={connectionStateSig.value} notice={recovery.notice.value}
+          onRetry={() => roomEventsRef.current?.retry()} />}
         payload={live}
         selfFix={selfFixSig.value}
         liveLocationStatus={liveLocationStatusSig.value}
@@ -2133,7 +2184,7 @@ function ClaimPlayApp({
         renameDraft={renameDraftSig.value}
         statusMsg={statusMsgSig.value}
         inlineError={inlineErrorSig.value}
-        busy={busySig.value}
+        busy={busySig.value || connectionStateSig.value !== "connected"}
         cueRevision={cueRevisionSig.value}
         wakeLockSupported={wakeLockSupported}
         wakeLockWanted={wakeLockWantedSig.value}
@@ -2318,6 +2369,7 @@ function ClaimPlayApp({
 
   // Active / Finished Claim the City game shell with persistent MapHost
   const { room } = live;
+  const actionBusy = busySig.value || connectionStateSig.value !== "connected";
   const mapFailed = mapFailedSig.value;
   const inlineError = inlineErrorSig.value;
   const objectiveScore = claimProgressLabel(room);
@@ -2340,7 +2392,10 @@ function ClaimPlayApp({
       <ClaimHud
         payload={live}
         clockNowSig={clockNowSig}
+        lastServerNow={lastServerNow.current}
         connectionState={connectionStateSig.value}
+        recoveryNotice={recovery.notice.value}
+        onRetryConnection={() => roomEventsRef.current?.retry()}
         wakeLockSupported={wakeLockSupported}
         wakeLockWanted={wakeLockWantedSig.value}
         busy={busySig.value}
@@ -2410,7 +2465,7 @@ function ClaimPlayApp({
                 landmarkSort={landmarkSortSig.value}
                 targets={fallbackTargets}
                 listLabel="Daftar Landmark"
-                busy={busySig.value}
+                busy={actionBusy}
                 onSortChange={(nextSort) => {
                   landmarkSortSig.value = nextSort;
                   if (nextSort === "nearest" && !selfFixSig.value) {
@@ -2452,7 +2507,7 @@ function ClaimPlayApp({
           <ClaimDraftBar
             payload={live}
             qaLocationId={qaLocationIdSig.value}
-            busy={busySig.value}
+            busy={actionBusy}
             onSelectQaLocation={(nextId) => {
               qaLocationIdSig.value = nextId;
               sessionStorage.setItem(`claim-qa-location:${live.room.code}`, nextId);
@@ -2531,7 +2586,7 @@ function ClaimPlayApp({
               selectedId={selectedIdSig.value}
               selectedRivalId={selectedRivalIdSig.value}
               mapFailed={mapFailed}
-              busy={busySig.value}
+              busy={actionBusy}
               onSelectCard={(instanceId) => {
                 batch(() => {
                   selectedCardIdSig.value = instanceId;
@@ -2594,7 +2649,7 @@ function ClaimPlayApp({
               payload={live}
               ownedPackIds={ownedPackIdsSig.value}
               clockNowSig={clockNowSig}
-              busy={busySig.value}
+              busy={actionBusy}
               onPlayAgain={() => void executePlayAgain()}
               onJoinNewRoom={() => {
                 const auth = getCachedAuth();
@@ -2631,7 +2686,7 @@ function ClaimPlayApp({
                     photoDrafts={photoDraftsRef.current}
                     uploadingPhotoTarget={uploadingPhotoTargetSig.value}
                     inlineError={inlineError}
-                    busy={busySig.value}
+                    busy={actionBusy}
                     onChooseShotTier={(landmarkId, tier) => {
                       runBusyAction("choose-shot-tier", "landmark-checkin", landmarkId, async () => {
                         await postRoomAction({ type: "choose-shot-tier", landmarkId, tier });
@@ -2696,7 +2751,7 @@ function ClaimPlayApp({
                       challengeHandId={challengeHandIdSig.value}
                       clockNowSig={clockNowSig}
                       inlineError={inlineError}
-                      busy={busySig.value}
+                      busy={actionBusy}
                       onSortChange={(nextSort) => {
                         landmarkSortSig.value = nextSort;
                         if (nextSort === "nearest" && !selfFixSig.value) {
@@ -2740,7 +2795,7 @@ function ClaimPlayApp({
                   challengeHandId={challengeHandIdSig.value}
                   clockNowSig={clockNowSig}
                   inlineError={inlineError}
-                  busy={busySig.value}
+                  busy={actionBusy}
                   onSortChange={(nextSort) => {
                     landmarkSortSig.value = nextSort;
                     if (nextSort === "nearest" && !selfFixSig.value) {
@@ -2779,7 +2834,7 @@ function ClaimPlayApp({
                 photoDrafts={photoDraftsRef.current}
                 uploadingPhotoTarget={uploadingPhotoTargetSig.value}
                 inlineError={inlineError}
-                busy={busySig.value}
+                busy={actionBusy}
                 onReviewRivalPhoto={(seatId, landmarkId, approve) => {
                   runBusyAction("review-rival-photo", "landmark-checkin", landmarkId, async () => {
                     await postRoomAction({

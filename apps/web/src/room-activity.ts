@@ -110,7 +110,7 @@ export function createRoomActivityUi(
     return eligible.filter(event => event.kind === "photo-clue").at(-1) ?? eligible.at(-1);
   }
 
-  function update(viewer?: Viewer, feed?: RoomActivityFeed) {
+  function update(viewer?: Viewer, feed?: RoomActivityFeed, restored = false) {
     const nextKey = viewer ? `kelana-room-activity:${viewer.code}:${viewer.seatId}` : "";
     const changedRoom = key !== nextKey;
     if (changedRoom) {
@@ -123,7 +123,7 @@ export function createRoomActivityUi(
     if (!viewer || !feed || (cursor && feed.sequence < cursor.sequence)) return;
     const previousSequence = cursor?.sequence ?? feed.sequence;
     const fresh = feed.events.filter(event => event.sequence > previousSequence);
-    if (!changedRoom && fresh.length) {
+    if (!restored && !changedRoom && fresh.length) {
       onLiveEvents?.(fresh.filter(event => viewer.now - event.at <= 8000 &&
         (event.turn === undefined || event.turn === viewer.turnNumber)));
     }
@@ -135,7 +135,7 @@ export function createRoomActivityUi(
     prompt = newPrompt;
     if (viewer.outcome || (briefTurn !== undefined && briefTurn !== viewer.turnNumber) || promptChanged) clearBrief();
 
-    if (!viewer.outcome && !prompt) {
+    if (!restored && !viewer.outcome && !prompt) {
       const alert = chooseAlert(fresh, viewer);
       if (alert?.kind === "photo-clue") {
         present(alert, alert.turn);

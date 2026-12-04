@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { CLAIM_TEAM_PHOTO_NOTICE, CLAIM_TEAM_PHOTO_RETENTION_MS } from "@kelana-ria/contracts";
 import type {
+  ActiveRulebookRoomSummary,
   ClaimSandboxAction,
   ClaimSandboxAuditEntry,
   ClaimSandboxView,
@@ -54,6 +55,7 @@ type Snapshot = Edition & {
   lobby: ClaimTeamLobbyState;
   match: ClaimTeamMatchState | null;
   history: ClaimTeamHistoryEvent[];
+  receipts?: { actor: string; actionId: string }[];
   tabletop?: Tabletop;
   sandbox?: Sandbox;
 };
@@ -223,6 +225,8 @@ export function createClaimTeamRoomStore({
     `);
   }
   const get = db.prepare("SELECT room_key, payload, revision, observed_at FROM claim_team_rooms WHERE room_key = ?");
+  const publicRooms = db.prepare(`SELECT room_key, payload, revision, observed_at FROM claim_team_rooms
+    WHERE json_extract(room_key, '$[2]') = 'public' ORDER BY observed_at DESC`);
   const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
   const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
   const save = db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = ?, observed_at = ?, active = ? WHERE room_key = ?");
@@ -717,6 +721,34 @@ export function createClaimTeamRoomStore({
     return registered ?? guest;
   }
 
+  function listActivePublicRooms(credential: Credential): ActiveRulebookRoomSummary[] {
+    const rooms: ActiveRulebookRoomSummary[] = [];
+    for (const row of publicRooms.iterate() as Iterable<RoomRow>) {
+      const [packId, version, , publicRoom] = JSON.parse(row.room_key) as [string, number, string, string];
+      const state = JSON.parse(row.payload) as Snapshot;
+      const access = roomAccess({ packId, version, publicRoom }, credential, state);
+      const actor = roomActor(row.room_key, credential, state);
+      if (!access || !actor) continue;
+      const member = state.invite && !state.match ? findInviteTeam(state.invite, actor)
+        : state.lobby.some(team => team.memberIds.includes(actor));
+      if (!member && !access.organizer) continue;
+      if (state.match && (state.match.finalResult || Math.max(now(), row.observed_at) >= state.match.deadline)) continue;
+      rooms.push({
+        roomCode: publicRoom, roomKind: "claim-team", format: "claim-the-city", packId, version,
+        title: state.pack.meta.title, role: "group", phase: state.match ? "active" : "lobby",
+      });
+    }
+    return rooms;
+  }
+
+  function recordReceipt(state: Snapshot, actor: string, actionId: unknown) {
+    if (!sandboxId(actionId)) return;
+    const receipts = state.receipts ??= [];
+    if (!receipts.some(receipt => receipt.actor === actor && receipt.actionId === actionId)) {
+      receipts.push({ actor, actionId });
+    }
+  }
+
   async function action(credential: Credential, key: RoomKey, input: Record<string, unknown>, stillAuthenticated?: () => boolean,
     createPublic = false) {
     const id = roomKey(key);
@@ -874,7 +906,11 @@ export function createClaimTeamRoomStore({
             } else reply = accept(matchView(room.start(), actor, room, organizer));
             break;
           case "read-claim-team-match":
-            reply = match ? accept(matchView(match, actor, room, organizer)) : reject("claim-team-match-not-started");
+            reply = match ? accept({
+              ...matchView(match, actor, room, organizer),
+              ...(sandboxId(input.receiptActionId) && { actionAccepted: room.state.receipts?.some(receipt =>
+                receipt.actor === actor && receipt.actionId === input.receiptActionId) ?? false }),
+            }) : reject("claim-team-match-not-started");
             break;
           case "read-claim-team-history": {
             const { activity, teamId } = input;
@@ -967,6 +1003,7 @@ export function createClaimTeamRoomStore({
             const committed = "attemptId" in result && "captainRevision" in result
               ? match.commitSubmission(actor, result) : result;
             reply = "status" in committed ? committed : mutationReply(committed);
+            if (key.publicRoom && reply.ok && isRecord(input.action)) recordReceipt(room.state, actor, input.action.actionId);
             break;
           }
           default:
@@ -988,6 +1025,7 @@ export function createClaimTeamRoomStore({
         const room = open(row, state);
         if (!room.match) return unavailable;
         const result = room.match.commitSubmission(actor, prepared);
+        if (key.publicRoom && result.ok && isRecord(input.action)) recordReceipt(room.state, actor, input.action.actionId);
         return { ...mutationReply(result), room: roomInfo(room.state), revision: room.persist() };
       });
     } catch (error) {
@@ -1110,7 +1148,7 @@ export function createClaimTeamRoomStore({
   }
 
   return {
-    action, subscribe, readPhoto, findInvitation, guestPhotoAccess,
+    action, subscribe, readPhoto, findInvitation, guestPhotoAccess, listActivePublicRooms,
     has: (key: RoomKey) => Boolean(load(roomKey(key))),
     hasStarted(key: RoomKey) {
       const row = load(roomKey(key));

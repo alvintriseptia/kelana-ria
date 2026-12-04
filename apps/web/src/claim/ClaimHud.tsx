@@ -1,3 +1,4 @@
+import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
 import type { Signal } from "@preact/signals";
 import type { RoomConnectionState } from "../room-events";
 import { ClaimCountdown, ClaimMoreMenu } from "./ClaimShared";
@@ -6,7 +7,10 @@ import { phaseLabels, type ClaimRoomPayload } from "./types";
 export function ClaimHud({
   payload,
   clockNowSig,
+  lastServerNow,
   connectionState,
+  recoveryNotice,
+  onRetryConnection,
   wakeLockSupported,
   wakeLockWanted,
   busy,
@@ -19,7 +23,10 @@ export function ClaimHud({
 }: {
   payload: ClaimRoomPayload;
   clockNowSig: Signal<number>;
+  lastServerNow: number;
   connectionState: RoomConnectionState;
+  recoveryNotice: string;
+  onRetryConnection: () => void;
   wakeLockSupported: boolean;
   wakeLockWanted: boolean;
   busy: boolean;
@@ -31,6 +38,7 @@ export function ClaimHud({
   onConfirmLeave: () => void;
 }) {
   const { room } = payload;
+  const staleClock = connectionState !== "connected";
 
   return (
     <>
@@ -45,12 +53,13 @@ export function ClaimHud({
           </p>
         </div>
         <div class="sg-hud-actions">
-          <div class="sg-timer cg-timer" aria-label="Waktu ronde">
+          <div class="sg-timer cg-timer" aria-label={staleClock ? "Waktu terakhir diterima" : "Waktu ronde"}>
             {room.deadline !== null && room.phase === "active" ? (
-              <ClaimCountdown deadline={room.deadline} clockNowSig={clockNowSig} as="span" />
+              <ClaimCountdown deadline={room.deadline} clockNowSig={staleClock ? undefined : clockNowSig} now={lastServerNow} as="span" />
             ) : (
               "Selesai"
             )}
+            {staleClock && <small class="room-stale-clock">Waktu terakhir</small>}
           </div>
           <ClaimMoreMenu
             payload={payload}
@@ -66,14 +75,7 @@ export function ClaimHud({
           />
         </div>
       </header>
-      <div
-        class="cg-conn-pill"
-        data-cg-conn-pill
-        role="status"
-        hidden={connectionState === "connected"}
-      >
-        {connectionState === "offline" ? "Luring · menunggu koneksi" : "Menyambungkan ulang…"}
-      </div>
+      <RoomRecoveryStatus state={connectionState} notice={recoveryNotice} onRetry={onRetryConnection} />
     </>
   );
 }

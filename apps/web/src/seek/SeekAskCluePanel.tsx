@@ -28,7 +28,6 @@ function SeekDraftPreviewAndSubmit({
   thermometer,
   busy,
   asking,
-  uncertain,
   mapFailed,
   draft,
   activePreview,
@@ -48,7 +47,6 @@ function SeekDraftPreviewAndSubmit({
   thermometer: { started: boolean; distance?: number } | undefined;
   busy: boolean;
   asking: boolean;
-  uncertain: boolean;
   mapFailed: boolean;
   draft: QuestionDraft | undefined;
   activePreview: DraftPreviewState | undefined;
@@ -146,9 +144,6 @@ function SeekDraftPreviewAndSubmit({
         </p>
       )}
       {asking && <p class="sg-action-note" role="status">Mengirim pertanyaan…</p>}
-      {uncertain && !asking && <p class="sg-action-note" role="status">
-        Pengiriman belum terkonfirmasi. Periksa kembali status atau kirim ulang pertanyaan yang sama.
-      </p>}
 
       {thermometer && (
         <button
@@ -178,7 +173,7 @@ function SeekDraftPreviewAndSubmit({
           disabled={!canSend}
           onClick={() => onAskClue(family, selected?.itemId ?? "")}
         >
-          {asking ? "Mengirim…" : uncertain ? "Kirim ulang pertanyaan" : "Kirim pertanyaan"}
+          {asking ? "Mengirim…" : "Kirim pertanyaan"}
         </button>
       )}
     </>
@@ -198,7 +193,6 @@ export function SeekAskCluePanel({
   inlineError,
   busy,
   asking,
-  uncertain,
   mapFailed,
   clockNowSig,
   onSelectFamily,
@@ -225,7 +219,6 @@ export function SeekAskCluePanel({
   inlineError: SeekInlineError;
   busy: boolean;
   asking: boolean;
-  uncertain: boolean;
   mapFailed: boolean;
   clockNowSig: Signal<number>;
   onSelectFamily: (nextFamily: HideSeekQuestionFamily) => void;
@@ -325,7 +318,7 @@ export function SeekAskCluePanel({
           type="button"
           class="sg-quiet"
           data-action="question-deck"
-          disabled={busy || uncertain}
+          disabled={busy}
           onClick={onBackToDeck}
         >
           Semua kartu
@@ -346,7 +339,7 @@ export function SeekAskCluePanel({
               data-action="question-option"
               data-item={entry.itemId}
               aria-pressed={selected?.itemId === entry.itemId ? "true" : "false"}
-              disabled={disabled || busy || uncertain}
+              disabled={disabled || busy}
               onClick={() => onSelectOption(entry.itemId)}
             >
               <span>{entry.isCustomRadius ? "Radius sendiri" : entry.label}</span>
@@ -378,7 +371,6 @@ export function SeekAskCluePanel({
             min="1"
             inputMode="numeric"
             required
-            disabled={uncertain}
             value={radiusDraftSig.value}
             onInput={(event) => onRadiusInput(event.currentTarget.value)}
           />
@@ -393,7 +385,6 @@ export function SeekAskCluePanel({
         thermometer={thermometer}
         busy={busy}
         asking={asking}
-        uncertain={uncertain}
         mapFailed={mapFailed}
         draft={draft}
         activePreview={activePreview}

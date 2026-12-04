@@ -1,3 +1,4 @@
+import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
 import type { Signal } from "@preact/signals";
 import type { RoomConnectionState } from "../room-events";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
@@ -9,25 +10,15 @@ import {
   type SeekRoomPayload,
 } from "./types";
 
-function SeekConnectionPill({
-  connectionStateSig,
-}: {
-  connectionStateSig: Signal<RoomConnectionState>;
-}) {
-  const state = connectionStateSig.value;
-  return (
-    <p class="sg-location" data-sg-conn-pill role="status" hidden={state === "connected"}>
-      {state === "offline" ? "Luring · menunggu koneksi" : "Menyambungkan ulang…"}
-    </p>
-  );
-}
-
 export function SeekHud({
   payload,
   panel,
   busy,
   clockNowSig,
+  lastServerNow,
   connectionStateSig,
+  recoveryNotice,
+  onRetryConnection,
   onToggleQaPanel,
   onOpenQuickGuide,
   onOpenActivity,
@@ -39,7 +30,10 @@ export function SeekHud({
   panel: SeekPanel | null;
   busy: boolean;
   clockNowSig: Signal<number>;
+  lastServerNow: number;
   connectionStateSig: Signal<RoomConnectionState>;
+  recoveryNotice: string;
+  onRetryConnection: () => void;
   onToggleQaPanel: () => void;
   onOpenQuickGuide: () => void;
   onOpenActivity: () => void;
@@ -48,6 +42,7 @@ export function SeekHud({
   onConfirmLeave: () => void;
 }) {
   const { room, publicBoard } = payload;
+  const staleClock = connectionStateSig.value !== "connected";
   const isHider = room.role === "hider";
   const isDraft = isDraftPlaytest(payload);
   const station = [room.turnStartPoint, ...publicBoard.stations].find(
@@ -101,12 +96,13 @@ export function SeekHud({
           {room.phaseEndsAt !== null && (
             <div class="sg-hud-clock"><SeekDeadline
               deadline={room.phaseEndsAt}
-              clockNowSig={clockNowSig}
+              clockNowSig={staleClock ? undefined : clockNowSig}
+              now={lastServerNow}
               className="sg-timer"
               ariaLabel={
-                room.phase === "head_start" ? "Waktu hingga pencarian dimulai" : "Sisa waktu"
+                staleClock ? "Waktu terakhir diterima" : room.phase === "head_start" ? "Waktu hingga pencarian dimulai" : "Sisa waktu"
               }
-            /><small aria-hidden="true">{room.phase === "head_start" ? "Sisa bersiap" : "Sisa pencarian"}</small></div>
+            /><small aria-hidden="true">{staleClock ? "Waktu terakhir" : room.phase === "head_start" ? "Sisa bersiap" : "Sisa pencarian"}</small></div>
           )}
           <SeekRoomMenu
             payload={payload}
@@ -146,7 +142,7 @@ export function SeekHud({
         </p>
       )}
 
-      <SeekConnectionPill connectionStateSig={connectionStateSig} />
+      <RoomRecoveryStatus state={connectionStateSig.value} notice={recoveryNotice} onRetry={onRetryConnection} />
 
     </div>
   );

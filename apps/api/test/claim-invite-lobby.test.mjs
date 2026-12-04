@@ -41,6 +41,10 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
     return response.body;
   };
   const lobby = (client = host) => accepted(client, "read-claim-team-lobby").then(result => result.lobby);
+  const shortcut = async client => (await client.get(`${endpoint}/catalog`)).body.activeRooms
+    .find(item => item.roomCode === room.publicRoom);
+  assert.equal((await shortcut(host)).phase, "lobby");
+  assert.equal(await shortcut(outsider), undefined);
   const initial = await lobby();
   assert.deepEqual(initial.teams.map(team => team.name), ["Tim 1", "Tim 2"]);
   const invitePath = `${endpoint}/claim-team/invites/${initial.invite.code}`;
@@ -119,7 +123,12 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
     latitude: -6.17615, longitude: 106.82292, accuracy: 5, timestamp: now,
   } };
   assert.equal((await act(first.captain, "claim-team-match-action", { action })).body.error, "captain-only");
+  assert.equal((await shortcut(first.member)).roomKind, "claim-team");
+  assert.equal((await shortcut(first.member)).phase, "active");
   await accepted(first.member, "claim-team-match-action", { action });
+  const receipt = { receiptActionId: action.actionId };
+  assert.equal((await accepted(first.member, "read-claim-team-match", receipt)).actionAccepted, true);
+  assert.equal((await accepted(first.captain, "read-claim-team-match", receipt)).actionAccepted, false);
   const photoPath = `${endpoint}/claim-team/photos/${pack.packId}/1/missing/0?claimRoom=${room.publicRoom}`;
   assert.equal((await outsider.get(photoPath)).status, 404);
   assert.equal((await first.member.get(photoPath)).status, 409);
@@ -131,8 +140,8 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   const restartedPort = await listen();
   const reconnect = makeClient(`http://127.0.0.1:${restartedPort}`);
   const cookie = Array.from(first.member.cookies, ([name, value]) => `${name}=${value}`).join("; ");
-  const readRestored = async type => {
-    const result = await reconnect.post(endpoint, { ...room, type }, { cookie });
+  const readRestored = async (type, fields) => {
+    const result = await reconnect.post(endpoint, { ...room, type, ...fields }, { cookie });
     assert.equal(result.status, 200, JSON.stringify(result.body));
     return result.body;
   };
@@ -141,7 +150,9 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   assert.equal(restored.invite.playerId, memberLobby.invite.playerId);
   assert.equal(restored.teams[0].name, "Jelajah Kota");
   assert.equal(restored.teams[0].memberCount, 12);
-  const restoredMatch = (await readRestored("read-claim-team-match")).match;
+  const replayed = await readRestored("read-claim-team-match", receipt);
+  assert.equal(replayed.actionAccepted, true);
+  const restoredMatch = replayed.match;
   assert.equal(restoredMatch.standings.length, 12);
   assert.equal(restoredMatch.attempt.landmarkId, "jkt-monas");
 });

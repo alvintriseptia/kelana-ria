@@ -1,8 +1,9 @@
-import type { RulebookFormat } from "@kelana-ria/contracts";
+import { tabletopLink } from "./claim/tabletop-api";
+import type { ActiveRulebookRoomSummary, RulebookFormat } from "@kelana-ria/contracts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   dismissActiveRoom,
-  readStoredActiveRoom,
+  reconcileActiveRoomsFromServer,
 } from "./active-room-storage";
 import {
   getCachedAuth,
@@ -30,6 +31,7 @@ function roomHref(format: RulebookFormat, room: string) {
     new URLSearchParams({
       play: format === "hide-and-seek" ? "rulebook-seek" : "rulebook-claim",
       room,
+      resume: "1",
     })
   );
 }
@@ -42,12 +44,13 @@ type LandingOptions = {
 
 function LandingPage({ options, signal }: { options: LandingOptions; signal: AbortSignal }) {
   const [auth, setAuth] = useState(getCachedAuth);
-  const [room, setRoom] = useState(readStoredActiveRoom);
+  const [room, setRoom] = useState<ActiveRulebookRoomSummary>();
   const [online, setOnline] = useState(navigator.onLine);
   const [video, setVideo] = useState(getCachedDemoVideoYoutubeId);
   const [editions, setEditions] = useState<EditionLink[]>();
   const [catalogFailed, setCatalogFailed] = useState(false);
   const retry = useRef(0);
+  const account = useRef(auth?.user?.userId);
   const install = useRef((el: HTMLElement | null) => {
     if (el) mountPwaInstallPrompt(el, signal);
   });
@@ -57,11 +60,15 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
     try {
       const reply = await fetchApiJson<{
         editions: CatalogEdition[];
+        activeRooms?: ActiveRulebookRoomSummary[];
         auth?: NonNullable<typeof auth>;
       }>("/api/rulebooks/catalog", { signal });
       if (!reply.ok || !Array.isArray(reply.data.editions)) throw Error();
       if (signal.aborted || attempt !== retry.current) return;
-      setAuth(hydrateAuthFromCatalog(reply.data.auth));
+      const verifiedAuth = hydrateAuthFromCatalog(reply.data.auth);
+      account.current = verifiedAuth?.user?.userId;
+      setAuth(verifiedAuth);
+      setRoom(reconcileActiveRoomsFromServer(reply.data.activeRooms ?? []));
       setEditions(
         reply.data.editions.map((e) => ({
           format: e.format,
@@ -82,7 +89,13 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
     }
   }
   useEffect(() => {
-    onAuthChange(setAuth, signal);
+    onAuthChange(next => {
+      setAuth(next);
+      if (account.current === next.user?.userId) return;
+      account.current = next.user?.userId;
+      setRoom(undefined);
+      void loadCatalog();
+    }, signal);
     void loadCatalog();
     void resolveDemoVideoYoutubeId(signal).then((value) => {
       if (!signal.aborted) setVideo(value);
@@ -130,7 +143,7 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
         resume: room && {
           title: room.title,
           code: room.roomCode,
-          href: roomHref(room.format, room.roomCode),
+          href: room.roomKind === "claim-team" ? tabletopLink({ ...room, publicRoom: room.roomCode }) : roomHref(room.format, room.roomCode),
           dismiss: () => {
             dismissActiveRoom(room.roomCode);
             setRoom(undefined);

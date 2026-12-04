@@ -68,10 +68,7 @@ export function readStoredActiveRoom(): ActiveRulebookRoomSummary | undefined {
 
 export function saveActiveRoom(summary: ActiveRulebookRoomSummary) {
   try {
-    const dismissed = readDismissedSet();
-    if (dismissed.delete(summary.roomCode)) {
-      writeDismissedSet(dismissed);
-    }
+    if (isRoomDismissed(summary.roomCode)) return;
     localStorage.setItem(ACTIVE_ROOM_KEY, JSON.stringify(summary));
   } catch {
     // Ignore storage write errors.
@@ -92,9 +89,9 @@ export function clearActiveRoom(roomCode?: string) {
 
 export function dismissActiveRoom(roomCode: string) {
   const dismissed = readDismissedSet();
+  clearActiveRoom(roomCode);
   dismissed.add(roomCode);
   writeDismissedSet(dismissed);
-  clearActiveRoom(roomCode);
 }
 
 export function reconcileActiveRoomsFromServer(

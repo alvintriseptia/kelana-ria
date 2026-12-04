@@ -40,6 +40,7 @@ import type {
   RulebookEntitlementSummary,
   RulebookFormat,
   RulebookPlayMode,
+  RulebookRoomActionReceipt,
   RulebookReviewAuditEntry,
   SeekEngineAction,
   SeekEngineActionReply,
@@ -3340,13 +3341,24 @@ export function rulebookStore(
     roomCode: string,
     credential: string,
     now: number,
-    options: { includeBoard?: boolean } = {},
+    options: { includeBoard?: boolean; actionId?: string } = {},
   ) {
     const includeBoard = options.includeBoard !== false;
     const session = liveRooms.get(roomCode);
     if (!session) return undefined;
     const seatId = authorizedRoomSeat(session, digest(credential));
     if (!seatId) return undefined;
+    // Return only the caller's receipt status. The current projection supplies all game details.
+    const actionId = options.actionId;
+    const actionReceipt = (): { actionReceipt?: RulebookRoomActionReceipt } => {
+      if (!actionId) return {};
+      const engine = session.match.appliedActions.get(`${seatId}:${actionId}`);
+      const deckAccepted = session.format === "hide-and-seek" &&
+        [...session.appliedDeckActions.keys()].some(key => key.startsWith(`${seatId}:`) && key.endsWith(`:${actionId}`));
+      return { actionReceipt: engine
+        ? engine.error ? { outcome: "rejected", error: engine.error } : { outcome: "accepted" }
+        : { outcome: deckAccepted ? "accepted" : "missing" } };
+    };
     const fieldTest = session.pass.fieldTestId && fieldTests.get(session.pass.fieldTestId);
     const playtest = fieldTest ? {
       fieldPlaytest: true as const,
@@ -3374,6 +3386,7 @@ export function rulebookStore(
         ...playtest,
         stateRev: session.stateRev,
         room,
+        ...actionReceipt(),
         activity: session.activity.viewClaim(room),
         ...(includeBoard
           ? {
@@ -3424,6 +3437,7 @@ export function rulebookStore(
       stateRev: session.stateRev,
       room,
       deck,
+      ...actionReceipt(),
       activity: session.activity.viewSeek(room, deck),
       ...(includeBoard
         ? {
@@ -4073,6 +4087,7 @@ export function rulebookStore(
     ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode, publicRoom }, attemptId, photoIndex),
     subscribeClaimTeam: claimTeamRooms.subscribe,
     findClaimInvitation: claimTeamRooms.findInvitation,
+    listActivePublicClaimRooms: claimTeamRooms.listActivePublicRooms,
     claimGuestPhotoAccess: claimTeamRooms.guestPhotoAccess,
     submitDraft,
     deleteDraft,

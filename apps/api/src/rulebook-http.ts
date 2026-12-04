@@ -412,7 +412,10 @@ export function rulebookHandler(
             .map(({ packId, version }) => ({ packId, version })),
         } : {}),
         sharedRecaps: store.listPublicRecaps(),
-        activeRooms: member ? store.listActiveRooms(member, ts).filter(room => allowPrivateFixtures || !store.isQaRoom(room.roomCode)) : [],
+        activeRooms: [
+          ...(member ? store.listActiveRooms(member, ts).filter(room => allowPrivateFixtures || !store.isQaRoom(room.roomCode)) : []),
+          ...store.listActivePublicClaimRooms({ account: user ? member : undefined, guest: credential(request, claimGuestCookie) }),
+        ],
         ownedPackIds: ownership.ownedPackIds,
         entitlements: ownership.entitlements,
         allowSandboxCheckout,
@@ -673,11 +676,14 @@ export function rulebookHandler(
     if (request.method === "GET" && path.startsWith("/api/rulebooks/rooms/")) {
       const roomCode = decodeURIComponent(path.slice("/api/rulebooks/rooms/".length));
       const ts = now();
-      const cred = resolveWriteCred(request, response, ts);
+      const { cred, user } = resolveWriteSession(request, response, ts);
       const includeBoard = url.searchParams.get("includeBoard") !== "0";
       const roomNow = store.roomTime(roomCode, ts);
-      const view = store.viewRoom(roomCode, cred, roomNow, { includeBoard });
-      if (!view) return json(response, 404, { error: "room-not-found" });
+      const requestedAction = url.searchParams.get("action");
+      const actionId = requestedAction && /^[\w-]{1,100}$/.test(requestedAction) ? requestedAction : undefined;
+      const view = store.viewRoom(roomCode, cred, roomNow, { includeBoard, actionId });
+      if (!view) return json(response, 404, { error: "room-not-found", ...(request.headers["x-room-restore"] === "1" ? { signedIn: Boolean(user) } : {}) }, privateResponse);
+      if (actionId) return json(response, 200, view, privateResponse);
       const roleTag = view.format === "hide-and-seek" ? view.room.role : view.room.isSolo ? "solo" : "group";
       const promptTag = view.activity.prompt?.id ?? "";
       const presenceTag =

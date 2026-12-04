@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import type { LocationFix } from "@kelana-ria/contracts";
 import { useEffect, useRef } from "preact/hooks";
 import { evaluateCheckInProximity, type LiveLocationStatus } from "../live-location";
@@ -31,6 +32,7 @@ export function ClaimLobbyView({
   copiedLink,
   editingName,
   renameDraft,
+  recovery,
   statusMsg,
   inlineError,
   busy,
@@ -73,6 +75,7 @@ export function ClaimLobbyView({
   copiedLink: boolean;
   editingName: boolean;
   renameDraft: string;
+  recovery?: ComponentChildren;
   statusMsg: string;
   inlineError: ClaimInlineError;
   busy: boolean;
@@ -190,6 +193,7 @@ export function ClaimLobbyView({
           </div>
         </div>
 
+        {recovery}
         {statusMsg && <p role="status">{statusMsg}</p>}
         <ClaimSlotAlert error={inlineError} slot="lobby" />
         <PhaseCueStrip

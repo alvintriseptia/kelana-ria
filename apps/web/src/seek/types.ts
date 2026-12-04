@@ -120,12 +120,7 @@ export type PendingSeekAction = {
   cardInstanceId?: string;
   stationId?: string;
   questionId?: string;
-  family?: string;
-  itemId?: string;
   drawKey?: string;
-  roomCode?: string;
-  turnNumber?: number;
-  previousQuestionIds?: string[];
 };
 
 export type SeekPanel = "ask" | "hand" | "question" | "history" | "activity" | "board" | "qa" | "found-code";

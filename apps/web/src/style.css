@@ -115,3 +115,17 @@ dd { margin: 0; font-weight: 650; }
 }
 
 #app-main[hidden], #landing-root[hidden], header.mast[hidden] { display: none; }
+
+.room-recovery {
+  box-sizing: border-box;
+  padding: .55rem .8rem;
+  background: #ffefcf;
+  color: #382811;
+  border-block-start: 2px solid #92642d;
+  overflow-wrap: anywhere;
+}
+
+.room-recovery p { margin: 0; }
+.room-recovery button { min-height: 44px; margin-block-start: .35rem; }
+.room-recovery button:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
+.room-stale-clock { display: block; font: 600 .7rem/1.15 system-ui, sans-serif; }
