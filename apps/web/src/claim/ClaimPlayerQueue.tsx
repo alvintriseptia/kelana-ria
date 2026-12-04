@@ -123,14 +123,20 @@ export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, head
   const [protectionNotice, setProtectionNotice] = useState("");
   const previousProtection = useRef<{ id: string; until?: number; owner?: string } | undefined>(undefined);
   const hadQueueFocus = useRef(false);
+  const focusAfterRender = useRef<"details" | "open" | "leave" | undefined>(undefined);
 
   useEffect(() => {
     if ((right || showOutcome) && hadQueueFocus.current && document.activeElement === document.body) title.current?.focus();
   }, [right?.status, showOutcome?.rightId]);
 
   useLayoutEffect(() => {
-    if (confirming) leaveTitle.current?.focus();
-  }, [confirming]);
+    const target = focusAfterRender.current;
+    focusAfterRender.current = undefined;
+    if (confirming && detailOpen) leaveTitle.current?.focus();
+    else if (target === "details" && detailOpen) title.current?.focus();
+    else if (target === "open" && !detailOpen) openButton.current?.focus();
+    else if (target === "leave" && detailOpen) leaveButton.current?.focus();
+  }, [confirming, detailOpen, right?.id]);
 
   useEffect(() => {
     const previous = previousProtection.current;
@@ -143,8 +149,8 @@ export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, head
   }, [right?.id, protection, owner]);
 
   function cancelLeave() {
+    focusAfterRender.current = detailOpen ? "leave" : "open";
     setLeaveId(undefined);
-    requestAnimationFrame(() => (detailOpen ? leaveButton : openButton).current?.focus());
   }
 
   async function send(action: QueueAction, retry?: QueueRequest) {
@@ -188,12 +194,12 @@ export function ClaimPlayerQueue({ team, now, busy, detailOpen, roundEnded, head
           {expired ? "Waktu memilih habis" : `${duration(right.decisionExpiresAt - now)} untuk memilih`}
         </span>}
         {waiting && !detailOpen && <button type="button" class="secondary" ref={openButton} onClick={() => {
+          focusAfterRender.current = "details";
           onOpen(right.landmarkId, true);
-          requestAnimationFrame(() => title.current?.focus());
         }}>Lihat antrean</button>}
         {waiting && detailOpen && <button type="button" class="secondary" onClick={() => {
+          focusAfterRender.current = "open";
           onCloseDetail();
-          requestAnimationFrame(() => openButton.current?.focus());
         }}>Tutup detail antrean</button>}
       </div>
       {(!waiting || detailOpen) && point && <p class="claim-queue-owner">
