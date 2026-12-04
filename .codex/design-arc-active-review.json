@@ -1,0 +1,11 @@
+{
+  "runtime": "codex",
+  "workflow_version": "0.3.0",
+  "project_id": "alvintriseptia/kelana-ria",
+  "review_id": "homepage-edition-discovery-20261204",
+  "graph_assistance": "on",
+  "graph_provenance": "0.3.0 default",
+  "objective_confirmed": true,
+  "direction": "Four equal edition covers directly after the brand introduction",
+  "stage": "awaiting-renderer-choice"
+}
