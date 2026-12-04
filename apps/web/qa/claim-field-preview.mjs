@@ -138,11 +138,10 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     await west.page.getByLabel("Daftar landmark").getByRole("button", { name: new RegExp(point.name) }).waitFor();
     assert.ok(await west.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     clock = started.match.deadline;
-    await west.page.getByText("Lainnya", { exact: true }).click();
-    await west.page.getByRole("button", { name: "Perbarui ruang" }).click();
     const result = (await west.send("read-claim-team-match")).match.result;
     assert.equal(result.endedAt, started.match.deadline);
     assert.deepEqual(new Set(result.winnerTeamIds), new Set(["east", "west"]));
+    await west.page.reload();
     const summary = west.page.getByRole("region", { name: "Hasil akhir" });
     await summary.getByRole("heading", { name: /Tim Timur.*Tim Barat.*menang bersama|Tim Barat.*Tim Timur.*menang bersama/ }).waitFor();
     assert.equal(await summary.locator("tr[data-winner] small").filter({ hasText: "Seri" }).count(), 2);

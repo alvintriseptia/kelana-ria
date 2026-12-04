@@ -536,7 +536,6 @@ async function refreshSeekRoom(page) {
   const answerFeed = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json()).then(data => data.activity);
   assert.equal(answerFeed.events.filter(event => event.kind === "answer").length, 1);
   assert.doesNotMatch(JSON.stringify(answerFeed), /"overlay"|"answerCode"|"photoId"/);
-  await pageG2.locator('button[data-panel="history"]').click();
   await pageCreator.waitForSelector('button[data-action="choose-draw"]');
   await assertCleanUiCopy(pageCreator, "seek reward card draw offer");
   await pageCreator.screenshot({ path: path.join(results, "rulebook-seek-reward-draw.png"), animations: "disabled" });
