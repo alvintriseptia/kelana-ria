@@ -166,3 +166,36 @@
 .claim-player-standings tbody tr + tr > * { border-block-start: 1px solid var(--claim-line); }
 .claim-player-standings tr[data-own="true"] { background: #fff0ad; }
 .claim-player-standings small { display: block; color: var(--muted); font-size: 0.75rem; font-weight: 750; }
+
+.claim-player-queue {
+  margin-block: 0.55rem;
+  padding: 0.65rem;
+  border: 1px solid #91a0b5;
+  border-radius: 0.55rem;
+  background: #e4edff;
+  color: #102548;
+  overflow-wrap: anywhere;
+}
+.claim-player-queue[data-queue="decision"] { background: var(--claim-surface); border-color: var(--claim-blue); }
+.claim-player-queue[data-compact] { position: sticky; inset-block-start: 0; align-self: start; z-index: 8; }
+.claim-player-queue[data-outcome="acquired"] { background: #e2f0e4; border-color: #6c9679; color: #143b2a; }
+.claim-queue-heading { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; align-items: start; justify-content: space-between; }
+.claim-queue-heading p { font-weight: 750; }
+.claim-player-queue .claim-queue-heading h2 { margin-block-end: 0; }
+.claim-player-queue[data-compact] .claim-queue-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.claim-player-queue[data-compact] .claim-queue-heading > div { display: contents; }
+.claim-player-queue[data-compact] .claim-queue-heading p { grid-column: 1 / -1; grid-row: 2; margin: 0; font-size: 0.85rem; }
+.claim-player-queue[data-compact] .claim-queue-heading button { grid-column: 2; grid-row: 1; padding-inline: 0.55rem; }
+.claim-queue-clock { padding: 0.2rem 0.4rem; border-radius: 0.3rem; background: #ffeadc; color: #672b18; font-weight: 800; }
+.claim-queue-owner { font-weight: 750; }
+.claim-player-queue p, .claim-queue-clock { font-variant-numeric: tabular-nums; }
+.claim-queue-grace {
+  margin-block: 0.4rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #bc8670;
+  border-radius: 0.4rem;
+  background: #ffeadc;
+  color: #672b18;
+}
+.claim-player-queue .tabletop-actions { align-items: stretch; }
+.claim-player-queue .tabletop-actions > .primary { flex: 1 1 9rem; width: auto; }

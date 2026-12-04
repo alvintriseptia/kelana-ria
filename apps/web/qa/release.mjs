@@ -124,9 +124,12 @@ try {
     const guest = await openDevice();
     try {
       await selectEdition(host.page, "hide-and-seek", board);
+      await host.page.getByRole("region", { name: "Aturan edisi" })
+        .getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
       await host.page.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
-      await host.page.getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
-      const inviteHref = await host.page.getAttribute('[data-testid="invite-link"]', "href");
+      const invite = host.page.getByTestId("invite-link");
+      await invite.waitFor({ state: "attached" });
+      const inviteHref = await invite.getAttribute("href");
       assert.ok(inviteHref && inviteHref.includes("room=RB-"), "Hide & Seek invite link must be present");
       const roomCode = new URL(inviteHref).searchParams.get("room");
 
