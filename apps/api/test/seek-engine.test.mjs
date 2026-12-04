@@ -467,7 +467,12 @@ test("objective question timeout delivers truthful reply with zero draw batches,
 test("missedLockPolicy supports void_turn and auto_lock_nearest_station, plus single_use_locked repeat mode", () => {
   // 1. void_turn
   const voidCase = setupStartedMatch(2, { session: { missedLockPolicy: "void_turn" } });
-  api.expireSeekEngineMatch(voidCase.match, voidCase.headStartStartedAt + 20 * MINUTE);
+  const lateLockAt = voidCase.headStartStartedAt + 20 * MINUTE;
+  const lateStation = voidCase.snapshot.stations[0];
+  const lateLock = voidCase.act("p1", {
+    type: "lock-anchor", stationId: lateStation.id, fix: fixAt(lateStation, lateLockAt),
+  }, lateLockAt);
+  assert.equal(lateLock.error, "match-finished");
   assert.equal(voidCase.match.phase, "void");
   assert.equal(voidCase.match.outcome.reason, "missed_lock");
 

@@ -178,7 +178,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await eastPlace.getByRole("heading", { name: garden.name }).and(east.page.locator(":focus")).waitFor();
     await eastPlace.getByRole("button", { name: "Tutup detail landmark" }).press("Escape");
     await eastPlace.waitFor({ state: "hidden" });
-    assert.ok(await mapPin.evaluate(node => document.activeElement === node));
+    await mapPin.and(east.page.locator(":focus")).waitFor();
     assert.equal(await canvas.evaluate(node => node.isConnected), true);
     await fit(west.page);
     await fit(east.page);

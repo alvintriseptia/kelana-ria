@@ -1,6 +1,6 @@
 import { signal } from "@preact/signals";
 import type { RefObject } from "preact";
-import { useContext, useEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type {
   AuthMeReply, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
   ClaimTeamChallengeResponse, ClaimTeamRoomMode,
@@ -21,6 +21,7 @@ import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
 import { ClaimInviteLobby, JoinClaimTeam } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
+import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
 import "./claim-tabletop.css";
 import "./claim-player-board.css";
 
@@ -79,6 +80,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const cardBusy = signal(false);
   const error = signal("");
   const fieldError = signal<FieldFeedback>();
+  const queueError = signal<{ rightId: string; message: string }>();
   const cardError = signal("");
   const pendingLobbyAction = signal("");
   const lobbyErrorAction = signal("");
@@ -192,6 +194,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       audit.value = null;
       error.value = "";
       fieldError.value = undefined;
+      queueError.value = undefined;
       cardError.value = "";
       focusTeam.value = undefined;
       lobbyErrorAction.value = "";
@@ -215,11 +218,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   });
 
   const act: Act = async (type, fields = {}) => {
-    const action = fields.action as { type?: string; landmarkId?: string; attemptId?: string } | undefined;
+    const action = fields.action as { type?: string; landmarkId?: string; attemptId?: string; rightId?: string } | undefined;
     const cardAction = type === "claim-team-match-action" &&
       (action?.type === "resolve-reward" || action?.type?.startsWith("activate-"));
-    const fieldAction = publicMode && action && ["start", "submit", "abandon"].includes(action.type ?? "") ? action : undefined;
-    const submitting = fieldAction?.type === "submit";
+    const fieldAction = publicMode && action && ["start", "submit", "abandon", "permanent-lock"].includes(action.type ?? "") ? action : undefined;
+    const rightId = publicMode && (action?.type === "wait" || action?.type === "leave-queue") ? action.rightId : undefined;
+    const reconcileAction = fieldAction?.type === "submit" || Boolean(rightId);
     const pending = cardAction ? cardBusy : busy;
     if (pending.value) return;
     const epoch = accountEpoch;
@@ -227,7 +231,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const report = (message: string) => {
       if (fieldAction) {
         fieldError.value = message ? { landmarkId: fieldAction.landmarkId, attemptId: fieldAction.attemptId, message } : undefined;
-      } else if (publicMode && cardAction) cardError.value = message;
+      } else if (rightId) queueError.value = message ? { rightId, message } : undefined;
+      else if (publicMode && cardAction) cardError.value = message;
       else error.value = message;
     };
     report("");
@@ -245,7 +250,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       }
       const result = await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
-      if (submitting && (result.status === 408 || result.status >= 500)) return;
+      if (reconcileAction && (result.status === 408 || result.status >= 500)) return;
       if (!result.ok) report(tabletopError(result.data.error));
       if (result.ok && inviteMode && typeof fields.teamId === "string" &&
           (type === "join-claim-invite" || (type === "move-claim-invite-player" && fields.memberId === undefined))) {
@@ -262,7 +267,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           report(cause.message);
           return false;
         }
-        if (!submitting) report(tabletopError());
+        if (!reconcileAction) report(tabletopError());
       }
     } finally {
       if (!lifetime.aborted) {
@@ -275,15 +280,54 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     }
   };
 
-  async function verifyAttempt(id: string) {
+  async function refreshTeam() {
+    const epoch = accountEpoch;
     await syncFlight;
     const before = room.value;
     await sync();
     const state = room.value;
     const board = state?.board;
-    return state !== before && board?.scope === "team" && board.match.isCaptain && board.match.attempt?.id === id &&
-      board.match.attempt.deadline > board.match.now;
+    return epoch === accountEpoch && state !== before && board?.scope === "team" ? board.match : undefined;
   }
+
+  async function verifyAttempt(id: string) {
+    const team = await refreshTeam();
+    return Boolean(team?.isCaptain && team.attempt?.id === id && team.attempt.deadline > team.now);
+  }
+
+  const renewQueuePresence: QueuePresenceCheck = async (rightId, cleanup, manual) => {
+    const signal = AbortSignal.any([lifetime, cleanup]);
+    const epoch = accountEpoch;
+    function queuedTeam() {
+      const board = room.value?.board;
+      if (signal.aborted || epoch !== accountEpoch || document.hidden || !navigator.onLine ||
+          board?.scope !== "team" || !board.match.isCaptain || board.match.ended) return;
+      const right = board.match.claimRight;
+      return right?.status === "queued" && right.id === rightId ? right : undefined;
+    }
+    if (!queuedTeam()) return;
+    let fix;
+    let deviceError: string | undefined;
+    try {
+      fix = await getLocation();
+    } catch (cause) {
+      deviceError = cause instanceof LocationError && cause.code === "gps-denied"
+        ? "Izin lokasi ditolak. Aktifkan izin lokasi di browser, lalu periksa lokasi lagi."
+        : "Posisi belum tersedia. Coba periksa lokasi lagi dari tempat aman.";
+    }
+    const current = queuedTeam();
+    if (!current) return;
+    try {
+      // Without a usable fix, let the server apply its existing grace rule.
+      const reply = await sendTabletop(key, "claim-team-match-action", {
+        action: { type: "queue-presence", rightId, ...(fix && { fix }) },
+      }, signal);
+      if (manual || current.presence.status === "unverified" || !reply.ok) await sync();
+      if (queuedTeam()) return deviceError ?? (reply.ok ? undefined : tabletopError(reply.data.error));
+    } catch {
+      if (queuedTeam()) return deviceError ?? "Posisi belum dapat dikonfirmasi. Periksa sambungan ruang.";
+    }
+  };
 
   function TabletopRoom() {
     const current = room.value;
@@ -353,7 +397,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       {current && <ClaimTeamNames.Provider value={id => teamNames.get(id) ?? teamName(id)}>
         {current.board
           ? <Board key={accountEpoch} room={current} board={current.board} act={act} publicMode={publicMode}
-            verifyAttempt={verifyAttempt} fieldError={fieldError.value} cardError={cardError.value}
+            verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
+            fieldError={fieldError.value} queueError={queueError.value} cardError={cardError.value}
             busy={busy.value} cardBusy={cardBusy.value} events={history.value} audit={audit.value} />
           : current.lobby.invite
             ? <ClaimInviteLobby lobby={{ ...current.lobby, invite: current.lobby.invite }} info={current.info} busy={busy.value}
@@ -506,11 +551,15 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
   return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
 }
 
-function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, verifyAttempt, fieldError, cardError }: {
+function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, verifyAttempt, refreshTeam,
+  renewQueuePresence, fieldError, queueError, cardError }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
   audit: ClaimSandboxAuditEntry[] | null; publicMode: boolean;
   verifyAttempt: (id: string) => Promise<boolean>;
+  refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
+  renewQueuePresence: QueuePresenceCheck;
   fieldError?: FieldFeedback;
+  queueError?: { rightId: string; message: string };
   cardError: string;
 }) {
   const { match, movement } = board;
@@ -520,12 +569,15 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   const firstClaim = match.ownershipPolicy === "first-claim";
   const paused = room.sandbox?.paused ?? false;
   const team = board.scope === "team" ? board.match : null;
+  const playerQueue = publicMode && !firstClaim;
   const [tab, setTab] = useState<"map" | "score" | "cards">("map");
-  const [selection, select] = useState<{ id: string; trigger: HTMLElement | null }>();
+  const [selection, select] = useState<{ id: string; trigger: HTMLElement | null; focusPlace: boolean }>();
+  const [queueDetails, setQueueDetails] = useState<string>();
   const selected = selection?.id;
   const [lockId, confirmLock] = useState<string>();
   const [abandonId, confirmAbandon] = useState<string>();
   const placeTitle = useRef<HTMLHeadingElement>(null);
+  const queueTitle = useRef<HTMLHeadingElement>(null);
   const activeTitle = useRef<HTMLHeadingElement>(null);
   const listTitle = useRef<HTMLHeadingElement>(null);
   const active = team?.attempt;
@@ -535,7 +587,9 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   const abandonButton = useRef<HTMLButtonElement>(null);
   const lockButton = useRef<HTMLButtonElement>(null);
   const mapTab = useRef<HTMLButtonElement>(null);
+  const restorePlaceFocus = useRef<HTMLElement | null | undefined>(undefined);
   const cardsTab = useRef<HTMLButtonElement>(null);
+  const tabs = useRef<HTMLElement>(null);
   const historyTitle = useRef<HTMLHeadingElement>(null);
   const focusHistory = useRef(false);
   const [frame, setFrame] = useState(() => performance.now());
@@ -545,13 +599,21 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     return () => window.clearInterval(timer);
   }, [match.ended, paused]);
   useEffect(() => {
-    if (selection && tab === "map") {
+    if (selection?.focusPlace && tab === "map") {
       (playerBoard && attempt ? activeTitle : placeTitle).current?.focus();
     }
   }, [selection]);
+  useLayoutEffect(() => {
+    const trigger = restorePlaceFocus.current;
+    if (selection || trigger === undefined) return;
+    restorePlaceFocus.current = undefined;
+    if (trigger && trigger !== document.body && trigger.isConnected && trigger.getClientRects().length) trigger.focus();
+    else mapTab.current?.focus();
+  }, [selection]);
   useEffect(() => {
     if (previousAttempt.current !== attempt?.id && playerBoard && tab === "map" && selected) {
-      (attempt ? activeTitle : placeTitle).current?.focus();
+      const decision = playerQueue && team?.claimRight?.status === "decision" && team.claimRight.landmarkId === selected;
+      (attempt ? activeTitle : decision ? queueTitle : placeTitle).current?.focus();
     }
     previousAttempt.current = attempt?.id;
   }, [attempt?.id]);
@@ -569,7 +631,10 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
   const teamPoint = team?.landmarks.find(point => point.id === selected);
   const confirmingLock = Boolean(lockId && lockId === selected && teamPoint?.canRequestPermanentLock);
   useEffect(() => {
-    if (lockId && !confirmingLock) confirmLock(undefined);
+    if (lockId && !confirmingLock) {
+      confirmLock(undefined);
+      if (playerBoard && tab === "map" && document.activeElement === document.body) placeTitle.current?.focus();
+    }
   }, [lockId, confirmingLock]);
   const route = movement?.destinations.find(route => route.landmarkId === selected);
   const travel = movement?.travel;
@@ -591,6 +656,7 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     return () => clearTimeout(timer);
   }, [progress]);
   const queue = team?.claimRight?.status === "queued" && team.claimRight.landmarkId === selected ? team.claimRight : null;
+  const outcome = playerQueue && team?.lastClaimRightOutcome?.landmarkId === selected ? team?.lastClaimRightOutcome : undefined;
   const discovery = team?.discoveries.find(item => item.landmarkId === selected);
   const name = (id: string) => match.landmarks.find(landmark => landmark.id === id)?.name ?? id;
   const action = (type: string, fields: Record<string, unknown> = {}) => act("claim-team-match-action", {
@@ -606,23 +672,19 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
     if (playerBoard && next !== tab) window.scrollTo(0, 0);
   }
 
-  function openPlace(id: string) {
+  function openPlace(id: string, focusPlace = true) {
     const trigger = document.activeElement;
-    select({ id, trigger: trigger instanceof HTMLElement ? trigger : null });
+    select({ id, trigger: trigger instanceof HTMLElement ? trigger : null, focusPlace });
     confirmLock(undefined);
     confirmAbandon(undefined);
     showTab("map");
   }
 
   function closePlace() {
+    restorePlaceFocus.current = selection?.trigger ?? null;
     select(undefined);
     confirmLock(undefined);
     confirmAbandon(undefined);
-    const trigger = selection?.trigger;
-    requestAnimationFrame(() => {
-      if (trigger && trigger !== document.body && trigger.isConnected && trigger.getClientRects().length) trigger.focus();
-      else mapTab.current?.focus();
-    });
   }
 
   function renderAttempt(current: NonNullable<typeof active>) {
@@ -670,15 +732,28 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
       targets={room.sandbox.facilitator} paused={paused} teams={room.lobby.teams}
       landmarks={board.map.landmarks} act={act} busy={busy || cardBusy} />}
     {match.ended && <h2>{publicMode ? "Hasil akhir" : `Hasil akhir · ${fieldMode ? "Uji lapangan privat" : room.sandbox ? "Uji Sandbox" : "Uji virtual"}`}</h2>}
-    {(!match.ended || team) && <nav class="tabletop-actions tabletop-tabs" aria-label="Tampilan pertandingan">
+    {(!match.ended || team) && <nav class="tabletop-actions tabletop-tabs" ref={tabs} aria-label="Tampilan pertandingan">
       {!match.ended && <button type="button" class="secondary" ref={mapTab} aria-pressed={tab === "map"} onClick={() => showTab("map")}>Peta</button>}
       {team && <button type="button" class="secondary" ref={cardsTab} aria-pressed={tab === "cards"} onClick={() => showTab("cards")}>
         Kartu{pendingRewards > 0 && <span class="claim-player-tab-count"> ({pendingRewards})</span>}
       </button>}
       <button type="button" class="secondary" aria-pressed={tab === "score" || (match.ended && tab !== "cards")} onClick={() => showTab("score")}>Skor</button>
     </nav>}
+    {team && playerQueue && <ClaimPlayerQueue team={team} now={now} busy={busy} roundEnded={match.ended} headingRef={queueTitle}
+      detailOpen={Boolean(queue && tab === "map" && queueDetails === queue.id)} duration={duration}
+      ownershipLabel={point => ownershipLabel(point, teamName)}
+      error={queueError?.rightId === team.claimRight?.id ? queueError?.message : undefined}
+      decide={(type, rightId, actionId) => action(type, { rightId, actionId })}
+      refresh={refreshTeam} renew={renewQueuePresence}
+      onOpen={(id, focusQueue) => {
+        if (focusQueue) setQueueDetails(team.claimRight?.id);
+        openPlace(id, !focusQueue);
+      }}
+      onCloseDetail={() => setQueueDetails(undefined)}
+      onDismiss={() => tabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()} />}
     {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
       fieldMode={fieldMode} publicMode={playerBoard} attemptOpen={tab === "map" && Boolean(attempt)}
+      playerQueue={playerQueue}
       discoveryOpen={playerBoard && tab === "map" && Boolean(discovery)}
       progress={progress}
       onOpen={openPlace} busy={busy}
@@ -729,10 +804,12 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
           {placeInfo?.publicHours && <p>Jam buka · {placeInfo.publicHours}</p>}
           {placeInfo?.accessNotes && <p>{placeInfo.accessNotes}</p>}
           {attempt ? renderAttempt(attempt) : <>
-            {queue && <p>Antrean tim · Posisi {queue.position}. Tetap di landmark agar tim dapat menerima giliran.</p>}
+            {queue && !playerQueue && <p>Antrean tim · Posisi {queue.position}. Tetap di landmark agar tim dapat menerima giliran.</p>}
             {discovery && <div class="tabletop-discovery">
               <h3>Penemuan terkonfirmasi</h3>
-              {playerBoard && <p>{discovery.ownership === "acquired" ? "Klaim diperoleh." : "Penemuan tercatat. Tim mendapat hak klaim bersyarat."}</p>}
+              {playerBoard && <p>{outcome ? `${claimQueueOutcomeLabel(outcome)}.`
+                : discovery.ownership === "acquired" ? "Klaim diperoleh."
+                : team?.claimRight?.landmarkId === point.id ? "Hak klaim bersyarat aktif." : "Penemuan dan hak hadiah tercatat."}</p>}
               {discovery.learningExplanation && <p>{discovery.learningExplanation}</p>}
               <div class="tabletop-actions">
                 {playerBoard && <button type="button" class="secondary" onClick={closePlace}>Lanjut ke peta</button>}
@@ -758,7 +835,10 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
                 : <p>Tantangan berhasil membuka hadiah kartu tim.</p>)}
             {teamPoint?.imageUrl && <img class="tabletop-place-image" src={teamPoint.imageUrl} alt="" loading="lazy" />}
             {teamPoint?.cooldown && <p>{playerBoard && `${challengeFailure(teamPoint.cooldown.reason)}. `}Percobaan berikutnya dalam {duration(teamPoint.cooldown.until - now)}.</p>}
-            {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>{eligibilityCopy[teamPoint.eligibility]}</p>}
+            {teamPoint && teamPoint.eligibility !== "available" && !teamPoint.cooldown && <p>
+              {playerQueue && teamPoint.eligibility === "pending-claim-right" && team?.claimRight?.status === "queued"
+                ? "Selesaikan atau tinggalkan antrean sebelum memulai tantangan baru." : eligibilityCopy[teamPoint.eligibility]}
+            </p>}
             {fieldError?.landmarkId === point.id && <p class="tabletop-error" role="alert">{fieldError.message}</p>}
             {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
             {!fieldMode && team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
@@ -776,7 +856,9 @@ function Board({ room, board, act, busy, cardBusy, events, audit, publicMode, ve
                 onClick={() => confirmLock(point.id)}>Kunci permanen</button>}
             </div>}
             {canPlay && confirmingLock && <div class="tabletop-confirm">
-              <p ref={placeConfirmation} tabIndex={-1}>Kunci menghabiskan satu token tim dan membatalkan usaha klaim lawan di sini. Kunci tidak dapat dilepas.</p>
+              <p ref={placeConfirmation} tabIndex={-1}>{playerQueue
+                ? "Gunakan satu token tim untuk mengunci landmark secara permanen. Kunci membatalkan tantangan, keputusan, dan antrean lawan di sini. Penemuan dan hak hadiah mereka tetap tercatat."
+                : "Kunci menghabiskan satu token tim dan membatalkan usaha klaim lawan di sini. Kunci tidak dapat dilepas."}</p>
               <div class="tabletop-actions">
                 <button type="button" class="primary" disabled={!playing}
                   onClick={() => void action("permanent-lock", { landmarkId: point.id })}>Gunakan token kunci</button>
@@ -949,7 +1031,7 @@ function challengeFailure(reason?: string) {
     : reason === "departed" ? "Tim keluar dari radius landmark" : "Percobaan dihentikan";
 }
 
-function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publicMode, attemptOpen, discoveryOpen, busy, progress, onOpen, onCancel, onRight }: {
+function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publicMode, playerQueue, attemptOpen, discoveryOpen, busy, progress, onOpen, onCancel, onRight }: {
   team: ClaimTeamChallengeView;
   travel: NonNullable<TabletopMatch["movement"]>["travel"] | undefined;
   name: (id: string) => string;
@@ -957,6 +1039,7 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
   currentLandmarkId?: string | null;
   fieldMode: boolean;
   publicMode: boolean;
+  playerQueue: boolean;
   attemptOpen: boolean;
   discoveryOpen: boolean;
   busy: boolean;
@@ -966,17 +1049,20 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
   onRight?: (type: string, id: string) => void;
 }) {
   const teamName = useContext(ClaimTeamNames);
-  const { attempt, claimRight, discoveries, lastAttemptCancellation, lastClaimRightOutcome } = team;
+  const { attempt, discoveries, lastAttemptCancellation } = team;
+  const claimRight = playerQueue ? null : team.claimRight;
+  const lastClaimRightOutcome = playerQueue ? null : team.lastClaimRightOutcome;
   const [leaveId, confirmLeave] = useState<string>();
   const leaveExplanation = useRef<HTMLParagraphElement>(null);
   const leaveButton = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (leaveId) leaveExplanation.current?.focus();
   }, [leaveId]);
-  const discovery = discoveryOpen ? undefined : discoveries.at(-1);
+  const discovery = discoveries.at(-1);
+  const shownDiscovery = discoveryOpen || (playerQueue && discovery?.ownership === "conditional-right") ? undefined : discovery;
   const cooldown = team.landmarks.filter(place => place.cooldown).sort((a, b) => (b.cooldown?.until ?? 0) - (a.cooldown?.until ?? 0))[0];
   const claimPoint = claimRight && team.landmarks.find(landmark => landmark.id === claimRight.landmarkId);
-  const hasStatus = travel || attempt || claimRight || discovery || cooldown || lastAttemptCancellation || lastClaimRightOutcome ||
+  const hasStatus = travel || attempt || claimRight || shownDiscovery || cooldown || lastAttemptCancellation || lastClaimRightOutcome ||
     busy || progress || team.undercoverUntil || team.decoy || team.stakeout || team.stakeoutSignal ||
     team.curse.active || team.curse.immunityUntil || team.curse.safePassageUntil;
   if (publicMode && !hasStatus) return null;
@@ -1029,14 +1115,14 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
       {claimRight.status === "queued" && <button type="button" class="secondary" onClick={() => onOpen(claimRight.landmarkId)}>Lihat landmark antrean</button>}
     </>}
     <div role="status">
-      {discovery && <p>Penemuan terakhir · {name(discovery.landmarkId)} · {discovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
+      {shownDiscovery && <p>Penemuan terakhir · {name(shownDiscovery.landmarkId)} · {shownDiscovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
         Lihat hadiah tim di Kartu.</p>}
       {cooldown && <p>{name(cooldown.id)} · {fieldMode ? `${challengeFailure(cooldown.cooldown?.reason)}.`
         : cooldown.cooldown?.reason === "wrong-answer" ? "Tantangan virtual gagal." : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
-    {discovery && <button type="button" class="secondary" onClick={() => onOpen(discovery.landmarkId)}>Lihat penemuan terakhir</button>}
+    {shownDiscovery && <button type="button" class="secondary" onClick={() => onOpen(shownDiscovery.landmarkId)}>Lihat penemuan terakhir</button>}
     {busy && <p role="status">Menunggu konfirmasi ruang…</p>}
     {progress && <p class="tabletop-card-feedback tabletop-score-feedback" role="status">{progress}</p>}
     {team.undercoverUntil !== null && team.undercoverUntil > now && <p role="status">

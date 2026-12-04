@@ -7,13 +7,14 @@ import type { Signal } from "@preact/signals";
 import type { PreparedPhoto } from "../photo-capture";
 import { PhotoCaptureWidget } from "../ui/PhotoCaptureWidget";
 import { SeekDeadline, SeekQuestionArt, SeekSlotAlert } from "./SeekShared";
-import { objectiveChoices, rewardLabel, type SeekInlineError } from "./types";
+import { objectiveChoices, questionNames, rewardLabel, seekTimeWib, type SeekInlineError } from "./types";
 
 export function SeekIncomingQuestion({
   room,
   question,
   selectedAnswer,
   pois,
+  referenceName,
   photoDraft,
   inlineError,
   busy,
@@ -28,6 +29,7 @@ export function SeekIncomingQuestion({
   question: SeekEngineQuestion;
   selectedAnswer: string;
   pois: SeekPublicBoard["pois"];
+  referenceName?: string;
   photoDraft: { prepared: PreparedPhoto | null; processing: boolean; uploading: boolean } | null;
   inlineError: SeekInlineError;
   busy: boolean;
@@ -60,14 +62,18 @@ export function SeekIncomingQuestion({
       <div class="sg-detail-title">
         <SeekQuestionArt family={question.family} />
         <div>
-          <p class="sg-kicker">Pertanyaan masuk · <SeekDeadline deadline={question.deadline} clockNowSig={clockNowSig} /></p>
           <h2 id="sg-panel-title" tabIndex={-1}>
-            {question.label}
+            Jawab {questionNames[question.family]}
           </h2>
+          <p>{question.label} · {referenceName ?? "Acuan GPS pencari"} · {seekTimeWib(question.askedAt)}</p>
         </div>
       </div>
+      <p class="sg-time-band sg-time-band--response"><span>Waktu menjawab</span>
+        <SeekDeadline deadline={question.deadline} clockNowSig={clockNowSig} /></p>
 
       {question.prompt && question.prompt !== question.label && <p>{question.prompt}</p>}
+      {question.family === "radar" && question.radarRadiusMeters !== undefined && !question.prompt &&
+        <p>Apakah titik sembunyimu berada di dalam radius {question.radarRadiusMeters.toLocaleString("id-ID")} m?</p>}
 
       <p class="sg-reward-note">{rewardLabel(question.drawBatches)}</p>
 
