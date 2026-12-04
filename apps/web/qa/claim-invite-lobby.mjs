@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { verifyClaimPlayerMove } from "./claim-player-board.mjs";
 import { contrastRatio } from "./contrast.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
@@ -110,7 +111,7 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     assert.equal(await teammate.page.getByRole("button", { name: "Tim siap" }).count(), 0);
     assert.equal(await teammate.page.getByRole("button", { name: "Mulai pertandingan" }).count(), 0);
     await teammate.page.getByText("Lihat anggota", { exact: true }).click();
-    assert.ok(await teammate.page.getByText("Host Jakarta · Kapten", { exact: true }).isVisible());
+    await teammate.page.getByText("Host Jakarta · Kapten", { exact: true }).waitFor();
     assert.equal(await teammate.page.getByText("Dina · Kapten", { exact: true }).count(), 0);
     await teammate.page.getByRole("button", { name: "Keluar", exact: true }).click();
     await teammate.page.getByRole("dialog", { name: "Keluar dari ruang?" }).getByTestId("confirm-dialog-submit").click();
@@ -172,11 +173,12 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     await host.page.unroute("**/api/rulebooks");
     await start.click();
     await guest.page.getByRole("button", { name: "Skor", exact: true }).click();
-    await guest.page.getByRole("list", { name: "Klasemen tim" }).getByText("Jelajah Kota").waitFor();
+    await guest.page.getByRole("table", { name: "Klasemen tim" }).getByText("Jelajah Kota").waitFor();
     await assertFits(guest.page);
     const late = await open(mobile);
     await late.page.goto(inviteUrl);
     await late.page.getByRole("alert").filter({ hasText: "Undangan sudah ditutup" }).waitFor();
+    await verifyClaimPlayerMove(host, teammate, inviteUrl, "jakarta-edition", results);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
   }
