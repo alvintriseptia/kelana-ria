@@ -20,6 +20,7 @@ let routeEvents = new AbortController();
 
 function navigateRoute(href: string, fromArenaListing = false) {
   history.pushState(fromArenaListing ? { fromArenaListing } : null, "", href);
+  history.scrollRestoration = "auto";
   if (fromArenaListing) window.scrollTo({ top: 0, behavior: "instant" });
   void showRoute(true);
 }

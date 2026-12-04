@@ -188,14 +188,20 @@ export async function exerciseArenaJourney(browser, origin, results) {
       }
       assert.ok(await noOverflow(), `Community browser overflows at ${width}px`);
       await page.screenshot({ path: join(results, `arena-community-${width}.png`), fullPage: !mobile });
-      await action.getByRole("link", { name: "Detail edisi" }).press("Enter");
+      await action.getByRole("link", { name: "Detail edisi" }).evaluate(link => link.focus({ preventScroll: true }));
+      const scrollBeforeDetail = await page.evaluate(() => scrollY);
+      await page.keyboard.press("Enter");
       await page.getByRole("heading", { name: "Rute Pasar 26", level: 1 }).waitFor();
       await page.waitForFunction(() => document.activeElement?.matches(".arena-detail h1"));
       await page.getByRole("link", { name: /Kembali ke edisi komunitas/ }).press("Enter");
       await page.waitForURL(url => url.searchParams.get("q") === "Rute Sabtu" && !url.searchParams.has("edition"));
       await row.waitFor({ state: "visible" });
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-pack-id") === "qa-seek-25");
-      assert.equal(await page.evaluate(() => scrollY), before);
+      const restoredScroll = await page.evaluate(top => ({
+        actual: scrollY,
+        expected: Math.min(top, document.scrollingElement.scrollHeight - innerHeight),
+      }), scrollBeforeDetail);
+      assert.equal(restoredScroll.actual, restoredScroll.expected);
       assert.equal(await row.getAttribute("aria-pressed"), "true");
       assert.equal(await search.inputValue(), "Rute Sabtu");
       assert.equal(await mode.inputValue(), "hide-and-seek");

@@ -271,6 +271,7 @@ export function CatalogListings({
   function follow(href: string, focusId: string, selected = state.selected) {
     const arenaReturn = { scroll: window.scrollY, focusId };
     history.replaceState({ ...history.state, arenaReturn }, "", browseHref(community, { ...state, page, selected }));
+    history.scrollRestoration = "manual";
     navigate(href, true);
   }
 
