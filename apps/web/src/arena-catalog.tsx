@@ -99,7 +99,7 @@ export function catalogBackHref(params: URLSearchParams) {
 }
 
 export function catalogLink(event: MouseEvent & { currentTarget: HTMLAnchorElement }, go: (href: string) => void) {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   go(event.currentTarget.getAttribute("href")!);
 }
@@ -352,23 +352,29 @@ export function CatalogListings({
   return (
     <div class="arena-columns community-browser">
       <section ref={list} tabIndex={-1} class="arena-roster arena-results" aria-label="Hasil edisi komunitas">
-        <label class="arena-field">Cari edisi
-          <input type="search" value={state.query} disabled={busy} placeholder="Nama edisi, area, atau kreator"
+        <div class="arena-field">
+          <label for="community-query">Cari edisi</label>
+          <input id="community-query" type="search" value={state.query} disabled={busy}
+            placeholder="Nama edisi, area, atau kreator"
             onInput={event => changeFilters({ query: event.currentTarget.value })} />
-        </label>
+        </div>
         <div class="arena-filters">
-          <label class="arena-field">Mode
-            <select value={state.format} disabled={busy} onChange={event => changeFilters({ format: event.currentTarget.value as FormatFilter })}>
+          <div class="arena-field">
+            <label for="community-mode">Mode</label>
+            <select id="community-mode" value={state.format} disabled={busy}
+              onChange={event => changeFilters({ format: event.currentTarget.value as FormatFilter })}>
               <option value="all">Semua mode</option>
               {Object.entries(formatNames).map(([format, label]) => <option key={format} value={format}>{label}</option>)}
             </select>
-          </label>
-          <label class="arena-field">Area
-            <select value={state.area} disabled={busy} onChange={event => changeFilters({ area: event.currentTarget.value })}>
+          </div>
+          <div class="arena-field">
+            <label for="community-area">Area</label>
+            <select id="community-area" value={state.area} disabled={busy}
+              onChange={event => changeFilters({ area: event.currentTarget.value })}>
               <option value="">Semua area</option>
               {areas.map(area => <option key={area} value={area}>{area}</option>)}
             </select>
-          </label>
+          </div>
         </div>
         {loadStatus}
         {editions && <p class="arena-count" role="status">{count ? `${first === last ? first : `${first}–${last}`} dari ${count} edisi` : "0 edisi ditemukan"}</p>}

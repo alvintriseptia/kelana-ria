@@ -15,9 +15,9 @@ export async function exerciseArenaJourney(browser, origin, results) {
       reducedMotion: "reduce",
       serviceWorkers: "block",
     });
+    const page = await context.newPage();
     try {
       const traffic = await guardChooser(context);
-      const page = await context.newPage();
       const errors = [];
       page.on("pageerror", error => errors.push(error.message));
       let fail = false;
@@ -138,6 +138,8 @@ export async function exerciseArenaJourney(browser, origin, results) {
       await page.getByRole("button", { name: "Hide & Seek", exact: true }).press("Enter");
       assert.equal(await community.locator("li").count(), 3);
       await page.getByRole("link", { name: /Jelajahi edisi komunitas/ }).press("Enter");
+      await page.waitForURL(url => url.searchParams.get("view") === "community");
+      await page.getByRole("heading", { name: "Edisi komunitas", level: 1 }).waitFor();
       const search = page.getByRole("searchbox", { name: "Cari edisi" });
       const mode = page.getByRole("combobox", { name: "Mode", exact: true });
       const area = page.getByRole("combobox", { name: "Area", exact: true });
@@ -230,6 +232,9 @@ export async function exerciseArenaJourney(browser, origin, results) {
         assert.equal(reply.request().postDataJSON().mode, "group");
         await page.waitForURL(url => url.searchParams.get("play") === "rulebook-seek" && url.searchParams.has("room"));
       }
+    } catch (error) {
+      await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });
+      throw error;
     } finally {
       await context.close();
     }

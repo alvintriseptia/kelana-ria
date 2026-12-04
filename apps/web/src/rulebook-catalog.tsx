@@ -1204,7 +1204,11 @@ function CatalogApp({
       <article class="cat-detail arena-detail" aria-label="Detail edisi">
         <div class="catalog-top">
           {backLink}
-          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+          <div class="catalog-links">
+            {item.format === "claim-the-city" && item.inviteLobby &&
+              <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
+            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+          </div>
         </div>
 
         <div class="arena-detail-hero">
