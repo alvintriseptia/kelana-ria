@@ -719,6 +719,7 @@ export type ClaimTeamClaimRightView = {
   id: string;
   landmarkId: string;
   estimatedWaitMs: number | null;
+  blockedByUnverifiedTeam?: true;
   presence: { status: "verified" } | { status: "unverified"; graceExpiresAt: number };
 } & (
   | { status: "decision"; decisionExpiresAt: number; prospectivePosition: number }
@@ -730,6 +731,7 @@ export type ClaimTeamClaimRightOutcome = {
   landmarkId: string;
   at: number;
   reason: "acquired" | "abandoned" | "decision-expired" | "departed" | "presence-expired" | "game-ended" | "landmark-locked";
+  wasQueued?: boolean;
 };
 
 export type ClaimTeamStanding = {

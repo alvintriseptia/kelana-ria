@@ -25,18 +25,15 @@ export async function exerciseArenaJourney(browser, origin, results) {
       const firstCatalog = new Promise(resolve => { resolveCatalog = resolve; });
       let firstLoad = true;
       let removed;
-      let removeOnDetail;
       let hideJakarta = false;
       await page.route(`**${catalog}`, async route => {
         if (route.request().method() !== "GET") return route.continue();
+        const removedEdition = removed;
         if (firstLoad) {
           firstLoad = false;
           await firstCatalog;
         }
         if (fail) return route.fulfill({ status: 503, json: { error: "fixture-offline" } });
-        if (removeOnDetail && new URL(page.url()).searchParams.get("edition") === removeOnDetail) {
-          removed = removeOnDetail;
-        }
         const response = await route.fetch();
         const data = await response.json();
         const seek = data.editions.find(edition => edition.packId === seekIds[0]);
@@ -50,7 +47,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
           cityLabel: "Tangerang",
           byline: "Rute Sabtu",
           version: 1,
-        })).filter(edition => edition.packId !== removed);
+        })).filter(edition => edition.packId !== removedEdition);
         community.push({ ...claim, packId: "qa-claim-bandung", isOfficial: false, title: "Jelajah Braga", cityLabel: "Bandung", byline: "Rute Minggu" });
         const lineup = data.editions.filter(edition => edition.isOfficial && (!hideJakarta || edition.packId !== claimIds[1]));
         return route.fulfill({ response, json: { ...data, editions: [...lineup, ...community] } });
@@ -211,8 +208,11 @@ export async function exerciseArenaJourney(browser, origin, results) {
       assert.equal(await mode.inputValue(), "hide-and-seek");
       assert.equal(await area.inputValue(), "Tangerang");
 
+      // Let the return refresh finish before withdrawing the edition on the next detail load.
+      await list.getByText("Memuat edisi…", { exact: true }).waitFor({ state: "hidden" });
       await row.press("Enter");
-      removeOnDetail = "qa-seek-25";
+      if (mobile) await preview.waitFor();
+      removed = "qa-seek-25";
       await action.getByRole("link", { name: "Detail edisi" }).press("Enter");
       await page.getByText("Edisi sudah tidak tersedia.", { exact: false }).waitFor();
       await page.goBack();
