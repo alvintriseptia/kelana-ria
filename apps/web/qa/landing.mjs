@@ -62,7 +62,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       assert.equal(new URL(page.url()).pathname, "/catalog");
       const response = await page.reload();
       assert.equal(response.status(), 200);
-      await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
       await page.locator('header.mast a.brand[href="/"]').click();
       await page.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
       assert.equal(new URL(page.url()).pathname, "/");

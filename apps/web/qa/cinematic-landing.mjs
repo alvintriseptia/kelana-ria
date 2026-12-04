@@ -257,7 +257,7 @@ export async function exerciseCinematicLanding(browser, origin) {
   await page.locator(".uj-hero-buttons a").first().click();
   await page.waitForURL("**/catalog");
   await openEdition(page, "hide-and-seek");
-  await button(page, "Main Grup").click();
+  await button(page, "Buat ruang gratis").click();
   const code = (await page.getByTestId("lobby-room-code").innerText()).trim();
   await open(page, origin);
   await page.locator(".uj-resume a").click();
@@ -323,7 +323,7 @@ export async function exerciseCinematicLanding(browser, origin) {
   await page.locator(".uj[data-landing-gsap=active]").waitFor();
   await page.locator(".uj-hero-buttons a").click();
   await page.waitForURL("**/catalog");
-  await page.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+  await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
   assert.equal(await page.locator(".uj").count(), 0);
   await page.goBack();
   await page.locator(".uj-opening h1").waitFor();
@@ -335,8 +335,7 @@ export async function exerciseCinematicLanding(browser, origin) {
   await page.locator('.uj-menu nav a[href="#jurnal"]').click();
   await page.goBack();
   assert.equal(await page.getByLabel("Jawaban observasi").inputValue(), "Api");
-  const excluded =
-    /landing/;
+  const excluded = /design-lab\/landing/;
   for (const f of [
     ".vite/manifest.json",
     "sw.js",

@@ -58,7 +58,7 @@ export async function moderateAdminPack(page, packId, action, note) {
 }
 
 export async function buyPublishedDraft(page, packId, version = 1) {
-  await page.locator(`.cat-card[data-pack-id="${packId}"][data-version="${version}"]`).click();
+  await page.locator(`.arena-row[data-pack-id="${packId}"][data-version="${version}"]`).click();
   await page.getByRole("button", { name: "Beli paket · Uji pembayaran" }).click();
   await page.getByRole("button", { name: "Simulasikan pembayaran berhasil" }).click();
 }

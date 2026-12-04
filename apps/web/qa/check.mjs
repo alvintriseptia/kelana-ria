@@ -10,6 +10,7 @@ import { createSoloServer } from '../../api/dist/index.js';
 import { preview } from 'vite';
 import { exerciseChooser } from './browser.mjs';
 import { exerciseLandingPage } from './landing.mjs';
+import { exerciseArenaJourney } from './arena-journey.mjs';
 import { budgets, measure, phoneOptions, profile } from './profile.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -38,7 +39,7 @@ const report = {
   buildSha256: await buildDigest(),
   profile, budgets, runs: [],
 };
-const api = createSoloServer({ databasePath: ':memory:' });
+const api = createSoloServer({ databasePath: ':memory:', runtimeMode: 'staging' });
 api.listen(0, '127.0.0.1');
 await once(api, 'listening');
 const server = await preview({ root, preview: {
@@ -66,6 +67,7 @@ try {
   });
   report.pwa = await exerciseChooser(regular, origin, dist, results);
   await exerciseLandingPage({ browser, results });
+  await exerciseArenaJourney(browser, origin, results);
   for (const [metric, limit] of Object.entries(budgets)) {
     assert.ok(report.median[metric] <= limit, `Median ${metric} ${report.median[metric]} exceeds ${limit}`);
   }

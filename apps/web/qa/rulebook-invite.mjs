@@ -78,7 +78,7 @@ export async function exerciseInviteConfirmation(host, guest, { name, screenshot
   await guest.screenshot({ path: screenshot });
 
   await cancel.click();
-  await guest.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+  await guest.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
   assert.equal(new URL(guest.url()).searchParams.has("room"), false, "Cancel clears the invite URL");
   assert.equal((await readLobby(host, roomCode)).seats.length, 1, "Cancel leaves the guest unseated");
   assert.deepEqual(joinRequests, [], "Opening and canceling an invite sends no join request");
@@ -114,6 +114,6 @@ export async function exerciseUnavailableInvite(guest, url, status, message) {
   assert.equal(await invite.locator('button[data-action="join-room"]').count(), 0);
   assert.ok(await invite.getByRole("button", { name: "Coba Lagi" }).isEnabled());
   await invite.getByRole("button", { name: "Kembali ke Katalog" }).click();
-  await guest.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+  await guest.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
   assert.equal(new URL(guest.url()).searchParams.has("room"), false);
 }

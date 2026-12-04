@@ -46,7 +46,7 @@ try {
   const pageRoot = await ctxRoot.newPage();
   await pageRoot.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
   await openEdition(pageRoot, "hide-and-seek");
-  await pageRoot.getByRole("button", { name: "Main Grup", exact: true }).click();
+  await pageRoot.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
   await pageRoot.waitForFunction(() => document.body.textContent.includes("Ruang Tunggu"));
   const rootInvite = await pageRoot.getAttribute('[data-testid="invite-link"]', "href");
   assert.ok(rootInvite && rootInvite.includes("room=RB-"), "Catalog launch should create Hide & Seek room with invite link");
@@ -72,7 +72,7 @@ try {
 
     await pageRoot.getByTestId("lobby-leave-btn").click();
     await pageRoot.getByTestId("confirm-dialog-submit").click();
-    await pageRoot.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+    await pageRoot.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
     await exerciseUnavailableInvite(unavailableGuest, rootInvite, "closed", /Ruang sudah ditutup/);
   } finally {
     await unavailableContext.close();
@@ -840,7 +840,7 @@ async function refreshSeekRoom(page) {
   await pageG2.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
   assert.equal(await pageG2.getByTestId("resume-room-banner").count(), 0, "Completed Hide & Seek room must not show resume banner on landing");
   await pageG2.getByTestId("landing-choose-game").click();
-  await pageG2.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+  await pageG2.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
   assert.equal(await pageG2.getByTestId("resume-room-banner").count(), 0, "Completed Hide & Seek room must not show resume banner");
   for (const [context, page, filename] of [
     [ctxCreator, pageCreator, "rulebook-seek-card-playback.webm"],
@@ -860,8 +860,8 @@ async function refreshSeekRoom(page) {
   const sGuest = await sGuestCtx.newPage();
   try {
     await sHost.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
-    await sHost.locator('.cat-card[data-pack-id="official-jakarta-compact-seek"]').click();
-    await sHost.getByRole("button", { name: "Main Grup", exact: true }).click();
+    await openEdition(sHost, "hide-and-seek");
+    await sHost.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
     await sHost.getByTestId("lobby-invite-card").waitFor();
     const sCode = (await sHost.getByTestId("lobby-room-code").innerText()).trim();
     assert.match(sCode, /^RB-/);
@@ -901,7 +901,7 @@ async function refreshSeekRoom(page) {
     // Host cancels room -> Guest sees canceled-room-card live via SSE
     await sHost.getByTestId("lobby-leave-btn").click();
     await sHost.getByTestId("confirm-dialog-submit").click();
-    await sHost.getByRole("heading", { name: "Pilih permainan", level: 1 }).waitFor();
+    await sHost.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
     await sGuest.getByTestId("canceled-room-card").waitFor({ timeout: 5000 });
     assert.match(await sGuest.getByTestId("canceled-room-card").innerText(), /Host membatalkan ruang ini/);
   } finally {

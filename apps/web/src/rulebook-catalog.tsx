@@ -39,7 +39,12 @@ import { questionRepeatRules } from "./seek/types";
 import { AccountChip } from "./ui/AccountChip";
 import { InlineAlert } from "./ui/InlineAlert";
 import { mountPreact } from "./ui/mount";
-import jakartaCover from "./assets/jakarta.webp";
+import {
+  CatalogListings, EditionCover, EditionFacts, EditionNameplate, catalogBackHref, catalogLink,
+  editionTitle, formatNames, playerRange, price, editionKey,
+} from "./arena-catalog";
+import { PracticeGuide } from "./practice-guide";
+import "./arena-catalog.css";
 import "./rulebook-catalog.css";
 
 type CatalogMotionApi = Pick<
@@ -65,11 +70,6 @@ function loadCatalogMotion(): Promise<CatalogMotionApi | null> {
 
 const endpoint = "/api/rulebooks/catalog";
 const cacheKey = "kelana-rulebook-catalog";
-const formatNames = { "claim-the-city": "Claim the City", "hide-and-seek": "Hide & Seek" } as const;
-const formatSubtitles: Record<RulebookFormat, string> = {
-  "claim-the-city": "Rebut & kunci landmark nyata bersama tim untuk kuasai kota.",
-  "hide-and-seek": "Sembunyi di stasiun transit; pencari melacak lewat radar & petunjuk.",
-};
 const transitModeNames: Record<TransitMode, string> = {
   walk: "Jalan kaki",
   mrt: "MRT",
@@ -116,6 +116,7 @@ export const cardKindNames: Record<PracticeCardExample["kind"], string> = {
 export type CatalogEdition = {
   packId: string;
   version: number;
+  isOfficial: boolean;
   title: string;
   byline: string;
   community?: CommunityBrand;
@@ -156,6 +157,7 @@ export type CatalogEdition = {
     }
   | {
       format: "hide-and-seek";
+      stationCount?: number;
       headStartMinutes: number;
       searchLimitMinutes: number;
       regroupMinutes: number;
@@ -242,9 +244,8 @@ type CheckoutReply = {
   entitlement?: RulebookEntitlementSummary;
 };
 type Options = {
-  navigate: (href: string) => void;
+  navigate: (href: string, fromArenaListing?: boolean) => void;
   openRoom: (format: RulebookFormat, code: string) => void;
-  openPractice: (edition: Edition, mode: RulebookPlayMode) => Promise<void>;
   openStudio: () => void;
 };
 
@@ -266,39 +267,19 @@ function store(key: string, value: unknown) {
   }
 }
 
-function detailHref(item: Edition) {
-  return `/catalog?${new URLSearchParams({ edition: item.packId, version: String(item.version) })}`;
+function playMode(item: Edition, requested: RulebookPlayMode = "solo"): RulebookPlayMode {
+  if (item.format === "hide-and-seek" || item.minPlayers > 1) return "group";
+  return item.maxPlayers === 1 ? "solo" : requested;
 }
 
-function price(item: Edition) {
-  return item.priceIdr === 0 ? "Gratis" : `Rp${item.priceIdr.toLocaleString("id-ID")}`;
-}
-
-export function playerRange(minimum: number, maximum: number) {
-  return `${minimum === maximum ? minimum : `${minimum}–${maximum}`} pemain`;
-}
-
-function roundTime(item: Edition) {
-  return item.format === "claim-the-city"
-    ? `${item.durationMinutes} mnt`
-    : `${item.searchLimitMinutes} mnt/pencarian`;
-}
-
-function cleanTitle(title: string, format: RulebookFormat) {
-  const separator = ` · ${formatNames[format]}`;
-  const index = title.lastIndexOf(separator);
-  const suffix = title.slice(index + separator.length);
-  return index > 0 && (suffix === "" || /^ \([^)]+\)$/.test(suffix))
-    ? title.slice(0, index) + suffix
-    : title;
-}
-
-function editionTitle(item: Edition) {
-  return cleanTitle(item.title, item.format);
-}
-
-function isJakartaCover(item: Edition) {
-  return item.cityLabel.toLocaleLowerCase("id-ID").includes("jakarta");
+function claimFieldEdition(item: Edition) {
+  if (item.format !== "claim-the-city" || item.inviteLobby || !isRedesignedClaim(item) ||
+      !item.minTeams || !item.maxTeams || !item.minTeamSize || !item.maxTeamSize || !item.durationMs) return;
+  return {
+    packId: item.packId, version: item.version, minTeams: item.minTeams, maxTeams: item.maxTeams,
+    minTeamSize: item.minTeamSize, maxTeamSize: item.maxTeamSize, durationMs: item.durationMs,
+    ...(item.startPolicy !== "dispersed" && { startName: item.startName }),
+  };
 }
 
 function objective(item: Edition, mode: RulebookPlayMode) {
@@ -388,17 +369,6 @@ function buildFacts(item: Edition, mode: RulebookPlayMode, owned: boolean): [str
   ];
 }
 
-function OwnedBadge({ extraClass = "" }: { extraClass?: string }) {
-  return (
-    <span class={extraClass ? `cat-owned-badge ${extraClass}` : "cat-owned-badge"} data-testid="owned-badge">
-      <span class="cat-owned-mark" aria-hidden="true">
-        ✓
-      </span>{" "}
-      Dimiliki
-    </span>
-  );
-}
-
 function ResumeRoomBanner({
   room,
   onResume,
@@ -408,7 +378,7 @@ function ResumeRoomBanner({
   onResume: (format: RulebookFormat, code: string) => void;
   onDismiss: (code: string) => void;
 }) {
-  const title = cleanTitle(room.title, room.format);
+  const title = editionTitle(room);
   const meta = [
     `v${room.version}`,
     room.format === "claim-the-city"
@@ -471,55 +441,6 @@ function ResumeRoomBanner({
         </button>
       </div>
     </section>
-  );
-}
-
-function EditionCard({
-  item,
-  owned,
-  onNavigate,
-}: {
-  item: Edition;
-  owned: boolean;
-  onNavigate: (href: string) => void;
-}) {
-  const footerPrice =
-    item.priceIdr === 0 ? "Gratis" : owned ? "Dimiliki" : `${price(item)} · Beli sekali`;
-  const href = detailHref(item);
-  return (
-    <a
-      class="cat-card"
-      href={href}
-      data-catalog-link
-      data-pack-id={item.packId}
-      data-version={item.version}
-      onClick={(event) => {
-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-        event.preventDefault();
-        onNavigate(new URL(href, location.origin).href);
-      }}
-    >
-      <div class={`cat-cover ${item.format}`}>
-        {isJakartaCover(item) && <img src={jakartaCover} alt="" width={800} height={550} />}
-        <div class="cat-cover-tags">
-          <span class="cat-cover-city">{item.cityLabel}</span>
-          {item.priceIdr > 0 && owned && <OwnedBadge />}
-        </div>
-      </div>
-      <div class="cat-card-copy">
-        <h3>{editionTitle(item)}</h3>
-        <p>
-          v{item.version} · {item.format === "claim-the-city" && item.inviteLobby ? "Tim fleksibel" : playerRange(item.minPlayers, item.maxPlayers)}
-        </p>
-        {item.community && <p class="cat-community-brand">{item.community.name}</p>}
-        <div class="cat-card-footer">
-          <span>{roundTime(item)}</span>
-          <strong>
-            {footerPrice} <span aria-hidden="true">›</span>
-          </strong>
-        </div>
-      </div>
-    </a>
   );
 }
 
@@ -619,6 +540,7 @@ function CatalogApp({
   const params = new URLSearchParams(location.search);
   const pack = params.get("edition");
   const previewPack = params.get("preview");
+  const communityBrowser = params.get("view") === "community" && !pack;
   const requestedVersion = params.get("version");
   const version = requestedVersion === null ? NaN : Number(requestedVersion);
 
@@ -656,14 +578,15 @@ function CatalogApp({
   const pendingFocusHeadingRef = useRef(focusHeadingInitial);
   const scrolledHashRef = useRef(false);
 
-  const attemptKey = (m = modeSig.value) =>
-    `kelana-catalog-attempt:${JSON.stringify([pack, selectedEdition()?.version ?? version, m])}`;
-  const getAttempt = (m = modeSig.value) => {
-    const attempt = attemptsRef.current.get(attemptKey(m)) ?? readStored<Attempt>(attemptKey(m));
+  const attemptKey = (item: Edition, mode: RulebookPlayMode) =>
+    `kelana-catalog-attempt:${JSON.stringify([item.packId, item.version, mode])}`;
+  const getAttempt = (item: Edition, mode: RulebookPlayMode) => {
+    const key = attemptKey(item, mode);
+    const attempt = attemptsRef.current.get(key) ?? readStored<Attempt>(key);
     return attempt?.buyerAccountId && attempt.buyerAccountId !== authSig.value?.user?.userId ? undefined : attempt;
   };
-  const setAttempt = (value?: Attempt, m = modeSig.value) => {
-    const key = attemptKey(m);
+  const setAttempt = (item: Edition, mode: RulebookPlayMode, value?: Attempt) => {
+    const key = attemptKey(item, mode);
     if (value) attemptsRef.current.set(key, value);
     else attemptsRef.current.delete(key);
     store(key, value);
@@ -707,6 +630,7 @@ function CatalogApp({
 
   async function load() {
     const sequence = ++loadSeqRef.current;
+    loadingSig.value = true;
     try {
       const { ok, data } = await fetchApiJson<Catalog>(endpoint, { signal });
       if (!ok || !Array.isArray(data.editions)) throw new Error("catalog-invalid");
@@ -721,7 +645,9 @@ function CatalogApp({
       freshSig.value = true;
       failedSig.value = false;
       store(cacheKey, data);
-      void loadPreviews(Boolean(data.auth?.authenticated ?? authSig.value?.authenticated));
+      if (!communityBrowser) {
+        void loadPreviews(Boolean(data.auth?.authenticated ?? authSig.value?.authenticated));
+      }
     } catch {
       if (signal.aborted || sequence !== loadSeqRef.current) return;
       failedSig.value = true;
@@ -730,25 +656,25 @@ function CatalogApp({
     loadingSig.value = false;
   }
 
-  function applyCatalogError(input: unknown, item: Edition, type: string) {
+  function applyCatalogError(input: unknown, item: Edition, type: string, mode: RulebookPlayMode) {
     const surface = item.priceIdr > 0 ? "checkout" : "catalog";
     const resolved = resolvePlayerError(input, {
       surface,
       action: type,
       target: `${item.packId}@${item.version}`,
     });
-    if (resolved.endedPayment) setAttempt();
+    if (resolved.endedPayment) setAttempt(item, mode);
     if (resolved.placement === "toast") {
       inlineErrorSig.value = null;
       toastRef.current?.show(resolved);
     } else {
       toastRef.current?.clear();
-      const area = item.priceIdr > 0 && Boolean(getAttempt()?.order) ? "payment" : "screen";
+      const area = item.priceIdr > 0 && Boolean(getAttempt(item, mode)?.order) ? "payment" : "screen";
       inlineErrorSig.value = { message: resolved.message, tone: resolved.tone, area };
     }
   }
 
-  function promptCheckoutSignIn(item: Edition) {
+  function promptCheckoutSignIn(item: Edition, mode: RulebookPlayMode) {
     handlingSignInRef.current = true;
     openAuthModal({
       reason: "Masuk dengan email agar paket tersimpan permanen di akunmu.",
@@ -759,12 +685,12 @@ function CatalogApp({
           return;
         }
         try {
-          setAttempt();
+          setAttempt(item, mode);
           await load();
           if (signal.aborted) return;
           const latest = selectedEdition();
           if (latest && latest.packId === item.packId && !isOwned(latest.packId)) {
-            void submit("buy", latest);
+            void submit("buy", latest, mode);
           }
         } finally {
           handlingSignInRef.current = false;
@@ -776,19 +702,19 @@ function CatalogApp({
     });
   }
 
-  async function submit(type: string, item: Edition) {
+  async function submit(type: string, item: Edition, mode = playMode(item, modeSig.value)) {
     if (!freshSig.value || busySig.value) return;
     if (
       (type === "buy" || type === "check-payment" || type === "simulate-payment") &&
       !authSig.value?.authenticated
     ) {
-      promptCheckoutSignIn(item);
+      promptCheckoutSignIn(item, mode);
       return;
     }
-    let attempt = getAttempt();
+    let attempt = getAttempt(item, mode);
     if (!attempt) {
       attempt = { id: crypto.randomUUID(), ...(type !== "play" && { buyerAccountId: authSig.value?.user?.userId }) };
-      setAttempt(attempt);
+      setAttempt(item, mode, attempt);
     }
     busySig.value = true;
     inlineErrorSig.value = null;
@@ -801,7 +727,7 @@ function CatalogApp({
           type,
           edition: item.packId,
           version: item.version,
-          mode: modeSig.value,
+          mode,
           requestId: attempt.id,
           ...(preferredHostName ? { hostName: preferredHostName } : {}),
         },
@@ -813,15 +739,15 @@ function CatalogApp({
           user: null,
           allowSandboxOtp: Boolean(authSig.value?.allowSandboxOtp),
         };
-        promptCheckoutSignIn(item);
+        promptCheckoutSignIn(item, mode);
         return;
       }
       if (reply.error || !ok) {
-        if (reply.error === "pack-already-owned") setAttempt();
+        if (reply.error === "pack-already-owned") setAttempt(item, mode);
         if (reply.error === "payment-reconciliation-required" && attempt.order?.paymentMode === "midtrans-production") {
-          setAttempt({ ...attempt, requiresReconciliation: true });
+          setAttempt(item, mode, { ...attempt, requiresReconciliation: true });
         }
-        applyCatalogError({ error: reply.error, status }, item, type);
+        applyCatalogError({ error: reply.error, status }, item, type, mode);
         if (
           reply.error === "pack-already-owned" ||
           reply.error === "entitlement-active-room-exists"
@@ -834,7 +760,7 @@ function CatalogApp({
       toastRef.current?.resetDedupe();
       const code = reply.roomCode ?? reply.pass?.roomCode ?? reply.order?.roomCode;
       if (code) {
-        setAttempt();
+        setAttempt(item, mode);
         saveActiveRoom({
           roomCode: code,
           format: item.format,
@@ -842,15 +768,15 @@ function CatalogApp({
           version: item.version,
           title: item.title,
           phase: "lobby",
-          role: item.format === "claim-the-city" ? modeSig.value : "none",
+          role: item.format === "claim-the-city" ? mode : "none",
         });
         options.openRoom(item.format, code);
       } else if (reply.order) {
-        setAttempt({ ...attempt, order: reply.order });
+        setAttempt(item, mode, { ...attempt, order: reply.order });
       }
     } catch (error) {
       if (!signal.aborted) {
-        applyCatalogError(error, item, type);
+        applyCatalogError(error, item, type, mode);
       }
     } finally {
       if (!signal.aborted) {
@@ -870,7 +796,8 @@ function CatalogApp({
     onAuthChange((next) => {
       authSig.value = next;
       if (handlingSignInRef.current) return;
-      setAttempt();
+      const selected = selectedEdition();
+      if (selected) setAttempt(selected, playMode(selected, modeSig.value));
       void load();
     }, signal);
     const onOnline = () => {
@@ -885,16 +812,9 @@ function CatalogApp({
   }, []);
 
   const item = selectedEdition();
-  let effectiveMode: RulebookPlayMode = modeSig.value;
-  if (item?.format === "hide-and-seek" || (item && item.minPlayers > 1)) effectiveMode = "group";
-  if (item?.maxPlayers === 1) effectiveMode = "solo";
-  if (effectiveMode !== modeSig.value) {
-    modeSig.value = effectiveMode;
-  }
-
-  // Subscribe to attempt changes
+  const effectiveMode = item ? playMode(item, modeSig.value) : modeSig.value;
   void attemptVersionSig.value;
-  const currentAttempt = getAttempt(effectiveMode);
+  const currentAttempt = item && getAttempt(item, effectiveMode);
   const owned = item ? isOwned(item.packId) : false;
 
   useEffect(() => {
@@ -902,22 +822,24 @@ function CatalogApp({
       ? item
         ? `${item.title} · Kelana Ria`
         : "Edisi · Kelana Ria"
-      : "Pilih permainan · Kelana Ria";
+      : communityBrowser ? "Edisi komunitas · Kelana Ria" : "Arena · Kelana Ria";
   }, [pack, item?.title]);
 
   useEffect(() => {
-    if (!pendingFocusHeadingRef.current) return;
+    if ((!pack && !previewPack) || !pendingFocusHeadingRef.current) return;
     if (pack && !item && loadingSig.value) return;
     pendingFocusHeadingRef.current = false;
-    const heading = root.querySelector<HTMLElement>("h1");
-    if (heading) {
-      heading.tabIndex = -1;
-      heading.focus();
+    const action = location.hash === "#edition-action" && root.querySelector<HTMLElement>("#edition-action");
+    const target = action || root.querySelector<HTMLElement>("h1");
+    if (target) {
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
     }
+    if (action) action.scrollIntoView({ block: "center", behavior: "instant" });
   }, [pack, item?.packId, loadingSig.value]);
 
   useEffect(() => {
-    if (pack || !catalogSig.value?.editions || !location.hash || scrolledHashRef.current) return;
+    if (pack || communityBrowser || !catalogSig.value?.editions || !location.hash || scrolledHashRef.current) return;
     const targetId = location.hash.slice(1);
     const anchor = targetId ? document.getElementById(targetId) : null;
     if (anchor) {
@@ -928,7 +850,6 @@ function CatalogApp({
   }, [pack, catalogSig.value?.editions?.length]);
 
   const motionApiSig = useSignal<CatalogMotionApi | null>(cachedCatalogMotion);
-  const animatedRouteKeyRef = useRef<string | null>(null);
   const prevEffectiveModeRef = useRef<RulebookPlayMode | null>(null);
 
   useEffect(() => {
@@ -953,26 +874,10 @@ function CatalogApp({
     const api = motionApiSig.value;
     if (!api || !api.motionAllowed()) return;
     const targets = root.querySelectorAll(
-      ".cat-card, .cat-actions button, .cat-modes button, .cat-resume-banner button",
+      ".cat-actions button, .cat-modes button, .cat-resume-banner button",
     );
     return api.attachPress(targets, { scale: 0.97, preset: "snappy" });
   }, [motionApiSig.value, pack, item?.packId, catalogSig.value?.editions?.length, Boolean(activeRoomSig.value)]);
-
-  useEffect(() => {
-    const api = motionApiSig.value;
-    if (!api || !api.motionAllowed()) return;
-    const routeKey = pack && item ? `detail:${item.packId}@${item.version}` : !pack && catalogSig.value?.editions?.length ? "grid" : null;
-    if (!routeKey || animatedRouteKeyRef.current === routeKey) return;
-    animatedRouteKeyRef.current = routeKey;
-    if (routeKey.startsWith("detail:")) {
-      const blocks = root.querySelectorAll(
-        ".cat-detail > .cat-hero, .cat-detail > .cat-modes, .cat-detail > .cat-box, .cat-detail > .cat-rules, .cat-detail > .cat-actions",
-      );
-      return api.animateStaggerIn(blocks, { offsetY: 10, delayStep: 0.04, preset: "snappy" });
-    }
-    const cards = root.querySelectorAll(".cat-card");
-    return api.animateStaggerIn(cards, { offsetY: 10, delayStep: 0.04, preset: "tactile" });
-  }, [motionApiSig.value, pack, item?.packId, item?.version, catalogSig.value?.editions?.length]);
 
   useEffect(() => {
     const prev = prevEffectiveModeRef.current;
@@ -1140,7 +1045,7 @@ function CatalogApp({
                 {selectedPreview.unverifiedLabel}
               </span>
             </div>
-            <h1>{editionTitle(selectedPreview as unknown as Edition)}</h1>
+            <h1>{editionTitle(selectedPreview)}</h1>
             <p>{selectedPreview.cityLabel}</p>
           </div>
         </div>
@@ -1184,6 +1089,56 @@ function CatalogApp({
     );
   }
 
+  function launch(edition: Edition, mode = playMode(edition)) {
+    inlineErrorSig.value = null;
+    const roomCode = entitlementFor(edition.packId)?.activeRoomCode;
+    if (roomCode) {
+      options.openRoom(edition.format, roomCode);
+    } else if (edition.format === "claim-the-city" && edition.inviteLobby) {
+      const user = authSig.value?.user;
+      if (user) void createInviteRoom(edition, user.userId);
+      else openAuthModal({ reason: "Masuk dengan email untuk membuat ruang. Teman bisa bergabung sebagai tamu.",
+        onSignedIn: user => void createInviteRoom(edition, user.userId) });
+    } else if (edition.priceIdr === 0 && claimFieldEdition(edition)) {
+      claimSetupSig.value = editionKey(edition);
+      if (!authSig.value?.authenticated) openSignIn();
+    } else {
+      void submit("play", edition, mode);
+    }
+  }
+
+  function roomSetup(item: Edition) {
+    const key = editionKey(item);
+    const user = authSig.value?.user;
+    if (claimSetupSig.value !== key || !user || !freshSig.value) return null;
+    const edition = claimFieldEdition(item);
+    return edition && <ClaimFieldSetup key={`${key}:${user.userId}`} edition={edition} accountId={user.userId} />;
+  }
+
+  function playAction(edition: Edition, onClick: () => void) {
+    const roomCode = entitlementFor(edition.packId)?.activeRoomCode;
+    return <button type="button" class="primary" data-cat-action={roomCode ? "resume-room" : "play"}
+      data-room-code={roomCode} data-format={roomCode ? edition.format : undefined}
+      disabled={busySig.value || !freshSig.value} onClick={onClick}>
+      {busySig.value ? "Memproses…" : roomCode ? `Lanjutkan Ruang (${roomCode})` :
+        edition.priceIdr === 0 ? "Buat ruang gratis" : "Buat ruang"}
+    </button>;
+  }
+
+  function listingAction(edition: Edition, href: string, follow: (href: string) => void) {
+    const needsPurchase = edition.priceIdr > 0 && !isOwned(edition.packId);
+    const chooseMode = edition.format === "claim-the-city" && !isRedesignedClaim(edition) &&
+      edition.minPlayers === 1 && edition.maxPlayers > 1;
+    if (!needsPurchase && !chooseMode) return playAction(edition, () => launch(edition));
+    const canBuy = catalogSig.value?.allowSandboxCheckout || catalogSig.value?.productionCheckout?.some(product =>
+      product.packId === edition.packId && product.version === edition.version);
+    if (needsPurchase && (!freshSig.value || !canBuy)) return null;
+    return <a class="arena-button arena-primary" href={`${href}#edition-action`}
+      onClick={event => catalogLink(event, follow)}>
+      {needsPurchase ? `Beli edisi · ${price(edition)}` : edition.priceIdr === 0 ? "Buat ruang gratis" : "Buat ruang"}
+    </a>;
+  }
+
   if (pack) {
     const productionCheckout = catalogSig.value?.productionCheckout?.some(product =>
       product.packId === item?.packId && product.version === item?.version);
@@ -1203,17 +1158,12 @@ function CatalogApp({
       ) : null;
 
     const backLink = (
-      <a
-        class="cat-back"
-        href="/catalog"
-        data-catalog-link
-        onClick={(event) => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          options.navigate(new URL("/catalog", location.origin).href);
-        }}
-      >
-        ‹ Katalog
+      <a class="cat-back" href={catalogBackHref(params)}
+        onClick={event => catalogLink(event, href => {
+          if (history.state?.fromArenaListing) history.back();
+          else options.navigate(href);
+        })}>
+        {params.get("view") === "community" ? "‹ Kembali ke edisi komunitas" : "‹ Arena"}
       </a>
     );
 
@@ -1227,7 +1177,7 @@ function CatalogApp({
           ) : (
             offlineNode ?? (
               <InlineAlert
-                message="Edisi ini tidak tersedia. Pilih edisi lain dari katalog."
+                message="Edisi sudah tidak tersedia. Kembali ke daftar untuk memilih edisi lain."
                 tone="warn"
               />
             )
@@ -1236,15 +1186,7 @@ function CatalogApp({
       );
     }
 
-    const entitlement = entitlementFor(item.packId);
-    const inviteLobby = item.format === "claim-the-city" && item.inviteLobby;
-    const claimEdition = !inviteLobby && item.format === "claim-the-city" && isRedesignedClaim(item) &&
-      item.minTeams && item.maxTeams && item.minTeamSize && item.maxTeamSize && item.durationMs ? {
-        packId: item.packId, version: item.version, minTeams: item.minTeams, maxTeams: item.maxTeams,
-        minTeamSize: item.minTeamSize, maxTeamSize: item.maxTeamSize, durationMs: item.durationMs,
-        ...(item.startPolicy !== "dispersed" && { startName: item.startName }),
-      } : undefined;
-    const editionKey = `${item.packId}@${item.version}`;
+    const key = editionKey(item);
     const isProductionAttempt = currentAttempt?.order?.paymentMode === "midtrans-production";
     const order = !isProductionAttempt || freshSig.value ? currentAttempt?.order : undefined;
     const redirect = order?.snapRedirectUrl;
@@ -1259,36 +1201,17 @@ function CatalogApp({
       (order.paymentMode === "midtrans-sandbox" || productionOrder) && Boolean(redirect?.startsWith("https://"));
 
     return (
-      <article class="cat-detail" aria-label="Detail edisi">
+      <article class="cat-detail arena-detail" aria-label="Detail edisi">
         <div class="catalog-top">
           {backLink}
           <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
         </div>
 
-        {inviteLobby && <div class="cat-actions" aria-busy={busySig.value}>
-          <button type="button" class="primary" data-cat-action="play" disabled={busySig.value || !freshSig.value}
-            onClick={() => {
-              const user = authSig.value?.user;
-              if (user) void createInviteRoom(item, user.userId);
-              else openAuthModal({ reason: "Masuk dengan email untuk membuat ruang. Teman bisa bergabung sebagai tamu.",
-                onSignedIn: user => void createInviteRoom(item, user.userId) });
-            }}>{busySig.value ? "Membuat ruang…" : "Buat Ruang Gratis"}</button>
-          <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>
-          {screenAlert}
-        </div>}
-        <div class={`cat-cover cat-hero ${item.format}`}>
-          {isJakartaCover(item) && <img src={jakartaCover} alt="" width={800} height={550} />}
-          <div class="cat-hero-copy">
-            <div class="cat-hero-badges">
-              <span class="cat-hero-tag">
-                {formatNames[item.format]} · v{item.version}
-              </span>
-              {item.priceIdr > 0 && owned && <OwnedBadge extraClass="cat-owned-badge--hero" />}
-            </div>
-            <h1>{editionTitle(item)}</h1>
-            <p>{item.cityLabel}</p>
-          </div>
+        <div class="arena-detail-hero">
+          <EditionCover item={item} detail />
+          <EditionNameplate item={item} detail owned={owned} />
         </div>
+        <EditionFacts item={item} />
 
         {item.format === "claim-the-city" && !isRedesignedClaim(item) && item.minPlayers === 1 && item.maxPlayers > 1 && (
           <div class="cat-modes" role="group" aria-label="Mode permainan">
@@ -1315,105 +1238,12 @@ function CatalogApp({
           </div>
         )}
 
-        <section class="cat-box">
-          <h2>Cara bermain</h2>
-          <p>{gameOverviews[item.format]}</p>
-        </section>
-        {item.summary && <p class="cat-description">{item.summary}</p>}
-        {item.community ? (
-          <div class="cat-byline cat-community-byline">
-            {item.community.logoUrl && <img src={item.community.logoUrl} alt="" width={36} height={36} referrerPolicy="no-referrer" />}
-            <p>
-              {item.byline && item.byline !== item.community.name ? `Oleh ${item.byline} bersama ` : "Oleh "}
-              <a href={`/komunitas/${encodeURIComponent(item.community.slug)}`}>{item.community.name}</a>
-            </p>
-          </div>
-        ) : item.byline && <p class="cat-byline">Oleh {item.byline}</p>}
-        <section class="cat-rules" aria-label="Aturan edisi">
-          <h2>Aturan edisi</h2>
-          <p>{objective(item, effectiveMode)}</p>
-          {item.format === "hide-and-seek" && <p>{questionRepeatRules[item.repeatCostMode]}</p>}
-          <dl class="cat-facts">
-            {buildFacts(item, effectiveMode, owned).map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-
         {offlineNode}
-        {!inviteLobby && screenAlert}
+        {screenAlert}
 
-        <div class="cat-actions" aria-busy={busySig.value}>
-          <button
-            type="button"
-            class="secondary"
-            data-cat-action="practice"
-            disabled={busySig.value}
-            onClick={() => {
-              void options.openPractice(item, effectiveMode).catch((error) => {
-                if (signal.aborted) return;
-                const resolved = resolvePlayerError(
-                  {
-                    code: "practice-load-failed",
-                    detail: error instanceof Error ? error.message : undefined,
-                  },
-                  {
-                    surface: "catalog",
-                    action: "practice",
-                    target: item.packId,
-                  },
-                );
-                toastRef.current?.show(resolved);
-              });
-            }}
-          >
-            Coba Panduan
-          </button>
-
-          {inviteLobby ? null : item.priceIdr === 0 ? (
-            <button
-              type="button"
-              class="primary"
-              data-cat-action="play"
-              disabled={busySig.value || !freshSig.value}
-              onClick={() => {
-                if (!claimEdition) {
-                  void submit("play", item);
-                  return;
-                }
-                claimSetupSig.value = editionKey;
-                if (!authSig.value?.authenticated) openSignIn();
-              }}
-            >
-              {effectiveMode === "solo" ? "Main Solo" : "Main Grup"}
-            </button>
-          ) : owned ? (
-            entitlement?.activeRoomCode ? (
-              <button
-                type="button"
-                class="primary"
-                data-cat-action="resume-room"
-                data-room-code={entitlement.activeRoomCode}
-                data-format={item.format}
-                disabled={busySig.value || !freshSig.value}
-                onClick={() => options.openRoom(item.format, entitlement.activeRoomCode!)}
-              >
-                Lanjutkan Ruang ({entitlement.activeRoomCode})
-              </button>
-            ) : (
-              <button
-                type="button"
-                class="primary"
-                data-cat-action="play"
-                disabled={busySig.value || !freshSig.value}
-                onClick={() => void submit("play", item)}
-              >
-                {effectiveMode === "solo" ? "Main Solo" : "Main Grup"}
-              </button>
-            )
+        <div class="cat-actions arena-actions" id="edition-action" aria-busy={busySig.value}>
+          {item.priceIdr === 0 || owned ? (
+            playAction(item, () => launch(item, effectiveMode))
           ) : !allowCheckout ? (
             freshSig.value ? (
               <p class="cat-message" role="status">
@@ -1471,8 +1301,36 @@ function CatalogApp({
           )}
         </div>
 
-        {claimEdition && claimSetupSig.value === editionKey && authSig.value?.user && freshSig.value &&
-          <ClaimFieldSetup key={`${editionKey}:${authSig.value.user.userId}`} edition={claimEdition} accountId={authSig.value.user.userId} />}
+        {roomSetup(item)}
+
+        <section class="arena-how" aria-labelledby="edition-how-to">
+          <h2 id="edition-how-to">Cara bermain</h2>
+          <p>{gameOverviews[item.format]}</p>
+          <PracticeGuide key={`${key}:${effectiveMode}`} edition={item} mode={effectiveMode} />
+        </section>
+        {item.summary && <p class="cat-description">{item.summary}</p>}
+        {item.community ? (
+          <div class="cat-byline cat-community-byline">
+            {item.community.logoUrl && <img src={item.community.logoUrl} alt="" width={36} height={36} referrerPolicy="no-referrer" />}
+            <p>
+              {item.byline && item.byline !== item.community.name ? `Oleh ${item.byline} bersama ` : "Oleh "}
+              <a href={`/komunitas/${encodeURIComponent(item.community.slug)}`}>{item.community.name}</a>
+            </p>
+          </div>
+        ) : item.byline && <p class="cat-byline">Oleh {item.byline}</p>}
+        <section class="cat-rules" aria-label="Aturan edisi">
+          <h2>Aturan edisi</h2>
+          <p>{objective(item, effectiveMode)}</p>
+          {item.format === "hide-and-seek" && <p>{questionRepeatRules[item.repeatCostMode]}</p>}
+          <dl class="cat-facts">
+            {buildFacts(item, effectiveMode, owned).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </section>
 
         <CommunityResultsStrip
           item={item}
@@ -1487,9 +1345,14 @@ function CatalogApp({
   return (
     <>
       <div class="catalog-top">
-        <div>
-          <h1>Pilih permainan</h1>
-          <p class="intro">Jelajahi kota lewat misi dan kartu.</p>
+        <div class="arena-heading">
+          {communityBrowser && <a class="cat-back" href={params.has("format") ?
+            `/catalog?${new URLSearchParams({ format: params.get("format")! })}` : "/catalog"}
+            onClick={event => catalogLink(event, href => {
+              if (history.state?.fromArenaListing) history.back();
+              else options.navigate(href);
+            })}>‹ Kembali ke Arena</a>}
+          <h1 id="arena-heading" tabIndex={-1}>{communityBrowser ? "Edisi komunitas" : "Arena"}</h1>
         </div>
         <div class="catalog-links">
           <button
@@ -1501,11 +1364,11 @@ function CatalogApp({
           >
             Gabung Ruang
           </button>
-          <a class="cat-link" href="/?recaps=1">
+          {!communityBrowser && <a class="cat-link" href="/?recaps=1">
             Riwayat pertandingan
-          </a>
+          </a>}
           <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          <button
+          {!communityBrowser && <button
             type="button"
             id="chooser-studio"
             class="secondary"
@@ -1525,11 +1388,11 @@ function CatalogApp({
             }}
           >
             Studio Kreator
-          </button>
+          </button>}
         </div>
       </div>
 
-      {activeRoomSig.value && (
+      {!communityBrowser && activeRoomSig.value && (
         <ResumeRoomBanner
           room={activeRoomSig.value}
           onResume={(fmt, code) => options.openRoom(fmt, code)}
@@ -1543,50 +1406,29 @@ function CatalogApp({
         />
       )}
 
-      <PwaInstallHost signal={signal} />
-      {offlineNode}
+      {!communityBrowser && <PwaInstallHost signal={signal} />}
+      <CatalogListings
+        editions={editions}
+        community={communityBrowser}
+        loading={loadingSig.value}
+        failed={failedSig.value}
+        fresh={freshSig.value}
+        busy={busySig.value}
+        isOwned={isOwned}
+        navigate={options.navigate}
+        focusHeading={focusHeadingInitial}
+        retry={() => void load()}
+        action={listingAction}
+        roomSetup={roomSetup}
+        resetAction={() => {
+          claimSetupSig.value = undefined;
+          inlineErrorSig.value = null;
+          toastRef.current?.clear();
+        }}
+        alert={inlineErrorSig.value && <InlineAlert message={inlineErrorSig.value.message} tone={inlineErrorSig.value.tone} />}
+      />
 
-      {editions ? (
-        editions.length ? (
-          (Object.keys(formatNames) as RulebookFormat[]).map((format) => {
-            const cards = editions.filter((edition) => edition.format === format);
-            if (!cards.length) return null;
-            return (
-              <section key={format} class="catalog-group" aria-labelledby={`catalog-${format}`}>
-                <div class="catalog-group-head">
-                  <h2 id={`catalog-${format}`}>
-                    <span aria-hidden="true" class={`cat-mark ${format}`}>
-                      {format === "claim-the-city" ? "◆" : "◎"}
-                    </span>
-                    {formatNames[format]}
-                  </h2>
-                  <p class="catalog-group-sub" data-testid={`catalog-subtitle-${format}`}>
-                    {formatSubtitles[format]}
-                  </p>
-                </div>
-                <div class="catalog-grid">
-                  {cards.map((edition) => (
-                    <EditionCard
-                      key={`${edition.packId}@${edition.version}`}
-                      item={edition}
-                      owned={isOwned(edition.packId)}
-                      onNavigate={options.navigate}
-                    />
-                  ))}
-                </div>
-              </section>
-            );
-          })
-        ) : (
-          <p role="status">Belum ada edisi yang bisa dimainkan.</p>
-        )
-      ) : loadingSig.value ? (
-        <p class="catalog-loading" role="status">
-          Memuat katalog…
-        </p>
-      ) : null}
-
-      {previewsSig.value.length > 0 && (
+      {!communityBrowser && previewsSig.value.length > 0 && (
         <section
           class="catalog-group cat-private-previews"
           aria-labelledby="catalog-private-previews"
@@ -1628,7 +1470,7 @@ function CatalogApp({
                     </div>
                   </div>
                   <div class="cat-card-copy">
-                    <h3>{editionTitle(preview as unknown as Edition)}</h3>
+                    <h3>{editionTitle(preview)}</h3>
                     <p>
                       v{preview.version} · {preview.minTeams}–{preview.maxTeams} tim · {preview.landmarkCount} landmark
                     </p>

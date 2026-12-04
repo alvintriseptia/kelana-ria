@@ -18,7 +18,7 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
   try {
     const host = await open(mobile);
     await host.page.goto(origin + route + "&version=99");
-    await host.page.getByRole("alert").filter({ hasText: "Edisi ini tidak tersedia" }).waitFor();
+    await host.page.getByRole("alert").filter({ hasText: "Edisi sudah tidak tersedia" }).waitFor();
     await host.page.goto(origin + route + "&version=1");
     await host.page.getByRole("heading", { name: title, exact: true }).waitFor();
     await host.page.goto(origin + route);

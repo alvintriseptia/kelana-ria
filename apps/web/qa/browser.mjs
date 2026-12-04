@@ -34,7 +34,7 @@ async function verifySeekPractice(page, results, family, timing, responseTime) {
   const practice = page.getByRole('button', { name: 'Coba Panduan', exact: true });
   await tabTo(page, practice);
   await page.keyboard.press('Enter');
-  const dialog = page.locator('#edition-practice[open]');
+  const dialog = page.getByTestId('edition-practice');
   await dialog.getByRole('heading', { name: 'Waktunya bersembunyi' }).waitFor();
   assert.match(await dialog.getByTestId('practice-progress').innerText(), /Langkah 1\//);
   assert.ok(await dialog.locator('.ep-dot.active').count() === 1, 'Expected active step progress dot');
@@ -158,25 +158,21 @@ export async function exerciseChooser(context, origin, dist, results) {
     page.on('pageerror', error => errors.push(error.message));
     const cdp = await context.newCDPSession(page);
     await page.goto(`${origin}/catalog`);
-    await page.getByRole('heading', { name: 'Pilih permainan', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: 'Arena', level: 1 }).waitFor();
     assert.equal(await page.locator('html').getAttribute('lang'), 'id');
     const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
     assert.ok(await noOverflow(), 'Horizontal overflow');
-    const compactSeekEdition = page.locator('.cat-card[data-pack-id="official-jakarta-compact-seek"]').first();
-    const seekEdition = page.locator('.cat-card[data-pack-id="official-jakarta-wide-seek"]').first();
+    const compactSeekEdition = page.locator('.arena-row[data-pack-id="official-jakarta-compact-seek"]').first();
+    const seekEdition = page.locator('.arena-row[data-pack-id="official-jakarta-wide-seek"]').first();
     await compactSeekEdition.waitFor();
     await seekEdition.waitFor();
-    assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-compact-claim"]').count(), 0,
+    assert.equal(await page.locator('.arena-row[data-pack-id="official-jakarta-compact-claim"]').count(), 0,
       'Obsolete dummy compact Claim pack must not appear in public catalog');
-    assert.equal(await page.locator('.cat-card[data-pack-id="official-jakarta-wide-claim"]').count(), 0,
+    assert.equal(await page.locator('.arena-row[data-pack-id="official-jakarta-wide-claim"]').count(), 0,
       'Obsolete dummy wide Claim pack must not appear in public catalog');
-    assert.match(
-      await page.getByTestId('catalog-subtitle-hide-and-seek').innerText(),
-      /Sembunyi di stasiun transit; pencari melacak lewat radar & petunjuk\./,
-    );
     const tree = (await cdp.send('Accessibility.getFullAXTree')).nodes.filter(node => !node.ignored);
-    assert.ok(tree.some(node => node.role.value === 'link' && /Jakarta Selatan.*Gratis/.test(node.name.value)),
-      'Edition links expose their title and price');
+    assert.ok(tree.some(node => node.role.value === 'button' && /Jakarta Selatan.*Gratis/.test(node.name.value)),
+      'Official edition selectors expose their title and price');
     assert.ok(await page.getByRole('button', { name: 'Studio Kreator', exact: true }).isVisible());
     await writeFile(join(results, 'chooser.aria.txt'), await page.locator('body').ariaSnapshot());
     await confirmCredits(page, results);
@@ -189,10 +185,13 @@ export async function exerciseChooser(context, origin, dist, results) {
     await assertCleanUiCopy(page, 'landing page');
     assert.ok(await noOverflow(), 'Horizontal overflow on landing page');
     await page.getByTestId('landing-choose-game').click();
-    await page.getByRole('heading', { name: 'Pilih permainan', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: 'Arena', level: 1 }).waitFor();
     assert.equal(new URL(page.url()).pathname, '/catalog');
 
     await tabTo(page, seekEdition);
+    await page.keyboard.press('Enter');
+    const detailLink = page.getByRole('link', { name: 'Detail edisi', exact: true });
+    await tabTo(page, detailLink);
     await page.keyboard.press('Enter');
     await page.waitForURL(url => url.pathname === '/catalog' && url.searchParams.get('edition') === 'official-jakarta-wide-seek' && url.searchParams.has('version'));
     const detail = page.getByRole('article', { name: 'Detail edisi' });
@@ -227,7 +226,7 @@ export async function exerciseChooser(context, origin, dist, results) {
     await page.unroute(alternate);
     const pwa = await checkPwa(page, cdp, origin);
     await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
-    await page.getByRole('link', { name: /Katalog/ }).click();
+    await page.getByRole('link', { name: '‹ Arena' }).click();
     await seekEdition.waitFor();
     assert.equal(new URL(page.url()).pathname, '/catalog');
     await context.setOffline(true);
@@ -235,9 +234,10 @@ export async function exerciseChooser(context, origin, dist, results) {
     assert.ok(offline.ok() && offline.fromServiceWorker(), 'Previously opened /catalog relaunches offline');
     await seekEdition.waitFor();
     await seekEdition.click();
+    await detailLink.click();
     await detail.waitFor();
     assert.match(await detail.innerText(), /Hide\s*&\s*Seek/);
-    assert.ok(await detail.getByRole('button', { name: 'Main Grup', exact: true }).isDisabled());
+    assert.ok(await detail.getByRole('button', { name: 'Buat ruang gratis', exact: true }).isDisabled());
     await checkChooserTraffic(traffic, origin, dist);
     assert.deepEqual(errors, [], 'Uncaught client errors');
     return pwa;

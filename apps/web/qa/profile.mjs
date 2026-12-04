@@ -187,7 +187,7 @@ export async function measure(browser, origin, dist, results, run, httpServer) {
     }
     const response = await page.goto(`${origin}/catalog`);
     assert.equal(response.status(), 200);
-    await page.getByRole('heading', { name: 'Pilih permainan', level: 1 }).waitFor();
+    await page.getByRole('heading', { name: 'Arena', level: 1 }).waitFor();
     await page.evaluate(() => document.fonts.ready);
     await page.waitForLoadState('networkidle');
     await page.waitForFunction(() => window.chooserVitals.lcpMs > 0);

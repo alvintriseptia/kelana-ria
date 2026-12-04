@@ -82,8 +82,8 @@ try {
     await signInQaContext(buyer, origin, "claim-buyer@kelana.test", "Pembeli QA");
     const page = await buyer.newPage();
     await page.goto(catalogUrl(origin));
-    const card = page.locator(`.cat-card[data-pack-id="${packId}"][data-version="1"]`);
-    assert.match(await card.innerText(), /Beli sekali/);
+    const card = page.locator(`.arena-row[data-pack-id="${packId}"][data-version="1"]`);
+    assert.match(await card.innerText(), /Rp30\.000/);
     await card.click();
     const detail = page.getByRole("article", { name: "Detail edisi" });
     await detail.getByRole("heading", { name: title, exact: true }).waitFor();
