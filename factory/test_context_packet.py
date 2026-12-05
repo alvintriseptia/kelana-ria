@@ -65,7 +65,12 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(packet, cp.build_packet(*args, limit=0))
                 actual = {s for s in candidates if cp.SKILLS + s in packet["required_guidance"]}
                 self.assertEqual(actual, expected)
-                sections = [p.split("#")[1] for p in packet["design_pointers"]]
+                pointers = packet["design_pointers"]
+                reuse_path = "docs/design-system/reuse.md"
+                self.assertEqual(reuse_path in pointers, cp.DESIGN in expected)
+                for pointer in pointers:
+                    self.assertIn(pointer.partition("#")[0], index.paths)
+                sections = [p.partition("#")[2] for p in pointers if "#" in p]
                 if title == "Card reveal animation":
                     self.assertEqual(sections, ["gameplay", "motion-and-feedback"])
                 elif title == "Studio UI redesign":
@@ -89,6 +94,14 @@ class ContextTests(unittest.TestCase):
                                  explicit=("motion",), limit=0)
         self.assertIn(cp.SKILLS + cp.INTERACTION, packet["required_guidance"])
         self.assertNotIn(cp.SKILLS + cp.VISUAL, packet["required_guidance"])
+
+    def test_reuse_pointer_is_omitted_when_revision_lacks_inventory(self):
+        index = cp.Index(ROOT, "HEAD")
+        index.paths = tuple(path for path in index.paths if path != "docs/design-system/reuse.md")
+        issue = sample(title="Game UI visual review", body="## Outcome\nAudit HUD screenshots.")
+        packet = cp.build_packet(index, issue, [], [], index.sha, index.sha, limit=0)
+        self.assertIn(cp.SKILLS + cp.DESIGN, packet["required_guidance"])
+        self.assertEqual(packet["design_pointers"], ["docs/design-system/README.md#foundations"])
 
     def test_ux_skills_route_only_for_relevant_outcomes(self):
         index = cp.Index(ROOT, "HEAD")

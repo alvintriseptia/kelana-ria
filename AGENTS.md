@@ -15,7 +15,7 @@ python3 factory/agent.py context ISSUE_NUMBER
 
 The [GitHub delivery skill](.agents/skills/github-delivery/SKILL.md) defines worktree preparation, verification, exact-head review and squash merge, and recovery. Never merge with failing or pending required checks. After a verified merge, clean up its completed worktree and continue the ready queue without pausing after each PR. When there is no unclaimed ready work left, report outstanding evidence and blockers together.
 
-Use the full issue and the relevant guidance. Follow the packet's specification, source, test and dependency pointers to start reading. Widen the search when evidence warrants it. Run workspace checks with the Node version in `.nvmrc`, factory unit tests, and all applicable issue checks listed in the delivery skill.
+Use the full issue and the relevant guidance. Follow the packet's specification, source, test and dependency pointers to start reading. Widen the search when evidence warrants it. For a single claimed issue, [record the implementation plan](.agents/skills/github-delivery/SKILL.md#plan-before-editing) on the issue before editing. Run workspace checks with the Node version in `.nvmrc`, factory unit tests, and all applicable issue checks listed in the delivery skill.
 
 | Affected work | Required guidance |
 | --- | --- |
@@ -26,6 +26,8 @@ Use the full issue and the relevant guidance. Follow the packet's specification,
 For substantial visual design, interaction motion, or visual UI review, use the
 [local design system](.agents/skills/kelana-ria-design-system/SKILL.md) and only
 the relevant design or motion skill selected by the issue context packet.
+For affected gameplay UI, check the [reuse inventory](docs/design-system/reuse.md)
+for existing frames, rolling numbers and clocks, and contextual sheets.
 If the actual scope expands beyond the packet, follow its linked guidance.
 Keep existing mobile-PWA constraints authoritative. Do not automatically load
 third-party reference bodies or install external plugins.

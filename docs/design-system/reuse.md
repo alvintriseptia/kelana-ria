@@ -2,6 +2,18 @@
 
 Production audit pinned to main `d1618b293d66d756e3d9eb381a967becbc082ca6`. Visual reference and emulated browser findings are [pinned separately](https://github.com/alvintriseptia/kelana-ria/blob/b494340b2494b24444314ab0acfc06efe75d3604/docs/qa/game-experience-reference/browser-review.md). Resolve rules from the actual Claim Team, legacy Claim or Seek projection before binding a view. Share presentation where projected state and action semantics agree.
 
+## Shared gameplay primitives
+
+| Use | Start here | Verify in the affected journey |
+|---|---|---|
+| Framed HUD, cards, badges and actions | [Game frames](../../apps/web/src/ui/game-frames.css) wrap `augmented-ui` with Kelana Ria styles. | Keep the full 44 × 44 px action target, visible focus, readable contrast and text or shape cues for state. |
+| Changing counts, scores and clocks | [RollingNumber and RollingClock](../../apps/web/src/ui/RollingNumber.tsx) wrap `number-flow` and provide accessible text. | Drive values from the authorized game view and existing clock logic. Verify static reduced-motion output and avoid announcing each timer tick. |
+| Contextual panels over a game board | [GameBottomSheet](../../apps/web/src/ui/GameBottomSheet.tsx) provides controlled overlay and docked surfaces. | Keep MapLibre mounted. Verify tab or button control, focus restoration, Escape when dismissal is allowed and the pending state. |
+
+Use the [gameplay prototype](../../apps/web/src/prototype/GameplayPrototype.tsx) through `/prototype.html` on the local Vite dev server to compare the primitives with synthetic states. Confirm actual behavior in the normal route. Keep gameplay UI imports in the gameplay and local preview entry points so they stay out of catalog cold load and the service-worker precache. Studio uses its existing authoring shell and controls.
+
+## Surface inventory
+
 | Area | Reuse | Gap / boundary |
 |---|---|---|
 | Foundation and assets | [Rulebook tokens](../../apps/web/src/rulebook-seek-play.css) already define forest, lime, surface, border and line. [Board tokens](../../apps/web/src/board-map-tokens.css), [format art](../../apps/web/src/format-art.ts) and the map-token SVGs supply existing vocabulary. Installed `augmented-ui` (BSD-2-Clause, pure CSS) provides declarative D4 chamfered frames and notched badges via CSS custom properties. | Alias semantic/brand/edition/team roles in the player scope and bind `--aug-border`/`--aug-bg` to them. Compare actual focus, text contrast and ownership markers across two editions before integration. |
