@@ -68,7 +68,7 @@ export function SeekIncomingQuestion({
           <p>{question.label} · {referenceName ?? "Acuan GPS pencari"} · {seekTimeWib(question.askedAt)}</p>
         </div>
       </div>
-      <p class="sg-time-band sg-time-band--response"><span>Waktu menjawab</span>
+      <p class="sg-time-band sg-time-band--response" data-augmented-ui="tr-clip bl-clip border"><span>Waktu menjawab</span>
         <SeekDeadline deadline={question.deadline} clockNowSig={clockNowSig} /></p>
 
       {question.prompt && question.prompt !== question.label && <p>{question.prompt}</p>}

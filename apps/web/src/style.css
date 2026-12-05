@@ -114,6 +114,15 @@ dd { margin: 0; font-weight: 650; }
   .dialog-body { padding: 20px; }
 }
 
+@media (max-width: 640px) {
+  .mast-slot .auth-chip { flex-shrink: 0; min-width: 44px; padding-inline: 8px; }
+  .mast-slot .auth-chip-name { display: none; }
+  .mast-inner:has(.mast-slot:not(:empty)) .brand { font-size: 22px; gap: 6px; }
+  .mast-inner:has(.mast-slot:not(:empty)) .guide-button { min-width: 44px; justify-content: center; padding-inline: 0; }
+  .mast-inner:has(.mast-slot:not(:empty)) .guide-label { display: none; }
+  .mast-inner:has(.mast-slot:not(:empty)) :focus-visible { outline-offset: 1px; }
+}
+
 #app-main[hidden], #landing-root[hidden], header.mast[hidden] { display: none; }
 
 .room-recovery {

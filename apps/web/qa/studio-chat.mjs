@@ -94,7 +94,7 @@ try {
         await drawer.waitFor();
       };
       assert.equal(await trigger.count(), 1);
-      assert.equal(await trigger.evaluate((button) => getComputedStyle(button).position), "fixed");
+      assert.ok(await trigger.evaluate((button) => Boolean(button.closest("#st-header-slot"))), "Asisten AI trigger should sit cleanly in the Studio header");
       await page.fill("#ed-meta-summary", "Ringkasan yang sedang ditulis.");
       await open();
       assert.notEqual(await drawer.evaluate((panel) => getComputedStyle(panel).backgroundColor), "rgba(0, 0, 0, 0)");

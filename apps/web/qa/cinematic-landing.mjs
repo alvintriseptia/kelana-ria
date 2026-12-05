@@ -258,10 +258,11 @@ export async function exerciseCinematicLanding(browser, origin) {
   await page.waitForURL("**/catalog");
   await openEdition(page, "hide-and-seek");
   await button(page, "Buat ruang gratis").click();
+  await button(page, "Undang").click();
   const code = (await page.getByTestId("lobby-room-code").innerText()).trim();
   await open(page, origin);
   await page.locator(".uj-resume a").click();
-  await page.getByTestId("lobby-invite-card").waitFor();
+  await button(page, "Undang").waitFor();
   assert.equal(new URL(page.url()).searchParams.get("room"), code);
   const guest = await browser.newPage({
     viewport: { width: 320, height: 640 },
@@ -271,6 +272,7 @@ export async function exerciseCinematicLanding(browser, origin) {
   await button(guest.locator(".uj-menu"), "Gabung dengan kode").click();
   await guest.locator("#cat-join-code").fill(code);
   await guest.getByTestId("join-modal-submit").click();
+  await button(guest, "Undang").click();
   await guest.getByTestId("lobby-room-code").waitFor();
   assert.equal(
     (await guest.getByTestId("lobby-room-code").innerText()).trim(),

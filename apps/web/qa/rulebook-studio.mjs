@@ -788,14 +788,21 @@ try {
   await page.goto(`${baseUrl}/?play=rulebook-studio`, { waitUntil: "networkidle" });
   const gate = page.getByTestId("studio-auth-gate");
   await gate.waitFor();
+  const appBar = page.getByRole("banner");
+  const appBarSignIn = appBar.getByTestId("auth-chip-signin");
+  const appBarAccount = appBar.getByTestId("auth-chip-account");
+  assert.ok(await appBarSignIn.isVisible(), "Studio home puts sign-in in the shared app bar");
+  assert.equal(await page.locator(".studio-heading .auth-chip").count(), 0);
   await assertNoHorizontalOverflow(page, "Direct Studio auth gate");
-  await gate.getByRole("button", { name: "Masuk dengan Email" }).click();
+  assert.ok(await gate.getByRole("button", { name: "Masuk dengan Email" }).isVisible());
+  await appBarSignIn.press("Enter");
   const directModal = page.getByTestId("auth-modal");
   await directModal.waitFor();
   assert.match(await directModal.innerText(), /menyimpan draf, publikasi, dan pendapatan kreator/i);
   await assertNoHorizontalOverflow(page, "Studio auth modal");
   await page.keyboard.press("Escape");
   await directModal.waitFor({ state: "hidden" });
+  assert.ok(await appBarSignIn.evaluate(button => button === document.activeElement));
 
   // Return to catalog and tap Studio Kreator as guest -> opens 2-step Email OTP modal and signs in
   await page.goto(`${baseUrl}/catalog`, { waitUntil: "networkidle" });
@@ -809,7 +816,9 @@ try {
   await page.fill("#auth-name-input", "Kreator Studio");
   await page.getByTestId("auth-verify-otp").click();
   await studioAuthModal.waitFor({ state: "hidden" });
-  await page.getByTestId("auth-chip-account").waitFor();
+  await page.getByRole("heading", { name: "Studio Kreator", exact: true }).waitFor();
+  await appBarAccount.waitFor();
+  assert.equal(await page.getByTestId("auth-chip-account").count(), 1);
 
   // #150: First-time creator with zero drafts sees visual 4-step Cara Buat Game onboarding & quick-start format buttons
   const emptyOnboarding = page.getByTestId("studio-empty-onboarding");
@@ -823,6 +832,7 @@ try {
   await assertNoHorizontalOverflow(page, "Studio Home empty onboarding at 320x640");
   await page.setViewportSize({ width: 390, height: 844 });
   await assertCleanUiCopy(page, "Studio Home empty onboarding");
+  await page.screenshot({ path: path.join(results, "studio-home-app-bar-390.png") });
   await page.getByTestId("studio-quickstart-seek").click();
   await page.waitForSelector('button[data-action="clone"]');
   await page.click('button[data-studio-view="format"]');
@@ -851,6 +861,8 @@ try {
   await page.fill("#st-title", "Alpha Seek Draft Very Long Title For Mobile Select Wrapping Check");
   await clickAndWaitPost(page, 'button[data-action="clone"]');
   await page.locator("#ed-meta-title").waitFor();
+  assert.equal(await appBarAccount.count(), 0);
+  assert.ok(await page.locator(".studio-header-bar").getByTestId("auth-chip-account").isVisible());
   assert.equal(await page.locator('button[data-step] svg').count(), 4, "Expected SVG icons on all 4 step buttons");
   assert.equal(await page.locator('button[data-format], #st-template, button[data-draft]').count(), 0);
   // #148: Step 1 live Catalog card preview updates immediately on input, Unduh JSON removed from Step 1 sticky footer & tucked into header overflow menu
@@ -901,6 +913,7 @@ try {
   // #148: Studio Home shows Creator Earnings dashboard & supports safe draft deletion with accessible confirmation dialog
   await page.click('button[data-studio-view="home"]');
   await page.locator('button[data-draft="pack-seek-alpha@1"]').waitFor();
+  assert.ok(await appBarAccount.isVisible(), "Leaving the editor restores the shared app bar account");
   await page.getByTestId("studio-home-earnings").waitFor();
   await assertNoHorizontalOverflow(page, "My drafts");
   await page.setViewportSize({ width: 320, height: 640 });

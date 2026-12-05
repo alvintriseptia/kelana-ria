@@ -614,6 +614,7 @@ export type ClaimRoomInvitation = {
   publicRoom: string;
   title: string;
   teams: ClaimInviteTeam[];
+  maxTeamSize?: number;
 };
 
 export type ClaimTeamLobbyView = {
@@ -629,6 +630,8 @@ export type ClaimTeamLobbyView = {
     title: string;
     minTeams: number;
     minTeamSize: number;
+    maxTeams?: number;
+    maxTeamSize?: number;
     playerId: string | null;
     names: Record<string, string>;
   };

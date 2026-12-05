@@ -1,15 +1,16 @@
 import type { ComponentChildren } from "preact";
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { evaluateCheckInProximity, type LiveLocationStatus } from "../live-location";
 import {
   CanceledRoomCard,
   LobbyInviteCard,
+  LobbyInviteSheet,
   LobbySeatItem,
   OutdoorReadinessStrip,
 } from "../lobby-ui";
-import { LobbyNextAction, PlayerLobby } from "../player-lobby";
+import { LobbyNextAction, LobbySheet, LobbyTokens, PlayerLobby } from "../player-lobby";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { DirectionsLink, DistanceMeter, StartPointCard } from "../ui/LocationWidgets";
 import { PhaseCueStrip } from "../ui/PhaseCueStrip";
@@ -19,7 +20,6 @@ import { SeekDeadline, SeekQaPanel, SeekRoomMenu, SeekSlotAlert } from "./SeekSh
 import {
   answerText,
   clockText,
-  destructiveExitSpec,
   familyLabels,
   isDraftPlaytest,
   orderedSeekSeats,
@@ -106,7 +106,7 @@ export function SeekRoomShellView({
   onCancelName: () => void;
   onMoveTurn: (seatId: string, dir: -1 | 1) => void;
   onShuffleTurns: () => void;
-  onStartCheckIn: () => void;
+  onStartCheckIn: () => Promise<void>;
   onMarkReady: () => void;
   onUnmarkReady: () => void;
   onStartMatch: () => void;
@@ -122,6 +122,9 @@ export function SeekRoomShellView({
   onJoinNewRoom: () => void;
 }) {
   const { room, pass } = payload;
+  const [sheet, setSheet] = useState<"roster" | "invite" | "start">();
+  const [selectedSeat, selectSeat] = useState<string>();
+  const [checkingIn, setCheckingIn] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const resultHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const seenSeatIdsRef = useRef<Set<string>>(new Set());
@@ -129,6 +132,10 @@ export function SeekRoomShellView({
   useLayoutEffect(() => {
     resultHeadingRef.current?.focus();
   }, [room.code, room.phase]);
+
+  useLayoutEffect(() => {
+    setSheet(undefined);
+  }, [room.code]);
 
   useEffect(() => {
     if (editingName) {
@@ -157,7 +164,6 @@ export function SeekRoomShellView({
   const enoughPlayers = room.seats.length >= minPlayers;
   const seatsOrdered = orderedSeekSeats(room);
   const inviteUrl = `${location.origin}/?play=rulebook-seek&room=${encodeURIComponent(room.code)}`;
-  const exitSpec = destructiveExitSpec(payload);
   const isDraft = isDraftPlaytest(payload);
   const playerLobby = room.phase === "lobby" && !isDraft && !payload.fieldPlaytest;
   const requiresCheckIn = room.requireStartCheckIn !== false;
@@ -210,17 +216,241 @@ export function SeekRoomShellView({
       onRefresh={onRefresh} onNavigateCatalog={onNavigateCatalog} onConfirmLeave={onConfirmLeave}
     />
   );
-  const body = (
+  const seatReadiness = (seat: (typeof room.seats)[number]) =>
+    needsCheckIn(seat) ? seat.startVerifiedUntil ? "Check-in kedaluwarsa" : "Belum check-in"
+      : seat.ready ? "Siap ✓" : "Belum siap";
+  const turnOrder = <>
+    <div class="lobby-team-head">
+      <div>
+        {!playerLobby && <h2 class="player-lobby-heading">Urutan sembunyi</h2>}
+        <p>Kursi Pemain ({room.seats.length}/{pass.maxPlayers})</p>
+      </div>
+      {isHost && seatsOrdered.length >= 2 && (
+        <button
+          type="button"
+          class="secondary"
+          data-action="shuffle-turns"
+          data-testid="shuffle-turns-btn"
+          disabled={busy}
+          onClick={onShuffleTurns}
+        >
+          Acak
+        </button>
+      )}
+    </div>
+    {isHost && seatsOrdered.length >= 2 && <p>Mengubah urutan membatalkan kesiapan semua pemain.</p>}
+    <ul class="rb-list" data-testid="seek-turn-list">
+      {seatsOrdered.map((s, idx) => {
+        const isSelf = s.seatId === room.seatId;
+        return (
+          <li key={s.seatId} data-seat-row={s.seatId} data-lobby-selected={sheet === "roster" && selectedSeat === s.seatId || undefined}>
+            <LobbySeatItem isNew={!isKnownSeat(s.seatId)}>
+              <div class="lobby-seat-main">
+                <span class="lobby-turn-badge">Giliran {idx + 1}</span>
+                <strong>{s.name}</strong>
+                {s.isHost ? " · Host" : ""}
+                {isSelf ? " · Kamu" : ""}
+                <small>{idx === 0 ? "Penyembunyi pertama" : "Pencari saat giliran pertama"}</small>
+                <span class="rb-badge" data-ready={!needsCheckIn(s) && s.ready}>
+                  {seatReadiness(s)}
+                </span>
+              </div>
+              <div class="lobby-seat-controls">
+                {isSelf && !editingName && (
+                  <button
+                    type="button"
+                    class="secondary lobby-icon-btn"
+                    data-action="edit-name"
+                    data-testid="edit-own-name"
+                    aria-label="Ubah nama pemain"
+                    disabled={busy}
+                    onClick={onEditName}
+                  >
+                    ✎
+                  </button>
+                )}
+                {isHost && seatsOrdered.length >= 2 && (
+                  <>
+                    <button
+                      type="button"
+                      class="secondary lobby-icon-btn"
+                      data-action="move-turn"
+                      data-seat={s.seatId}
+                      data-dir="-1"
+                      aria-label={`Naikkan giliran ${s.name}`}
+                      disabled={busy || idx === 0}
+                      onClick={() => onMoveTurn(s.seatId, -1)}
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      class="secondary lobby-icon-btn"
+                      data-action="move-turn"
+                      data-seat={s.seatId}
+                      data-dir="1"
+                      aria-label={`Turunkan giliran ${s.name}`}
+                      disabled={busy || idx === seatsOrdered.length - 1}
+                      onClick={() => onMoveTurn(s.seatId, 1)}
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
+              </div>
+            </LobbySeatItem>
+            {isSelf && editingName && (
+              <div class="lobby-rename-form">
+                <input
+                  ref={renameInputRef}
+                  id="sg-rename-input"
+                  type="text"
+                  maxLength={32}
+                  value={renameDraftSig.value}
+                  placeholder="Nama pemain"
+                  aria-label="Nama pemain baru"
+                  onInput={(event) => {
+                    renameDraftSig.value = event.currentTarget.value;
+                  }}
+                />
+                <button
+                  type="button"
+                  class="primary"
+                  data-action="save-name"
+                  data-testid="save-own-name"
+                  disabled={busy}
+                  onClick={onSaveName}
+                >
+                  Simpan
+                </button>
+                <button
+                  type="button"
+                  class="secondary"
+                  data-action="cancel-name"
+                  disabled={busy}
+                  onClick={onCancelName}
+                >
+                  Batal
+                </button>
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  </>;
+  const preparation = <>
+    <PhaseCueStrip
+      cueKey="seek-lobby"
+      cueRevision={cueRevision}
+      onDismiss={onDismissCue}
+    />
+    {!playerLobby && <OutdoorReadinessStrip
+      fix={selfFix}
+      status={liveLocationStatus}
+      onEnableLocation={onEnableLocation}
+    />}
+    <StartPointCard
+      startPoint={room.turnStartPoint}
+      fix={selfFix}
+      checkInRadiusMeters={payload.publicBoard.checkInRadiusMeters}
+      maxGpsAccuracyMeters={payload.publicBoard.maxGpsAccuracyMeters}
+      status={liveLocationStatus}
+      mapExpanded={startMapExpanded}
+      mapHostId="sg-start-minimap"
+      onEnableLocation={onEnableLocation}
+      onToggleMap={onToggleStartMap}
+      onMountMiniMap={onMountStartMiniMap}
+    />
+    {playerLobby && <p>Foto bukti memakai kamera belakang saat bermain.</p>}
+  </>;
+  const checkIn = (className: string) => <button type="button" class={className}
+    data-action="sim-start-checkin" disabled={busy || checkingIn} onClick={async () => {
+      setCheckingIn(true);
+      try { await onStartCheckIn(); } finally { setCheckingIn(false); }
+    }}>
+    {checkingIn ? "Memeriksa lokasi…" : playerLobby ? "Check-in" : `Check-in di ${room.turnStartPoint.name}`}
+  </button>;
+  const markReady = (className: string) => <button type="button" class={className}
+    data-action="mark-ready" disabled={busy || Boolean(selfNeedsCheckIn)} onClick={onMarkReady}>
+    Tandai Siap
+  </button>;
+  const unmarkReady = <button type="button" class="secondary" data-action="unmark-ready" disabled={busy} onClick={onUnmarkReady}>
+    Batal Siap
+  </button>;
+  const startMatch = (className: string) => <button type="button" class={className}
+    data-action="start-match" disabled={busy || !canStart} onClick={onStartMatch} aria-label="Mulai Permainan">
+    {starting ? "Memulai permainan…" : "Mulai Permainan"}
+  </button>;
+  const qaControl = allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
+    <button type="button" class="secondary" data-action="start-qa" data-pack={pass.packId} data-version={pass.version}
+      disabled={busy} onClick={() => onStartQa(pass.packId, pass.version)}>
+      Buat Ruang QA dari Paket Ini
+    </button>
+  );
+  const qaPanel = payload.qa && !room.outcome && <section class="rb-card" aria-label="Kontrol QA">
+    <SeekQaPanel payload={payload} qaStationId={qaStationId} busy={busy}
+      onSelectQaLocation={onSelectQaLocation} onAdvanceClock={onAdvanceQaClock} />
+  </section>;
+  const invite = { roomCode: room.code, inviteUrl, copiedCode, copiedLink, onCopyCode, onShareInvite };
+
+  if (playerLobby) {
+    const waiting = pendingCheckIn[0] ?? pendingReady[0];
+    const reason = selfNeedsCheckIn ? `${seatReadiness(ownSeat)} · ${room.turnStartPoint.name}`
+      : !ownSeat?.ready ? undefined
+      : !isHost ? "Menunggu Host memulai…"
+      : !enoughPlayers ? `Butuh minimal ${minPlayers} pemain.`
+      : canStart ? "Semua pemain siap." : waiting && `Menunggu ${waiting.name}.`;
+    const closeSheet = () => setSheet(undefined);
+    return <PlayerLobby format="hide-and-seek" title={room.packMeta.title} packId={pass.packId} compact
+      context={`Ruang Tunggu · ${isHost ? "Host" : "Pemain"}`} actions={lobbyMenu}>
+      {!sheet && recovery}
+      {!sheet && statusMsg && <p role="status">{statusMsg}</p>}
+      {pass.paid && <span class="rb-badge rb-badge-paid player-lobby-pass">Pass Berbayar</span>}
+      <LobbyTokens label="Urutan sembunyi" sheetId="seek-roster-sheet" items={seatsOrdered.map(seat => ({
+        id: seat.seatId, name: seat.name, symbol: Array.from(seat.name.trim())[0]?.toLocaleUpperCase("id") ?? "•",
+        status: seatReadiness(seat), ready: !needsCheckIn(seat) && seat.ready, own: seat === ownSeat,
+      }))} onOpen={id => { selectSeat(id); setSheet("roster"); }} />
+      <LobbyNextAction label={`${readyCount} dari ${room.seats.length} pemain siap`} reason={reason}>
+        {selfNeedsCheckIn ? checkIn("primary") : !ownSeat?.ready ? markReady("primary") : isHost && startMatch("primary")}
+      </LobbyNextAction>
+      {sheet !== "roster" && <SeekSlotAlert error={inlineError} slot="lobby" />}
+      {sheet !== "start" && <SeekSlotAlert error={inlineError} slot="lobby-checkin" />}
+      <div class="player-lobby-secondary-actions">
+        <button type="button" class="player-lobby-text-button" aria-haspopup="dialog" aria-controls="seek-invite-sheet"
+          onClick={() => setSheet("invite")}>Undang</button>
+        <button type="button" class="player-lobby-text-button" aria-haspopup="dialog" aria-controls="seek-start-sheet"
+          onClick={() => setSheet("start")}>Titik Awal</button>
+      </div>
+      <LobbyInviteSheet id="seek-invite-sheet" open={sheet === "invite"} onClose={closeSheet} {...invite}>
+        {sheet === "invite" && statusMsg && <p role="status">{statusMsg}</p>}
+      </LobbyInviteSheet>
+      <LobbySheet id="seek-roster-sheet" title="Urutan sembunyi" open={sheet === "roster"} onClose={closeSheet}>
+        {sheet === "roster" && recovery}
+        {turnOrder}
+        {ownSeat?.ready && unmarkReady}
+        {sheet === "roster" && <SeekSlotAlert error={inlineError} slot="lobby" />}
+      </LobbySheet>
+      <LobbySheet id="seek-start-sheet" title="Persiapan" open={sheet === "start"} onClose={closeSheet}>
+        {sheet === "start" && recovery}
+        {preparation}
+        {requiresCheckIn && !selfNeedsCheckIn && checkIn("secondary")}
+        {sheet === "start" && <SeekSlotAlert error={inlineError} slot="lobby-checkin" />}
+      </LobbySheet>
+      {qaControl}
+      {qaPanel}
+    </PlayerLobby>;
+  }
+
+  return (
     <section class={`rb-shell${room.phase === "regroup" ? " sg-turn-shell" : ""}`} aria-label="Permainan Hide & Seek">
-      <div class={playerLobby ? "player-lobby-meta" : "rb-card"}>
+      <div class="rb-card">
         <div class="sg-room-header">
           <div class="rb-badges">
-            {!playerLobby && <span class="rb-badge">Kode: {room.code}</span>}
-            {!playerLobby && <>
-              <span class="rb-badge">{phaseLabels[room.phase]}</span>
-              <span class="rb-badge">Giliran {room.turnNumber}/{room.totalPlannedTurns}</span>
-              <span class="rb-badge">Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}</span>
-            </>}
+            <span class="rb-badge">Kode: {room.code}</span>
+            <span class="rb-badge">{phaseLabels[room.phase]}</span>
+            <span class="rb-badge">Giliran {room.turnNumber}/{room.totalPlannedTurns}</span>
+            <span class="rb-badge">Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}</span>
             {payload.fieldPlaytest ? (
               <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
             ) : isDraft ? (
@@ -239,24 +469,10 @@ export function SeekRoomShellView({
                 <span class="rb-badge">Resmi Gratis</span>
               ))}
           </div>
-          <div class="qg-header-tools">
-            {room.phase === "lobby" && (
-              <button
-                type="button"
-                class="qg-trigger-btn"
-                data-action="open-quick-guide"
-                data-testid="lobby-quick-guide-btn"
-                disabled={busy}
-                onClick={onOpenQuickGuide}
-              >
-                ? Panduan
-              </button>
-            )}
-            {!playerLobby && lobbyMenu}
-          </div>
+          {lobbyMenu}
         </div>
-        {!playerLobby && <h2>{room.packMeta.title}</h2>}
-        {room.phase === "lobby" && !playerLobby && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
+        <h2>{room.packMeta.title}</h2>
+        {room.phase === "lobby" && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
         {isDraft && !payload.fieldPlaytest && (
           <div class="cg-draft-bar-head" data-testid="draft-playtest-bar">
             <DraftStudioLink format="hide-and-seek" pass={pass} />
@@ -264,22 +480,8 @@ export function SeekRoomShellView({
         )}
         {recovery}
         {statusMsg && <p role="status">{statusMsg}</p>}
-        {!playerLobby && <SeekSlotAlert error={inlineError} slot="lobby" />}
-        {allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
-          <div class="rb-actions">
-            <button
-              type="button"
-              class="secondary"
-              data-action="start-qa"
-              data-pack={pass.packId}
-              data-version={pass.version}
-              disabled={busy}
-              onClick={() => onStartQa(pass.packId, pass.version)}
-            >
-              Buat Ruang QA dari Paket Ini
-            </button>
-          </div>
-        )}
+        <SeekSlotAlert error={inlineError} slot="lobby" />
+        {qaControl}
       </div>
 
       {room.phase === "regroup" && payload.activity.events.length > 0 && (
@@ -289,214 +491,27 @@ export function SeekRoomShellView({
         </details>
       )}
 
-      {payload.qa && !room.outcome && (
-        <section class="rb-card" aria-label="Kontrol QA">
-          <SeekQaPanel
-            payload={payload}
-            qaStationId={qaStationId}
-            busy={busy}
-            onSelectQaLocation={onSelectQaLocation}
-            onAdvanceClock={onAdvanceQaClock}
-          />
-        </section>
-      )}
+      {qaPanel}
 
       {room.phase === "lobby" && (
         <div class="rb-card">
           {payload.fieldPlaytest ? (
             <p>Gunakan tautan undangan dari koordinator untuk bergabung.</p>
           ) : (
-            <LobbyInviteCard
-              roomCode={room.code}
-              inviteUrl={inviteUrl}
-              copiedCode={copiedCode}
-              copiedLink={copiedLink}
-              onCopyCode={onCopyCode}
-              onShareInvite={onShareInvite}
-              onShowQr={onShowQr}
-            />
+            <LobbyInviteCard {...invite} onShowQr={onShowQr} />
           )}
-          <div class="lobby-team-head">
-            <div>
-              <h2 class="player-lobby-heading">Urutan sembunyi</h2>
-              <p>Kursi Pemain ({room.seats.length}/{pass.maxPlayers})</p>
-            </div>
-            {isHost && seatsOrdered.length >= 2 && (
-              <button
-                type="button"
-                class="secondary"
-                data-action="shuffle-turns"
-                data-testid="shuffle-turns-btn"
-                disabled={busy}
-                onClick={onShuffleTurns}
-              >
-                Acak
-              </button>
-            )}
-          </div>
-          {isHost && seatsOrdered.length >= 2 && <p>Mengubah urutan membatalkan kesiapan semua pemain.</p>}
-          <ul class="rb-list" data-testid="seek-turn-list">
-            {seatsOrdered.map((s, idx) => {
-              const isSelf = s.seatId === room.seatId;
-              return (
-                <li key={s.seatId} data-seat-row={s.seatId}>
-                  <LobbySeatItem isNew={!isKnownSeat(s.seatId)}>
-                    <div class="lobby-seat-main">
-                      <span class="lobby-turn-badge">Giliran {idx + 1}</span>
-                      <strong>{s.name}</strong>
-                      {s.isHost ? " · Host" : ""}
-                      {isSelf ? " · Kamu" : ""}
-                      <small>{idx === 0 ? "Penyembunyi pertama" : "Pencari saat giliran pertama"}</small>
-                      <span class="rb-badge" data-ready={!needsCheckIn(s) && s.ready}>
-                        {needsCheckIn(s) ? s.startVerifiedUntil ? "Check-in kedaluwarsa" : "Belum check-in" : s.ready ? "Siap ✓" : "Belum siap"}
-                      </span>
-                    </div>
-                    <div class="lobby-seat-controls">
-                      {isSelf && !editingName && (
-                        <button
-                          type="button"
-                          class="secondary lobby-icon-btn"
-                          data-action="edit-name"
-                          data-testid="edit-own-name"
-                          aria-label="Ubah nama pemain"
-                          disabled={busy}
-                          onClick={onEditName}
-                        >
-                          ✎
-                        </button>
-                      )}
-                      {isHost && seatsOrdered.length >= 2 && (
-                        <>
-                          <button
-                            type="button"
-                            class="secondary lobby-icon-btn"
-                            data-action="move-turn"
-                            data-seat={s.seatId}
-                            data-dir="-1"
-                            aria-label={`Naikkan giliran ${s.name}`}
-                            disabled={busy || idx === 0}
-                            onClick={() => onMoveTurn(s.seatId, -1)}
-                          >
-                            ↑
-                          </button>
-                          <button
-                            type="button"
-                            class="secondary lobby-icon-btn"
-                            data-action="move-turn"
-                            data-seat={s.seatId}
-                            data-dir="1"
-                            aria-label={`Turunkan giliran ${s.name}`}
-                            disabled={busy || idx === seatsOrdered.length - 1}
-                            onClick={() => onMoveTurn(s.seatId, 1)}
-                          >
-                            ↓
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </LobbySeatItem>
-                  {isSelf && editingName && (
-                    <div class="lobby-rename-form">
-                      <input
-                        ref={renameInputRef}
-                        id="sg-rename-input"
-                        type="text"
-                        maxLength={32}
-                        value={renameDraftSig.value}
-                        placeholder="Nama pemain"
-                        aria-label="Nama pemain baru"
-                        onInput={(event) => {
-                          renameDraftSig.value = event.currentTarget.value;
-                        }}
-                      />
-                      <button
-                        type="button"
-                        class="primary"
-                        data-action="save-name"
-                        data-testid="save-own-name"
-                        disabled={busy}
-                        onClick={onSaveName}
-                      >
-                        Simpan
-                      </button>
-                      <button
-                        type="button"
-                        class="secondary"
-                        data-action="cancel-name"
-                        disabled={busy}
-                        onClick={onCancelName}
-                      >
-                        Batal
-                      </button>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          <PhaseCueStrip
-            cueKey="seek-lobby"
-            cueRevision={cueRevision}
-            onDismiss={onDismissCue}
-          />
-          <OutdoorReadinessStrip
-            fix={selfFix}
-            status={liveLocationStatus}
-            onEnableLocation={onEnableLocation}
-          />
-          <StartPointCard
-            startPoint={room.turnStartPoint}
-            fix={selfFix}
-            checkInRadiusMeters={payload.publicBoard.checkInRadiusMeters}
-            maxGpsAccuracyMeters={payload.publicBoard.maxGpsAccuracyMeters}
-            status={liveLocationStatus}
-            mapExpanded={startMapExpanded}
-            mapHostId="sg-start-minimap"
-            onEnableLocation={onEnableLocation}
-            onToggleMap={onToggleStartMap}
-            onMountMiniMap={onMountStartMiniMap}
-          />
+          {turnOrder}
+          {preparation}
           <SeekSlotAlert error={inlineError} slot="lobby-checkin" />
           <SeekSlotAlert error={inlineError} slot="lobby" />
           <LobbyNextAction label={`${readyCount} dari ${room.seats.length} pemain siap`}
             reason={isHost ? startStatus : selfNeedsCheckIn ? "Check-in untuk mengonfirmasi kedatangan." :
               ownSeat?.ready ? "Menunggu Host memulai…" : "Tandai siap ketika kamu sudah siap bermain."}>
-            {(requiresCheckIn || !playerLobby) && <button type="button"
-              class={selfNeedsCheckIn ? "primary" : `secondary${startProximity.state === "ready" ? " loc-btn-ready" : ""}`}
-              data-action="sim-start-checkin" disabled={busy} onClick={onStartCheckIn}>
-              Check-in di {room.turnStartPoint.name}
-            </button>}
-            {ownSeat?.ready ? (
-              <button type="button" class="secondary" data-action="unmark-ready" disabled={busy} onClick={onUnmarkReady}>
-                Batal Siap
-              </button>
-            ) : (
-              <button type="button" class={selfNeedsCheckIn ? "secondary" : "primary"}
-                data-action="mark-ready" disabled={busy || Boolean(selfNeedsCheckIn)} onClick={onMarkReady}>
-                Tandai Siap
-              </button>
-            )}
-            {isHost && <button type="button" class={ownSeat?.ready && !selfNeedsCheckIn ? "primary" : "secondary"}
-              data-action="start-match" disabled={busy || !canStart} onClick={onStartMatch}
-              aria-label="Mulai Permainan">
-              {starting ? "Memulai permainan…" : "Mulai Permainan"}
-            </button>}
+            {checkIn(selfNeedsCheckIn ? "primary" : `secondary${startProximity.state === "ready" ? " loc-btn-ready" : ""}`)}
+            {ownSeat?.ready ? unmarkReady : markReady(selfNeedsCheckIn ? "secondary" : "primary")}
+            {isHost && startMatch(ownSeat?.ready && !selfNeedsCheckIn ? "primary" : "secondary")}
           </LobbyNextAction>
           {!isHost && <p data-testid="seek-wait-host">Host akan memulai setelah semua pemain siap.</p>}
-          {exitSpec && !playerLobby && (
-            <div class="lobby-footer-exit">
-              <button
-                type="button"
-                class="secondary lobby-danger-btn"
-                data-action="confirm-leave"
-                data-testid="lobby-leave-btn"
-                disabled={busy}
-                onClick={onConfirmLeave}
-              >
-                {exitSpec.label}
-              </button>
-            </div>
-          )}
         </div>
       )}
 
@@ -571,13 +586,4 @@ export function SeekRoomShellView({
       </div>
     </section>
   );
-  return playerLobby ? <PlayerLobby format="hide-and-seek" title={room.packMeta.title} packId={pass.packId}
-    context={`Ruang Tunggu · ${isHost ? "Host" : "Pemain"}`}
-    actions={<>
-      {lobbyMenu}
-      {exitSpec && <button type="button" class="secondary" data-action="confirm-leave" data-testid="lobby-leave-btn"
-        disabled={busy} onClick={onConfirmLeave}>{exitSpec.label}</button>}
-    </>}>
-    {body}
-  </PlayerLobby> : body;
 }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
+import { rulebookStore } from "../dist/rulebook-store.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 test("Jakarta invitation rooms start with dynamic teams and keep guest seats across a restart", async t => {
@@ -155,4 +156,76 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   const restoredMatch = replayed.match;
   assert.equal(restoredMatch.standings.length, 12);
   assert.equal(restoredMatch.attempt.landmarkId, "jkt-monas");
+});
+
+test("Blok M invite rooms apply edition capacity without opening the unapproved edition in public", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "blok-m-invite-"));
+  const databasePath = join(dir, "game.sqlite");
+  const server = createSoloServer({ databasePath, runtimeMode: "local", now: () => 1_800_000_000_000,
+    allowSandboxAuthOtp: true });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const endpoint = "/api/rulebooks";
+  const host = makeClient(origin);
+  await signInWithSandboxOtp(host, "host@blok-m-invite.test", "Host Blok M");
+  const pack = { packId: "official-rediscover-blok-m", version: 1 };
+  const create = { ...pack, type: "create-public-claim-lobby", setup: "invite", requestId: "blok-m-invite-qa" };
+  const { body: catalog } = await host.get(`${endpoint}/catalog`);
+  assert.equal(catalog.editions.find(item => item.packId === pack.packId).inviteLobby, true);
+  const created = await host.post(endpoint, create);
+  assert.equal(created.status, 200);
+  assert.equal((await host.post(endpoint, create)).body.publicRoom, created.body.publicRoom);
+  const room = { ...pack, publicRoom: created.body.publicRoom, roomMode: "real-gps" };
+  const act = (client, type, fields) => client.post(endpoint, { ...room, type, ...fields });
+  const lobby = async (client = host) => (await act(client, "read-claim-team-lobby")).body.lobby;
+  const initial = await lobby();
+  assert.equal(initial.invite.maxTeams, 6);
+  assert.equal(initial.invite.maxTeamSize, 4);
+  assert.equal(initial.teams.length, 2);
+
+  assert.equal((await act(host, "start-claim-team-match")).body.error, "teams-not-ready");
+  const addTeam = index => act(host, "save-claim-invite-team", { name: `Tim ${index}`, requestId: `blok-m-add-${index}` });
+  for (let index = 3; index <= 6; index++) assert.equal((await addTeam(index)).status, 200);
+  assert.equal((await addTeam(6)).status, 200);
+  assert.equal((await addTeam(7)).body.error, "claim-team-limit");
+  for (const { teamId } of (await lobby()).teams.slice(2)) {
+    assert.equal((await act(host, "remove-claim-invite-team", { teamId })).status, 200);
+  }
+
+  const [firstTeam, secondTeam] = initial.teams.map(team => team.teamId);
+  const guests = Array.from({ length: 6 }, () => makeClient(origin));
+  const joinTeam = (index, teamId) => act(guests[index], "join-claim-invite", { teamId, name: `Pemain ${index + 1}` });
+  for (let index = 0; index < 3; index++) assert.equal((await joinTeam(index, firstTeam)).status, 200);
+  const contenders = await Promise.all([joinTeam(3, firstTeam), joinTeam(4, firstTeam)]);
+  assert.deepEqual(contenders.map(response => response.status).sort(), [200, 400]);
+  const runnerUp = contenders.findIndex(response => response.status === 400);
+  assert.equal(contenders[runnerUp].body.error, "claim-team-full");
+  const captain = guests[runnerUp + 3];
+  assert.equal((await joinTeam(runnerUp + 3, secondTeam)).status, 200);
+  assert.equal((await joinTeam(5, secondTeam)).status, 200);
+  assert.equal((await act(guests[5], "move-claim-invite-player", { teamId: firstTeam })).body.error, "claim-team-full");
+  assert.equal((await lobby(guests[5])).teamId, secondTeam);
+  assert.equal((await lobby(guests[5])).roster.length, 1);
+  const code = initial.invite.code;
+  const preview = (await makeClient(origin).get(`${endpoint}/claim-team/invites/${code}`)).body.invitation;
+  assert.equal(preview.maxTeamSize, 4);
+  assert.equal(preview.teams[0].memberCount, 4);
+  for (const player of [guests[0], captain]) assert.equal((await act(player, "set-claim-team-ready", { ready: true })).status, 200);
+  const start = await act(host, "start-claim-team-match");
+  assert.equal(start.status, 200);
+  assert.equal(start.body.match.deadline - start.body.match.now, 120 * 60_000);
+
+  const publicStore = rulebookStore(databasePath);
+  try {
+    assert.equal(publicStore.listPublicListings().some(item => item.packId === pack.packId), false);
+    const denied = await publicStore.createPublicClaimLobby("user:organizer", pack.packId, 1, "public-qa", undefined, "invite");
+    assert.equal(denied.status, 404);
+    assert.equal(publicStore.findClaimInvitation(code, "user:organizer"), undefined);
+  } finally {
+    publicStore.close();
+  }
 });

@@ -9,8 +9,8 @@ Decision baseline · 2 December 2026 · DS01. Use the section for the surface be
 | D1 · Game feel | Acknowledge each enabled press locally. Reserve spectacle for a consequential, confirmed event. Keep the objective legible outdoors. |
 | D2 · Modern Competitive | Compose a strong focal object against quiet supporting space. Use geometric layers and directional accents. |
 | D3 · Atmosphere | Bright surfaces for routine play. Use dark, high-contrast compositions for loading, major events and result heroes. |
-| D4 · Shape | Angular frames, diagonal cuts and restrained depth. Give controls a visible pressed state and keep their complete rectangular hit area. |
-| D5 · Type | Barlow Condensed for display titles, score and impact. DM Sans for instructions, conditions, names and recovery. Wrap labels and reserve space for variable values. |
+| D4 · Shape | Angular frames, diagonal cuts and restrained depth. Use installed `augmented-ui` (pure CSS, 0 KB JS) driven by Kelana Ria tokens for chamfered HUD frames, cards, emblems and result panels rather than ad-hoc `clip-path` geometry. Give controls a visible pressed state and keep their complete rectangular 44×44 px hit area. |
+| D5 · Type | Barlow Condensed for display titles, score and impact. DM Sans for instructions, conditions, names and recovery. Wrap labels and reserve space for variable values; use installed `number-flow` (`<number-flow>`) with `tabular-nums` for live rolling scores, ranks, timers and counts. |
 | D13 · Edition identity | Share control anatomy, legibility, type roles, interaction, sound vocabulary and HUD placement. Vary edition art, pattern, emblem and accent. |
 | D14 · Nature Green | Owner approved Forest #104A40 and Lime #D9F181 on 2 December 2026. Forest anchors primary actions with light text. Use lime with dark text for emphasis. Deep Navy #192B35, Warm Cream #F5F2E9 and Adventure Gold #EFC16C support the composition. Urban Coral #E95D3F is the superseded brand proposal. Validate actual foreground/background pairs, including focus and disabled states. |
 | D15 · Assets | Use original or licensed geometric editorial illustration, SVG emblems and static objects with stylized depth. Record creator/source, license and permitted use alongside assets. Lazy-load edition art. |
@@ -22,7 +22,7 @@ Use foundation surface/ink/border/spacing/type roles beneath brand action/accent
 
 | Decision / surface | Composition and state contract |
 |---|---|
-| D8 · Adaptive shell | Keep Peta, Kartu and Skor as persistent peers. Scroll each panel independently. Exploration prioritizes the board, a mission prioritizes its response, inspection prioritizes the card. Return focus and scroll to the initiating control. Preserve supported format-specific tools and role restrictions. |
+| D8 · Adaptive shell | Keep Peta, Kartu and Skor as persistent peers. Scroll each panel independently. Exploration prioritizes the board, a mission prioritizes its response, inspection prioritizes the card. Use the shared declarative `GameBottomSheet` (`apps/web/src/ui/GameBottomSheet.tsx`) for non-swipe, tab- and button-controlled contextual sheets over the board while keeping MapLibre mounted. Return focus and scroll to the initiating control. Preserve supported format-specific tools and role restrictions. |
 | D9 · Standings | Peta shows own emblem/name and only authorized rank, score, timer and relevant leader context, with access to Skor. Skor lists all visible teams vertically, with aligned values, own-team badge and server ranks, including ties. Retire the equal-width all-team strip and the full-screen score overlay. |
 | D10 · Map | Keep one mounted MapLibre board and camera, updating source data/markers in place. Quiet pastel streets and readable place labels sit beneath tactical objects. Keep selection and equivalent landmark actions available in the list fallback. |
 | D11 · Landmarks | Compose objective silhouette, owner emblem, condition (e.g. lock/protection/cooldown), badge and selection outline only in legal combinations. Separate tentative target from committed owner. Settle to a stable readable marker after updates. |
@@ -39,7 +39,7 @@ Use foundation surface/ink/border/spacing/type roles beneath brand action/accent
 
 ## Motion and feedback
 
-D6 defines scope before duration. Keep the short input/offer transitions in the [event timing table](../../.agents/skills/mobile-pwa/game-ui.md). Longer accents can outlast semantic settlement. Use transforms and opacity, cancel stale sequences, announce the settled result outside the decorative overlay and deduplicate by confirmed event identity across hydration/reconnect.
+D6 defines scope before duration. Keep the short input/offer transitions in the [event timing table](../../.agents/skills/mobile-pwa/game-ui.md). Longer accents can outlast semantic settlement. Use transforms and opacity, cancel stale sequences, announce the settled result outside the decorative overlay and deduplicate by confirmed event identity across hydration/reconnect. Keep installed gameplay UI libraries (`augmented-ui`, `number-flow`) route-split to gameplay/Lab chunks so `/catalog` cold load stays within budget and every surface retains an immediate reduced-motion static state.
 
 | Level | Typical envelope | Anticipation → impact → follow-through → settlement |
 |---|---|---|

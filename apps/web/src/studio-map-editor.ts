@@ -75,6 +75,7 @@ export type StudioMapEditorHandle = {
   setPoiCandidates: (candidates: readonly StudioMapCandidate[], selectedId: string | null) => void;
   recenter: () => void;
   panTo: (coord: GeoCoordinate, zoom?: number) => void;
+  resize: () => void;
   destroy: () => void;
 };
 
@@ -879,6 +880,19 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     initMap(offlineStudioStyle());
   }
 
+  let resizeFrame = 0;
+  function scheduleResize() {
+    if (destroyed || !map || resizeFrame) return;
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = 0;
+      if (!destroyed && map && canvasHost.offsetWidth > 0 && canvasHost.offsetHeight > 0) {
+        map.resize();
+      }
+    });
+  }
+  const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => scheduleResize()) : null;
+  resizeObserver?.observe(canvasHost);
+
   return {
     update(next: StudioMapUpdate) {
       if (destroyed) return;
@@ -886,6 +900,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       syncSources();
       syncMarkers();
       syncBoundaryHandles();
+      scheduleResize();
     },
     setPoiCandidates(candidates, selectedId) {
       if (poiCandidates === candidates && selectedPoiId === selectedId) return;
@@ -902,8 +917,13 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       const targetZoom = zoom ?? Math.max(map.getZoom(), 14.5);
       map.easeTo({ center: [coord.longitude, coord.latitude], zoom: targetZoom, duration: 250 });
     },
+    resize() {
+      scheduleResize();
+    },
     destroy() {
       destroyed = true;
+      if (resizeFrame) cancelAnimationFrame(resizeFrame);
+      resizeObserver?.disconnect();
       window.removeEventListener("pointercancel", onWindowPointerRelease);
       window.removeEventListener("blur", onWindowPointerRelease);
       clearBoundaryHandles();

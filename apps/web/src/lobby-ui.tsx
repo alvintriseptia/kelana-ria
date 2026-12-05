@@ -9,6 +9,7 @@ import {
   attachPress,
 } from "./game-motion";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
+import { LobbySheet } from "./player-lobby";
 import { FieldFeedbackActions } from "./field-feedback-entry";
 import type { LiveLocationStatus } from "./live-location";
 import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player-errors";
@@ -83,6 +84,8 @@ export function LobbyInviteCard({
   onCopyCode,
   onShareInvite,
   onShowQr,
+  qrExpanded,
+  inviteLinkLabel,
 }: {
   roomCode: string;
   inviteUrl: string;
@@ -92,6 +95,8 @@ export function LobbyInviteCard({
   onCopyCode: () => void;
   onShareInvite: () => void;
   onShowQr: () => void;
+  qrExpanded?: boolean;
+  inviteLinkLabel?: string;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const copyBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -159,18 +164,36 @@ export function LobbyInviteCard({
           class="secondary"
           data-lobby-action="show-qr"
           data-testid="show-qr-btn"
+          aria-expanded={qrExpanded}
           onClick={onShowQr}
         >
-          Tampilkan QR
+          {qrExpanded ? "Sembunyikan QR" : "Tampilkan QR"}
         </button>
       </div>
       {showInviteUrl && <div class="lobby-invite-url-row">
         <a class="lobby-invite-url" href={inviteUrl} data-testid="invite-link">
-          {inviteUrl}
+          {inviteLinkLabel ?? inviteUrl}
         </a>
       </div>}
     </section>
   );
+}
+
+export function LobbyInviteSheet({ id, open, onClose, children, ...invite }:
+  Omit<Parameters<typeof LobbyInviteCard>[0], "onShowQr" | "qrExpanded"> & {
+    id: string;
+    open: boolean;
+    onClose: () => void;
+    children?: ComponentChildren;
+  }) {
+  const qr = useSignal(false);
+  return <LobbySheet id={id} title="Undang" open={open} onClose={() => { qr.value = false; onClose(); }}>
+    <LobbyInviteCard {...invite} inviteLinkLabel="Buka tautan undangan" qrExpanded={qr.value}
+      onShowQr={() => { qr.value = !qr.value; }} />
+    {qr.value && <div class="lobby-qr-box" data-testid="qr-modal"
+      dangerouslySetInnerHTML={{ __html: renderQrSvg(invite.inviteUrl, `Kode QR untuk ruang ${invite.roomCode}`) }} />}
+    {children}
+  </LobbySheet>;
 }
 
 /**

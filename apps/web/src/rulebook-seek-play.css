@@ -51,7 +51,7 @@
   min-width: 0;
   max-width: 100%;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   text-align: center;
   border-radius: 10px;
 }
@@ -650,7 +650,14 @@
   opacity: 1; background: #e4ece7; color: #36544a; border-style: dashed;
 }
 .sg-pick-status { display: block; margin-top: 3px; font-size: .72rem; font-weight: 750; }
+.sg-reward-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.sg-reward-grid[data-count="1"] { grid-template-columns: minmax(0, 260px); }
 .sg-reward-grid[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 520px) {
+  .sg-reward-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sg-reward-grid[data-count="1"] { grid-template-columns: minmax(0, 260px); }
+  .sg-reward-grid[data-count="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .sg-reward-entry { display: grid; grid-template-rows: 1fr auto; gap: 4px; min-width: 0; height: 100%; }
 .sg-reward-art { background-image: url("./assets/seek-rewards.webp"); }
 .sg-reward-card[aria-pressed="true"] { outline: 2px solid var(--sg-teal); outline-offset: -2px; background: #e7f8bf; }

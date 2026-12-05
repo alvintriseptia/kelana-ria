@@ -20,6 +20,33 @@
         ],
         "createdAt": "2026-12-03T14:02:40.092Z",
         "reason": "Codex: the detector matched a bottom inset shadow on the destructive confirmation button, which provides its tactile edge. The button has a uniform border and is not a side-accented card."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "apps/web/src/arena-catalog.css"
+        ],
+        "createdAt": "2026-12-05T02:03:27.054Z",
+        "reason": "Agent review: the inset accent is the existing Arena edition selector pressed-state cue from #432 and appears with the visible Dipilih label only on the selected row."
+      },
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "apps/web/index.html"
+        ],
+        "createdAt": "2026-12-05T07:04:37.601Z",
+        "reason": "Codex review: the existing #f7f6ed theme-color matches the app shell paper token in apps/web/src/style.css and the PWA theme and splash colors in apps/web/public/manifest.webmanifest. Warm cream is part of the documented D14 palette."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "apps/web/src/rulebook-recap.css"
+        ],
+        "createdAt": "2026-12-05T07:13:49.228Z",
+        "reason": "Codex review: both matches are existing 3px bottom inset shadows on the edition link and share button. They give the primary controls the same tactile edge as the catalog actions."
       }
     ]
   }

@@ -169,15 +169,6 @@ export function ClaimLobbyView({
             <h2>{room.packMeta.title}</h2>
           </div>
           <div class="qg-header-tools">
-            <button
-              type="button"
-              class="qg-trigger-btn"
-              data-action="open-quick-guide"
-              data-testid="lobby-quick-guide-btn"
-              onClick={onOpenQuickGuide}
-            >
-              ? Panduan
-            </button>
             <ClaimMoreMenu
               payload={payload}
               wakeLockSupported={wakeLockSupported}

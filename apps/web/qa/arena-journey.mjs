@@ -8,7 +8,7 @@ const claimIds = ["official-rediscover-blok-m", "official-jakarta-edition"];
 const seekIds = ["official-jakarta-compact-seek", "official-jakarta-wide-seek"];
 
 export async function exerciseArenaJourney(browser, origin, results) {
-  for (const width of [320, 390, 1100]) {
+  for (const width of [320, 361, 390, 1100]) {
     const mobile = width < 701;
     const context = await browser.newContext({
       viewport: { width, height: width === 320 ? 640 : 844 },
@@ -54,6 +54,9 @@ export async function exerciseArenaJourney(browser, origin, results) {
       });
 
       const noOverflow = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+      const appBar = page.getByRole("banner");
+      const studio = appBar.getByRole("button", { name: "Studio Kreator" });
+      const signInButton = appBar.getByRole("button", { name: "Masuk", exact: true });
       const official = page.getByRole("region", { name: "Edisi resmi" });
       const community = page.getByRole("region", { name: "Edisi komunitas", exact: true });
       const action = page.getByRole("article", { name: "Edisi terpilih" });
@@ -70,8 +73,28 @@ export async function exerciseArenaJourney(browser, origin, results) {
       await page.getByText("Memuat edisi…", { exact: true }).waitFor();
       resolveCatalog();
       await page.getByText("1–12 dari 28 edisi").waitFor();
+      assert.ok(await signInButton.isVisible(), "Community edition browsing keeps sign-in in the app bar");
+      assert.equal(await studio.count(), 0);
       await page.getByRole("link", { name: /Kembali ke Arena/ }).press("Enter");
       await official.locator(`[data-pack-id="${seekIds[0]}"]`).waitFor();
+      assert.ok(await studio.isVisible(), "Arena puts Studio Kreator in the app bar");
+      assert.ok(await signInButton.isVisible(), "Arena puts sign-in in the app bar");
+      assert.ok(await page.getByRole("main").getByRole("button", { name: "Gabung Ruang" }).isVisible());
+      let previousRight = 0;
+      for (const control of [appBar.getByRole("link", { name: "Kelana Ria" }), studio, signInButton,
+        appBar.getByRole("button", { name: "Tentang" })]) {
+        const bounds = await control.boundingBox();
+        assert.ok(bounds && bounds.width >= 44 && bounds.height >= 44 && bounds.x >= previousRight &&
+          bounds.x + bounds.width <= width, `App bar actions fit without overlap at ${width}px`);
+        previousRight = bounds.x + bounds.width;
+      }
+      await studio.press("Enter");
+      const studioSignIn = page.getByTestId("auth-modal");
+      await studioSignIn.getByText(/menyimpan draf, publikasi, dan pendapatan kreator/).waitFor();
+      await page.keyboard.press("Escape");
+      await studioSignIn.waitFor({ state: "hidden" });
+      assert.ok(await studio.evaluate(button => button === document.activeElement));
+      if (width === 390) await page.screenshot({ path: join(results, "arena-app-bar-390.png") });
       await assertCover(seekIds[0], /jakarta-selatan-starter/);
       assert.ok(await contrastRatio(action.locator(".arena-nameplate")) >= 4.5);
       assert.ok(await contrastRatio(action.getByRole("button", { name: "Buat ruang gratis" })) >= 4.5);
@@ -100,6 +123,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
         const toggle = guide.getByRole("button", { name: "Coba Panduan" });
         const play = detail.getByRole("button", { name: "Buat ruang gratis" });
         await play.waitFor();
+        assert.ok(await signInButton.isVisible(), "Edition details keep sign-in in the app bar");
         assert.equal(await detail.locator("#edition-action").evaluate((node) =>
           Boolean(node.compareDocumentPosition(document.querySelector("#edition-how-to")) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
         assert.equal(await detail.getByRole("button", { name: /Studio Kreator|Tabletop Privat/ }).count(), 0);

@@ -57,6 +57,8 @@ const errors: Record<string, string> = {
   "invalid-team-name": "Isi nama tim, maksimal 32 karakter.",
   "duplicate-team-name": "Nama tim sudah dipakai. Pilih nama lain.",
   "team-not-empty": "Pindahkan semua anggota sebelum menghapus tim.",
+  "claim-team-full": "Tim ini sudah penuh. Pilih tim lain.",
+  "claim-team-limit": "Jumlah tim sudah mencapai batas edisi ini.",
   "transfer-before-moving": "Alihkan kapten kepada anggota lain sebelum pindah atau keluar dari tim.",
   "team-needs-players": "Tambahkan pemain sebelum kapten menyatakan siap.",
   "auth-required": "Sesi masuk telah berakhir. Masuk lagi dengan akun yang diundang.",

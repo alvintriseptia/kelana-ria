@@ -56,7 +56,6 @@ export function renderClaimStep3(
   saving = false,
 ): string {
   const dis = editable ? "" : "disabled";
-  const session = state.subTab === "session";
 
   return `<div class="rb-card" data-studio-slot="rules-builder">
     <div class="studio-section-tabs" role="group" aria-label="Bagian aturan">
@@ -66,7 +65,7 @@ export function renderClaimStep3(
 
     ${
       state.subTab === "session"
-        ? renderClaimSession(pack, dis)
+        ? renderClaimSession(pack, dis, editable, saving)
         : renderClaimDeck(pack, state, dis, editable)
     }
 
@@ -75,15 +74,10 @@ export function renderClaimStep3(
       <button type="button" class="secondary" data-action="open-landmark-challenges">Buka tantangan di Peta →</button>
     </div>
     ${status ? `<p class="studio-save-feedback" role="status">${escapeText(status)}</p>` : ""}
-    <div class="rb-sticky-footer studio-step-actions">
-      ${editable && session ? `<button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button>` : ""}
-      <button type="button" class="studio-tool" data-step="2">← Peta</button>
-      <button type="button" class="studio-tool" data-step="4">Validasi →</button>
-    </div>
   </div>`;
 }
 
-function renderClaimSession(pack: ClaimRulebookPack, dis: string): string {
+function renderClaimSession(pack: ClaimRulebookPack, dis: string, editable: boolean, saving: boolean): string {
   return `<section class="studio-rule-panel" data-testid="claim-session-panel" aria-label="Sesi &amp; Skor">
     <h4>Sesi &amp; Skor</h4>
     <fieldset class="rb-grid-2 studio-field-group">
@@ -113,6 +107,7 @@ function renderClaimSession(pack: ClaimRulebookPack, dis: string): string {
       <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-claim-hand" type="number" min="1" max="4" value="${pack.tacticalDeck.maxHandSize}" ${dis}></label>
       <label class="rb-field"><span>Pilihan Kartu Hadiah Klaim</span><input id="ed-claim-reward-draw" type="number" min="1" max="6" value="${pack.tacticalDeck.claimRewardDrawCount ?? ""}" ${dis}><small>Kosongkan untuk memberi satu kartu langsung.</small></label>
     </fieldset>
+    ${editable ? `<div class="studio-form-save-row"><button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button></div>` : ""}
   </section>`;
 }
 
@@ -275,11 +270,12 @@ export function renderClaimChallenges(
             ? "<li>Belum ada tantangan pada target ini.</li>"
             : items
                 .map(
-                  (item, idx) => `<li${state.editingChallengeIndex === idx ? ' class="st-editing-row"' : ""}>
-                    <div><strong>${escapeText(item.title)}</strong> <span class="rb-badge">${escapeText(challengePrimitiveTileMeta(item.payload.primitive).short)}</span></div>
-                    <small>${item.reviewed ? `Ditinjau ${escapeText(item.reviewedAt)}` : "Perlu Cek Lapangan"} · ${escapeText(item.verificationNotes)}</small>
-                    ${item.estimatedSeconds ? `<small>Perkiraan ${item.estimatedSeconds} detik</small>` : ""}
-                    <div class="rb-actions">
+                  (item, idx) => `<li class="studio-compact-row${state.editingChallengeIndex === idx ? " st-editing-row" : ""}">
+                    <div class="studio-compact-row-copy">
+                      <div><strong>${escapeText(item.title)}</strong> <span class="rb-badge">${escapeText(challengePrimitiveTileMeta(item.payload.primitive).short)}</span></div>
+                      <small>${item.reviewed ? `Ditinjau ${escapeText(item.reviewedAt)}` : "Perlu Cek Lapangan"} · ${escapeText(item.verificationNotes)}${item.estimatedSeconds ? ` · ~${item.estimatedSeconds} dtk` : ""}</small>
+                    </div>
+                    <div class="rb-actions studio-compact-row-actions">
                       <button type="button" class="secondary" data-c3-action="preview-challenge" data-index="${idx}">Pratinjau varian</button>
                       ${editable ? `<button type="button" class="secondary" data-c3-action="edit-challenge" data-index="${idx}">Sunting</button>` : ""}
                       ${editable ? `<button type="button" class="secondary" data-c3-action="delete-challenge" data-index="${idx}">Hapus</button>` : ""}

@@ -70,7 +70,8 @@ try {
     }
     await exerciseUnavailableInvite(unavailableGuest, rootInvite, "full", /Ruang sudah penuh/);
 
-    await pageRoot.getByTestId("lobby-leave-btn").click();
+    await pageRoot.getByLabel("Menu permainan").click();
+    await pageRoot.getByTestId("menu-leave-btn").click();
     await pageRoot.getByTestId("confirm-dialog-submit").click();
     await pageRoot.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
     await exerciseUnavailableInvite(unavailableGuest, rootInvite, "closed", /Ruang sudah ditutup/);
@@ -197,12 +198,18 @@ try {
     screenshot: path.join(results, "rulebook-seek-invite-confirmation.png"),
   });
 
-  // #150: Invited guest in Seek lobby sees first-match cue strip, Outdoor Readiness check, and ? Panduan without leaving room
+  // #150: First-match cues and the single guide are available without leaving the lobby.
   const seekLobbyCue = pageG2.locator('[data-testid="phase-cue-strip"][data-cue-key="seek-lobby"]');
+  assert.equal(await seekLobbyCue.isVisible(), false);
+  await pageG2.getByRole("button", { name: "Titik Awal" }).click();
   await seekLobbyCue.waitFor();
   assert.match(await seekLobbyCue.innerText(), /Check-in di Titik Awal/);
-  await pageG2.getByTestId("lobby-readiness-strip").waitFor();
-  await pageG2.getByTestId("lobby-quick-guide-btn").click();
+  await pageG2.getByTestId("lobby-start-card").waitFor();
+  await pageG2.getByText("Foto bukti memakai kamera belakang saat bermain.").waitFor();
+  await pageG2.keyboard.press("Escape");
+  await pageG2.getByLabel("Menu permainan").click();
+  assert.equal(await pageG2.getByRole("button", { name: "Panduan", exact: true }).count(), 1);
+  await pageG2.getByTestId("menu-quick-guide-btn").click();
   const seekLobbyGuide = pageG2.getByTestId("quick-guide-modal");
   await seekLobbyGuide.waitFor();
   assert.equal(await seekLobbyGuide.getAttribute("role"), "dialog");
@@ -213,6 +220,8 @@ try {
   await pageG2.setViewportSize({ width: 390, height: 844 });
   await pageG2.keyboard.press("Escape");
   await seekLobbyGuide.waitFor({ state: "hidden" });
+  assert.equal(await pageG2.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Menu permainan");
+  await pageG2.getByRole("button", { name: "Titik Awal" }).click();
   await seekLobbyCue.getByTestId("phase-cue-dismiss").click();
   assert.equal(await seekLobbyCue.count(), 0);
   await pageG2.reload({ waitUntil: "networkidle" });
@@ -352,7 +361,9 @@ async function refreshSeekRoom(page) {
   const hiderCodeValue = pageCreator.getByTestId("hider-found-code");
   const hiderHandTab = pageCreator.locator('button[data-panel="hand"]');
   if (await hiderHandTab.getAttribute("aria-pressed") !== "true") await hiderHandTab.click();
+  assert.ok(await contrastRatio(hiderHandTab) >= 4.5, "Hider Kartu tab active contrast must be >= 4.5:1");
   await hiderCodeTab.press("Enter");
+  assert.ok(await contrastRatio(hiderHandTab) >= 4.5, "Hider Kartu tab inactive contrast must be >= 4.5:1");
   await hiderCodeValue.waitFor();
   const firstFoundCode = (await hiderCodeValue.textContent()).trim();
   assert.match(firstFoundCode, /^\d{4}$/);
@@ -986,10 +997,12 @@ async function refreshSeekRoom(page) {
     await sHost.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
     await openEdition(sHost, "hide-and-seek");
     await sHost.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
+    const inviteButton = sHost.getByRole("button", { name: "Undang", exact: true });
+    await inviteButton.click();
     await sHost.getByTestId("lobby-invite-card").waitFor();
     const sCode = (await sHost.getByTestId("lobby-room-code").innerText()).trim();
     assert.match(sCode, /^RB-/);
-    assert.equal(await sHost.locator('button[data-action="start-match"]').isDisabled(), true, "Seek Host Start must be disabled with 1 player");
+    assert.equal(await sHost.locator('button[data-action="start-match"]').count(), 0, "Seek Host starts with check-in");
 
     // Offline QR modal with zero network requests
     let qrReqs = 0;
@@ -1001,6 +1014,7 @@ async function refreshSeekRoom(page) {
     sHost.off("request", countReq);
     await sHost.keyboard.press("Escape");
     await sHost.getByTestId("qr-modal").waitFor({ state: "hidden" });
+    assert.equal(await inviteButton.evaluate(node => document.activeElement === node), true);
 
     // Guest joins Hide & Seek from Catalog Gabung Ruang modal on 320x640
     await sGuest.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
@@ -1008,9 +1022,11 @@ async function refreshSeekRoom(page) {
     await sGuest.fill("#cat-join-code", sCode.toLowerCase());
     await sGuest.fill("#cat-join-name", "Raka Pengamat Jalur Kota Panjang");
     await sGuest.getByTestId("join-modal-submit").click();
+    await sGuest.getByRole("button", { name: "Urutan sembunyi" }).click();
     await sGuest.getByTestId("seek-turn-list").waitFor();
     assert.equal(await sGuest.locator('button[data-action="start-match"]').count(), 0, "Non-host guest must not see Mulai Permainan in Seek lobby");
-    await sGuest.getByTestId("seek-wait-host").waitFor();
+    assert.equal(await sGuest.locator('[data-action="move-turn"]').count(), 0);
+    await sGuest.keyboard.press("Escape");
     assert.ok(await sGuest.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "Zero overflow on Seek lobby (320x640)");
 
     // Host reorders and shuffles hider turn order
@@ -1018,33 +1034,46 @@ async function refreshSeekRoom(page) {
     const orderBefore = await sHost.locator('[data-testid="seek-turn-list"] > li').evaluateAll((els) => els.map((e) => e.getAttribute("data-seat-row")));
     assert.deepEqual(orderBefore, ["seat-1", "seat-2"]);
     assert.ok(await contrastRatio(sHost.locator(".player-lobby-name")) >= 4.5);
+    await inviteButton.click();
+    const seekShareBtn = sHost.getByTestId("share-invite-btn");
+    assert.ok(await contrastRatio(seekShareBtn) >= 4.5, "Seek lobby Salin Tautan default contrast");
+    await seekShareBtn.hover();
+    assert.ok(await contrastRatio(seekShareBtn) >= 4.5, "Seek lobby Salin Tautan hover contrast");
+    assert.ok((await seekShareBtn.boundingBox()).height <= 52, "Seek lobby Salin Tautan must stay single-line");
+    await sHost.keyboard.press("Escape");
+    const checkIn = sHost.getByRole("button", { name: "Check-in", exact: true });
+    assert.ok(await contrastRatio(checkIn) >= 4.5, "Seek lobby Check-in default contrast");
+    await checkIn.hover();
+    assert.ok(await contrastRatio(checkIn) >= 4.5, "Seek lobby Check-in hover contrast");
     await sHost.screenshot({ path: path.join(results, "seek-player-lobby-390.png") });
     await sHost.setViewportSize({ width: 1140, height: 850 });
     assert.ok(await sHost.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await sHost.setViewportSize({ width: 390, height: 844 });
-    assert.ok(await sHost.getByText("Penyembunyi pertama", { exact: true }).isVisible());
-    assert.equal(await sGuest.locator('[data-action="move-turn"]').count(), 0);
     for (const player of [sHost, sGuest]) {
       await clickAndWaitPost(player, '[data-action="sim-start-checkin"]');
       await clickAndWaitPost(player, '[data-action="mark-ready"]');
     }
     await sHost.getByText("Semua pemain siap.", { exact: true }).waitFor();
+    await sHost.getByRole("button", { name: "Urutan sembunyi" }).click();
+    assert.ok(await sHost.getByText("Penyembunyi pertama", { exact: true }).isVisible());
     await sHost.getByTestId("shuffle-turns-btn").click();
-    await sHost.getByText("0 dari 2 pemain siap", { exact: true }).waitFor();
-    assert.equal(await sHost.locator('[data-action="start-match"]').isDisabled(), true);
     await sHost.waitForFunction(() => document.querySelector('[data-testid="seek-turn-list"] > li')?.getAttribute("data-seat-row") === "seat-2");
     await sHost.locator('button[data-action="move-turn"][data-seat="seat-1"][data-dir="-1"]').click();
     await sHost.waitForFunction(() => document.querySelector('[data-testid="seek-turn-list"] > li')?.getAttribute("data-seat-row") === "seat-1");
+    await sHost.keyboard.press("Escape");
+    await sHost.getByText("0 dari 2 pemain siap", { exact: true }).waitFor();
+    assert.equal(await sHost.locator('[data-action="start-match"]').count(), 0);
 
     now += 120_000;
     await sHost.reload();
-    await sHost.getByText("Check-in kedaluwarsa", { exact: true }).first().waitFor();
-    assert.ok(await sHost.locator('[data-action="mark-ready"]').isDisabled());
+    await sHost.getByRole("status").filter({ hasText: "Check-in kedaluwarsa" }).waitFor();
+    assert.equal(await sHost.locator('[data-action="mark-ready"]').count(), 0);
     await clickAndWaitPost(sHost, '[data-action="sim-start-checkin"]');
     assert.equal(await sHost.locator('[data-action="mark-ready"]').isDisabled(), false);
 
     // Host cancels room -> Guest sees canceled-room-card live via SSE
-    await sHost.getByTestId("lobby-leave-btn").click();
+    await sHost.getByLabel("Menu permainan").click();
+    await sHost.getByTestId("menu-leave-btn").click();
     await sHost.getByTestId("confirm-dialog-submit").click();
     await sHost.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
     await sGuest.getByTestId("canceled-room-card").waitFor({ timeout: 5000 });
@@ -1103,6 +1132,7 @@ async function refreshSeekRoom(page) {
     assert.ok(checkRadius > 0 && seekMeta.publicBoard.maxGpsAccuracyMeters > 0, "Seek publicBoard must expose GPS thresholds");
 
     await locHider.goto(`${baseUrl}/?play=rulebook-seek&room=${locCode}`, { waitUntil: "networkidle" });
+    await locHider.getByRole("button", { name: "Titik Awal" }).click();
     await locHider.getByTestId("lobby-start-card").waitFor();
     const lobbyDir = await locHider.getByTestId("lobby-directions-link").getAttribute("href");
     assert.ok(lobbyDir?.startsWith("https://www.google.com/maps/dir/?api=1&destination="), `Seek lobby directions invalid: ${lobbyDir}`);
@@ -1115,7 +1145,13 @@ async function refreshSeekRoom(page) {
     locHider.on("request", watchPrivacy);
 
     await locHider.getByTestId("lobby-start-map-toggle").click();
-    await locHider.locator("#sg-start-minimap .maplibregl-canvas").waitFor();
+    const startCanvas = locHider.locator("#sg-start-minimap .maplibregl-canvas");
+    await startCanvas.waitFor();
+    const originalCanvas = await startCanvas.elementHandle();
+    await locHider.keyboard.press("Escape");
+    await locHider.getByRole("button", { name: "Titik Awal" }).press("Enter");
+    await startCanvas.waitFor();
+    assert.ok(await startCanvas.evaluate((canvas, original) => canvas === original, originalCanvas));
     await locHider.evaluate(({ lat, lng }) => window.__pushSeekFix(lat + 0.0025, lng, 12), { lat: sp.latitude, lng: sp.longitude });
     await locHider.getByTestId("lobby-distance-meter").waitFor();
     assert.equal(await locHider.getByTestId("lobby-distance-meter").getAttribute("data-proximity-state"), "out-of-range");

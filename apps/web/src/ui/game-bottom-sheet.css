@@ -1,0 +1,132 @@
+/*
+ * Deterministic, non-swipe bottom sheet layout for Kelana Ria gameplay views.
+ * Supports both floating map overlay sheets ("overlay") and flex-docked sheets ("docked").
+ */
+
+@keyframes kr-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kr-sheet-backdrop {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.kr-sheet-backdrop--dim {
+  z-index: 15;
+  background-color: rgba(18, 43, 86, 0.36);
+  bottom: var(--kr-sheet-dock-offset, 64px);
+  height: calc(100dvh - var(--kr-sheet-dock-offset, 64px));
+}
+
+.kr-sheet-root {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  max-height: var(--kr-sheet-max-height, calc(100dvh - 76px));
+  z-index: 20;
+  pointer-events: none;
+  outline: none;
+}
+
+.kr-sheet-container {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--kr-sheet-max-width, 100%);
+  max-height: var(--kr-sheet-max-height, calc(100dvh - 76px));
+  margin-inline: auto;
+  background-color: #faf7ee;
+  border-top: 3px solid var(--kr-sheet-accent, #104a40);
+  border-radius: 0;
+  box-shadow: 0 -8px 24px rgba(18, 43, 86, 0.16);
+  animation: kr-sheet-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.kr-sheet-root[data-reduced-motion="true"] .kr-sheet-container {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kr-sheet-container {
+    animation: none;
+  }
+}
+
+.kr-sheet-content {
+  width: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px calc(var(--kr-sheet-dock-offset, 64px) + 14px);
+  box-sizing: border-box;
+}
+
+/* Flex-docked mode (used inside .sg-dock so MapLibre resizes cleanly above it) */
+.kr-sheet-root--docked {
+  position: relative;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+  overflow: hidden;
+  justify-content: flex-start;
+}
+
+.kr-sheet-container--docked {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  border-top: 0;
+  box-shadow: none;
+  background-color: transparent;
+  animation: none;
+}
+
+.kr-sheet-content--docked {
+  flex: 1 1 auto;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.kr-sheet-content--docked > .sg-sheet {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* Seamless Claim player landmark sheet inside GameBottomSheet */
+.kr-sheet-content #tabletop-place {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  max-height: none;
+  overflow: visible;
+}

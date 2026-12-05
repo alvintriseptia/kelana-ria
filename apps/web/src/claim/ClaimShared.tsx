@@ -5,8 +5,8 @@ import { formatRelativeAge, freshnessBucket } from "../room-activity";
 import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { InlineAlert } from "../ui/InlineAlert";
+import { RollingClock } from "../ui/RollingNumber";
 import {
-  clockLabel,
   destructiveExitSpec,
   isDraftPlaytest,
   isQaRoom,
@@ -46,11 +46,19 @@ export function ClaimCountdown({
   now?: number;
   as?: "strong" | "span";
 }) {
-  const label = clockLabel(deadline - (clockNowSig?.value ?? now ?? deadline));
+  const remainingSeconds = Math.max(0, Math.ceil((deadline - (clockNowSig?.value ?? now ?? deadline)) / 1000));
+  const clock = (
+    <RollingClock
+      seconds={remainingSeconds}
+      autoHours={false}
+      padMinutes={false}
+      animated={Boolean(clockNowSig)}
+    />
+  );
   if (as === "span") {
-    return <span data-cg-countdown={String(deadline)}>{label}</span>;
+    return <span data-cg-countdown={String(deadline)}>{clock}</span>;
   }
-  return <strong data-cg-countdown={String(deadline)}>{label}</strong>;
+  return <strong data-cg-countdown={String(deadline)}>{clock}</strong>;
 }
 
 /**
@@ -244,7 +252,7 @@ export function ClaimMoreMenu({
             onOpenQuickGuide();
           }}
         >
-          ? Panduan
+          {payload.room.phase === "lobby" ? "Panduan" : "? Panduan"}
         </button>
         <button
           type="button"

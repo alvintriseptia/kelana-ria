@@ -44,7 +44,7 @@ export function ClaimHud({
     <>
       <header class="sg-hud cg-hud">
         <div class="sg-role cg-brand">
-          <span class="sg-role-mark" aria-hidden="true">
+          <span class="sg-role-mark" data-augmented-ui="tl-clip br-clip border" aria-hidden="true">
             ◆
           </span>
           <h1>Claim the City</h1>

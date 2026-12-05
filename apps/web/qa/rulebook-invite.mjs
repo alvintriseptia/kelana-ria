@@ -8,6 +8,7 @@ async function readLobby(page, code) {
 }
 
 export async function exerciseInviteConfirmation(host, guest, { name, screenshot }) {
+  await host.getByRole("button", { name: "Undang", exact: true }).click();
   const sharedUrl = await host.getByTestId("invite-link").getAttribute("href");
   const roomCode = new URL(sharedUrl).searchParams.get("room");
   const before = await readLobby(host, roomCode);
@@ -90,7 +91,7 @@ export async function exerciseInviteConfirmation(host, guest, { name, screenshot
   assert.equal((await readLobby(host, roomCode)).seats.length, 1, "The guest stays unseated until confirmation");
   assert.deepEqual(joinRequests, [], "Filling in a name sends no join request");
   await ready.locator('button[data-action="join-room"]').click();
-  await guest.getByTestId("lobby-readiness-strip").waitFor();
+  await guest.getByRole("button", { name: "Titik Awal" }).waitFor();
   const joined = await readLobby(guest, roomCode);
   assert.equal(joined.phase, "lobby");
   assert.equal(joined.seats.length, 2);
@@ -98,7 +99,7 @@ export async function exerciseInviteConfirmation(host, guest, { name, screenshot
   assert.equal(joinRequests.length, 1, "Explicit confirmation sends one join request");
 
   await guest.reload();
-  await guest.getByTestId("lobby-readiness-strip").waitFor();
+  await guest.getByRole("button", { name: "Titik Awal" }).waitFor();
   assert.deepEqual(await guest.evaluate(() => window.inviteViewsSeen), [], "An existing member returns directly to the lobby");
   const restored = await readLobby(guest, roomCode);
   assert.equal(restored.seatId, joined.seatId);

@@ -244,6 +244,7 @@ type CheckoutReply = {
   entitlement?: RulebookEntitlementSummary;
 };
 type Options = {
+  mastSlot: HTMLElement;
   navigate: (href: string, fromArenaListing?: boolean) => void;
   openRoom: (format: RulebookFormat, code: string) => void;
   openStudio: () => void;
@@ -905,6 +906,37 @@ function CatalogApp({
       ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
     });
 
+  function openStudio() {
+    if (authSig.value && !authSig.value.authenticated) {
+      openAuthModal({
+        reason: "Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator.",
+        ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
+        onSignedIn: () => {
+          if (!signal.aborted) options.openStudio();
+        },
+      });
+      return;
+    }
+    options.openStudio();
+  }
+
+  useLayoutEffect(() => {
+    function CatalogMastActions() {
+      return (
+        <>
+          {!pack && !previewPack && !communityBrowser && (
+            <button type="button" id="chooser-studio" class="mast-nav-link" onClick={openStudio}>
+              Studio Kreator
+            </button>
+          )}
+          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+        </>
+      );
+    }
+
+    return mountPreact(options.mastSlot, () => <CatalogMastActions />);
+  }, []);
+
   async function createInviteRoom(item: Edition, accountId: string) {
     if (signal.aborted || busySig.value) return;
     const storageKey = `kelana-claim-invite:${item.packId}:${item.version}:${accountId}`;
@@ -971,10 +1003,7 @@ function CatalogApp({
     if (!authSig.value?.authenticated) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-denied">
-          <div class="catalog-top">
-            {backLink}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
+          {backLink}
           <h1>Pratinjau privat lokal</h1>
           <InlineAlert
             message="Pratinjau kandidat privat hanya tersedia untuk akun penyelenggara lokal yang berwenang."
@@ -992,10 +1021,7 @@ function CatalogApp({
     if (!selectedPreview) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-unavailable">
-          <div class="catalog-top">
-            {backLink}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
+          {backLink}
           <h1>Pratinjau privat lokal</h1>
           {loadingSig.value || previewsLoadingSig.value || !previewsCheckedSig.value ? (
             <p role="status">Memuat pratinjau privat…</p>
@@ -1031,10 +1057,7 @@ function CatalogApp({
 
     return (
       <article class="cat-detail" aria-label="Detail pratinjau kandidat privat" data-testid="catalog-preview-detail">
-        <div class="catalog-top">
-          {backLink}
-          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-        </div>
+        {backLink}
         <div class="cat-cover cat-hero claim-the-city cat-preview-hero">
           <div class="cat-hero-copy">
             <div class="cat-hero-badges">
@@ -1204,11 +1227,8 @@ function CatalogApp({
       <article class="cat-detail arena-detail" aria-label="Detail edisi">
         <div class="catalog-top">
           {backLink}
-          <div class="catalog-links">
-            {item.format === "claim-the-city" && item.inviteLobby &&
-              <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
+          {item.format === "claim-the-city" && item.inviteLobby &&
+            <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
         </div>
 
         <div class="arena-detail-hero">
@@ -1346,6 +1366,8 @@ function CatalogApp({
   }
 
   const editions = catalogSig.value?.editions;
+  const privatePreviews = previewsSig.value.filter(preview => !editions?.some(item =>
+    item.format === "claim-the-city" && item.packId === preview.packId && item.version === preview.version && item.inviteLobby));
   return (
     <>
       <div class="catalog-top">
@@ -1371,28 +1393,6 @@ function CatalogApp({
           {!communityBrowser && <a class="cat-link" href="/?recaps=1">
             Riwayat pertandingan
           </a>}
-          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          {!communityBrowser && <button
-            type="button"
-            id="chooser-studio"
-            class="secondary"
-            data-cat-action="studio"
-            onClick={() => {
-              if (authSig.value && !authSig.value.authenticated) {
-                openAuthModal({
-                  reason: "Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator.",
-                  ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
-                  onSignedIn: () => {
-                    if (!signal.aborted) options.openStudio();
-                  },
-                });
-                return;
-              }
-              options.openStudio();
-            }}
-          >
-            Studio Kreator
-          </button>}
         </div>
       </div>
 
@@ -1436,7 +1436,7 @@ function CatalogApp({
         alert={inlineErrorSig.value && <InlineAlert message={inlineErrorSig.value.message} tone={inlineErrorSig.value.tone} />}
       />
 
-      {!communityBrowser && previewsSig.value.length > 0 && (
+      {!communityBrowser && privatePreviews.length > 0 && (
         <section
           class="catalog-group cat-private-previews"
           aria-labelledby="catalog-private-previews"
@@ -1454,7 +1454,7 @@ function CatalogApp({
             </p>
           </div>
           <div class="catalog-grid">
-            {previewsSig.value.map((preview) => {
+            {privatePreviews.map((preview) => {
               const href = previewHref(preview);
               const travelText = formatTransitModes(preview.allowedTransitModes);
               return (

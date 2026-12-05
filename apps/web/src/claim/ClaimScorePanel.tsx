@@ -108,7 +108,7 @@ export function ClaimScorePanel({
   return (
     <>
       {room.outcome && (
-        <div class="cg-result" data-testid="claim-outcome">
+        <div class="cg-result" data-testid="claim-outcome" data-augmented-ui="tl-clip br-clip border">
           <small>Hasil Akhir</small>
           <h2>{outcomeTitle}</h2>
           <p>
