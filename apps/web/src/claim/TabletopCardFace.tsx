@@ -43,10 +43,10 @@ const faces: Record<ClaimTeamCardType, Face> = {
 };
 
 const categoryFrames: Record<keyof typeof categories, string> = {
-  curse: "tl-clip tr-clip bl-clip br-clip border",
-  defense: "bl-clip br-clip border",
-  power: "tl-clip br-clip border",
-  espionage: "tr-clip bl-clip border",
+  curse: "tl-2-clip-x br-2-clip-x tr-rect bl-rect border inlay",
+  defense: "t-clip-x bl-clip br-clip border inlay",
+  power: "tl-clip br-clip l-scoop-y r-scoop-y border inlay",
+  espionage: "tr-clip bl-clip t-rect-x border inlay",
 };
 
 export function TabletopCardFace({ type, heading, descriptionId }: {

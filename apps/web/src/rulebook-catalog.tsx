@@ -38,6 +38,7 @@ import { mountPwaInstallPrompt } from "./pwa-install";
 import { questionRepeatRules } from "./seek/types";
 import { AccountChip } from "./ui/AccountChip";
 import { InlineAlert } from "./ui/InlineAlert";
+import { PageHeader } from "./ui/PageHeader";
 import { mountPreact } from "./ui/mount";
 import {
   CatalogListings, EditionCover, EditionFacts, EditionNameplate, catalogBackHref, catalogLink,
@@ -1003,8 +1004,7 @@ function CatalogApp({
     if (!authSig.value?.authenticated) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-denied">
-          {backLink}
-          <h1>Pratinjau privat lokal</h1>
+          <PageHeader title="Pratinjau privat lokal" actions={backLink} />
           <InlineAlert
             message="Pratinjau kandidat privat hanya tersedia untuk akun penyelenggara lokal yang berwenang."
             tone="warn"
@@ -1021,8 +1021,7 @@ function CatalogApp({
     if (!selectedPreview) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-unavailable">
-          {backLink}
-          <h1>Pratinjau privat lokal</h1>
+          <PageHeader title="Pratinjau privat lokal" actions={backLink} />
           {loadingSig.value || previewsLoadingSig.value || !previewsCheckedSig.value ? (
             <p role="status">Memuat pratinjau privat…</p>
           ) : (
@@ -1057,7 +1056,7 @@ function CatalogApp({
 
     return (
       <article class="cat-detail" aria-label="Detail pratinjau kandidat privat" data-testid="catalog-preview-detail">
-        {backLink}
+        <PageHeader title={editionTitle(selectedPreview)} actions={backLink} />
         <div class="cat-cover cat-hero claim-the-city cat-preview-hero">
           <div class="cat-hero-copy">
             <div class="cat-hero-badges">
@@ -1068,7 +1067,6 @@ function CatalogApp({
                 {selectedPreview.unverifiedLabel}
               </span>
             </div>
-            <h1>{editionTitle(selectedPreview)}</h1>
             <p>{selectedPreview.cityLabel}</p>
           </div>
         </div>
@@ -1193,8 +1191,7 @@ function CatalogApp({
     if (!item) {
       return (
         <article class="cat-detail">
-          {backLink}
-          <h1>Edisi permainan</h1>
+          <PageHeader title="Edisi permainan" actions={backLink} />
           {loadingSig.value ? (
             <p role="status">Memuat edisi…</p>
           ) : (
@@ -1225,11 +1222,11 @@ function CatalogApp({
 
     return (
       <article class="cat-detail arena-detail" aria-label="Detail edisi">
-        <div class="catalog-top">
+        <PageHeader title={editionTitle(item)} actions={<>
           {backLink}
           {item.format === "claim-the-city" && item.inviteLobby &&
             <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
-        </div>
+        </>} />
 
         <div class="arena-detail-hero">
           <EditionCover item={item} detail />
@@ -1370,17 +1367,13 @@ function CatalogApp({
     item.format === "claim-the-city" && item.packId === preview.packId && item.version === preview.version && item.inviteLobby));
   return (
     <>
-      <div class="catalog-top">
-        <div class="arena-heading">
+      <PageHeader id="arena-heading" title={communityBrowser ? "Edisi komunitas" : "Arena"} actions={<>
           {communityBrowser && <a class="cat-back" href={params.has("format") ?
             `/catalog?${new URLSearchParams({ format: params.get("format")! })}` : "/catalog"}
             onClick={event => catalogLink(event, href => {
               if (history.state?.fromArenaListing) history.back();
               else options.navigate(href);
             })}>‹ Kembali ke Arena</a>}
-          <h1 id="arena-heading" tabIndex={-1}>{communityBrowser ? "Edisi komunitas" : "Arena"}</h1>
-        </div>
-        <div class="catalog-links">
           <button
             type="button"
             class="secondary"
@@ -1393,8 +1386,7 @@ function CatalogApp({
           {!communityBrowser && <a class="cat-link" href="/?recaps=1">
             Riwayat pertandingan
           </a>}
-        </div>
-      </div>
+      </>} />
 
       {!communityBrowser && activeRoomSig.value && (
         <ResumeRoomBanner

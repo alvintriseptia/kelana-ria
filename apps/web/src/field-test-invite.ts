@@ -61,11 +61,13 @@ export async function mountFieldTestInvite(root: HTMLElement, { token, openRoom,
   if (signal.aborted) return;
   let joining = false;
   root.innerHTML = `<section class="rulebook-invite field-test-invite" aria-labelledby="field-invite-heading" data-testid="field-test-invite">
-    <h1 id="field-invite-heading" tabindex="-1">Undangan Uji Lapangan</h1>
+    <header class="page-header">
+      <h1 class="page-title" id="field-invite-heading" tabindex="-1">Undangan Uji Lapangan</h1>
+      <div class="page-header-actions"><a href="/catalog" class="field-invite-back">Kembali ke katalog</a></div>
+    </header>
     <div class="field-invite-content" data-invite-content></div>
     <p class="field-invite-status" data-invite-status role="status"></p>
     <p class="field-invite-error" data-invite-error role="alert"></p>
-    <a href="/catalog" class="field-invite-back">Kembali ke katalog</a>
   </section>`;
   const heading = root.querySelector<HTMLElement>("#field-invite-heading")!;
   const content = root.querySelector<HTMLElement>("[data-invite-content]")!;

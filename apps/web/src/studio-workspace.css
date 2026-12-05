@@ -69,7 +69,7 @@ main:has(.studio-shell.studio-shell-editor) > #play {
   min-width: 0;
 }
 
-.studio-shell:is(.studio-shell-editor, .studio-shell-library) .studio-heading {
+.studio-shell-editor .studio-heading {
   padding: .35rem .6rem;
   border: 1px solid var(--studio-rule);
   border-radius: .75rem;
@@ -139,7 +139,7 @@ main:has(.studio-shell.studio-shell-editor) > #play {
   font-size: clamp(1.25rem, 1.9vw, 1.55rem);
 }
 
-.studio-ident-copy .studio-context {
+#st-header-slot .studio-context {
   font-size: .78rem;
   font-weight: 650;
   color: var(--studio-muted);

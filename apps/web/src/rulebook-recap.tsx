@@ -22,6 +22,7 @@ import {
 import { claimDecidingMetric, claimResultReasons } from "./rulebook-claim-result";
 import { closeLobbyDialog, openConfirmDialog } from "./lobby-ui";
 import { AccountChip } from "./ui/AccountChip";
+import { PageHeader } from "./ui/PageHeader";
 import { mountPreact } from "./ui/mount";
 import "./rulebook-recap.css";
 
@@ -536,10 +537,9 @@ function SharedRecapView({ sharedId, signal }: { sharedId: string; signal: Abort
 
   return (
     <article ref={shellRef} class="recap-shell">
-      <a class="recap-back" href={backHref}>
+      <PageHeader title="Ringkasan komunitas" actions={<a class="recap-back" href={backHref}>
         ‹ {backLabel}
-      </a>
-      <h1>Ringkasan komunitas</h1>
+      </a>} />
       {current.kind === "loading" && <p role="status">Memuat ringkasan komunitas…</p>}
       {current.kind === "not-found" && (
         <section class="recap-panel">
@@ -825,10 +825,9 @@ function PrivateRecapApp({ mastSlot, matchId, signal }: PrivateRecapOptions) {
 
   return (
     <article ref={shellRef} class="recap-shell">
-      <a class="recap-back" href={back}>
+      <PageHeader title={title} actions={<a class="recap-back" href={back}>
         ‹ {fromSeekResult ? "Kembali ke hasil" : matchId ? "Riwayat" : "Katalog"}
-      </a>
-      <h1>{title}</h1>
+      </a>} />
 
       {current.kind === "loading" && <p role="status">Memuat riwayat…</p>}
       {current.kind === "not-found" && (

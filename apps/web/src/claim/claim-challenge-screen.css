@@ -103,13 +103,78 @@
   isolation: isolate;
   min-height: clamp(10rem, 25dvh, 15.5rem);
   position: relative;
-  padding: 0.8rem;
+  padding: 0.9rem;
   --aug-border-all: 2px;
   --aug-border-bg: var(--challenge-navy);
   --aug-inlay-all: 0px;
   --aug-inlay-bg: #e8e5d3;
-  --aug-tl: 15px;
-  --aug-br: 20px;
+  --aug-tl: 14px;
+  --aug-br: 18px;
+}
+
+.claim-challenge-art[data-state="claimed"] {
+  --aug-border-l: 6px;
+  --aug-border-bg: var(--challenge-blue);
+  --aug-inlay-bg: #e8f0fb;
+}
+
+.claim-challenge-art[data-state="protected"] {
+  padding-block: 1rem;
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--challenge-forest);
+  --aug-inlay-bg: repeating-linear-gradient(135deg, #e2f2e7 0 10px, #f2faf4 10px 20px);
+  --aug-t: 5px;
+  --aug-b: 5px;
+  --aug-t-extend1: 48px;
+  --aug-b-extend1: 48px;
+}
+
+.claim-challenge-art[data-state="locked"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: #efc16c;
+  --aug-inlay-bg: #192b35;
+  --aug-tl: 13px;
+  --aug-br: 13px;
+}
+
+.claim-challenge-art[data-state="cooldown"] {
+  --aug-border-all: 2px;
+  --aug-border-bg: #7a8690;
+  --aug-inlay-bg: #e7e5dd;
+  --aug-tl: 14px;
+  --aug-tr: 14px;
+  --aug-bl: 14px;
+  --aug-br: 14px;
+}
+
+.claim-challenge-art[data-detour="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: #9e3b2b;
+  --aug-inlay-bg: repeating-linear-gradient(-45deg, #fbe9e4 0 10px, #f4cfc4 10px 20px);
+  --aug-tl: 9px;
+  --aug-tr: 9px;
+  --aug-bl: 9px;
+  --aug-br: 9px;
+}
+
+.claim-challenge-reticle {
+  position: absolute;
+  inset: 9px;
+  z-index: 2;
+  pointer-events: none;
+  border: 2px solid var(--challenge-forest);
+  opacity: 0.45;
+  clip-path: polygon(
+    0 0, 16px 0, 16px 3px, 3px 3px, 3px 16px, 0 16px,
+    0 100%, 16px 100%, 16px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 16px), 0 calc(100% - 16px),
+    100% 100%, calc(100% - 16px) 100%, calc(100% - 16px) calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) calc(100% - 16px), 100% calc(100% - 16px),
+    100% 0, calc(100% - 16px) 0, calc(100% - 16px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 16px, 100% 16px
+  );
+}
+
+.claim-challenge-reticle[data-checking="true"] {
+  opacity: 0.95;
+  border-color: var(--challenge-gold);
 }
 
 .claim-challenge-art:not([data-scene]) { min-height: clamp(7.5rem, 18dvh, 10.5rem); }
@@ -277,20 +342,29 @@
 .claim-challenge-stop { justify-self: center; color: #823721; }
 .claim-challenge-quiet:disabled { opacity: 0.6; cursor: default; }
 .claim-challenge-result {
+  position: relative;
+  overflow: hidden;
   display: grid;
   justify-items: start;
   gap: 0.7rem;
   padding: clamp(1.1rem, 5vw, 1.6rem);
   color: #fffdf6;
-  --aug-border-all: 2px;
+  --aug-border-all: 2.5px;
   --aug-border-bg: #df9d79;
   --aug-inlay-all: 0px;
   --aug-inlay-bg: #672f23;
-  --aug-tl: 12px;
-  --aug-br: 17px;
+  --aug-tl: 13px;
+  --aug-tr: 13px;
+  --aug-bl: 13px;
+  --aug-br: 13px;
 }
 
-.claim-challenge-result[data-confirmed="true"] { --aug-border-bg: #a6ce8b; --aug-inlay-bg: var(--challenge-forest); }
+.claim-challenge-result[data-confirmed="true"] {
+  --aug-border-bg: #d9f181;
+  --aug-inlay-bg: #192b35;
+  --aug-tl: 14px;
+  --aug-br: 18px;
+}
 .claim-challenge-result-mark {
   display: grid;
   place-items: center;

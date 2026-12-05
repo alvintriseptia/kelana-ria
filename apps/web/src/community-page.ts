@@ -18,16 +18,19 @@ function communityProfile(community: CommunityProfile, editions: CommunityEditio
     ["Instagram", community.instagram],
     ["Situs web", community.website],
   ].filter(([, href]) => href);
-  return `<header class="community-profile">
-    ${community.bannerUrl ? `<div class="community-banner"><img src="${escapeText(community.bannerUrl)}" alt="" width="960" height="280" referrerpolicy="no-referrer"></div>` : ""}
-    <div class="community-profile-copy">
+  const profileCopy = community.logoUrl || community.description || profileLinks.length
+    ? `<div class="community-profile-copy">
       ${community.logoUrl ? `<img class="community-logo" src="${escapeText(community.logoUrl)}" alt="" width="72" height="72" referrerpolicy="no-referrer">` : ""}
-      <h1 tabindex="-1">${escapeText(community.name)}</h1>
       ${community.description ? `<p>${escapeText(community.description)}</p>` : ""}
       ${profileLinks.length ? `<nav class="community-links" aria-label="Tautan komunitas">${profileLinks.map(([label, href]) =>
         `<a href="${escapeText(href)}" rel="noreferrer">${label}</a>`).join("")}</nav>` : ""}
-    </div>
-  </header>
+    </div>` : "";
+  const profile = community.bannerUrl || profileCopy ? `<div class="community-profile">
+    ${community.bannerUrl ? `<div class="community-banner"><img src="${escapeText(community.bannerUrl)}" alt="" width="960" height="280" referrerpolicy="no-referrer"></div>` : ""}
+    ${profileCopy}
+  </div>` : "";
+
+  return `${profile}
   <section class="community-editions" aria-labelledby="community-editions-heading">
     <h2 id="community-editions-heading">Edisi terbit</h2>
     ${editions.length ? `<ul class="community-edition-list">${editions.map(item => {
@@ -46,9 +49,13 @@ export async function mountCommunityPage(
   root: HTMLElement, slug: string, signal: AbortSignal, focusHeading: boolean,
 ): Promise<void> {
   root.innerHTML = `<section class="community-page">
-    <a class="community-back" href="/catalog">‹ Katalog</a>
+    <header class="page-header">
+      <h1 class="page-title" tabindex="-1">Komunitas</h1>
+      <div class="page-header-actions"><a class="community-back" href="/catalog">‹ Katalog</a></div>
+    </header>
     <div data-community-page-content><p role="status">Membuka komunitas…</p></div>
   </section>`;
+  const heading = root.querySelector<HTMLElement>(".page-title")!;
   const content = root.querySelector<HTMLElement>("[data-community-page-content]")!;
   try {
     const response = await fetch(`/api/rulebooks/communities/${encodeURIComponent(slug)}`, { signal });
@@ -56,15 +63,18 @@ export async function mountCommunityPage(
       ? await response.json() as { community: CommunityProfile; editions: CommunityEdition[] } : undefined;
     if (signal.aborted) return;
     if (result) {
+      heading.textContent = result.community.name;
       content.innerHTML = communityProfile(result.community, result.editions);
     } else if (response.status === 404) {
-      content.innerHTML = '<h1 tabindex="-1">Komunitas belum tersedia</h1><p>Periksa alamat profil atau kembali ke katalog.</p>';
+      heading.textContent = "Komunitas belum tersedia";
+      content.innerHTML = '<p>Periksa alamat profil atau kembali ke katalog.</p>';
     } else {
       throw new Error("community-load");
     }
   } catch {
     if (signal.aborted) return;
-    content.innerHTML = '<h1 tabindex="-1">Profil belum bisa dimuat</h1><p>Coba muat ulang setelah memeriksa koneksi.</p>';
+    heading.textContent = "Profil belum bisa dimuat";
+    content.innerHTML = '<p>Coba muat ulang setelah memeriksa koneksi.</p>';
   }
-  if (focusHeading) content.querySelector("h1")?.focus();
+  if (focusHeading) heading.focus();
 }

@@ -138,14 +138,13 @@ function AccessBadge({ item, owned }: { item: CatalogEdition; owned: boolean }) 
 }
 
 export function EditionNameplate({ item, detail = false, owned }: { item: CatalogEdition; detail?: boolean; owned: boolean }) {
-  const Heading = detail ? "h1" : "h2";
   return (
-    <header class="arena-nameplate">
-      <Heading>{editionTitle(item)}</Heading>
+    <div class="arena-nameplate">
+      {!detail && <h2>{editionTitle(item)}</h2>}
       <p>{formatNames[item.format]} · {item.cityLabel}{detail ? ` · v${item.version}` :
         !item.isOfficial && (item.community?.name || item.byline) ? ` · Oleh ${item.community?.name ?? item.byline}` : ""}</p>
       <AccessBadge item={item} owned={owned} />
-    </header>
+    </div>
   );
 }
 

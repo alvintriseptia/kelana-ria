@@ -1,5 +1,6 @@
-import { useContext, useState } from "preact/hooks";
+import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ClaimTeamCardInstance, ClaimTeamCurseSelection, ClaimTeamCurseView } from "@kelana-ria/contracts";
+import { animatePop } from "../game-motion";
 import { ClaimTeamNames } from "./claim-team-names";
 
 type CurseInteraction = ClaimTeamCurseSelection["cardType"];
@@ -46,6 +47,11 @@ export function CurseStatus({ curse, now, duration, name }: {
   const immunity = curse.immunityUntil !== null && curse.immunityUntil > now ? curse.immunityUntil : null;
   return <div aria-live="polite" aria-relevant="additions">
     {(active || safe || immunity) && <section class="tabletop-effects" aria-label="Efek kartu tim">
+      <div class="kr-cond-bar">
+        {active && <span class="kr-cond-chip" data-augmented-ui="tr-clip bl-clip border inlay">ϟ {curseCardNames[active.cardType]}</span>}
+        {safe && <span class="kr-cond-chip kr-cond-chip--safe" data-augmented-ui="tr-clip bl-clip border inlay">⬟ Safe Passage</span>}
+        {immunity && <span class="kr-cond-chip kr-cond-chip--immunity" data-augmented-ui="tr-clip bl-clip border inlay">⬟ Kebal Curse</span>}
+      </div>
       {active && <p>{curseCardNames[active.cardType]} · {restriction} · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
       {safe && <p>Safe Passage · Terlindung dari Curse · <span aria-live="off">{duration(safe - now)}</span> tersisa.</p>}
       {immunity && <p>Kebal terhadap Curse baru · <span aria-live="off">{duration(immunity - now)}</span> tersisa.</p>}
@@ -81,6 +87,16 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
   const selectedSacrifices = sacrifices.filter(card => sacrificeIds.includes(card.instanceId));
   const paid = selectedSacrifices.map(card => card.instanceId);
   const selectedCost = selectedSacrifices.reduce((total, card) => total + contribution(card), 0);
+  const usingMaster = selectedSacrifices.some(card => card.cardType === "sacrifice-master");
+  const socketsRef = useRef<HTMLDivElement>(null);
+  const prevSelectedCost = useRef(0);
+  useLayoutEffect(() => {
+    const prior = prevSelectedCost.current;
+    prevSelectedCost.current = selectedCost;
+    if (selectedCost > prior && socketsRef.current) {
+      return animatePop(socketsRef.current, { fromScale: 0.96, preset: "tactile" });
+    }
+  }, [selectedCost]);
   const counterAllowed = Boolean(curse.active && curse.active.expiresAt > now);
   const valid = attacking ? Boolean(target && selectedCost === cost && !silenced && (!detour || landmarks.includes(landmarkId))) : cardType === "counter" ? counterAllowed : curse.canUseSafePassage;
   const title = curseCardNames[cardType];
@@ -116,6 +132,23 @@ export function CurseCardForm({ cardType, instanceId, curse, hand, cardName, nam
       </div>}
       {canCoverCost ? <>
         <p>{selectedCost} dari {cost} slot biaya tambahan dipenuhi.</p>
+        <div ref={socketsRef} class="kr-sacrifice-sockets" aria-hidden="true">
+          {usingMaster ? (
+            <span class="kr-sacrifice-socket kr-sacrifice-socket--master" data-augmented-ui="tl-clip br-clip border inlay" data-filled="true">
+              ✦ Sacrifice Master · Menutup {cost} slot
+            </span>
+          ) : (
+            Array.from({ length: cost }).map((_, idx) => {
+              const filled = selectedSacrifices[idx];
+              return (
+                <span key={idx} class="kr-sacrifice-socket" data-augmented-ui="tl-scoop tr-scoop bl-scoop br-scoop border inlay"
+                  data-filled={Boolean(filled) || undefined}>
+                  {filled ? `✓ ${cardName(filled.cardType)}` : `Slot ${idx + 1} kosong`}
+                </span>
+              );
+            })
+          )}
+        </div>
         <div class="tabletop-actions" role="group" aria-label="Kartu tambahan untuk dibuang">
           {sacrifices.map(card => {
             const selected = paid.includes(card.instanceId);

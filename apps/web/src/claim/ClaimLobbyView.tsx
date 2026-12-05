@@ -10,6 +10,7 @@ import {
   teamVisual,
 } from "../lobby-ui";
 import { StartPointCard } from "../ui/LocationWidgets";
+import { PageHeader } from "../ui/PageHeader";
 import { PhaseCueStrip } from "../ui/PhaseCueStrip";
 import { ClaimDraftBar, ClaimMoreMenu, ClaimSlotAlert } from "./ClaimShared";
 import {
@@ -154,36 +155,32 @@ export function ClaimLobbyView({
 
   return (
     <section class="rb-shell" aria-label="Ruang Claim the City">
-      <div class="rb-card">
-        <div class="rb-actions cg-lobby-head">
-          <div>
-            <div class="rb-badges">
-              <span class="rb-badge">Kode: {room.code}</span>
-              <span class="rb-badge">{phaseLabels[room.phase]}</span>
-              {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
-              {pass.mode && (
-                <span class="rb-badge">{pass.mode === "solo" ? "Solo" : "Grup"}</span>
-              )}
-              {pass.paid && <span class="rb-badge rb-badge-paid">Pass Berbayar</span>}
-            </div>
-            <h2>{room.packMeta.title}</h2>
-          </div>
-          <div class="qg-header-tools">
-            <ClaimMoreMenu
-              payload={payload}
-              wakeLockSupported={wakeLockSupported}
-              wakeLockWanted={wakeLockWanted}
-              busy={busy}
-              onOpenQuickGuide={onOpenQuickGuide}
-              onOpenActivity={onOpenActivity}
-              onToggleWakeLock={onToggleWakeLock}
-              onRefresh={onRefresh}
-              onNavigateCatalog={onNavigateCatalog}
-              onConfirmLeave={onConfirmLeave}
-            />
-          </div>
+      <PageHeader title={room.packMeta.title} actions={
+        <div class="qg-header-tools">
+          <ClaimMoreMenu
+            payload={payload}
+            wakeLockSupported={wakeLockSupported}
+            wakeLockWanted={wakeLockWanted}
+            busy={busy}
+            onOpenQuickGuide={onOpenQuickGuide}
+            onOpenActivity={onOpenActivity}
+            onToggleWakeLock={onToggleWakeLock}
+            onRefresh={onRefresh}
+            onNavigateCatalog={onNavigateCatalog}
+            onConfirmLeave={onConfirmLeave}
+          />
         </div>
-
+      } />
+      <div class="rb-card">
+        <div class="rb-badges">
+          <span class="rb-badge">Kode: {room.code}</span>
+          <span class="rb-badge">{phaseLabels[room.phase]}</span>
+          {payload.fieldPlaytest && <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>}
+          {pass.mode && (
+            <span class="rb-badge">{pass.mode === "solo" ? "Solo" : "Grup"}</span>
+          )}
+          {pass.paid && <span class="rb-badge rb-badge-paid">Pass Berbayar</span>}
+        </div>
         {recovery}
         {statusMsg && <p role="status">{statusMsg}</p>}
         <ClaimSlotAlert error={inlineError} slot="lobby" />

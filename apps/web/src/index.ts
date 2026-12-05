@@ -194,7 +194,7 @@ async function showRoute(focusHeading = false) {
       }
     } catch {
       if (currentNavigation !== navigation) return;
-      setup.innerHTML = `<h1>Kelana Ria</h1>
+      setup.innerHTML = `<header class="page-header"><h1 class="page-title" tabindex="-1">${isCatalogPath ? "Arena" : "Kelana Ria"}</h1></header>
         <p class="intro" role="alert">Halaman belum bisa dibuka. Periksa koneksi lalu coba lagi.</p>
         <button id="setup-reload" class="secondary" type="button">Coba lagi</button>`;
       const { signal } = routeEvents;
@@ -224,7 +224,7 @@ async function showRoute(focusHeading = false) {
       if (currentNavigation === navigation) unmountPlay = mount(play, returnToSetup);
     } catch {
       if (currentNavigation !== navigation) return;
-      play.innerHTML = `<h1>${studio ? "Studio Kreator" : format}</h1>
+      play.innerHTML = `<header class="page-header"><h1 class="page-title" tabindex="-1">${studio ? "Studio Kreator" : format}</h1></header>
         <p class="intro" role="alert">Permainan belum bisa dibuka. Periksa koneksi lalu coba lagi.</p>
         <button id="play-reload" class="secondary" type="button">Coba lagi</button>
         <button id="play-back" class="secondary" type="button">Kembali ke katalog</button>`;

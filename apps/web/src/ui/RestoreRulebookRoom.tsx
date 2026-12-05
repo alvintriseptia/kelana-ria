@@ -1,3 +1,5 @@
+import { PageHeader } from "./PageHeader";
+
 export function RestoreRulebookRoom({ failure, onRetry, onSignIn, onBack }: {
   failure?: "retry" | "sign-in" | "unavailable";
   onRetry: () => void;
@@ -10,8 +12,8 @@ export function RestoreRulebookRoom({ failure, onRetry, onSignIn, onBack }: {
     : "Memeriksa kursi dan keadaan permainan…";
   return (
     <section class="rb-shell">
+      <PageHeader title="Membuka ruang" />
       <div class="rb-card">
-        <h1>Membuka ruang</h1>
         <p role="status" aria-atomic="true">{message}</p>
         <div class="rb-actions">
           {failure === "retry" && <button type="button" class="primary" onClick={onRetry}>Coba Lagi</button>}

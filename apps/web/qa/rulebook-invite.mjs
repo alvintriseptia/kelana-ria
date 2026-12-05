@@ -25,7 +25,7 @@ export async function exerciseInviteConfirmation(host, guest, { name, screenshot
 
   await guest.addInitScript(() => {
     const trackedViews = {
-      catalog: '.catalog-top, [aria-label="Katalog Claim the City"], [aria-label="Katalog Hide & Seek"]',
+      catalog: '#arena-heading, [aria-label="Katalog Claim the City"], [aria-label="Katalog Hide & Seek"]',
       confirmation: '[data-invite-state="ready"]',
     };
     window.inviteViewsSeen = [];

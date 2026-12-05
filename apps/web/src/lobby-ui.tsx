@@ -16,6 +16,7 @@ import { fetchApiJson, resolvePlayerError, type PlayerErrorTone } from "./player
 import { renderQrSvg } from "./qr-svg";
 import { Dialog } from "./ui/Dialog";
 import { InlineAlert } from "./ui/InlineAlert";
+import { PageHeader } from "./ui/PageHeader";
 import { mountPreactOverlay } from "./ui/mount";
 import "./lobby-ui.css";
 
@@ -297,10 +298,12 @@ export function CanceledRoomCard({
   title,
   fieldFeedback,
   onBackToCatalog,
+  embedded = false,
 }: {
   roomCode: string;
   title: string;
   fieldFeedback?: { started: boolean };
+  embedded?: boolean;
   onBackToCatalog: () => void;
 }) {
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -317,14 +320,16 @@ export function CanceledRoomCard({
     };
   }, []);
 
+  const heading = fieldFeedback ? "Uji lapangan dihentikan" : "Host membatalkan ruang ini";
   return (
     <section class="rb-shell" aria-label="Ruang dibatalkan">
+      {!embedded && <PageHeader title={heading} />}
       <div ref={cardRef} class="rb-card lobby-canceled-card" data-testid="canceled-room-card">
         <div class="rb-badges">
           <span class="rb-badge">Kode: {roomCode}</span>
           <span class="rb-badge rb-badge-danger">Dibatalkan</span>
         </div>
-        <h2>{fieldFeedback ? "Uji lapangan dihentikan" : "Host membatalkan ruang ini"}</h2>
+        {embedded && <h2>{heading}</h2>}
         <p>
           {fieldFeedback?.started ? "Ruang" : "Lobi"} untuk <strong>{title}</strong> sudah ditutup oleh Host. Kamu bisa kembali ke katalog
           untuk membuat ruang baru atau bergabung ke ruang lain.

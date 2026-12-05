@@ -2603,38 +2603,47 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       editor: selected?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
     const saveInfo = editorSaveStatusInfo();
-    const showMoreMenu = !authRequired && view !== "review";
+    const backButton = view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
+      : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
+    const moreMenu = !authRequired && view !== "review" ? `<details class="studio-more-menu" data-testid="studio-more-menu">
+      <summary aria-label="Alat Lanjutan">⋯</summary>
+      <div class="studio-more-popover" role="menu">
+        ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
+        <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
+      </div>
+    </details>` : "";
+    const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
 
-    headerSlot.innerHTML = `<header class="studio-heading${view === "review" ? " rb-card" : ""}">
+    headerSlot.innerHTML = editorShell ? `<header class="studio-heading">
       <div class="studio-titlebar">
-        ${view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
-          : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`}
-        ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
+        ${backButton}
         <div class="studio-draft-ident">
           ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>`
             : teamDraft ? `<span class="studio-format-mark">${formatHeroCardSvg(teamDraft.format)}</span>` : ""}
           <div class="studio-ident-copy"><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
           ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}${active.communitySlug ? ` · ${escapeText(draftCommunity(active)?.name ?? active.communitySlug)}` : ""}</p>`
-            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(draftCommunity(teamDraft)?.name ?? teamDraft.communitySlug)}` : ""}</p>`
-            : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}</div>
+            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(teamDraft.communitySlug)}` : ""}</p>` : ""}</div>
         </div>
       </div>
-      ${editorShell || showMoreMenu ? `<div class="rb-actions studio-header-bar">
+      <div class="rb-actions studio-header-bar">
         ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
         ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>`
           : teamDraft ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(teamDraft.status)}">${escapeText(statusLabel(teamDraft.status))}</span></div>` : ""}
         ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
-        ${editorShell ? renderAccountChip(authState) : ""}
-        ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
-          <summary aria-label="Alat Lanjutan">⋯</summary>
-          <div class="studio-more-popover" role="menu">
-            ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
-            <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
-          </div>
-        </details>` : ""}
-      </div>` : ""}
-      ${!editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : ""}
-    </header>`;
+        ${renderAccountChip(authState)}
+        ${moreMenu}
+      </div>
+      ${feedback}
+    </header>` : `<header class="page-header">
+      <h1 class="page-title" id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h1>
+      <div class="page-header-actions">
+        ${backButton}
+        ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
+        ${moreMenu}
+      </div>
+    </header>
+    ${view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}
+    ${feedback}`;
 
     if (!editor) {
       stepperSlot.innerHTML = "";

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { assertPageTitle, titleTypography } from "./arena-journey.mjs";
 import { once } from "node:events";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -64,8 +65,9 @@ try {
 
   async function selectEdition(page, format, board) {
     await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
-    await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
+    const typography = await titleTypography(page.getByRole("heading", { name: "Arena", level: 1 }));
     await openEdition(page, format, board);
+    return typography;
   }
 
   const configurations = [];
@@ -123,7 +125,7 @@ try {
     const host = await openDevice();
     const guest = await openDevice();
     try {
-      await selectEdition(host.page, "hide-and-seek", board);
+      const arenaTypography = await selectEdition(host.page, "hide-and-seek", board);
       await host.page.getByRole("region", { name: "Aturan edisi" })
         .getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
       await host.page.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
@@ -246,6 +248,8 @@ try {
         const result = page.getByTestId("seek-outcome");
         await result.getByRole("heading", { name: winner ? `${winner.name} menang` : "Seri", exact: true }).waitFor();
         assert.equal(await result.getByRole("list", { name: "Skor giliran" }).getByRole("listitem").count(), 2);
+        const resultsPage = page.locator(".player-results");
+        await assertPageTitle(resultsPage, arenaTypography, resultsPage.locator(".player-results-header"));
       }
       if (board === "jakarta-wide") {
         await host.page.screenshot({ path: join(results, "release-wide-seek-finish.png"), fullPage: true });

@@ -5,8 +5,7 @@
   margin-inline: auto;
   color: #163429;
 }
-.community-page :is(h1, h2, p) { margin: 0; }
-.community-page h1 { font-size: clamp(1.8rem, 5vw, 3.5rem); line-height: 1.03; overflow-wrap: anywhere; }
+.community-page :is(h2, p) { margin: 0; }
 .community-page h2 { font-size: clamp(1.25rem, 3vw, 1.75rem); }
 .community-page p { max-width: 65ch; overflow-wrap: anywhere; }
 .community-back, .community-links a {

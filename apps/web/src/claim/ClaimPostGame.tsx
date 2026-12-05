@@ -1,6 +1,8 @@
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { animate } from "motion";
 import type { ClaimTeamMatchResult, ClaimTeamPhotoSummary, ClaimTeamStanding } from "@kelana-ria/contracts";
+import { motionAllowed, motionPresets } from "../game-motion";
 import { PlayerResults, ResultOutcome, type ResultTab } from "../player-results";
 
 const list = new Intl.ListFormat("id", { type: "conjunction" });
@@ -15,13 +17,39 @@ export function ClaimStandings({ standings, firstClaim, teamId, teamName, winner
   winners?: readonly string[];
   final?: boolean;
 }) {
+  const rowRefs = useRef<Map<string, HTMLTableRowElement>>(new Map());
+  const prevTops = useRef<Map<string, number>>(new Map());
+  const orderKey = standings.map(row => `${row.teamId}:${row.rank}`).join("|");
+
+  useLayoutEffect(() => {
+    if (final) return;
+    const nextTops = new Map<string, number>();
+    const stops: (() => void)[] = [];
+    for (const row of standings) {
+      const el = rowRefs.current.get(row.teamId);
+      if (!el) continue;
+      const top = el.getBoundingClientRect().top;
+      nextTops.set(row.teamId, top);
+      const prior = prevTops.current.get(row.teamId);
+      if (motionAllowed() && prior !== undefined && Math.abs(prior - top) > 2) {
+        const ctrl = animate(el, { y: [prior - top, 0] }, motionPresets.tactile);
+        stops.push(() => ctrl.stop());
+      }
+    }
+    prevTops.current = nextTops;
+    return () => { for (const stop of stops) stop(); };
+  }, [orderKey, final]);
+
   return <table aria-label="Klasemen tim" class={final ? "player-result-table" : "claim-player-standings"}>
     <thead><tr><th scope="col">Peringkat</th><th scope="col">Tim</th>
       <th scope="col">{firstClaim ? "Poin" : "Dikuasai"}</th>{!firstClaim && <th scope="col">Penemuan</th>}</tr></thead>
     <tbody>{standings.map(row => {
       const tied = standings.some(other => other.teamId !== row.teamId && other.rank === row.rank);
       const own = row.teamId === teamId;
-      return <tr key={row.teamId} data-rank={row.rank} data-own={own || undefined}
+      return <tr key={row.teamId} ref={node => {
+        if (node) rowRefs.current.set(row.teamId, node);
+        else rowRefs.current.delete(row.teamId);
+      }} data-rank={row.rank} data-own={own || undefined}
         data-winner={winners?.includes(row.teamId) || undefined}>
         <td><strong>{row.rank}</strong>{tied && <small>Seri</small>}</td>
         <th scope="row">{teamName(row.teamId)}{own && <small>Tim kamu</small>}</th>

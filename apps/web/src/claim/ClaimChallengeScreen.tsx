@@ -1,6 +1,16 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ClaimTeamChallengeResponse, ClaimTeamChallengeView } from "@kelana-ria/contracts";
+import { animate } from "motion";
+import {
+  animateLightSweep,
+  animatePop,
+  animateShake,
+  attachMechanicalPress,
+  motionAllowed,
+  motionEaseOut,
+  motionPresets,
+} from "../game-motion";
 import { preparePhotoFile, type PreparedPhoto } from "../photo-capture";
 import { PhotoCaptureWidget } from "../ui/PhotoCaptureWidget";
 import { RollingClock } from "../ui/RollingNumber";
@@ -11,7 +21,15 @@ type Step = NonNullable<ClaimTeamChallengeView["attempt"]>["steps"][number];
 type Draft = string | PreparedPhoto | undefined;
 export type ChallengeSubmission = { actionId: string; responses: ClaimTeamChallengeResponse[] };
 export type ChallengeSubmissionStatus = "idle" | "sending" | "received" | "unconfirmed" | "checking" | "retry";
+export type ChallengeOwnershipState = "unclaimed" | "claimed" | "protected" | "locked" | "cooldown";
 const frame = "tl-clip br-clip border inlay";
+const stateFrames: Record<ChallengeOwnershipState, string> = {
+  unclaimed: "tl-clip br-clip border inlay",
+  claimed: "tl-clip br-clip border inlay",
+  protected: "t-clip-x b-clip-x border inlay",
+  locked: "tl-2-clip-x br-2-clip-x border inlay",
+  cooldown: "tl-scoop tr-scoop bl-scoop br-scoop border inlay",
+};
 
 export function ClaimChallengeScreen({ open, name, view, reducedMotion, restoreFocus = true, onBack, children }: {
   open: boolean;
@@ -74,15 +92,24 @@ export function ClaimChallengeScreen({ open, name, view, reducedMotion, restoreF
   );
 }
 
-function Primary({ children, disabled, type = "button", onClick }: {
+function Primary({ children, disabled, pending, reducedMotion, type = "button", onClick }: {
   children: ComponentChildren;
   disabled?: boolean;
+  pending?: boolean;
+  reducedMotion?: boolean;
   type?: "button" | "submit";
   onClick?: () => void;
 }) {
+  const wrapRef = useRef<HTMLButtonElement>(null);
+  const faceRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => attachMechanicalPress(wrapRef.current, faceRef.current, {
+    disabled: Boolean(disabled || pending),
+    reducedMotion,
+  }), [disabled, pending, reducedMotion]);
+
   return (
-    <button class="kr-aug-btn-wrap claim-challenge-primary" type={type} disabled={disabled} onClick={onClick}>
-      <span class="kr-aug-cta" data-augmented-ui={frame}>
+    <button ref={wrapRef} class="kr-aug-btn-wrap claim-challenge-primary" type={type} disabled={disabled || pending} onClick={onClick}>
+      <span ref={faceRef} class="kr-aug-cta" data-augmented-ui={frame} data-pending={pending || undefined}>
         {children}<span aria-hidden="true">›</span>
       </span>
     </button>
@@ -90,7 +117,7 @@ function Primary({ children, disabled, type = "button", onClick }: {
 }
 
 export function ClaimChallengeBrief({
-  subtitle, art, mapArt, ownership, owned, description, duration, stepCount,
+  subtitle, art, mapArt, ownership, owned, ownershipState, detoured, reducedMotion, description, duration, stepCount,
   canCheckIn, checking, checkInDisabled, error, onCheckIn, children,
 }: {
   subtitle?: string;
@@ -98,6 +125,9 @@ export function ClaimChallengeBrief({
   mapArt?: string;
   ownership: string;
   owned?: boolean;
+  ownershipState?: ChallengeOwnershipState;
+  detoured?: boolean;
+  reducedMotion?: boolean;
   description: string;
   duration?: string;
   stepCount?: number;
@@ -108,14 +138,36 @@ export function ClaimChallengeBrief({
   onCheckIn: () => void;
   children?: ComponentChildren;
 }) {
+  const reticleRef = useRef<HTMLSpanElement>(null);
+  const resolvedState: ChallengeOwnershipState = ownershipState ?? (owned ? "claimed" : "unclaimed");
+  const artFrame = detoured ? "tl-rect tr-rect bl-rect br-rect border inlay" : stateFrames[resolvedState];
+
+  useEffect(() => {
+    const el = reticleRef.current;
+    if (!checking || !el || reducedMotion || !motionAllowed()) return;
+    const ctrl = animate(
+      el,
+      { scale: [1.04, 0.96, 1], opacity: [0.65, 1] },
+      { duration: 0.44, ease: motionEaseOut },
+    );
+    return () => ctrl.stop();
+  }, [checking, reducedMotion]);
+
   return (
     <div class="claim-challenge-view">
       <div class="claim-challenge-body">
-        <div class="claim-challenge-art" data-augmented-ui={frame} data-scene={Boolean(mapArt) || undefined}>
+        <div
+          class="claim-challenge-art"
+          data-augmented-ui={artFrame}
+          data-state={resolvedState}
+          data-detour={detoured || undefined}
+          data-scene={Boolean(mapArt) || undefined}
+        >
+          {canCheckIn && <span ref={reticleRef} class="claim-challenge-reticle" data-checking={checking || undefined} aria-hidden="true" />}
           {mapArt && <img class="claim-challenge-scene" src={mapArt} alt="" />}
           {art && <div class="claim-challenge-token"><img src={art} alt="" /></div>}
-          <span class="claim-challenge-ownership" data-owned={owned || undefined}>
-            <span aria-hidden="true">{owned ? "✓" : "◇"}</span> {ownership}
+          <span class="claim-challenge-ownership" data-owned={owned || undefined} data-state={resolvedState}>
+            <span aria-hidden="true">{resolvedState === "locked" ? "⬢" : resolvedState === "protected" ? "⬟" : owned ? "✓" : "◇"}</span> {ownership}
           </span>
         </div>
         {subtitle && <p class="claim-challenge-subtitle">{subtitle}</p>}
@@ -132,7 +184,7 @@ export function ClaimChallengeBrief({
       </div>
       {canCheckIn && <footer class="claim-challenge-footer">
         {checking && <span class="claim-challenge-sr" role="status">Memverifikasi kedatangan…</span>}
-        <Primary disabled={checking || checkInDisabled} onClick={onCheckIn}>
+        <Primary disabled={checkInDisabled} pending={checking} reducedMotion={reducedMotion} onClick={onCheckIn}>
           {checking ? "Memverifikasi kedatangan…" : "Periksa posisi"}
         </Primary>
       </footer>}
@@ -175,6 +227,8 @@ export function ClaimChallengeAttempt({
   const [confirmingAbandon, setConfirmingAbandon] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const taskSectionRef = useRef<HTMLElement>(null);
+  const prevStepIndex = useRef(0);
   const taskId = useId();
   const nextFocus = useRef(false);
   const photoSequence = useRef(0);
@@ -184,6 +238,15 @@ export function ClaimChallengeAttempt({
   const locked = expired || status !== "idle";
 
   useEffect(() => () => { photoSequence.current++; }, []);
+  useLayoutEffect(() => {
+    const prior = prevStepIndex.current;
+    prevStepIndex.current = index;
+    if (prior !== index && !hidden && !reducedMotion && motionAllowed() && taskSectionRef.current) {
+      const dir = index > prior ? 14 : -14;
+      const ctrl = animate(taskSectionRef.current, { opacity: [0.4, 1], x: [dir, 0] }, motionPresets.snappy);
+      return () => ctrl.stop();
+    }
+  }, [index, hidden, reducedMotion]);
   useLayoutEffect(() => {
     if (!nextFocus.current || hidden) return;
     nextFocus.current = false;
@@ -274,7 +337,7 @@ export function ClaimChallengeAttempt({
           <h2 ref={heading} tabIndex={-1}>Hentikan tantangan?</h2>
           <p>Tim harus menunggu 20 menit sebelum mencoba lagi di landmark ini.</p>
         </section> : canAnswer && step ? (
-          <section class="claim-challenge-task" aria-labelledby={taskId}>
+          <section ref={taskSectionRef} class="claim-challenge-task" aria-labelledby={taskId}>
             <p class="claim-challenge-task-type">
               {step.primitive === "photo_proof" ? "Foto bukti" : "Pengamatan"}
             </p>
@@ -316,20 +379,20 @@ export function ClaimChallengeAttempt({
       </div>
       {canAnswer && !expired && <footer class="claim-challenge-footer">
         {showConfirmation ? <>
-          <Primary disabled={actionsDisabled} onClick={onAbandon}>Ya, hentikan</Primary>
+          <Primary disabled={actionsDisabled} reducedMotion={reducedMotion} onClick={onAbandon}>Ya, hentikan</Primary>
           <button type="button" class="claim-challenge-quiet" onClick={() => toggleAbandon(false)}>Tetap lanjutkan tantangan</button>
         </> : status === "idle" ? <>
           <div class="claim-challenge-actions">
             {index > 0 && <button type="button" class="claim-challenge-quiet claim-challenge-outline"
               disabled={processingPhoto} onClick={() => goTo(index - 1)}>Kembali</button>}
-            <Primary type="submit" disabled={!hasDraft || processingPhoto || (index + 1 === steps.length && actionsDisabled)}>
+            <Primary type="submit" disabled={!hasDraft || processingPhoto || (index + 1 === steps.length && actionsDisabled)} reducedMotion={reducedMotion}>
               {index + 1 < steps.length ? "Lanjut" : "Kirim jawaban"}
             </Primary>
           </div>
           <button type="button" class="claim-challenge-quiet claim-challenge-stop"
             disabled={processingPhoto || actionsDisabled} onClick={() => toggleAbandon(true)}>Hentikan tantangan</button>
         </> : status === "sending" || status === "checking" ? (
-          <Primary disabled>{recovery}</Primary>
+          <Primary pending reducedMotion={reducedMotion}>{recovery}</Primary>
         ) : (
           <button type="button" class="claim-challenge-quiet claim-challenge-outline" ref={actionRef}
             disabled={actionsDisabled || (status === "retry" && !submission)}
@@ -343,26 +406,52 @@ export function ClaimChallengeAttempt({
   );
 }
 
-export function ClaimChallengeResult({ confirmed, title, message, children, onReward, onReturn }: {
+export function ClaimChallengeResult({ confirmed, title, message, reducedMotion, children, onReward, onReturn }: {
   confirmed: boolean;
   title: string;
   message: string;
+  reducedMotion?: boolean;
   children?: ComponentChildren;
   onReward?: () => void;
   onReturn: () => void;
 }) {
+  const heroRef = useRef<HTMLElement>(null);
+  const sweepRef = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    if (reducedMotion || !motionAllowed()) return;
+    if (confirmed) {
+      const stopHero = heroRef.current
+        ? animatePop(heroRef.current, { fromScale: 0.93, preset: "dramatic" })
+        : () => undefined;
+      const stopSweep = animateLightSweep(sweepRef.current, { delay: 0.12 });
+      return () => {
+        stopHero();
+        stopSweep();
+      };
+    }
+    return animateShake(heroRef.current);
+  }, [confirmed, title, reducedMotion]);
+
   return (
     <div class="claim-challenge-view">
       <div class="claim-challenge-body">
-        <section class="claim-challenge-result" data-confirmed={confirmed} data-augmented-ui={frame} role="status">
-          <span class="claim-challenge-result-mark" aria-hidden="true">{confirmed ? "✓" : "!"}</span>
+        <section
+          ref={heroRef}
+          class="claim-challenge-result"
+          data-confirmed={confirmed}
+          data-augmented-ui={confirmed ? frame : stateFrames.cooldown}
+          role="status"
+        >
+          {confirmed && <span ref={sweepRef} class="kr-light-sweep" aria-hidden="true" />}
+          <span class="claim-challenge-result-mark" aria-hidden="true">{confirmed ? "✓" : "⧖"}</span>
           <h2 tabIndex={-1}>{title}</h2>
           <p>{message}</p>
         </section>
         {children}
       </div>
       <footer class="claim-challenge-footer">
-        {onReward && <Primary onClick={onReward}>Lihat hadiah tim</Primary>}
+        {onReward && <Primary reducedMotion={reducedMotion} onClick={onReward}>Lihat hadiah tim</Primary>}
         <button class="claim-challenge-quiet claim-challenge-outline" type="button" onClick={onReturn}>Lanjut ke peta</button>
       </footer>
     </div>

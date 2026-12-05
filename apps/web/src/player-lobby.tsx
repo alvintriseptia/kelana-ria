@@ -2,6 +2,7 @@ import type { RulebookFormat } from "@kelana-ria/contracts";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { animateSheetIn } from "./game-motion";
+import { PageHeader } from "./ui/PageHeader";
 import jakarta from "./assets/lobby/jakarta-edition-lobby.webp";
 import starter from "./assets/lobby/jakarta-selatan-starter-lobby.webp";
 import wide from "./assets/edition-covers/jakarta-transit-hunt-wide.webp";
@@ -32,15 +33,14 @@ export function PlayerLobby({
   const subtitle = compact && title.endsWith(` · ${formatLabel}`) ? context : `${formatLabel} · ${context}`;
   return (
     <section class={`player-lobby ${format}${compact ? " player-lobby-compact" : ""}`} aria-labelledby={headingId}>
-      {actions && <div class="player-lobby-tools">{actions}</div>}
-      <header class="player-lobby-hero">
-        {cover && <img src={cover} alt="" decoding="async" />}
-        <div class="player-lobby-name">
-          <h1 id={headingId} tabIndex={-1}>{title}</h1>
-          <p>{subtitle}</p>
+      <PageHeader title={title} id={headingId} actions={actions} />
+      <div class="player-lobby-frame">
+        <div class="player-lobby-hero">
+          {cover && <img src={cover} alt="" decoding="async" />}
+          <div class="player-lobby-name"><p>{subtitle}</p></div>
         </div>
-      </header>
-      <div class="player-lobby-content">{children}</div>
+        <div class="player-lobby-content">{children}</div>
+      </div>
     </section>
   );
 }

@@ -7,8 +7,73 @@ const catalog = "/api/rulebooks/catalog";
 const claimIds = ["official-rediscover-blok-m", "official-jakarta-edition"];
 const seekIds = ["official-jakarta-compact-seek", "official-jakarta-wide-seek"];
 
+export function titleTypography(heading) {
+  return heading.evaluate(element => {
+    const { fontFamily, fontSize, fontWeight, fontStyle, lineHeight, letterSpacing, color } = getComputedStyle(element);
+    return { fontFamily, fontSize, fontWeight, fontStyle, lineHeight, letterSpacing, color };
+  });
+}
+
+export async function assertPageTitle(container, typography, nextContent) {
+  const heading = container.getByRole("heading", { level: 1 });
+  await heading.waitFor();
+  await heading.evaluate(async () => { await document.fonts.ready; });
+  assert.equal(await heading.count(), 1);
+  const [titleBox, containerBox, contentBox] = await Promise.all([
+    heading.boundingBox(), container.boundingBox(), nextContent.boundingBox(),
+  ]);
+  assert.ok(titleBox && containerBox && contentBox);
+  assert.ok(Math.abs(titleBox.x - containerBox.x) <= 1, "Title aligns with the content column");
+  assert.ok(Math.abs(titleBox.y - containerBox.y) <= 1, "Title starts at the top of the content column");
+  assert.ok(titleBox.y + titleBox.height <= contentBox.y, "Title precedes the page content");
+  assert.deepEqual(await titleTypography(heading), typography);
+  assert.ok(await heading.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+}
+
+async function exerciseStandardPageHeaders(page, origin, results, width, typography) {
+  const communityName = "Komunitas Penjelajah Sudut Kota dan Koridor TransportasiJakartaBandungSurabaya";
+  await page.route("**/api/rulebooks/communities/qa-page-header", route => route.fulfill({
+    json: { community: { name: communityName, description: "Jelajah rutin setiap akhir pekan." }, editions: [] },
+  }));
+
+  for (const [href, title, containerSelector, contentSelector] of [
+    ["/komunitas/qa-page-header", communityName, ".community-page", ".community-profile"],
+    ["/catalog?preview=qa-private-edition", "Pratinjau privat lokal", ".cat-detail", ".cat-actions"],
+    ["/?field-test=1", "Undangan Uji Lapangan", ".field-test-invite", "[data-invite-error]"],
+    ["/?play=rulebook-seek&room=RB-MISSING", "Undangan Ruang", ".player-lobby", ".player-lobby-frame"],
+    ["/?recaps=1", "Riwayat pertandingan", ".recap-shell", 'p:text-is("Pertandingan yang kamu selesaikan akan muncul di sini.")'],
+    ["/?shared=SR-000000000000", "Ringkasan komunitas", ".recap-shell", ".recap-panel"],
+    ["/?play=rulebook-studio", "Studio Kreator", ".studio-shell", '[data-testid="studio-auth-gate"]'],
+    ["/?play=rulebook-claim", "Claim the City (1–6 Pemain)", ".rb-shell", ".rb-card"],
+    ["/?play=rulebook-seek", "Hide & Seek (2–6 Pemain)", ".rb-shell", ".rb-card"],
+  ]) {
+    await page.goto(origin + href);
+    const container = page.locator(containerSelector).first();
+    await container.getByRole("heading", { name: title, level: 1, exact: true }).waitFor();
+    const content = container.locator(contentSelector).first();
+    await content.waitFor();
+    await assertPageTitle(container, typography, content);
+
+    if (href === "/komunitas/qa-page-header" && width <= 390) {
+      const titleBox = await container.getByRole("heading", { level: 1 }).boundingBox();
+      const backBox = await container.getByRole("link", { name: "‹ Katalog" }).boundingBox();
+      assert.ok(backBox.y >= titleBox.y + titleBox.height, "Long titles wrap the action below the heading");
+      await page.screenshot({ path: join(results, `page-header-community-${width}.png`) });
+    }
+  }
+
+  await page.route("**/api/rulebooks/communities/qa-header-title-only", route => route.fulfill({
+    json: { community: { name: "Komunitas Tanpa Profil" }, editions: [] },
+  }));
+  await page.goto(origin + "/komunitas/qa-header-title-only");
+  const titleOnlyPage = page.locator(".community-page");
+  await titleOnlyPage.getByRole("heading", { name: "Komunitas Tanpa Profil", level: 1 }).waitFor();
+  await assertPageTitle(titleOnlyPage, typography, titleOnlyPage.locator(".community-editions"));
+  assert.equal(await titleOnlyPage.locator(".community-profile").count(), 0, "A title-only profile has no empty card");
+}
+
 export async function exerciseArenaJourney(browser, origin, results) {
-  for (const width of [320, 361, 390, 1100]) {
+  for (const width of [320, 361, 390, 430, 1100]) {
     const mobile = width < 701;
     const context = await browser.newContext({
       viewport: { width, height: width === 320 ? 640 : 844 },
@@ -77,6 +142,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       assert.equal(await studio.count(), 0);
       await page.getByRole("link", { name: /Kembali ke Arena/ }).press("Enter");
       await official.locator(`[data-pack-id="${seekIds[0]}"]`).waitFor();
+      const arenaTypography = await titleTypography(page.getByRole("heading", { name: "Arena", exact: true, level: 1 }));
       assert.ok(await studio.isVisible(), "Arena puts Studio Kreator in the app bar");
       assert.ok(await signInButton.isVisible(), "Arena puts sign-in in the app bar");
       assert.ok(await page.getByRole("main").getByRole("button", { name: "Gabung Ruang" }).isVisible());
@@ -123,6 +189,10 @@ export async function exerciseArenaJourney(browser, origin, results) {
         const toggle = guide.getByRole("button", { name: "Coba Panduan" });
         const play = detail.getByRole("button", { name: "Buat ruang gratis" });
         await play.waitFor();
+        await assertPageTitle(detail, arenaTypography, detail.locator(".arena-detail-hero"));
+        if (width === 390 && id === claimIds[0]) {
+          await page.screenshot({ path: join(results, "page-header-edition-390.png") });
+        }
         assert.ok(await signInButton.isVisible(), "Edition details keep sign-in in the app bar");
         assert.equal(await detail.locator("#edition-action").evaluate((node) =>
           Boolean(node.compareDocumentPosition(document.querySelector("#edition-how-to")) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
@@ -177,6 +247,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
       assert.equal(await mode.inputValue(), "hide-and-seek");
       await page.getByText("1–12 dari 27 edisi").waitFor();
       assert.equal(await rows().count(), 12);
+      await assertPageTitle(page.locator("#setup"), arenaTypography, page.locator(".community-browser"));
       await search.fill("Tidak ditemukan");
       await page.getByText("0 edisi ditemukan").waitFor();
       await search.fill("Rute Pasar 27");
@@ -271,7 +342,11 @@ export async function exerciseArenaJourney(browser, origin, results) {
         assert.equal(reply.request().postDataJSON().edition, seekIds[0]);
         assert.equal(reply.request().postDataJSON().mode, "group");
         await page.waitForURL(url => url.searchParams.get("play") === "rulebook-seek" && url.searchParams.has("room"));
+        const lobby = page.locator(".player-lobby");
+        await assertPageTitle(lobby, arenaTypography, lobby.locator(".player-lobby-frame"));
+        await page.screenshot({ path: join(results, "page-header-lobby-390.png") });
       }
+      await exerciseStandardPageHeaders(page, origin, results, width, arenaTypography);
     } catch (error) {
       await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });
       throw new Error(`Arena journey failed at ${width}px on ${new URL(page.url()).pathname}${new URL(page.url()).search}`, { cause: error });

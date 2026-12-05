@@ -13,6 +13,7 @@ import {
 import { LobbyNextAction, LobbySheet, LobbyTokens, PlayerLobby } from "../player-lobby";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { DirectionsLink, DistanceMeter, StartPointCard } from "../ui/LocationWidgets";
+import { PageHeader } from "../ui/PageHeader";
 import { PhaseCueStrip } from "../ui/PhaseCueStrip";
 import { SeekActivityPanel } from "./SeekActivityPanel";
 import { SeekPostGame } from "./SeekPostGame";
@@ -144,13 +145,15 @@ export function SeekRoomShellView({
   }, [editingName]);
 
   if (room.phase === "canceled") {
+    const standalone = isDraftPlaytest(payload) || Boolean(payload.fieldPlaytest);
     const result = <CanceledRoomCard
       roomCode={room.code}
       title={room.packMeta.title}
       fieldFeedback={payload.fieldPlaytest ? { started: room.startedAt !== null } : undefined}
       onBackToCatalog={onNavigateCatalog}
+      embedded={!standalone}
     />;
-    return isDraftPlaytest(payload) || payload.fieldPlaytest ? result : (
+    return standalone ? result : (
       <PlayerLobby format="hide-and-seek" title={room.packMeta.title} packId={pass.packId} context="Ruang ditutup">
         {result}
       </PlayerLobby>
@@ -444,6 +447,7 @@ export function SeekRoomShellView({
 
   return (
     <section class={`rb-shell${room.phase === "regroup" ? " sg-turn-shell" : ""}`} aria-label="Permainan Hide & Seek">
+      {room.phase === "lobby" && <PageHeader title={room.packMeta.title} actions={lobbyMenu} />}
       <div class="rb-card">
         <div class="sg-room-header">
           <div class="rb-badges">
@@ -469,9 +473,9 @@ export function SeekRoomShellView({
                 <span class="rb-badge">Resmi Gratis</span>
               ))}
           </div>
-          {lobbyMenu}
+          {room.phase !== "lobby" && lobbyMenu}
         </div>
-        <h2>{room.packMeta.title}</h2>
+        {room.phase !== "lobby" && <h2>{room.packMeta.title}</h2>}
         {room.phase === "lobby" && <p>{questionRepeatRules[room.repeatCostMode]}</p>}
         {isDraft && !payload.fieldPlaytest && (
           <div class="cg-draft-bar-head" data-testid="draft-playtest-bar">

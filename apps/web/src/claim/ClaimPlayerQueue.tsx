@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 import type { ClaimTeamChallengeView, ClaimTeamClaimRightOutcome, ClaimTeamClaimRightView } from "@kelana-ria/contracts";
+import { animatePop, animateSheetIn } from "../game-motion";
 
 export type QueuePresenceCheck = (rightId: string, signal: AbortSignal, manual: boolean) => Promise<string | undefined>;
 type QueueAction = "wait" | "leave-queue";
@@ -101,6 +102,9 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
   const leaveTitle = useRef<HTMLHeadingElement>(null);
   const leaveButton = useRef<HTMLButtonElement>(null);
   const openButton = useRef<HTMLButtonElement>(null);
+  const queueSection = useRef<HTMLElement>(null);
+  const prevQueueKey = useRef<string | undefined>(undefined);
+  const prevPosition = useRef<number | undefined>(undefined);
   const waiting = right?.status === "queued";
   const captain = team.isCaptain && !roundEnded;
   const location = useQueuePresence(captain && waiting && connected ? right.id : undefined, renew, right?.presence.status === "unverified");
@@ -129,6 +133,24 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
   useEffect(() => {
     if ((right || showOutcome) && hadQueueFocus.current && document.activeElement === document.body) title.current?.focus();
   }, [right?.status, showOutcome?.rightId]);
+
+  useLayoutEffect(() => {
+    const key = right ? `${right.id}:${right.status}` : showOutcome ? `out:${showOutcome.rightId}` : undefined;
+    const priorKey = prevQueueKey.current;
+    prevQueueKey.current = key;
+    if (key && key !== priorKey && queueSection.current) {
+      return animateSheetIn(queueSection.current, { offsetY: -8, preset: "snappy" });
+    }
+  }, [right?.id, right?.status, showOutcome?.rightId]);
+
+  useLayoutEffect(() => {
+    const pos = right?.status === "queued" ? right.position : undefined;
+    const prior = prevPosition.current;
+    prevPosition.current = pos;
+    if (pos !== undefined && prior !== undefined && pos < prior && queueSection.current) {
+      return animatePop(queueSection.current, { fromScale: 0.96, preset: "tactile" });
+    }
+  }, [right?.status === "queued" ? right.position : undefined]);
 
   useLayoutEffect(() => {
     const target = focusAfterRender.current;
@@ -175,17 +197,25 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
     }
   }
 
+  const decisionRatio = right?.status === "decision"
+    ? Math.max(0, Math.min(1, (right.decisionExpiresAt - now) / 30_000))
+    : 0;
+  const decisionUrgent = right?.status === "decision" && right.decisionExpiresAt - now <= 10_000;
   const announce = right ? [place, position, point && ownershipLabel(point), presence, protectionNotice].filter(Boolean).join(". ")
     : showOutcome ? `${claimQueueOutcomeLabel(showOutcome)} di ${place}. ${earned}` : "";
   return <>
     <div class="sr-only" role="status" aria-atomic="true">{announce}</div>
-    {right ? <section class="claim-player-queue" data-queue={right.status}
+    {right ? <section ref={queueSection} class="claim-player-queue" data-augmented-ui="tl-clip br-clip border inlay" data-queue={right.status}
+      data-grace={grace !== undefined || undefined}
       data-compact={waiting && !detailOpen && grace === undefined && !pending ? true : undefined} aria-labelledby="claim-queue-title"
       onFocusIn={() => { hadQueueFocus.current = true; }}
       onFocusOut={event => {
         if (event.relatedTarget instanceof HTMLElement && !event.currentTarget.contains(event.relatedTarget)) hadQueueFocus.current = false;
       }}
       onKeyDown={event => { if (event.key === "Escape" && confirming) cancelLeave(); }}>
+      {right.status === "decision" && <div class="claim-queue-timer-rail" aria-hidden="true">
+        <div class="claim-queue-timer-fill" data-urgent={decisionUrgent || undefined} style={{ transform: `scaleX(${decisionRatio})` }} />
+      </div>}
       <div class="claim-queue-heading">
         <div>
           <h2 id="claim-queue-title" ref={title} tabIndex={-1}>{waiting ? position : "Penemuan tercatat"}</h2>
@@ -247,7 +277,7 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
           <button type="button" class="primary" disabled={busy} onClick={() => void send("leave-queue")}>Ya, keluar</button>
         </div>
       </div>}
-    </section> : showOutcome && <section class="claim-player-queue" data-outcome={showOutcome.reason} aria-labelledby="claim-queue-title">
+    </section> : showOutcome && <section ref={queueSection} class="claim-player-queue" data-augmented-ui="tl-clip br-clip border inlay" data-outcome={showOutcome.reason} aria-labelledby="claim-queue-title">
       <h2 id="claim-queue-title" ref={title} tabIndex={-1}>{claimQueueOutcomeLabel(showOutcome)}</h2>
       <p>{place}{point && ` · ${ownershipLabel(point)}`}
         {protection !== undefined && ` · Perlindungan ${duration(protection - now)}`}</p>

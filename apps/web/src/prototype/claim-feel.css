@@ -1,0 +1,1461 @@
+/*
+ * Claim the City v1.1 — Interactive Game-Feel Lab Stylesheet
+ * Combines real `augmented-ui` v2 geometry mixins with `motion` v14 spring choreography.
+ * Palette strictly follows DS01 Nature Green (D14):
+ *   Forest #104A40 · Lime #D9F181 · Deep Navy #192B35 · Warm Cream #F5F2E9 · Gold #EFC16C · Terracotta #9E3B2B
+ */
+
+.cf-app {
+  --cf-forest: #104a40;
+  --cf-forest-deep: #0b352d;
+  --cf-lime: #d9f181;
+  --cf-navy: #192b35;
+  --cf-navy-deep: #111f27;
+  --cf-cream: #f5f2e9;
+  --cf-surface: #fffdf6;
+  --cf-gold: #efc16c;
+  --cf-gold-ink: #473000;
+  --cf-terra: #9e3b2b;
+  --cf-terra-deep: #6b251a;
+  --cf-royal: #1c4888;
+  --cf-ink: #14223b;
+  --cf-muted: #465865;
+  --cf-line: #c9c3b3;
+  --cf-focus: #874600;
+
+  width: 100%;
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  background: var(--cf-cream);
+  color: var(--cf-ink);
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+}
+
+.cf-app *,
+.cf-app *::before,
+.cf-app *::after {
+  box-sizing: border-box;
+}
+
+.cf-app :focus-visible {
+  outline: 3px solid var(--cf-focus);
+  outline-offset: 2px;
+}
+
+/* ==================== Header & Peripheral Curse HUD Trim ==================== */
+
+.cf-header {
+  position: relative;
+  z-index: 32;
+  background: var(--cf-forest);
+  color: var(--cf-cream);
+  padding: 10px 12px 12px;
+  display: grid;
+  gap: 7px;
+  transition: background-color 220ms ease;
+}
+
+.cf-header[data-curse="fog"] {
+  background: #27404d;
+}
+
+.cf-header-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cf-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.cf-crest {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-weight: 900;
+  font-size: 0.96rem;
+  color: var(--cf-navy);
+  --aug-all-width: 36px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-gold);
+}
+
+.cf-crest[data-safe-passage="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-bg: #206b5d;
+  color: var(--cf-lime);
+  filter: drop-shadow(0 0 6px rgba(217, 241, 129, 0.55));
+}
+
+.cf-header h1 {
+  margin: 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 1.48rem;
+  line-height: 0.98;
+  letter-spacing: 0.015em;
+  color: var(--cf-surface);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-header-sub {
+  margin: 2px 0 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: rgba(245, 242, 233, 0.88);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cf-role-chip {
+  flex: none;
+  padding: 5px 10px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--cf-navy);
+  --aug-border-all: 1.5px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-lime);
+  --aug-tl: 5px;
+  --aug-br: 5px;
+}
+
+.cf-role-chip[data-role="member"] {
+  color: var(--cf-surface);
+  --aug-border-bg: rgba(245, 242, 233, 0.5);
+  --aug-inlay-bg: rgba(25, 43, 53, 0.65);
+}
+
+.cf-condition-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+
+.cf-cond-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #fff6f2;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #f6b09c;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-terra-deep);
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+}
+
+.cf-cond-chip--safe {
+  color: var(--cf-navy);
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-bg: var(--cf-lime);
+}
+
+.cf-cond-chip--espionage {
+  color: var(--cf-lime);
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-bg: var(--cf-navy-deep);
+}
+
+/* ==================== ContextScore Strip with Edge Notch ==================== */
+
+.cf-hud-strip {
+  position: relative;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: 1.18fr 0.9fr 0.92fr auto;
+  align-items: stretch;
+  background: var(--cf-surface);
+  border-bottom: 2px solid var(--cf-navy);
+}
+
+.cf-hud-strip[data-curse="fog"] {
+  background: #eef3f5;
+  border-bottom-color: #3d5d6b;
+}
+
+.cf-hud-cell {
+  padding: 7px 7px;
+  border-right: 1px solid var(--cf-line);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+@media (max-width: 350px) {
+  .cf-hud-cell {
+    padding: 6px 5px;
+  }
+  .cf-hud-val {
+    font-size: 1.24rem;
+  }
+}
+
+.cf-hud-cell:last-child {
+  border-right: 0;
+}
+
+.cf-hud-val {
+  font-family: "Barlow Condensed", sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 1.4rem;
+  line-height: 1.02;
+  font-variant-numeric: tabular-nums;
+  color: var(--cf-navy);
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.cf-hud-cell small {
+  font-size: 0.67rem;
+  font-weight: 700;
+  color: var(--cf-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cf-lock-token-btn {
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  min-width: 54px;
+  min-height: 44px;
+}
+
+.cf-lock-hex-mini {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  font-size: 0.78rem;
+  font-weight: 900;
+  color: var(--cf-gold);
+  --aug-all-width: 34px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-navy);
+}
+
+.cf-lock-hex-mini[data-spent="true"] {
+  color: #798791;
+  --aug-border-bg: #9aa5ae;
+  --aug-inlay-bg: #e5e8eb;
+}
+
+/* ==================== Mechanical Push-Switch CTAs ==================== */
+
+.cf-switch-wrap {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  min-width: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  position: relative;
+}
+
+.cf-switch-wrap:disabled {
+  cursor: default;
+}
+
+.cf-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 14px 12px;
+  font-weight: 800;
+  font-size: 0.88rem;
+  line-height: 1.15;
+  color: var(--cf-cream);
+  position: relative;
+  overflow: hidden;
+  --aug-border-t: 2px;
+  --aug-border-r: 2px;
+  --aug-border-l: 2px;
+  --aug-border-b: 5px;
+  --aug-border-bg: var(--cf-forest-deep);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-forest);
+  --aug-tl: 8px;
+  --aug-br: 11px;
+  will-change: transform;
+}
+
+.cf-switch--gold {
+  color: var(--cf-navy);
+  --aug-border-bg: #7a580f;
+  --aug-inlay-bg: var(--cf-gold);
+}
+
+.cf-switch--navy {
+  color: var(--cf-cream);
+  --aug-border-bg: #0c171d;
+  --aug-inlay-bg: var(--cf-navy);
+}
+
+.cf-switch--terra {
+  color: #fff6f2;
+  --aug-border-bg: #581910;
+  --aug-inlay-bg: var(--cf-terra);
+}
+
+.cf-switch-wrap:disabled .cf-switch {
+  color: #5b6973;
+  --aug-border-b: 2px;
+  --aug-border-bg: #9aa5ae;
+  --aug-inlay-bg: #e4e7e9;
+}
+
+.cf-switch[data-pending="true"] {
+  --aug-border-b: 2px;
+  --aug-inlay-bg: repeating-linear-gradient(
+    -55deg,
+    var(--cf-forest) 0 12px,
+    #186255 12px 24px
+  );
+}
+
+.cf-switch--gold[data-pending="true"] {
+  --aug-inlay-bg: repeating-linear-gradient(
+    -55deg,
+    var(--cf-gold) 0 12px,
+    #f6d48f 12px 24px
+  );
+}
+
+.cf-quiet-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 9px 13px;
+  border: 1.5px solid var(--cf-navy);
+  background: var(--cf-surface);
+  color: var(--cf-navy);
+  font-weight: 800;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.cf-quiet-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* ==================== Stage & Persistent Strips ==================== */
+
+.cf-main {
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.cf-intercept-strip {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  z-index: 25;
+  padding: 9px 18px;
+  color: var(--cf-cream);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: rgba(25, 43, 53, 0.96);
+  --aug-l: 6px;
+  --aug-r: 6px;
+  --aug-l-extend1: 18px;
+  --aug-r-extend1: 18px;
+}
+
+.cf-intercept-strip small {
+  display: block;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--cf-lime);
+}
+
+.cf-intercept-strip strong {
+  font-size: 0.8rem;
+  line-height: 1.25;
+}
+
+.cf-intercept-close {
+  flex: none;
+  min-width: 34px;
+  min-height: 34px;
+  border: 1px solid rgba(217, 241, 129, 0.5);
+  background: transparent;
+  color: var(--cf-lime);
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* Persistent Non-Blocking Queue Strip */
+.cf-queue-strip {
+  flex: none;
+  z-index: 20;
+  padding: 8px 12px;
+  background: #e5f1e7;
+  border-bottom: 2px solid var(--cf-forest);
+  display: grid;
+  gap: 8px;
+}
+
+.cf-queue-strip[data-grace="true"] {
+  background: #fdf2dd;
+  border-bottom-color: #9e6508;
+}
+
+.cf-queue-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-queue-head h2 {
+  margin: 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 1.28rem;
+  line-height: 1;
+  color: var(--cf-navy);
+}
+
+.cf-queue-timer-rail {
+  height: 5px;
+  background: rgba(25, 43, 53, 0.14);
+  overflow: hidden;
+  border-radius: 2px;
+}
+
+.cf-queue-timer-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: var(--cf-forest);
+  transition: transform 250ms linear, background-color 200ms ease;
+}
+
+.cf-queue-timer-fill[data-urgent="true"] {
+  background: var(--cf-terra);
+}
+
+.cf-queue-ladder {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cf-ladder-tile {
+  padding: 6px 8px;
+  text-align: center;
+  font-size: 0.71rem;
+  font-weight: 800;
+  color: var(--cf-navy);
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #6b807a;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  --aug-tl: 5px;
+  --aug-br: 5px;
+  will-change: transform;
+}
+
+.cf-ladder-tile[data-own="true"] {
+  color: var(--cf-cream);
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-bg: var(--cf-forest);
+}
+
+.cf-ladder-tile[data-grace="true"] {
+  color: #5b3400;
+  --aug-border-all: 2px;
+  --aug-border-bg: #b87409;
+  --aug-inlay-bg: #fff3d6;
+}
+
+.cf-ladder-tile b {
+  display: block;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.02rem;
+  line-height: 1;
+}
+
+/* ==================== Map Canvas & 5-State Landmarks ==================== */
+
+.cf-map {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #e9e4d5;
+  overflow: hidden;
+}
+
+.cf-map-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+}
+
+.cf-map-legend {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+  pointer-events: none;
+}
+
+.cf-map-chip {
+  padding: 3px 8px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--cf-navy);
+  --aug-border-all: 1.5px;
+  --aug-border-bg: var(--cf-navy);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: rgba(255, 253, 246, 0.94);
+  --aug-tl: 5px;
+  --aug-br: 5px;
+}
+
+.cf-pin-wrap {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  z-index: 6;
+}
+
+.cf-pin-wrap[data-selected="true"] {
+  z-index: 12;
+}
+
+.cf-pin-wrap[data-targetable="true"] {
+  z-index: 11;
+}
+
+.cf-pin-body {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  position: relative;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-navy);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  --aug-tl: 7px;
+  --aug-br: 7px;
+  transition: transform 140ms ease-out;
+}
+
+.cf-pin-body img {
+  width: 21px;
+  height: 21px;
+  pointer-events: none;
+}
+
+/* 5 Landmark Ownership States on Pin */
+.cf-pin-body[data-state="unclaimed"] {
+  --aug-border-bg: #46685f;
+  --aug-inlay-bg: var(--cf-surface);
+}
+
+.cf-pin-body[data-state="claimed"] {
+  --aug-border-l: 5px;
+  --aug-border-bg: var(--pin-team, var(--cf-royal));
+  --aug-inlay-bg: #e7f0fb;
+}
+
+.cf-pin-body[data-state="protected"] {
+  --aug-border-all: 2.5px;
+  --aug-border-t: 4.5px;
+  --aug-border-bg: var(--pin-team, var(--cf-forest));
+  --aug-inlay-bg: repeating-linear-gradient(
+    135deg,
+    #dff2e6 0 5px,
+    #f3fbf6 5px 10px
+  );
+  --aug-bl: 14px;
+  --aug-br: 14px;
+}
+
+.cf-pin-body[data-state="locked"] {
+  --aug-all-width: 44px;
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-bg: var(--cf-navy);
+}
+
+.cf-pin-body[data-state="locked"] img {
+  filter: brightness(0) invert(1);
+}
+
+.cf-pin-body[data-state="cooldown"] {
+  --aug-border-all: 2px;
+  --aug-border-bg: #798791;
+  --aug-inlay-bg: #e6e4dc;
+  --aug-tl: 8px;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+  --aug-br: 8px;
+  opacity: 0.85;
+}
+
+.cf-pin-body[data-detour="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-terra);
+  --aug-inlay-bg: repeating-linear-gradient(
+    -45deg,
+    #fbe5de 0 5px,
+    #f1bfb2 5px 10px
+  );
+}
+
+.cf-pin-wrap[data-selected="true"] .cf-pin-body {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 3px var(--cf-focus);
+}
+
+.cf-pin-wrap[data-targetable="true"]::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 2.5px dashed var(--cf-forest);
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.cf-pin-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  font-size: 0.65rem;
+  font-weight: 900;
+  color: #fff;
+  --aug-all-width: 20px;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #fffdf6;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--pin-team, var(--cf-navy));
+  pointer-events: none;
+}
+
+.cf-pin-badge[data-fogged="true"] {
+  --aug-inlay-bg: #3b5360;
+  color: var(--cf-lime);
+}
+
+.cf-pin-name {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: 2px 7px;
+  background: var(--cf-surface);
+  border: 1.5px solid var(--cf-navy);
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: var(--cf-navy);
+  pointer-events: none;
+}
+
+.cf-pin-stakeout {
+  position: absolute;
+  inset: -6px;
+  border: 2px solid var(--cf-forest);
+  clip-path: polygon(
+    0 0, 12px 0, 12px 3px, 3px 3px, 3px 12px, 0 12px,
+    0 100%, 12px 100%, 12px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 12px), 0 calc(100% - 12px),
+    100% 100%, calc(100% - 12px) 100%, calc(100% - 12px) calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) calc(100% - 12px), 100% calc(100% - 12px),
+    100% 0, calc(100% - 12px) 0, calc(100% - 12px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 12px, 100% 12px
+  );
+  pointer-events: none;
+}
+
+/* ==================== 5-State Landmark Briefing Sheet ==================== */
+
+.cf-state-card {
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+  position: relative;
+  overflow: hidden;
+  --aug-border-all: 2px;
+  --aug-border-bg: #587268;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-cream);
+  --aug-tl: 10px;
+  --aug-br: 14px;
+}
+
+.cf-state-card[data-state="claimed"] {
+  --aug-border-l: 6px;
+  --aug-border-bg: var(--card-team, var(--cf-royal));
+  --aug-inlay-bg: #edf4fc;
+}
+
+.cf-state-card[data-state="protected"] {
+  padding: 15px 12px;
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--card-team, var(--cf-forest));
+  --aug-inlay-bg: repeating-linear-gradient(
+    135deg,
+    #e4f3e8 0 10px,
+    #f3faf5 10px 20px
+  );
+  --aug-t: 5px;
+  --aug-b: 5px;
+  --aug-t-extend1: 48px;
+  --aug-b-extend1: 48px;
+}
+
+.cf-state-card[data-state="locked"] {
+  color: var(--cf-cream);
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-bg: var(--cf-navy);
+  --aug-tl: 12px;
+  --aug-br: 12px;
+}
+
+.cf-state-card[data-state="cooldown"] {
+  --aug-border-all: 2px;
+  --aug-border-bg: #7a8690;
+  --aug-inlay-bg: #ebe9e1;
+  --aug-tl: 13px;
+  --aug-tr: 13px;
+  --aug-bl: 13px;
+  --aug-br: 13px;
+}
+
+.cf-state-card[data-detour="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-terra);
+  --aug-inlay-bg: repeating-linear-gradient(
+    -45deg,
+    #fbe9e4 0 10px,
+    #f5d2c8 10px 20px
+  );
+  --aug-tl: 8px;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+  --aug-br: 8px;
+}
+
+.cf-state-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cf-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  background: var(--cf-navy);
+  color: var(--cf-surface);
+}
+
+.cf-state-card[data-state="locked"] .cf-state-pill {
+  background: var(--cf-gold);
+  color: var(--cf-navy);
+}
+
+.cf-state-card[data-state="protected"] .cf-state-pill {
+  background: var(--cf-forest);
+  color: var(--cf-lime);
+}
+
+.cf-state-card[data-state="cooldown"] .cf-state-pill {
+  background: #5b6873;
+  color: #fff;
+}
+
+.cf-state-card h2 {
+  margin: 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 1.55rem;
+  line-height: 1.02;
+}
+
+.cf-state-meta {
+  font-size: 0.78rem;
+  line-height: 1.35;
+  margin: 0;
+  opacity: 0.9;
+}
+
+/* ==================== Permanent Lock Vault Bay ==================== */
+
+.cf-lock-bay {
+  padding: 11px 12px;
+  display: grid;
+  gap: 9px;
+  color: var(--cf-cream);
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-navy);
+  --aug-tl: 10px;
+  --aug-br: 12px;
+  transition: --aug-border-all 160ms ease;
+}
+
+.cf-lock-bay[data-armed="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-lime);
+}
+
+.cf-lock-bay-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cf-lock-hex-big {
+  width: 46px;
+  height: 46px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 1.15rem;
+  font-weight: 900;
+  color: var(--cf-navy);
+  --aug-all-width: 46px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-gold);
+  will-change: transform;
+}
+
+/* ==================== Challenge Stepper & GPS Reticle ==================== */
+
+.cf-reticle-box {
+  position: relative;
+  padding: 10px;
+  background: #e9e4d5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  --aug-tl: 10px;
+  --aug-br: 12px;
+}
+
+.cf-reticle-brackets {
+  position: absolute;
+  inset: 4px;
+  pointer-events: none;
+  border: 2px solid var(--cf-forest);
+  clip-path: polygon(
+    0 0, 14px 0, 14px 3px, 3px 3px, 3px 14px, 0 14px,
+    0 100%, 14px 100%, 14px calc(100% - 3px), 3px calc(100% - 3px), 3px calc(100% - 14px), 0 calc(100% - 14px),
+    100% 100%, calc(100% - 14px) 100%, calc(100% - 14px) calc(100% - 3px), calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) calc(100% - 14px), 100% calc(100% - 14px),
+    100% 0, calc(100% - 14px) 0, calc(100% - 14px) 3px, calc(100% - 3px) 3px, calc(100% - 3px) 14px, 100% 14px
+  );
+}
+
+.cf-stepper {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cf-step-seg {
+  padding: 5px 9px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--cf-muted);
+  --aug-border-all: 1.5px;
+  --aug-border-bg: var(--cf-line);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-cream);
+  --aug-tl: 5px;
+  --aug-br: 5px;
+}
+
+.cf-step-seg[data-status="current"] {
+  color: var(--cf-navy);
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-bg: var(--cf-lime);
+}
+
+.cf-step-seg[data-status="done"] {
+  color: var(--cf-cream);
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-bg: var(--cf-forest);
+}
+
+.cf-mcq-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.cf-mcq-frame {
+  width: 100%;
+  min-height: 44px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.84rem;
+  font-weight: 700;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #798982;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  --aug-tl: 6px;
+  --aug-br: 8px;
+}
+
+.cf-mcq-opt[aria-pressed="true"] .cf-mcq-frame {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-bg: #eaf5df;
+  color: var(--cf-forest-deep);
+}
+
+/* Dark High-Contrast Victory Hero (D3) */
+.cf-victory-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 14px;
+  color: var(--cf-cream);
+  display: grid;
+  gap: 7px;
+  --aug-border-all: 2.5px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-navy);
+  --aug-tl: 14px;
+  --aug-br: 16px;
+}
+
+.cf-victory-hero[data-confirmed="false"] {
+  --aug-border-bg: #f1a78f;
+  --aug-inlay-bg: var(--cf-terra-deep);
+  --aug-tl: 13px;
+  --aug-tr: 13px;
+  --aug-bl: 13px;
+  --aug-br: 13px;
+}
+
+.cf-light-sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 28%, rgba(217, 241, 129, 0.38) 49%, transparent 72%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* ==================== 4-Category Tactical Cards & Sacrifice Slotting ==================== */
+
+.cf-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.cf-card-btn {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  min-height: 44px;
+  position: relative;
+}
+
+.cf-card-btn:disabled {
+  cursor: default;
+}
+
+.cf-card {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 10px 10px;
+  gap: 5px;
+  position: relative;
+  overflow: hidden;
+  --aug-border-all: 2px;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  will-change: transform;
+}
+
+/* Distinct silhouettes per category (shape + color, never color alone) */
+.cf-card[data-category="curse"] {
+  --aug-border-bg: #8c2f1f;
+  --aug-tl: 8px;
+  --aug-br: 8px;
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+}
+
+.cf-card[data-category="defense"] {
+  --aug-border-t: 4px;
+  --aug-border-bg: #17428d;
+  --aug-t-inset1: 3px;
+  --aug-t-extend1: 24px;
+  --aug-bl: 13px;
+  --aug-br: 13px;
+}
+
+.cf-card[data-category="power"] {
+  --aug-border-bg: #8a6400;
+  --aug-tl: 9px;
+  --aug-br: 9px;
+  --aug-l-inset1: 4px;
+  --aug-r-inset1: 4px;
+  --aug-l-extend1: 14px;
+  --aug-r-extend1: 14px;
+}
+
+.cf-card[data-category="espionage"] {
+  --aug-border-bg: #104a40;
+  --aug-tr: 11px;
+  --aug-bl: 11px;
+  --aug-t-inset1: 4px;
+  --aug-t-extend1: 28px;
+}
+
+.cf-card[data-selected="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-bg: #f1f8e1;
+}
+
+.cf-card[data-blocked="true"] {
+  opacity: 0.62;
+  --aug-border-bg: #798791;
+  --aug-inlay-bg: #eaeae6;
+}
+
+.cf-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.64rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cf-card-tag {
+  padding: 2px 5px;
+  background: #e4eed5;
+  color: #163e32;
+}
+
+.cf-card[data-category="curse"] .cf-card-tag { background: #f6dfd9; color: #7a2315; }
+.cf-card[data-category="defense"] .cf-card-tag { background: #dfe9f9; color: #143673; }
+.cf-card[data-category="power"] .cf-card-tag { background: #f9ebc2; color: #674900; }
+.cf-card[data-category="espionage"] .cf-card-tag { background: #dcf0ec; color: #0e4238; }
+
+.cf-card strong {
+  font-size: 0.88rem;
+  line-height: 1.15;
+  color: var(--cf-navy);
+}
+
+.cf-card p {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--cf-muted);
+  flex: 1;
+}
+
+.cf-card-foot {
+  font-size: 0.69rem;
+  font-weight: 800;
+  color: var(--cf-forest);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 4px;
+  border-top: 1px dashed var(--cf-line);
+}
+
+/* Sacrifice Sockets */
+.cf-sacrifice-tray {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: #fbf2ef;
+  border: 1.5px solid #c98f83;
+}
+
+.cf-socket-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cf-socket {
+  min-height: 54px;
+  padding: 7px 9px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: #843d30;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #c67c6e;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #fff8f6;
+  --aug-tl: 9px;
+  --aug-tr: 9px;
+  --aug-bl: 9px;
+  --aug-br: 9px;
+}
+
+.cf-socket[data-filled="true"] {
+  color: #fff;
+  --aug-border-all: 2.5px;
+  --aug-border-bg: #6b1d12;
+  --aug-inlay-bg: var(--cf-terra);
+}
+
+.cf-socket.cf-socket--master,
+.cf-socket.cf-socket--master[data-filled="true"] {
+  grid-column: 1 / -1;
+  color: var(--cf-navy);
+  --aug-border-all: 2.5px;
+  --aug-border-bg: #8a6400;
+  --aug-inlay-bg: linear-gradient(90deg, #f9d884, #efc16c, #f9d884);
+}
+
+.cf-empty-pocket-clamp {
+  padding: 6px 10px;
+  font-size: 0.73rem;
+  font-weight: 800;
+  color: #fff5f2;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #f6b09c;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-terra);
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+}
+
+/* Double Agent Tactical Dossier Scan */
+.cf-dossier-scan {
+  position: relative;
+  overflow: hidden;
+  padding: 12px;
+  color: var(--cf-cream);
+  display: grid;
+  gap: 6px;
+  --aug-border-all: 2px;
+  --aug-border-bg: var(--cf-lime);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-navy);
+  --aug-tr: 12px;
+  --aug-bl: 12px;
+}
+
+.cf-scan-beam {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 35%, rgba(217, 241, 129, 0.45) 50%, transparent 65%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* ==================== Standings FLIP Rows ==================== */
+
+.cf-standings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.cf-standing-row {
+  padding: 9px 11px;
+  display: grid;
+  grid-template-columns: 32px 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: var(--cf-line);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-surface);
+  --aug-tl: 7px;
+  --aug-br: 9px;
+  will-change: transform;
+}
+
+.cf-standing-row[data-own="true"] {
+  --aug-border-all: 2.5px;
+  --aug-border-bg: var(--cf-forest);
+  --aug-inlay-bg: #edf6df;
+}
+
+/* ==================== Cleanse Sweep & FX Beam Layer ==================== */
+
+.cf-fx-stage {
+  position: absolute;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.cf-app .gfx-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 92;
+}
+
+.cf-app .gfx-banner-stack {
+  top: 10px;
+}
+
+.cf-app .gfx-banner {
+  max-width: calc(100% - 20px);
+  padding: 10px 13px;
+}
+
+.cf-pin-ring-burst {
+  position: absolute;
+  width: 62px;
+  height: 62px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: 3px solid var(--cf-forest);
+  background: rgba(217, 241, 129, 0.25);
+  pointer-events: none;
+}
+
+.cf-cleanse-wave {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(217, 241, 129, 0.55), rgba(16, 74, 64, 0.28), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cf-beam-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.cf-hex-burst {
+  position: absolute;
+  width: 68px;
+  height: 68px;
+  transform: translate(-50%, -50%);
+  --aug-all-width: 68px;
+  --aug-border-all: 3px;
+  --aug-border-bg: var(--cf-gold);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: transparent;
+  pointer-events: none;
+}
+
+/* ==================== Dock Badges ==================== */
+
+.cf-dock {
+  position: relative;
+  z-index: 32;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--cf-navy);
+  border-top: 2px solid #2b4553;
+}
+
+.cf-dock-btn {
+  min-height: 46px;
+  border: 0;
+  background: rgba(255, 253, 246, 0.1);
+  color: var(--cf-cream);
+  font-weight: 800;
+  font-size: 0.8rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  position: relative;
+}
+
+.cf-dock-btn[aria-current="page"] {
+  background: var(--cf-lime);
+  color: var(--cf-navy);
+}
+
+.cf-dock-stack {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 0.68rem;
+  font-weight: 900;
+  color: var(--cf-navy);
+  background: var(--cf-gold);
+  border: 1.5px solid var(--cf-navy);
+  box-shadow: 2px -2px 0 var(--cf-lime);
+}
+
+.cf-dock-eye {
+  position: absolute;
+  top: -6px;
+  right: 6px;
+  padding: 1px 5px;
+  font-size: 0.58rem;
+  font-weight: 900;
+  color: #fff;
+  --aug-border-all: 1px;
+  --aug-border-bg: #fff;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--cf-terra);
+  --aug-tl: 4px;
+  --aug-br: 4px;
+}
+
+/* X-Ray Library Highlighting (motion + augmented-ui + number-flow) */
+body[data-xray="true"] .cf-app [data-lib="motion"] {
+  outline: 2px dashed #7b2cbf !important;
+  outline-offset: 2px;
+}
+
+body[data-xray="true"] .cf-app [data-lib="motion"]::after {
+  content: "motion";
+  position: absolute;
+  top: -9px;
+  right: 4px;
+  z-index: 40;
+  padding: 1px 4px;
+  font-size: 0.56rem;
+  font-weight: 900;
+  background: #7b2cbf;
+  color: #fff;
+  pointer-events: none;
+}
+
+/* ==================== Reduced Motion Parity ==================== */
+
+.cf-app[data-reduced="true"] *,
+.cf-app[data-reduced="true"] *::before,
+.cf-app[data-reduced="true"] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-app *,
+  .cf-app *::before,
+  .cf-app *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+  .cf-fx-stage {
+    display: none;
+  }
+}

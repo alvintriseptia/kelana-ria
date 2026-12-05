@@ -82,6 +82,10 @@
   padding: max(0.5rem, env(safe-area-inset-top, 0px)) clamp(0.65rem, 2.5vw, 1rem) 0.5rem;
   background: var(--claim-navy);
   color: var(--claim-surface);
+  transition: background-color 220ms ease;
+}
+.claim-tabletop[data-player-board] .tabletop-header[data-curse="fog"] {
+  background: #27404d;
 }
 
 .claim-tabletop[data-player-board] .tabletop-header h1 { font-size: clamp(1.5rem, 5vw, 2.1rem); }
@@ -154,15 +158,19 @@
 
 .claim-player-hud {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(5rem, 1fr));
+  grid-template-columns: minmax(4.8rem, 1.15fr) minmax(3.8rem, 0.85fr) minmax(4.6rem, 1fr);
   margin: 0;
   background: var(--claim-surface);
   border-block-end: 1px solid var(--claim-line);
 }
-.claim-player-hud > div { display: flex; flex-direction: column-reverse; justify-content: center; align-items: center; padding: 0.35rem 0.25rem; text-align: center; }
+.claim-player-hud:has(.claim-player-hud-lock) {
+  grid-template-columns: minmax(4.4rem, 1.15fr) minmax(3.4rem, 0.85fr) minmax(4.1rem, 0.95fr) auto;
+}
+.claim-player-hud > div { display: flex; flex-direction: column-reverse; justify-content: center; align-items: center; padding: 0.35rem 0.25rem; text-align: center; min-width: 0; }
+.claim-player-hud > .claim-player-hud-lock { padding-inline: 0.4rem; }
 .claim-player-hud > div + div { border-inline-start: 1px solid var(--claim-line); }
 .claim-player-hud dt { color: var(--muted); font-size: 0.72rem; font-weight: 750; line-height: 1.15; }
-.claim-tabletop[data-player-board] .claim-player-hud dd { margin: 0; font-size: clamp(1.45rem, 5vw, 1.85rem); font-variant-numeric: tabular-nums; }
+.claim-tabletop[data-player-board] .claim-player-hud dd { margin: 0; font-size: clamp(1.32rem, 4.6vw, 1.8rem); font-variant-numeric: tabular-nums; }
 .claim-player-hud dd small { margin-inline-start: 0.3rem; color: var(--muted); font: 700 0.72rem system-ui, sans-serif; }
 
 .claim-tabletop[data-player-board] .tabletop-tabs {
@@ -180,10 +188,25 @@
   border-block-start: 1px solid var(--claim-line);
   background: var(--claim-navy);
 }
-.claim-tabletop[data-player-board] .tabletop-tabs button { padding: 0.25rem 0.4rem; background: var(--claim-surface); border-radius: 0.4rem; color: var(--claim-navy); font-weight: 800; white-space: nowrap; }
+.claim-tabletop[data-player-board] .tabletop-tabs button { position: relative; padding: 0.25rem 0.4rem; background: var(--claim-surface); border-radius: 0.4rem; color: var(--claim-navy); font-weight: 800; white-space: nowrap; }
 .claim-tabletop[data-player-board] .tabletop-tabs button[aria-pressed="true"] { background: var(--claim-gold); color: var(--claim-navy); }
 .claim-tabletop[data-player-board] .tabletop-tabs button:focus-visible { outline-color: var(--claim-surface); outline-offset: 2px; }
 .claim-player-tab-count { white-space: nowrap; }
+.claim-tab-eye {
+  position: absolute;
+  top: -5px;
+  right: 4px;
+  padding: 1px 4px;
+  font-size: 0.62rem;
+  font-weight: 900;
+  color: #fff;
+  --aug-border-all: 1px;
+  --aug-border-bg: #fff;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #9e3b2b;
+  --aug-tl: 3px;
+  --aug-br: 3px;
+}
 
 .claim-tabletop[data-player-board] .claim-player-map-view {
   flex: 1 1 auto;
@@ -329,16 +352,49 @@
   position: relative;
   z-index: 25;
   margin-block: 0.55rem;
-  padding: 0.65rem;
-  border: 1px solid #91a0b5;
-  border-radius: 0.55rem;
-  background: #e4edff;
+  padding: 0.72rem 0.78rem;
+  border: 0;
+  border-radius: 0;
   color: #102548;
   overflow-wrap: anywhere;
+  --aug-border-all: 2px;
+  --aug-border-bg: #17428d;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #e4edff;
+  --aug-tl: 8px;
+  --aug-br: 11px;
 }
-.claim-player-queue[data-queue="decision"] { background: var(--claim-surface); border-color: var(--claim-blue); }
+.claim-player-queue[data-queue="decision"] {
+  --aug-border-bg: #104a40;
+  --aug-inlay-bg: var(--claim-surface);
+}
+.claim-player-queue[data-grace="true"] {
+  --aug-border-bg: #9e6508;
+  --aug-inlay-bg: #fdf2dd;
+}
 .claim-player-queue[data-compact] { position: sticky; inset-block-start: 0; align-self: start; z-index: 25; }
-.claim-player-queue[data-outcome="acquired"] { background: #e2f0e4; border-color: #6c9679; color: #143b2a; }
+.claim-player-queue[data-outcome="acquired"] {
+  --aug-border-bg: #104a40;
+  --aug-inlay-bg: #e2f0e4;
+  color: #143b2a;
+}
+.claim-queue-timer-rail {
+  height: 5px;
+  margin-block-end: 0.45rem;
+  background: rgba(16, 37, 72, 0.14);
+  overflow: hidden;
+  border-radius: 2px;
+}
+.claim-queue-timer-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  background: #104a40;
+  transition: transform 250ms linear, background-color 200ms ease;
+}
+.claim-queue-timer-fill[data-urgent="true"] {
+  background: #9e3b2b;
+}
 .claim-queue-heading { display: flex; flex-wrap: wrap; gap: 0.35rem 0.75rem; align-items: start; justify-content: space-between; }
 .claim-queue-heading p { font-weight: 750; }
 .claim-player-queue .claim-queue-heading h2 { margin-block-end: 0; }
@@ -346,7 +402,7 @@
 .claim-player-queue[data-compact] .claim-queue-heading > div { display: contents; }
 .claim-player-queue[data-compact] .claim-queue-heading p { grid-column: 1 / -1; grid-row: 2; margin: 0; font-size: 0.85rem; }
 .claim-player-queue[data-compact] .claim-queue-heading button { grid-column: 2; grid-row: 1; padding-inline: 0.55rem; }
-.claim-queue-clock { padding: 0.2rem 0.4rem; border-radius: 0.3rem; background: #ffeadc; color: #672b18; font-weight: 800; }
+.claim-queue-clock { padding: 0.2rem 0.45rem; border-radius: 0.3rem; background: #ffeadc; color: #672b18; font-weight: 800; }
 .claim-queue-owner { font-weight: 750; }
 .claim-player-queue p, .claim-queue-clock { font-variant-numeric: tabular-nums; }
 .claim-queue-grace {
@@ -358,4 +414,28 @@
   color: #672b18;
 }
 .claim-player-queue .tabletop-actions { align-items: stretch; }
-.claim-player-queue .tabletop-actions > .primary { flex: 1 1 9rem; width: auto; }
+.claim-player-queue .tabletop-actions > .primary { flex: 1 1 9rem; width: auto; background: #104a40; border-color: #0b352d; color: #fffdf6; }
+
+/* Single-message FX overlay anchored cleanly below header + HUD */
+.claim-tabletop[data-player-board] .gfx-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+}
+.claim-tabletop[data-player-board] .gfx-banner-stack {
+  top: calc(max(0.5rem, env(safe-area-inset-top, 0px)) + 114px);
+}
+.claim-cleanse-wave {
+  position: absolute;
+  inset: 0;
+  z-index: 44;
+  background: linear-gradient(90deg, transparent, rgba(217, 241, 129, 0.55), rgba(16, 74, 64, 0.26), transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claim-queue-timer-fill { transition: none; }
+  .claim-cleanse-wave { display: none; }
+}

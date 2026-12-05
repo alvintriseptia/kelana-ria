@@ -1,6 +1,7 @@
 import { signal } from "@preact/signals";
 import type { ComponentChildren, RefObject } from "preact";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
+import { animate } from "motion";
 import type {
   AuthMeReply, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
   ClaimTeamChallengeResponse, ClaimTeamPhotoSummary, ClaimTeamRoomMode,
@@ -8,8 +9,11 @@ import type {
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
+import { createGameFxController, GameFxOverlay } from "../game-fx-overlay";
+import { animatePop, motionAllowed, motionEaseOut } from "../game-motion";
 import { closeLobbyDialog, openConfirmDialog } from "../lobby-ui";
 import { LobbyNextAction, PlayerLobby } from "../player-lobby";
+import { PageHeader } from "../ui/PageHeader";
 import { fetchMapConfig } from "../map-config";
 import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
 import { createRoomEventBridge, type RoomConnectionState } from "../room-events";
@@ -29,7 +33,7 @@ import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } fro
 import { ClaimPostGame, ClaimStandings } from "./ClaimPostGame";
 import {
   ClaimChallengeAttempt, ClaimChallengeBrief, ClaimChallengeResult, ClaimChallengeScreen,
-  type ChallengeSubmission, type ChallengeSubmissionStatus,
+  type ChallengeOwnershipState, type ChallengeSubmission, type ChallengeSubmissionStatus,
 } from "./ClaimChallengeScreen";
 import "./claim-tabletop.css";
 import "./claim-player-board.css";
@@ -451,19 +455,29 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       });
     }
 
+    const activeHeaderCurse = playerTeam?.curse.active && playerTeam.curse.active.expiresAt > playerTeam.now
+      ? playerTeam.curse.active.cardType : undefined;
+    const tabletopTitle = playerBoard ? lobbyTitle : current?.lobby.invite?.title ?? invite?.title ?? title;
+    const tabletopContext = playerBoard
+      ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}`
+      : fieldMode ? "Claim the City · GPS kapten"
+      : `Claim the City · Uji privat virtual${current ? ` · ${current.info.speed}×` : ""}`;
+    const menu = <details class="tabletop-menu">
+      <summary>Lainnya</summary>
+      <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
+      <button type="button" class="secondary" onClick={onExit}>Keluar</button>
+    </details>;
     const body = <>
-      {!playerLobby && !fieldResult && <header class="tabletop-header">
-        <div><h1>{playerBoard ? lobbyTitle : current?.lobby.invite?.title ?? invite?.title ?? title}</h1><p>
-          {playerBoard ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}`
-          : fieldMode ? "Claim the City · GPS kapten" :
-          `Claim the City · Uji privat virtual${current ? ` · ${current.info.speed}×` : ""}`}</p></div>
-        {playerBoard && playerTeam && <span class="claim-player-role" data-augmented-ui="tl-clip br-clip border">{playerTeam.isCaptain ? "Kapten" : "Anggota"}</span>}
-        <details class="tabletop-menu">
-          <summary>Lainnya</summary>
-          <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
-          <button type="button" class="secondary" onClick={onExit}>Keluar</button>
-        </details>
-      </header>}
+      {!playerLobby && !fieldResult && (current?.board
+        ? <header class="tabletop-header" data-curse={activeHeaderCurse}>
+          <div><h1>{tabletopTitle}</h1><p>{tabletopContext}</p></div>
+          {playerBoard && playerTeam && <span class="claim-player-role" data-augmented-ui="tl-clip br-clip border">{playerTeam.isCaptain ? "Kapten" : "Anggota"}</span>}
+          {menu}
+        </header>
+        : <>
+          <PageHeader title={tabletopTitle} actions={menu} />
+          <p>{tabletopContext}</p>
+        </>)}
       {!fieldResult && <RoomRecoveryStatus state={recoveryState} notice={notice.value}
         onRetry={() => { if (admitted) bridge.retry(); else void sync(); }} />}
       {fieldResult && notice.value && <p role="status">{notice.value}</p>}
@@ -781,6 +795,25 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   const own = team && match.standings.find(item => item.teamId === team.teamId);
   const previousOwn = useRef(own);
   const [progress, setProgress] = useState("");
+  const fx = useMemo(() => createGameFxController(), []);
+  useEffect(() => () => fx.destroy(), [fx]);
+  const fxSeq = useRef(0);
+  const cleanseWaveRef = useRef<HTMLDivElement>(null);
+  const prevRewards = useRef<number | undefined>(undefined);
+  const prevLockStatus = useRef(team?.permanentLockToken.status);
+  const prevCurseKey = useRef<string | undefined>(team?.curse.active ? `${team.curse.active.cardType}:${team.curse.active.expiresAt}` : undefined);
+  const prevOutcomeId = useRef<string | undefined>(team?.lastClaimRightOutcome?.rightId);
+  const prevWiretapSeq = useRef<number>(team?.wiretapEvents.at(-1)?.sequence ?? 0);
+  const prevStakeoutKey = useRef<string | undefined>(
+    team?.stakeoutSignal ? `${team.stakeoutSignal.teamId}:${team.stakeoutSignal.landmarkId}` : undefined,
+  );
+
+  function showSingleBanner(title: string, subtitle: string, badge: string, tone: "claim" | "lock" | "steal" | "role" | "danger") {
+    if (!playerBoard) return;
+    fx.clear();
+    fx.emitBanner(`claim-live:${++fxSeq.current}`, { title, subtitle, badge, tone, durationMs: 2800 });
+  }
+
   useEffect(() => {
     const prior = previousOwn.current;
     previousOwn.current = own;
@@ -788,13 +821,99 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
       setProgress("");
     } else if (prior.rank !== own.rank || prior.ownedLandmarks !== own.ownedLandmarks) {
       setProgress(`Tim kamu · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai.`);
+      if (playerBoard && !selection?.focusPlace && own.ownedLandmarks > prior.ownedLandmarks) {
+        showSingleBanner(
+          "Klaim Bertambah!",
+          `Tim menguasai ${own.ownedLandmarks} landmark · Peringkat #${own.rank}`,
+          "◆",
+          "claim",
+        );
+      }
     }
-  }, [own?.teamId, own?.rank, own?.ownedLandmarks, room.restored, match.ended]);
+  }, [own?.teamId, own?.rank, own?.ownedLandmarks, room.restored, match.ended, playerBoard]);
   useEffect(() => {
     if (!progress) return;
     const timer = setTimeout(() => setProgress(""), 3500);
     return () => clearTimeout(timer);
   }, [progress]);
+
+  // Synchronized single-message FX for Permanent Lock, Queue Handover, Curses, Counter Cleanse & Intel
+  useEffect(() => {
+    if (!team || !playerBoard) return;
+    const nextLock = team.permanentLockToken.status;
+    const priorLock = prevLockStatus.current;
+    prevLockStatus.current = nextLock;
+    if (!room.restored && priorLock === "available" && nextLock === "spent") {
+      showSingleBanner("Kunci Permanen Aktif!", "Landmark terkunci hingga akhir ronde · Token 0/1", "⬢", "lock");
+    }
+  }, [team?.permanentLockToken.status, room.restored, playerBoard]);
+
+  useEffect(() => {
+    if (!team || !playerBoard) return;
+    const activeCurse = team.curse.active && team.curse.active.expiresAt > team.now ? team.curse.active : null;
+    const nextKey = activeCurse ? `${activeCurse.cardType}:${activeCurse.expiresAt}` : undefined;
+    const priorKey = prevCurseKey.current;
+    prevCurseKey.current = nextKey;
+    if (room.restored || nextKey === priorKey) return;
+    if (activeCurse) {
+      showSingleBanner(
+        `Curse Aktif · ${cardNames[activeCurse.cardType]}`,
+        "Efek kartu lawan sedang memengaruhi tim",
+        "ϟ",
+        "danger",
+      );
+    } else if (priorKey) {
+      if (motionAllowed() && cleanseWaveRef.current) {
+        animate(cleanseWaveRef.current, { opacity: [0, 0.9, 0], x: ["-100%", "10%", "110%"] }, { duration: 0.42, ease: motionEaseOut });
+      }
+      showSingleBanner("Curse Berakhir!", "Kondisi tim kembali normal", "⬟", "claim");
+    }
+  }, [team?.curse.active?.cardType, team?.curse.active?.expiresAt, room.restored, playerBoard]);
+
+  useEffect(() => {
+    if (!team || !playerBoard) return;
+    const latest = team.lastClaimRightOutcome;
+    const prior = prevOutcomeId.current;
+    prevOutcomeId.current = latest?.rightId;
+    if (!room.restored && latest && latest.rightId !== prior && latest.reason === "acquired") {
+      showSingleBanner(
+        `Klaim Berpindah · ${name(latest.landmarkId)}`,
+        "Kepemilikan otomatis berpindah ke timmu",
+        "⬟",
+        "claim",
+      );
+    }
+  }, [team?.lastClaimRightOutcome?.rightId, room.restored, playerBoard]);
+
+  useEffect(() => {
+    if (!team || !playerBoard) return;
+    const latestWiretap = team.wiretapEvents.at(-1);
+    if (!room.restored && latestWiretap && latestWiretap.sequence > prevWiretapSeq.current) {
+      showSingleBanner(
+        "Intel Wiretap",
+        `${teamName(latestWiretap.activatingTeamId)} memakai ${cardNames[latestWiretap.cardType]}`,
+        "◉",
+        "role",
+      );
+    }
+    if (latestWiretap) prevWiretapSeq.current = latestWiretap.sequence;
+  }, [team?.wiretapEvents.length, room.restored, playerBoard]);
+
+  useEffect(() => {
+    if (!team || !playerBoard) return;
+    const signal = team.stakeoutSignal;
+    const nextKey = signal ? `${signal.teamId}:${signal.landmarkId}` : undefined;
+    const prior = prevStakeoutKey.current;
+    prevStakeoutKey.current = nextKey;
+    if (!room.restored && signal && nextKey !== prior) {
+      showSingleBanner(
+        "Kabar Stakeout",
+        `Aktivitas ${teamName(signal.teamId)} terlihat di ${name(signal.landmarkId)}`,
+        "◉",
+        "role",
+      );
+    }
+  }, [team?.stakeoutSignal?.teamId, team?.stakeoutSignal?.landmarkId, room.restored, playerBoard]);
   const queue = team?.claimRight?.status === "queued" && team.claimRight.landmarkId === selected ? team.claimRight : null;
   const outcome = playerQueue && team?.lastClaimRightOutcome?.landmarkId === selected ? team?.lastClaimRightOutcome : undefined;
   const discovery = team?.discoveries.find(item => item.landmarkId === selected);
@@ -805,6 +924,14 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   const canPlay = team?.isCaptain && !match.ended;
   const playing = canPlay && !busy;
   const pendingRewards = team?.rewardOffers.filter(offer => offer.status === "pending" && offer.expiresAt > now).length ?? 0;
+  const openHandActive = Boolean(team?.curse.active?.cardType === "open-hand" && team.curse.active.expiresAt > now);
+  useLayoutEffect(() => {
+    const prior = prevRewards.current;
+    prevRewards.current = pendingRewards;
+    if (!room.restored && prior !== undefined && pendingRewards > prior && cardsTab.current) {
+      return animatePop(cardsTab.current, { fromScale: 0.9, preset: "bouncy" });
+    }
+  }, [pendingRewards, room.restored]);
   const ownTied = own && match.standings.some(item => item.teamId !== own.teamId && item.rank === own.rank);
 
   function showTab(next: typeof tab) {
@@ -813,6 +940,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   }
 
   function openPlace(id: string, focusPlace = true, source?: HTMLElement) {
+    fx.clear();
     const trigger = source ?? document.activeElement;
     select({ id, trigger: trigger instanceof HTMLElement ? trigger : null, focusPlace });
     confirmLock(undefined);
@@ -875,6 +1003,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     {!match.ended && <button type="button" class="secondary" ref={mapTab} aria-pressed={tab === "map"} onClick={() => showTab("map")}>Peta</button>}
     {team && <button type="button" class="secondary" ref={cardsTab} aria-pressed={tab === "cards"} onClick={() => showTab("cards")}>
       Kartu{pendingRewards > 0 && <span class="claim-player-tab-count"> ({pendingRewards})</span>}
+      {openHandActive && <span class="claim-tab-eye" data-augmented-ui="tl-clip br-clip border inlay" aria-hidden="true">◉</span>}
     </button>}
     <button type="button" class="secondary" aria-pressed={tab === "score" || (match.ended && tab !== "cards")} onClick={() => showTab("score")}>Skor</button>
   </nav>;
@@ -901,7 +1030,55 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   const cooldownText = cooldown ? `Percobaan berikutnya dalam ${duration(cooldown.until - now)}.` : undefined;
   const cancellation = team?.lastAttemptCancellation?.landmarkId === selected ? team?.lastAttemptCancellation : undefined;
   const placeError = fieldError?.landmarkId === selected ? fieldError?.message : undefined;
-  const lockControls = point && canPlay && <>
+  const lockControls = point && canPlay && (playerBoard ? (
+    team.permanentLockToken.status !== "unavailable" && (
+      <section class="kr-lock-bay" data-augmented-ui="tl-2-clip-x br-2-clip-x border inlay" data-armed={confirmingLock || undefined} aria-label="Token kunci permanen">
+        <div class="kr-lock-bay-head">
+          <span
+            class={`kr-lock-hex${team.permanentLockToken.status !== "available" ? " kr-lock-hex--spent" : ""}`}
+            data-augmented-ui="all-hex border inlay"
+            aria-hidden="true"
+          >
+            ⬢
+          </span>
+          <div>
+            <p class="kr-lock-bay-title">
+              Token kunci · {team.permanentLockToken.status === "available" ? "1 tersedia" : "Sudah digunakan"}
+            </p>
+            {!confirmingLock && teamPoint?.canRequestPermanentLock && (
+              <p>Kunci {point.name} secara permanen hingga akhir ronde.</p>
+            )}
+          </div>
+        </div>
+        {teamPoint?.canRequestPermanentLock && !confirmingLock && (
+          <button type="button" class="kr-aug-btn-wrap" ref={lockButton} disabled={!playing} onClick={() => confirmLock(point.id)}>
+            <span class="kr-aug-cta" data-augmented-ui="tl-clip br-clip border inlay">
+              <span>Kunci permanen</span>
+              <span aria-hidden="true">⬢</span>
+            </span>
+          </button>
+        )}
+        {confirmingLock && <>
+          <p ref={placeConfirmation} tabIndex={-1}>{playerQueue
+            ? "Gunakan satu token tim untuk mengunci landmark secara permanen. Kunci membatalkan tantangan, keputusan, dan antrean lawan di sini. Penemuan dan hak hadiah mereka tetap tercatat."
+            : "Kunci menghabiskan satu token tim dan membatalkan usaha klaim lawan di sini. Kunci tidak dapat dilepas."}</p>
+          <div class="tabletop-actions">
+            <button type="button" class="kr-aug-btn-wrap" style={{ flex: "1.4 1 10rem" }} disabled={!playing}
+              onClick={() => void action("permanent-lock", { landmarkId: point.id })}>
+              <span class="kr-aug-cta" data-augmented-ui="tl-clip br-clip border inlay">
+                <span>Gunakan token kunci</span>
+                <span aria-hidden="true">⬢</span>
+              </span>
+            </button>
+            <button type="button" class="secondary" onClick={() => {
+              confirmLock(undefined);
+              requestAnimationFrame(() => lockButton.current?.focus());
+            }}>Batal</button>
+          </div>
+        </>}
+      </section>
+    )
+  ) : <>
     {team.permanentLockToken.status !== "unavailable" &&
       <p>Token kunci · {team.permanentLockToken.status === "available" ? "1 tersedia" : "Sudah digunakan"}</p>}
     {teamPoint?.canRequestPermanentLock && !confirmingLock && <button type="button" class="secondary" ref={lockButton}
@@ -919,7 +1096,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
         }}>Batal</button>
       </div>
     </div>}
-  </>;
+  </>);
   const placeDetail = !playerBoard && point && <section class="tabletop-place" id="tabletop-place"
     aria-labelledby="tabletop-place-title" onKeyDown={event => { if (event.key === "Escape") closePlace(); }}>
     <div class="tabletop-place-header">
@@ -997,6 +1174,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
       </ClaimChallengeResult>
       : <ClaimChallengeBrief subtitle={placeInfo?.district ? `Kecamatan ${placeInfo.district}` : undefined}
         art={landmarkArt} mapArt={teamPoint?.imageUrl} ownership={ownership} owned={point.ownership.status !== "unclaimed"}
+        ownershipState={(cooldown ? "cooldown"
+          : playerBoard && firstClaim && point.ownership.status === "claimed" ? "locked"
+          : point.ownership.status) as ChallengeOwnershipState}
+        detoured={Boolean(team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === point.id && team.curse.active.expiresAt > now)}
         description={cancellation ? reasons[cancellation.reason] : challengeDescription}
         duration={teamPoint?.challengeTimeLimitMs !== undefined ? duration(teamPoint.challengeTimeLimitMs) : undefined}
         canCheckIn={Boolean(canPlay && eligibility === "available" && !confirmingLock)}
@@ -1016,6 +1197,20 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
         <div><dt>Peringkat</dt><dd><RollingNumber value={own.rank} prefix="#" />{ownTied && <small>Seri</small>}</dd></div>
         <div><dt>Landmark dikuasai</dt><dd><RollingNumber value={own.ownedLandmarks} /></dd></div>
       </>}
+      {!firstClaim && team && team.permanentLockToken.status !== "unavailable" && (
+        <div class="claim-player-hud-lock">
+          <dt>Kunci</dt>
+          <dd>
+            <span
+              class={`kr-lock-hex kr-lock-hex--mini${team.permanentLockToken.status !== "available" ? " kr-lock-hex--spent" : ""}`}
+              data-augmented-ui="all-hex border inlay"
+              aria-label={team.permanentLockToken.status === "available" ? "1 token kunci permanen tersedia" : "Token kunci permanen sudah digunakan"}
+            >
+              {team.permanentLockToken.status === "available" ? "⬢1" : "⬢0"}
+            </span>
+          </dd>
+        </div>
+      )}
     </dl> : !match.ended && <div class="tabletop-hud"><p>Kuasai landmark terbanyak.</p><p>
       {team ? `${teamName(team.teamId)} · ${team.isCaptain ? "Kapten" : "Hanya lihat"}` : "Pengamat kreator"}
       {own && ` · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai`}
@@ -1122,6 +1317,8 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
           if (!await act("read-claim-team-history")) focusHistory.current = false;
         }}>{busy ? "Memuat riwayat…" : fieldMode ? "Buka riwayat pertandingan" : "Buka riwayat virtual"}</button>)}
     </section>}
+    {playerBoard && <div class="claim-cleanse-wave" ref={cleanseWaveRef} aria-hidden="true" />}
+    {playerBoard && <GameFxOverlay controller={fx} />}
     {playerBoard && navTabs}
   </>;
 }

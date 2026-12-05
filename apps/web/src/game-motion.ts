@@ -230,6 +230,53 @@ export function attachPress(
 }
 
 /**
+ * Mechanical push-switch compression for `augmented-ui` CTAs (`.kr-aug-btn-wrap` + `.kr-aug-cta`).
+ * Compresses the thick bottom bezel (`--aug-border-b: 5px -> 2px`) + `y: 3` on press and springs back cleanly.
+ */
+export function attachMechanicalPress(
+  wrap: Element | null | undefined,
+  face: Element | null | undefined,
+  options?: { disabled?: boolean; reducedMotion?: boolean },
+): () => void {
+  if (!wrap || !face || options?.disabled || options?.reducedMotion || !motionAllowed()) {
+    return () => undefined;
+  }
+  return press(wrap, () => {
+    const down = animate(
+      face,
+      { y: 3, "--aug-border-b": "2px" } as Record<string, unknown>,
+      { duration: 0.075, ease: "easeOut" },
+    );
+    registerControl(face, down);
+    return () => {
+      const up = animate(
+        face,
+        { y: 0, "--aug-border-b": "5px" } as Record<string, unknown>,
+        motionPresets.snappy,
+      );
+      registerControl(face, up);
+    };
+  });
+}
+
+/**
+ * Single diagonal light sweep across a confirmed dark hero, vault lock, or dossier scan card.
+ */
+export function animateLightSweep(
+  element: HTMLElement | null | undefined,
+  options?: { delay?: number; duration?: number },
+): () => void {
+  if (!element || !motionAllowed()) return () => undefined;
+  const control = animate(
+    element,
+    { opacity: [0, 0.92, 0], x: ["-95%", "120%"] },
+    { duration: options?.duration ?? 0.56, delay: options?.delay ?? 0.1, ease: motionEaseOut },
+  );
+  const handle = registerControl(element, control);
+  return () => handle.stop();
+}
+
+/**
  * Staggered spring entrance for lists, cards, timeline moments, and fact tiles.
  */
 export function animateStaggerIn(
