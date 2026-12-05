@@ -53,7 +53,11 @@ export function SeekHud({
     <div id="sg-hud-host">
       <header class="sg-hud">
         <div class="sg-role">
-          <span class="sg-role-mark" aria-hidden="true">
+          <span
+            class="sg-role-mark"
+            data-augmented-ui={isHider ? "tl-clip tr-clip bl-clip br-clip border" : "tr-clip bl-clip border"}
+            aria-hidden="true"
+          >
             {isHider ? "◆" : "◎"}
           </span>
           <h1>{isHider ? "Penyembunyi" : "Pencari"}</h1>

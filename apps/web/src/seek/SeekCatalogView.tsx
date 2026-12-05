@@ -1,5 +1,6 @@
 import type { HideSeekQuestionFamily, RulebookEntitlementSummary } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
+import { PageHeader } from "../ui/PageHeader";
 import { SeekSlotAlert } from "./SeekShared";
 import {
   idr,
@@ -56,20 +57,19 @@ export function SeekCatalogView({
 }) {
   return (
     <section class="rb-shell" aria-label="Katalog Hide & Seek">
+      <PageHeader title="Hide &amp; Seek (2–6 Pemain)" actions={<>
+        <button type="button" class="secondary" data-nav="studio" onClick={onOpenStudio}>
+          Buka Studio Kreator
+        </button>
+        <button type="button" class="secondary" data-nav="back" onClick={onBack}>
+          Kembali ke Katalog
+        </button>
+      </>} />
       <div class="rb-card">
-        <h2>Hide &amp; Seek (2–6 Pemain)</h2>
         <p>
           Pilih edisi resmi gratis atau paket buatan komunitas. Sembunyi di stasiun, kumpulkan
           petunjuk, dan mainkan kartu.
         </p>
-        <div class="rb-actions">
-          <button type="button" class="secondary" data-nav="studio" onClick={onOpenStudio}>
-            Buka Studio Kreator
-          </button>
-          <button type="button" class="secondary" data-nav="back" onClick={onBack}>
-            Kembali ke Katalog
-          </button>
-        </div>
         {statusMsg && <p role="status">{statusMsg}</p>}
         <SeekSlotAlert error={inlineError} slot="catalog" />
       </div>

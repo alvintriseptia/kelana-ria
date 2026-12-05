@@ -22,6 +22,7 @@ import {
 import { claimDecidingMetric, claimResultReasons } from "./rulebook-claim-result";
 import { closeLobbyDialog, openConfirmDialog } from "./lobby-ui";
 import { AccountChip } from "./ui/AccountChip";
+import { PageHeader } from "./ui/PageHeader";
 import { mountPreact } from "./ui/mount";
 import "./rulebook-recap.css";
 
@@ -536,10 +537,9 @@ function SharedRecapView({ sharedId, signal }: { sharedId: string; signal: Abort
 
   return (
     <article ref={shellRef} class="recap-shell">
-      <a class="recap-back" href={backHref}>
+      <PageHeader title="Ringkasan komunitas" actions={<a class="recap-back" href={backHref}>
         ‹ {backLabel}
-      </a>
-      <h1>Ringkasan komunitas</h1>
+      </a>} />
       {current.kind === "loading" && <p role="status">Memuat ringkasan komunitas…</p>}
       {current.kind === "not-found" && (
         <section class="recap-panel">
@@ -587,7 +587,13 @@ function SharedRecapView({ sharedId, signal }: { sharedId: string; signal: Abort
   );
 }
 
-function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: AbortSignal }) {
+type PrivateRecapOptions = {
+  mastSlot: HTMLElement;
+  matchId: string | null;
+  signal: AbortSignal;
+};
+
+function PrivateRecapApp({ mastSlot, matchId, signal }: PrivateRecapOptions) {
   const fromSeekResult = matchId && /^RB-[A-Z0-9-]+$/i.test(matchId)
     && new URLSearchParams(location.search).get("from") === "seek-result";
   const back = fromSeekResult
@@ -596,6 +602,20 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
   const title = matchId ? "Ringkasan pertandingan" : "Riwayat pertandingan";
 
   const authSig = useSignal<AuthMeReply | null>(getCachedAuth());
+  useLayoutEffect(() => {
+    function RecapMastAccount() {
+      return (
+        <AccountChip
+          auth={authSig.value}
+          onOpenAccount={() => openAuthModal({ mode: "account" })}
+          onOpenAuth={() => openAuthModal({ mode: "signin" })}
+        />
+      );
+    }
+
+    return mountPreact(mastSlot, () => <RecapMastAccount />);
+  }, []);
+
   const loadStateSig = useSignal<
     | { kind: "loading" }
     | { kind: "not-found" }
@@ -805,17 +825,9 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
 
   return (
     <article ref={shellRef} class="recap-shell">
-      <div class="recap-topbar">
-        <a class="recap-back" href={back}>
-          ‹ {fromSeekResult ? "Kembali ke hasil" : matchId ? "Riwayat" : "Katalog"}
-        </a>
-        <AccountChip
-          auth={authSig.value}
-          onOpenAccount={() => openAuthModal({ mode: "account" })}
-          onOpenAuth={() => openAuthModal({ mode: "signin" })}
-        />
-      </div>
-      <h1>{title}</h1>
+      <PageHeader title={title} actions={<a class="recap-back" href={back}>
+        ‹ {fromSeekResult ? "Kembali ke hasil" : matchId ? "Riwayat" : "Katalog"}
+      </a>} />
 
       {current.kind === "loading" && <p role="status">Memuat riwayat…</p>}
       {current.kind === "not-found" && (
@@ -1043,15 +1055,14 @@ function PrivateRecapApp({ matchId, signal }: { matchId: string | null; signal: 
 
 export function mountRulebookRecap(
   root: HTMLElement,
-  matchId: string | null,
-  signal: AbortSignal,
-  sharedId: string | null = null,
+  { sharedId, ...options }: PrivateRecapOptions & { sharedId: string | null },
 ) {
+  const { signal } = options;
   const unmount = mountPreact(root, () =>
     sharedId ? (
       <SharedRecapView sharedId={sharedId} signal={signal} />
     ) : (
-      <PrivateRecapApp matchId={matchId} signal={signal} />
+      <PrivateRecapApp {...options} />
     ),
   );
   signal.addEventListener("abort", unmount, { once: true });

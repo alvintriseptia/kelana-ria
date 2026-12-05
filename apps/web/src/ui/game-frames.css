@@ -1,0 +1,591 @@
+@import "augmented-ui/augmented-ui.min.css";
+
+/*
+ * Kelana Ria DS01 augmented-ui framing primitives (0 KB JS).
+ * Strictly bound to Kelana Ria outdoor-legible palette tokens (D4, D14).
+ */
+
+.kr-aug-btn-wrap {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 44px;
+  text-align: inherit;
+  font: inherit;
+  color: inherit;
+}
+
+.kr-aug-btn-wrap:focus-visible {
+  outline: 3px solid var(--kr-focus, #874600);
+  outline-offset: 2px;
+}
+
+.kr-aug-btn-wrap:disabled {
+  cursor: default;
+}
+
+.kr-aug-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 10px 16px 12px;
+  font-weight: 800;
+  color: var(--kr-ink, #14223b);
+  --aug-border-t: 2px;
+  --aug-border-r: 2px;
+  --aug-border-l: 2px;
+  --aug-border-b: 5px;
+  --aug-border-bg: #14223b;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #f9d34c;
+  --aug-tl: 8px;
+  --aug-br: 11px;
+  will-change: transform;
+  transition: transform 110ms ease-out;
+}
+
+.kr-aug-btn-wrap:active:not(:disabled) .kr-aug-cta {
+  transform: translateY(2px);
+}
+
+.kr-aug-btn-wrap:disabled .kr-aug-cta {
+  --aug-border-b: 2px;
+  --aug-border-bg: #8a95a5;
+  --aug-inlay-bg: #e6eaee;
+  color: #5b6778;
+}
+
+.kr-aug-cta[data-pending="true"] {
+  --aug-border-b: 2px;
+  --aug-inlay-bg: repeating-linear-gradient(-55deg, #f9d34c 0 12px, #fce285 12px 24px);
+}
+
+.kr-aug-cta--forest {
+  color: #f8f6ec;
+  --aug-border-bg: #0a2e27;
+  --aug-inlay-bg: #104a40;
+}
+
+.kr-aug-cta--forest[data-pending="true"] {
+  --aug-inlay-bg: repeating-linear-gradient(-55deg, #104a40 0 12px, #1a6659 12px 24px);
+}
+
+.kr-aug-cta--navy {
+  color: #f8f6ec;
+  --aug-border-bg: #0c1d3c;
+  --aug-inlay-bg: #183e7a;
+}
+
+.kr-aug-cta--terra {
+  color: #fff6f2;
+  --aug-border-bg: #581910;
+  --aug-inlay-bg: #9e3b2b;
+}
+
+.kr-aug-role {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  font-size: 1rem;
+  font-weight: 900;
+  --aug-border-all: 2px;
+  --aug-inlay-all: 0px;
+}
+
+/* Claim the City: competitive diagonal badge */
+.kr-aug-role--claim {
+  color: #f9d34c;
+  --aug-border-bg: #f9d34c;
+  --aug-inlay-bg: #1c4888;
+  --aug-tl: 6px;
+  --aug-br: 6px;
+}
+
+/* Hide & Seek Hider: symmetric diamond/shield geometry */
+.kr-aug-role--hider {
+  color: #d9f181;
+  --aug-border-bg: #d9f181;
+  --aug-inlay-bg: #165e51;
+  --aug-tl: 7px;
+  --aug-tr: 7px;
+  --aug-bl: 7px;
+  --aug-br: 7px;
+}
+
+/* Hide & Seek Seeker: forward directional cut */
+.kr-aug-role--seeker {
+  color: #f9d34c;
+  --aug-border-bg: #f9d34c;
+  --aug-inlay-bg: #1b3d75;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+}
+
+.kr-aug-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: rgba(255, 255, 255, 0.45);
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: rgba(255, 255, 255, 0.14);
+  --aug-tl: 5px;
+  --aug-br: 5px;
+}
+
+.kr-aug-emblem {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 38px;
+  flex: none;
+  font-size: 0.95rem;
+  font-weight: 900;
+  color: #ffffff;
+  --aug-border-all: 2px;
+  --aug-border-bg: #14223b;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--team-color, #1c4888);
+  --aug-bl: 12px;
+  --aug-br: 12px;
+}
+
+/* Tactical cards: shape + color differentiate categories (never color alone) */
+.kr-aug-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  text-align: left;
+  --aug-border-all: 2px;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #fffdf6;
+  --aug-border-bg: #1c4888;
+  --aug-tl: 9px;
+  --aug-br: 11px;
+  transition: transform 130ms ease-out;
+}
+
+.kr-aug-card[data-category="power"] {
+  --aug-border-bg: #7a5c00;
+  --aug-tl: 10px;
+  --aug-br: 10px;
+}
+
+.kr-aug-card[data-category="defense"] {
+  --aug-border-bg: #1c4888;
+  --aug-bl: 13px;
+  --aug-br: 13px;
+}
+
+.kr-aug-card[data-category="curse"] {
+  --aug-border-bg: #8c2f1f;
+  --aug-tl: 8px;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+  --aug-br: 8px;
+}
+
+.kr-aug-card[data-category="time"] {
+  --aug-border-bg: #104a40;
+  --aug-tr: 11px;
+  --aug-bl: 11px;
+}
+
+.kr-aug-card[data-selected="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: #104a40;
+  transform: translateY(-2px);
+}
+
+.kr-aug-notice {
+  padding: 9px 12px;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #104a40;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #e5f2e6;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+}
+
+.kr-aug-notice--urgent {
+  --aug-border-bg: #9e3b2b;
+  --aug-inlay-bg: #fbe9e5;
+}
+
+.kr-aug-notice--info {
+  --aug-border-bg: #1c4888;
+  --aug-inlay-bg: #e7f0fb;
+}
+
+.kr-aug-hero {
+  padding: 14px 16px;
+  color: #f8f6ec;
+  --aug-border-all: 2px;
+  --aug-border-bg: #d9f181;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #14223b;
+  --aug-tl: 12px;
+  --aug-br: 14px;
+}
+
+/* ==================== Live Claim & Hide & Seek bindings ==================== */
+
+.play-board-shell .sg-role-mark[data-augmented-ui] {
+  border-radius: 0;
+  --aug-border-all: 2px;
+  --aug-border-bg: #ffce57;
+  --aug-tl: 6px;
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+  --aug-br: 6px;
+}
+
+.play-board-shell[data-role="hider"] .sg-role-mark[data-augmented-ui] {
+  --aug-border-bg: #d9f181;
+}
+
+.claim-tabletop[data-player-board] .claim-player-role[data-augmented-ui] {
+  border-radius: 0;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #ffdc53;
+  --aug-tl: 5px;
+  --aug-br: 5px;
+}
+
+.tabletop-card-face[data-augmented-ui] {
+  height: 100%;
+  box-sizing: border-box;
+  --aug-border-all: 2px;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: var(--category-bg, #fffdf6);
+  --aug-border-bg: #597267;
+  --aug-tl: 8px;
+  --aug-br: 9px;
+  transition: transform 130ms ease-out;
+}
+
+/* 4 Distinct Tactical Card Silhouettes (shape + color, never color alone) */
+.tabletop-card-face[data-category="power"][data-augmented-ui] {
+  --aug-border-bg: #8a6400;
+  --aug-tl: 9px;
+  --aug-br: 9px;
+  --aug-l: 4px;
+  --aug-r: 4px;
+  --aug-l-extend1: 14px;
+  --aug-r-extend1: 14px;
+}
+
+.tabletop-card-face[data-category="defense"][data-augmented-ui] {
+  --aug-border-t: 4px;
+  --aug-border-bg: #17428d;
+  --aug-t: 4px;
+  --aug-t-extend1: 22px;
+  --aug-bl: 12px;
+  --aug-br: 12px;
+}
+
+.tabletop-card-face[data-category="curse"][data-augmented-ui] {
+  --aug-border-bg: #8c2f1f;
+  --aug-tl: 8px;
+  --aug-br: 8px;
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+}
+
+.tabletop-card-face[data-category="espionage"][data-augmented-ui] {
+  --aug-border-bg: #104a40;
+  --aug-tr: 11px;
+  --aug-bl: 11px;
+  --aug-t: 4px;
+  --aug-t-extend1: 26px;
+}
+
+.claim-tabletop .tabletop-card[aria-pressed="true"] > .tabletop-card-face[data-augmented-ui] {
+  --aug-border-all: 3px;
+  --aug-border-bg: #104a40;
+  transform: translateY(-2px);
+}
+
+.claim-tabletop .tabletop-card:has(> .tabletop-card-face[data-augmented-ui]),
+.claim-tabletop .tabletop-card:disabled:not([aria-pressed="true"]):has(> .tabletop-card-face[data-augmented-ui]) {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.claim-tabletop .tabletop-card[aria-pressed="true"]:has(> .tabletop-card-face[data-augmented-ui]) {
+  box-shadow: none;
+}
+
+.claim-tabletop .tabletop-card:disabled:not([aria-pressed="true"]) > .tabletop-card-face[data-augmented-ui] {
+  --aug-inlay-bg: #f1eee3;
+  --aug-border-bg: #9aa79c;
+}
+
+/* ==================== Live Claim Game-Feel Primitives ==================== */
+
+.kr-lock-bay {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.78rem 0.85rem;
+  color: #f5f2e9;
+  --aug-border-all: 2px;
+  --aug-border-bg: #efc16c;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #192b35;
+  --aug-tl: 10px;
+  --aug-br: 13px;
+}
+
+.kr-lock-bay[data-armed="true"] {
+  --aug-border-all: 3px;
+  --aug-border-bg: #d9f181;
+}
+
+.kr-lock-bay-head {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.kr-lock-hex {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-size: 1.08rem;
+  font-weight: 900;
+  color: #192b35;
+  --aug-all-width: 42px;
+  --aug-border-all: 2px;
+  --aug-border-bg: #efc16c;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #efc16c;
+}
+
+.kr-lock-hex--spent {
+  color: #5b6973;
+  --aug-border-bg: #9aa5ae;
+  --aug-inlay-bg: #e2e6e9;
+}
+
+.kr-lock-hex--mini {
+  width: 30px;
+  height: 30px;
+  font-size: 0.72rem;
+  --aug-all-width: 30px;
+  color: #efc16c;
+  --aug-inlay-bg: #192b35;
+}
+
+.kr-lock-bay-title {
+  margin: 0;
+  font-weight: 800;
+  font-size: 0.88rem;
+  color: #efc16c;
+}
+
+.kr-lock-bay p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: #f5f2e9;
+}
+
+.kr-lock-bay .secondary {
+  background: transparent;
+  color: #f5f2e9;
+  border: 1.5px solid rgba(239, 193, 108, 0.65);
+}
+
+/* Concave Sacrifice Sockets (Minor = 1, Major = 2, Adventure Gold Bridge for Sacrifice Master) */
+.kr-sacrifice-sockets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 0.45rem;
+  margin-block: 0.35rem 0.5rem;
+}
+
+.kr-sacrifice-socket {
+  min-height: 46px;
+  padding: 0.45rem 0.65rem;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #7d3224;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #c67c6e;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #fff8f6;
+  --aug-tl: 8px;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+  --aug-br: 8px;
+}
+
+.kr-sacrifice-socket[data-filled="true"] {
+  color: #fffdf6;
+  --aug-border-all: 2.5px;
+  --aug-border-bg: #6b1d12;
+  --aug-inlay-bg: #9e3b2b;
+}
+
+.kr-sacrifice-socket.kr-sacrifice-socket--master,
+.kr-sacrifice-socket.kr-sacrifice-socket--master[data-filled="true"] {
+  grid-column: 1 / -1;
+  color: #192b35;
+  --aug-border-all: 2.5px;
+  --aug-border-bg: #8a6400;
+  --aug-inlay-bg: linear-gradient(90deg, #f9d884, #efc16c, #f9d884);
+}
+
+/* Peripheral Condition Chips, Dossier Scan & Intercept Strips */
+.kr-cond-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-block: 0.35rem;
+}
+
+.kr-cond-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.58rem;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fff6f2;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #f6b09c;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #6b251a;
+  --aug-tr: 6px;
+  --aug-bl: 6px;
+}
+
+.kr-cond-chip--safe {
+  color: #122b23;
+  --aug-border-bg: #104a40;
+  --aug-inlay-bg: #d9f181;
+}
+
+.kr-cond-chip--immunity {
+  color: #14223b;
+  --aug-border-bg: #1c4888;
+  --aug-inlay-bg: #e4edff;
+}
+
+.kr-dossier-scan {
+  position: relative;
+  overflow: hidden;
+  padding: 0.75rem 0.85rem;
+  margin-block: 0.5rem;
+  color: #f5f2e9;
+  --aug-border-all: 2px;
+  --aug-border-bg: #d9f181;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #192b35;
+  --aug-tr: 11px;
+  --aug-bl: 11px;
+}
+
+.kr-dossier-scan strong {
+  color: #d9f181;
+}
+
+.kr-intercept-card {
+  padding: 0.65rem 1.05rem;
+  margin-block: 0.5rem;
+  color: #f5f2e9;
+  --aug-border-all: 2px;
+  --aug-border-bg: #d9f181;
+  --aug-inlay-all: 0px;
+  --aug-inlay-bg: #192b35;
+  --aug-l: 6px;
+  --aug-r: 6px;
+  --aug-l-extend1: 18px;
+  --aug-r-extend1: 18px;
+}
+
+.kr-intercept-card h3 {
+  color: #d9f181;
+}
+
+.kr-light-sweep {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(112deg, transparent 28%, rgba(217, 241, 129, 0.38) 49%, transparent 72%);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.sg-reward-card[data-augmented-ui],
+.cg-tactic[data-augmented-ui] {
+  border-radius: 0;
+  --aug-border-all: 2px;
+  --aug-border-bg: #29594b;
+  --aug-tl: 8px;
+  --aug-tr: 8px;
+  --aug-bl: 8px;
+  --aug-br: 9px;
+}
+
+.sg-reward-card[data-card-category="curse"][data-augmented-ui] {
+  --aug-border-bg: #8c2f1f;
+  --aug-tl: 7px;
+  --aug-tr: 7px;
+  --aug-bl: 7px;
+  --aug-br: 7px;
+}
+
+.sg-reward-card[data-card-category="time_bonus"][data-augmented-ui] {
+  --aug-border-bg: #104a40;
+}
+
+.sg-time-band--response[data-augmented-ui] {
+  border: 0;
+  border-radius: 0;
+  --aug-border-all: 1.5px;
+  --aug-border-bg: #9e3b2b;
+  --aug-tr: 7px;
+  --aug-bl: 7px;
+}
+
+.tabletop-result[data-augmented-ui],
+.cg-result[data-augmented-ui] {
+  border-radius: 0;
+  --aug-border-all: 2px;
+  --aug-border-bg: #104a40;
+  --aug-tl: 10px;
+  --aug-br: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kr-aug-cta,
+  .kr-aug-card {
+    transition: none;
+  }
+  .kr-aug-btn-wrap:active:not(:disabled) .kr-aug-cta,
+  .kr-aug-card[data-selected="true"] {
+    transform: none;
+  }
+}

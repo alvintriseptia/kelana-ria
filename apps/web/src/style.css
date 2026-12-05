@@ -5,6 +5,13 @@
   font-display: swap;
 }
 @font-face {
+  font-family: "Barlow Condensed";
+  src: url("@fontsource/barlow-condensed/files/barlow-condensed-latin-800-italic.woff2") format("woff2");
+  font-weight: 800;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
   font-family: "DM Sans";
   src: url("@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2") format("woff2");
   font-weight: 100 1000;
@@ -44,6 +51,21 @@ h1, h2, .brand, .mode strong { font-family: "Barlow Condensed", sans-serif; font
 .book { width: 17px; height: 13px; border: 1.6px solid currentColor; border-radius: 2px; background: linear-gradient(90deg, transparent 46%, currentColor 46% 54%, transparent 54%); }
 main { padding-block: clamp(24px, 4vw, 60px) 64px; }
 h1 { font-size: clamp(3.2rem, 6.4vw, 5.2rem); letter-spacing: -.025em; }
+.page-header {
+  display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px;
+  min-inline-size: 0; text-align: start;
+}
+.page-header .page-title {
+  min-inline-size: 0; margin: 0; overflow-wrap: anywhere;
+  color: #18263b; font: italic 800 clamp(3rem, 8vw, 4.5rem)/1 "Barlow Condensed", sans-serif;
+}
+.page-header-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-inline-size: 0;
+}
+.page-header-actions:has(details) { margin-inline-start: auto; justify-content: flex-end; }
+@media (max-width: 600px) {
+  .page-header { align-items: start; }
+}
 .intro { color: var(--muted); margin-top: 10px; font-size: 1.05rem; }
 .layout { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(32px, 6vw, 85px); align-items: start; margin-top: 30px; }
 .board { border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--card); }
@@ -112,6 +134,15 @@ dd { margin: 0; font-weight: 650; }
   .formats { margin-top: 18px; }
   .mode { padding: 13px 15px; }
   .dialog-body { padding: 20px; }
+}
+
+@media (max-width: 640px) {
+  .mast-slot .auth-chip { flex-shrink: 0; min-width: 44px; padding-inline: 8px; }
+  .mast-slot .auth-chip-name { display: none; }
+  .mast-inner:has(.mast-slot:not(:empty)) .brand { font-size: 22px; gap: 6px; }
+  .mast-inner:has(.mast-slot:not(:empty)) .guide-button { min-width: 44px; justify-content: center; padding-inline: 0; }
+  .mast-inner:has(.mast-slot:not(:empty)) .guide-label { display: none; }
+  .mast-inner:has(.mast-slot:not(:empty)) :focus-visible { outline-offset: 1px; }
 }
 
 #app-main[hidden], #landing-root[hidden], header.mast[hidden] { display: none; }

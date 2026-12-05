@@ -42,12 +42,19 @@ const faces: Record<ClaimTeamCardType, Face> = {
   stakeout: { category: "espionage", effect: "Terima satu kabar aktivitas lawan yang terlihat di landmark." },
 };
 
+const categoryFrames: Record<keyof typeof categories, string> = {
+  curse: "tl-2-clip-x br-2-clip-x tr-rect bl-rect border inlay",
+  defense: "t-clip-x bl-clip br-clip border inlay",
+  power: "tl-clip br-clip l-scoop-y r-scoop-y border inlay",
+  espionage: "tr-clip bl-clip t-rect-x border inlay",
+};
+
 export function TabletopCardFace({ type, heading, descriptionId }: {
   type: ClaimTeamCardType; heading?: string; descriptionId?: string;
 }) {
   const face = faces[type];
   const category = categories[face.category];
-  return <span class="tabletop-card-face" data-category={face.category}>
+  return <span class="tabletop-card-face" data-category={face.category} data-augmented-ui={categoryFrames[face.category]}>
     <span class="tabletop-card-kind" id={descriptionId && `${descriptionId}-kind`}><span aria-hidden="true">{category.symbol}</span> {category.name}</span>
     <strong>{heading ?? cardNames[type]}</strong>
     <small id={descriptionId}>{face.effect}</small>

@@ -98,6 +98,7 @@ import "./rulebook-seek-play.css";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-claim-play.css";
 import "./ui/player-board.css";
+import "./ui/game-frames.css";
 
 function ClaimPlayApp({
   root,
@@ -143,7 +144,7 @@ function ClaimPlayApp({
   const qaLocationIdSig = useSignal("");
   const mapFailedSig = useSignal(false);
   const panelSig = useSignal<ClaimPanel>("challenge");
-  const foldedSig = useSignal(false);
+  const foldedSig = useSignal(true);
   const selectedIdSig = useSignal("");
   const selectedCardIdSig = useSignal("");
   const selectedRivalIdSig = useSignal("");

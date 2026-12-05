@@ -1,5 +1,6 @@
 import { MAX_CLAIM_ZONE_VERTICES } from "@kelana-ria/contracts";
 import { effect, signal as preactSignal } from "@preact/signals";
+import { h, render as renderPreact } from "preact";
 import {
   BOUNDARY_NUDGE_STEP,
   createBoundaryEdit,
@@ -45,6 +46,7 @@ import {
   openAuthModal,
   renderAccountChip,
 } from "./auth-modal";
+import { AccountChip } from "./ui/AccountChip";
 import { escapeText } from "./escape-text";
 import {
   renderAdminInspection,
@@ -76,7 +78,7 @@ import {
   SEEK_CARD_MIN_COPIES,
   type SeekStep3State,
 } from "./studio-seek-builder";
-import { formatHeroCardSvg, stepIconSvg } from "./studio-assets";
+import { formatHeroCardSvg, stepIconSvg, studioUiIconSvg } from "./studio-assets";
 import { mountStudioPoiDrawer, studioPoiAlreadyAdded } from "./studio-poi-drawer";
 import {
   evaluateClaimDryRunAnswer,
@@ -94,6 +96,8 @@ import {
   ensureStep2Selection,
   pointInBoundary,
   renderStep2Bottom,
+  renderStep2Layers,
+  renderStep2RailList,
   renderStep2Top,
   renderStep2View,
   syncBoundaryTransitStationsInDraft,
@@ -215,7 +219,7 @@ function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
 }
 
-export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () => void {
+export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastSlot: HTMLElement): () => void {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const params = new URLSearchParams(location.search);
@@ -289,6 +293,15 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
   let assistantKey = "";
   let zoneStorageKey = "";
   let stopAssistant: (() => void) | undefined;
+  let leftRailWidth: number | null = null;
+  let rightRailWidth: number | null = null;
+  function syncSplitWidths(container: HTMLElement | null) {
+    if (!container) return;
+    if (leftRailWidth !== null) container.style.setProperty("--studio-left-w", `${leftRailWidth}px`);
+    else container.style.removeProperty("--studio-left-w");
+    if (rightRailWidth !== null) container.style.setProperty("--studio-right-w", `${rightRailWidth}px`);
+    else container.style.removeProperty("--studio-right-w");
+  }
   const step2: Step2State = {
     mapMode: "select",
     subTab: "primary",
@@ -314,6 +327,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     vertex: null,
     editingChallenges: false,
     inspectorCollapsed: false,
+    leftRailCollapsed: false,
     saved: true,
     undoStack: [],
     locatingGps: false,
@@ -1232,6 +1246,15 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     });
   }
 
+  function openStudioAccount(action: string) {
+    if (busy || savingMap || savingForm) return;
+    if (action === "open-account" && authState?.authenticated) {
+      openAuthModal({ mode: "account" });
+    } else {
+      openStudioAuthModal();
+    }
+  }
+
   function clearStagedMapEdits() {
     const account = authState?.user?.userId;
     if (account) clearZoneEdits(zoneDraftAccountPrefix(account));
@@ -1439,48 +1462,52 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void): () =
     const disabled = editable ? "" : "disabled";
     const nextVersion = Math.max(...versions.filter(record => record.packId === active.packId).map(record => record.version)) + 1;
     const shapeBadge = active.format === "claim-the-city" ? "◆ Claim the City" : "◎ Hide & Seek";
-    return `
-      ${active.status === "changes-requested" && active.reviewNote
-        ? `<div class="rb-banner-warn" role="alert" data-testid="revision-note-banner"><strong>Catatan Peninjau</strong><p>${escapeText(active.reviewNote)}</p></div>` : ""}
-      <section class="rb-card studio-identity">
-        <div class="studio-identity-form">
-        <h4>Identitas paket</h4>
-        ${editable ? "" : canManageDraft(active) ? `<p>Versi ini terkunci. Buat versi berikutnya untuk melanjutkan penyuntingan.</p>
-          <button type="button" class="primary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>` : "<p>Versi ini terkunci. Pemilik komunitas dapat membuat versi berikutnya.</p>"}
-        <div class="rb-grid-2">
-          <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
-          <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
-          <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
-          <div class="studio-price-field">
-            <label class="rb-field"><span>Harga Paket (IDR)</span><input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? 'readonly aria-describedby="studio-community-price"' : ""}></label>
-            ${active.communitySlug ? '<small id="studio-community-price">Edisi komunitas tersedia gratis.</small>' : `<details class="studio-price-help"><summary>Panduan harga paket</summary><p>Setelah terbit, paket bisa dijual sekali beli di katalog.</p></details>`}
-          </div>
-        </div>
-        <label class="rb-field"><span>Ringkasan Paket</span><textarea id="ed-meta-summary" rows="3" ${disabled}>
-${escapeText(active.pack.meta.summary)}</textarea></label>
-        </div>
-        <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
-          <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
-          <article class="studio-preview-card">
-            <div class="studio-preview-art">${formatHeroCardSvg(active.format)}</div>
-            <div class="studio-preview-body">
-              <div class="studio-preview-top">
-                <span class="rb-badge">${shapeBadge}</span>
-                <span class="rb-badge studio-preview-price" data-preview-field="price">${escapeText(formatPriceLabel(active.pack.meta.priceIdr))}</span>
-              </div>
-              <strong class="studio-preview-title" data-preview-field="title">${escapeText(active.pack.meta.title)}</strong>
-              <p class="studio-preview-meta">
-                <span data-preview-field="city">${escapeText(active.pack.meta.cityLabel)}</span> · oleh <span data-preview-field="byline">${escapeText(active.pack.meta.byline)}</span>
-              </p>
-              <p class="studio-preview-summary" data-preview-field="summary">${escapeText(active.pack.meta.summary || "Ringkasan singkat paket permainanmu.")}</p>
+    return `<div class="studio-step-frame">
+      <div class="studio-step-scroll">
+        ${active.status === "changes-requested" && active.reviewNote
+          ? `<div class="rb-banner-warn" role="alert" data-testid="revision-note-banner"><strong>Catatan Peninjau</strong><p>${escapeText(active.reviewNote)}</p></div>` : ""}
+        <section class="rb-card studio-identity">
+          <div class="studio-identity-form">
+          <h4>Identitas paket</h4>
+          ${editable ? "" : canManageDraft(active) ? `<p>Versi ini terkunci. Buat versi berikutnya untuk melanjutkan penyuntingan.</p>
+            <button type="button" class="primary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>` : "<p>Versi ini terkunci. Pemilik komunitas dapat membuat versi berikutnya.</p>"}
+          <div class="rb-grid-2">
+            <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
+            <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
+            <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
+            <div class="rb-field studio-price-field">
+              <label for="ed-meta-price"><span>Harga Paket (IDR)</span></label>
+              <input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? 'readonly aria-describedby="studio-community-price"' : ""}>
+              ${active.communitySlug ? '<small id="studio-community-price">Edisi komunitas tersedia gratis.</small>' : `<button type="button" class="studio-help-chip" popovertarget="st-price-popover">${studioUiIconSvg("info")}Panduan harga paket</button><div id="st-price-popover" popover="auto" class="studio-popover"><div class="studio-popover-head"><strong>Info harga</strong><button type="button" class="studio-tool studio-popover-close" popovertarget="st-price-popover" popovertargetaction="hide" aria-label="Tutup panduan harga">×</button></div><p>Setelah terbit, paket bisa dijual sekali beli di katalog.</p></div>`}
             </div>
-          </article>
+          </div>
+          <label class="rb-field"><span>Ringkasan Paket</span><textarea id="ed-meta-summary" rows="3" ${disabled}>
+${escapeText(active.pack.meta.summary)}</textarea></label>
+          ${editable ? `<div class="studio-form-save-row"><button type="button" class="secondary" data-action="save-draft" ${savingForm || busy ? "disabled" : ""}>Simpan</button></div>` : ""}
+          </div>
+          <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
+            <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
+            <article class="studio-preview-card">
+              <div class="studio-preview-art">${formatHeroCardSvg(active.format)}</div>
+              <div class="studio-preview-body">
+                <div class="studio-preview-top">
+                  <span class="rb-badge">${shapeBadge}</span>
+                  <span class="rb-badge studio-preview-price" data-preview-field="price">${escapeText(formatPriceLabel(active.pack.meta.priceIdr))}</span>
+                </div>
+                <strong class="studio-preview-title" data-preview-field="title">${escapeText(active.pack.meta.title)}</strong>
+                <p class="studio-preview-meta">
+                  <span data-preview-field="city">${escapeText(active.pack.meta.cityLabel)}</span> · oleh <span data-preview-field="byline">${escapeText(active.pack.meta.byline)}</span>
+                </p>
+                <p class="studio-preview-summary" data-preview-field="summary">${escapeText(active.pack.meta.summary || "Ringkasan singkat paket permainanmu.")}</p>
+              </div>
+            </article>
+          </section>
         </section>
-        <div class="studio-stage-actions">
-          ${editable ? `<button type="button" class="secondary" data-action="save-draft" ${savingForm || busy ? "disabled" : ""}>Simpan</button>` : ""}
-          <button type="button" class="primary" data-step="2">Peta &amp; Lokasi →</button>
-        </div>
-      </section>`;
+      </div>
+      <div class="studio-stage-actions">
+        <button type="button" class="primary" data-step="2">Peta &amp; Lokasi →</button>
+      </div>
+    </div>`;
   }
 
   function renderHomeEarningsCard(): string {
@@ -1855,10 +1882,16 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
     }
     const editable = isEditable(active);
-    if (isClaimStudioPack(active.pack)) {
-      return renderClaimStep3(active.pack, claimStep3, editable, statusMsg, savingForm || busy);
-    }
-    return renderSeekStep3(active.pack, seekStep3, editable, statusMsg, savingForm || busy);
+    const content = isClaimStudioPack(active.pack)
+      ? renderClaimStep3(active.pack, claimStep3, editable, statusMsg, savingForm || busy)
+      : renderSeekStep3(active.pack, seekStep3, editable, statusMsg, savingForm || busy);
+    return `<div class="studio-step-frame">
+      <div class="studio-step-scroll">${content}</div>
+      <div class="studio-stage-actions">
+        <button type="button" class="studio-tool" data-step="2">← Peta &amp; Lokasi</button>
+        <button type="button" class="primary" data-step="4">Validasi &amp; Ajukan →</button>
+      </div>
+    </div>`;
   }
 
   function renderValidationResult(): string {
@@ -1876,37 +1909,44 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const editable = isEditable(active);
     const pendingLocation = !step2.saved || !!step2.zoneEdit || !!step2.boundaryEdit;
     const validating = savingForm || busy || validationFeedback?.state === "pending";
-    return `<div class="studio-release-workspace" data-studio-slot="dry-run-panel">
-      <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
-        <div class="studio-release-heading"><div>
-          <h4 id="st-readiness-title">Kesiapan draf</h4>
-          <p>Periksa lokasi, aturan, dan kartu sebelum mengirim versi ini.</p>
+    return `<div class="studio-step-frame">
+      <div class="studio-step-scroll">
+        <div class="studio-release-workspace" data-studio-slot="dry-run-panel">
+          <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
+            <div class="studio-release-heading"><div>
+              <h4 id="st-readiness-title">Kesiapan draf</h4>
+              <p>Periksa lokasi, aturan, dan kartu sebelum mengirim versi ini.</p>
+            </div>
+            ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
+            </div>
+            ${renderValidationResult()}
+            <div data-studio-field-checklist></div>
+          </section>
+          <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
+            <section class="rb-card">
+              <h4>Uji permainan</h4>
+              <p>Simulasikan alur pemain dengan lokasi dan jam uji.</p>
+              <div class="studio-release-btn-stack">
+                <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
+                <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
+              </div>
+              ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
+            </section>
+            <section class="rb-card">
+              <h4>Tinjauan</h4>
+              <p>${pendingLocation ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
+              ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
+              ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
+            </section>
+          </aside>
+          <div class="studio-release-dryrun">${renderInteractiveDryRunPanel(active, dryRun)}</div>
+          ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         </div>
-        ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
-        </div>
-        ${renderValidationResult()}
-        <div data-studio-field-checklist></div>
-      </section>
-      <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
-        <section class="rb-card">
-          <h4>Uji permainan</h4>
-          <p>Simulasikan alur pemain dengan lokasi dan jam uji.</p>
-          <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
-          <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
-          ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
-        </section>
-        <section class="rb-card">
-          <h4>Tinjauan</h4>
-          <p>${pendingLocation ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
-          ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
-          ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
-        </section>
-      </aside>
-      ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
-      <div class="studio-stage-actions"><button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button></div>
-    </div>
-
-    ${renderInteractiveDryRunPanel(active, dryRun)}`;
+      </div>
+      <div class="studio-stage-actions">
+        <button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button>
+      </div>
+    </div>`;
   }
 
   function render() {
@@ -2544,6 +2584,11 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const editorShell = editor || Boolean(teamDraft && !authRequired);
     root.querySelector(".studio-shell")!.classList.toggle("studio-shell-editor", editorShell);
     root.querySelector(".studio-shell")!.classList.toggle("studio-shell-library", view !== "review" && !editorShell);
+    renderPreact(editorShell ? null : h(AccountChip, {
+      auth: authState,
+      onOpenAccount: () => openStudioAccount("open-account"),
+      onOpenAuth: () => openStudioAccount("open-auth"),
+    }), mastSlot);
     const headerSlot = root.querySelector<HTMLElement>("#st-header-slot")!;
     const stepperSlot = root.querySelector<HTMLElement>("#st-stepper-slot")!;
     const stepHeading = root.querySelector<HTMLElement>("#st-step-heading")!;
@@ -2558,38 +2603,47 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       editor: selected?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
     const saveInfo = editorSaveStatusInfo();
-    const showMoreMenu = !authRequired && view !== "review";
-
-    headerSlot.innerHTML = `<header class="studio-heading${view === "review" ? " rb-card" : ""}">
-      <div class="rb-actions studio-header-bar">
-        ${view === "home" ? '<button type="button" class="secondary" data-nav="back">‹ Katalog</button>'
-          : `<button type="button" class="secondary" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`}
-        ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
-        ${renderAccountChip(authState)}
-        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
-        ${showMoreMenu ? `<details class="studio-more-menu" data-testid="studio-more-menu">
-          <summary aria-label="Alat Lanjutan">⋯</summary>
-          <div class="studio-more-popover" role="menu">
-            ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
-            <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
-          </div>
-        </details>` : ""}
+    const backButton = view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
+      : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
+    const moreMenu = !authRequired && view !== "review" ? `<details class="studio-more-menu" data-testid="studio-more-menu">
+      <summary aria-label="Alat Lanjutan">⋯</summary>
+      <div class="studio-more-popover" role="menu">
+        ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
+        <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
       </div>
+    </details>` : "";
+    const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
+
+    headerSlot.innerHTML = editorShell ? `<header class="studio-heading">
       <div class="studio-titlebar">
+        ${backButton}
         <div class="studio-draft-ident">
           ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>`
             : teamDraft ? `<span class="studio-format-mark">${formatHeroCardSvg(teamDraft.format)}</span>` : ""}
-          <div><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
+          <div class="studio-ident-copy"><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
           ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}${active.communitySlug ? ` · ${escapeText(draftCommunity(active)?.name ?? active.communitySlug)}` : ""}</p>`
-            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(draftCommunity(teamDraft)?.name ?? teamDraft.communitySlug)}` : ""}</p>`
-            : view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}</div>
+            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(teamDraft.communitySlug)}` : ""}</p>` : ""}</div>
         </div>
+      </div>
+      <div class="rb-actions studio-header-bar">
         ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
         ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>`
           : teamDraft ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(teamDraft.status)}">${escapeText(statusLabel(teamDraft.status))}</span></div>` : ""}
+        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
+        ${renderAccountChip(authState)}
+        ${moreMenu}
       </div>
-      ${!editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : ""}
-    </header>`;
+      ${feedback}
+    </header>` : `<header class="page-header">
+      <h1 class="page-title" id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h1>
+      <div class="page-header-actions">
+        ${backButton}
+        ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
+        ${moreMenu}
+      </div>
+    </header>
+    ${view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}
+    ${feedback}`;
 
     if (!editor) {
       stepperSlot.innerHTML = "";
@@ -2658,12 +2712,25 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       ensureTransitCatalog();
       const editable = isEditable(active);
       const draftKey = `${active.packId}@${active.version}`;
+      const layersSlot = mapSlot.querySelector<HTMLElement>("#st-step2-layers");
+      const listSlot = mapSlot.querySelector<HTMLElement>("#st-step2-list");
       const topSlot = mapSlot.querySelector<HTMLElement>("#st-step2-top");
       const mapHost = mapSlot.querySelector<HTMLElement>("#st-map-host");
       const fallbackEl = mapSlot.querySelector<HTMLElement>("#st-map-fallback");
       const bottomSlot = mapSlot.querySelector<HTMLElement>("#st-step2-bottom");
 
-      if (topSlot && mapHost && fallbackEl && bottomSlot && studioMapKey === draftKey) {
+      if (layersSlot && listSlot && topSlot && mapHost && fallbackEl && bottomSlot && studioMapKey === draftKey) {
+        const editorEl = mapSlot.querySelector<HTMLElement>(".studio-map-editor");
+        const sourceEl = mapSlot.querySelector<HTMLElement>(".studio-map-source");
+        const sideEl = mapSlot.querySelector<HTMLElement>(".studio-map-side");
+        if (editorEl) {
+          editorEl.dataset.leftCollapsed = String(step2.leftRailCollapsed);
+          syncSplitWidths(editorEl);
+        }
+        if (sourceEl) sourceEl.dataset.collapsed = String(step2.leftRailCollapsed);
+        if (sideEl) sideEl.dataset.inspectorCollapsed = String(step2.inspectorCollapsed);
+        layersSlot.innerHTML = renderStep2Layers(active, step2);
+        listSlot.innerHTML = renderStep2RailList(active, step2);
         topSlot.innerHTML = renderStep2Top(step2, editable);
         bottomSlot.innerHTML = renderStep2Bottom(active, step2, editable, claimStep3);
         const sourceTabs = mapSlot.querySelector<HTMLElement>("#st-source-tabs")!;
@@ -2684,7 +2751,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             selectedTarget: ensureStep2Selection(active, step2),
             transitStations: buildTransitOverlayPins(active, step2),
             ...zoneMapOptions(),
-        ...boundaryMapOptions(),
+            ...boundaryMapOptions(),
             onToggleTransitStation: (stationId) => {
               void handleToggleTransitStation(stationId);
             },
@@ -2692,6 +2759,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             onMoveTarget: handleStep2MoveTarget,
             onMapClick: handleStep2MapClick,
           });
+          studioMapHandle?.resize();
         }
         return;
       }
@@ -2700,6 +2768,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       destroyStep2Map();
       studioMapKey = draftKey;
       mapSlot.innerHTML = renderStep2View(active, step2, editable, claimStep3);
+      syncSplitWidths(mapSlot.querySelector<HTMLElement>(".studio-map-editor"));
       restoreOpenAccordions(mapSlot);
       restoreMapFields();
       syncPoiDrawer(active);
@@ -3061,14 +3130,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>("button");
     if (!btn || busy || savingMap || savingForm) return;
     if (handleReviewButton(btn)) return;
-    if (btn.dataset.authAction) {
-      if (btn.dataset.authAction === "open-account" && authState?.authenticated) {
-        openAuthModal({ mode: "account" });
-      } else {
-        openStudioAuthModal();
-      }
-      return;
-    }
+    if (btn.dataset.authAction) return openStudioAccount(btn.dataset.authAction);
     if (btn.dataset.nav === "back") return onBack();
     if (btn.dataset.nav === "catalog") {
       history.pushState(null, "", "/catalog");
@@ -3292,9 +3354,26 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       focusField("[data-studio-point-heading]", "#st-current-step-heading");
       return;
     }
+    if (btn.dataset.mapAction === "open-points-drawer") {
+      step2.inspectorCollapsed = false;
+      step2.leftRailCollapsed = false;
+      step2.drawer = "points";
+      render();
+      root.querySelector<HTMLElement>("#st-point-search")?.focus();
+      return;
+    }
+    if (btn.dataset.mapAction === "toggle-left-rail") {
+      step2.leftRailCollapsed = !step2.leftRailCollapsed;
+      if (step2.leftRailCollapsed && step2.drawer) step2.drawer = null;
+      render();
+      studioMapHandle?.resize();
+      focusField('[data-map-action="toggle-left-rail"]');
+      return;
+    }
     if (btn.dataset.mapAction === "toggle-inspector") {
       step2.inspectorCollapsed = !step2.inspectorCollapsed;
       render();
+      studioMapHandle?.resize();
       focusField('[data-map-action="toggle-inspector"]');
       return;
     }
@@ -3351,6 +3430,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       step2.inspectorCollapsed = false;
       const drawer = btn.dataset.mapDrawer as NonNullable<Step2State["drawer"]>;
       step2.drawer = step2.drawer === drawer ? null : drawer;
+      if (step2.drawer) step2.leftRailCollapsed = false;
       if (step2.drawer === "osm-pois") step2.mapMode = "select";
       render();
       const focus = !step2.drawer ? `[data-map-drawer="${drawer}"]`
@@ -4497,6 +4577,89 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
   }, { signal });
 
+  function clampSplitWidth(side: "left" | "right", width: number, containerWidth: number): number {
+    const min = side === "left" ? 184 : 256;
+    const max = Math.min(side === "left" ? 360 : 480, Math.max(min, Math.floor(containerWidth * 0.42)));
+    return Math.round(Math.max(min, Math.min(max, width)));
+  }
+
+  root.addEventListener("pointerdown", (event) => {
+    const gutter = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-split-gutter]");
+    if (!gutter) return;
+    const side = gutter.dataset.splitGutter as "left" | "right" | undefined;
+    const editorEl = gutter.closest<HTMLElement>(".studio-map-editor");
+    if (!side || !editorEl || window.innerWidth < 731) return;
+    event.preventDefault();
+    if (side === "left" && step2.leftRailCollapsed) {
+      step2.leftRailCollapsed = false;
+      editorEl.dataset.leftCollapsed = "false";
+      const sourceEl = editorEl.querySelector<HTMLElement>(".studio-map-source");
+      if (sourceEl) sourceEl.dataset.collapsed = "false";
+    }
+    const rect = editorEl.getBoundingClientRect();
+    gutter.setPointerCapture(event.pointerId);
+    gutter.dataset.dragging = "true";
+    const onMove = (moveEvent: PointerEvent) => {
+      const nextWidth = side === "left" ? moveEvent.clientX - rect.left : rect.right - moveEvent.clientX;
+      const clamped = clampSplitWidth(side, nextWidth, rect.width);
+      if (side === "left") leftRailWidth = clamped;
+      else rightRailWidth = clamped;
+      syncSplitWidths(editorEl);
+      studioMapHandle?.resize();
+    };
+    const onUp = () => {
+      delete gutter.dataset.dragging;
+      gutter.removeEventListener("pointermove", onMove);
+      gutter.removeEventListener("pointerup", onUp);
+      gutter.removeEventListener("pointercancel", onUp);
+      studioMapHandle?.resize();
+    };
+    gutter.addEventListener("pointermove", onMove, { signal });
+    gutter.addEventListener("pointerup", onUp, { signal });
+    gutter.addEventListener("pointercancel", onUp, { signal });
+  }, { signal });
+
+  root.addEventListener("dblclick", (event) => {
+    const gutter = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-split-gutter]");
+    if (!gutter) return;
+    const side = gutter.dataset.splitGutter as "left" | "right" | undefined;
+    const editorEl = gutter.closest<HTMLElement>(".studio-map-editor");
+    if (!side || !editorEl) return;
+    if (side === "left") leftRailWidth = null;
+    else rightRailWidth = null;
+    syncSplitWidths(editorEl);
+    studioMapHandle?.resize();
+  }, { signal });
+
+  root.addEventListener("keydown", (event) => {
+    const gutter = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-split-gutter]");
+    if (!gutter || (event.key !== "ArrowLeft" && event.key !== "ArrowRight" && event.key !== "Home")) return;
+    const side = gutter.dataset.splitGutter as "left" | "right" | undefined;
+    const editorEl = gutter.closest<HTMLElement>(".studio-map-editor");
+    if (!side || !editorEl || window.innerWidth < 731) return;
+    event.preventDefault();
+    if (event.key === "Home") {
+      if (side === "left") leftRailWidth = null;
+      else rightRailWidth = null;
+      syncSplitWidths(editorEl);
+      studioMapHandle?.resize();
+      return;
+    }
+    const panel = editorEl.querySelector<HTMLElement>(side === "left" ? ".studio-map-source" : ".studio-map-side");
+    const currentWidth = panel?.getBoundingClientRect().width ?? (side === "left" ? 236 : 312);
+    const delta = event.key === "ArrowRight" ? 24 : -24;
+    const nextWidth = side === "left" ? currentWidth + delta : currentWidth - delta;
+    const clamped = clampSplitWidth(side, nextWidth, editorEl.getBoundingClientRect().width);
+    if (side === "left") {
+      step2.leftRailCollapsed = false;
+      leftRailWidth = clamped;
+    } else {
+      rightRailWidth = clamped;
+    }
+    syncSplitWidths(editorEl);
+    studioMapHandle?.resize();
+  }, { signal });
+
   onAuthChange((next) => {
     const accountChanged = next.user?.userId !== authState?.user?.userId;
     if (accountChanged) {
@@ -4532,6 +4695,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   void refresh();
   return () => {
     lifetime.abort();
+    renderPreact(null, mastSlot);
     destroyFieldPlaytests();
     destroyAssistant();
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();

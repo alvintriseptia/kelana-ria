@@ -36,6 +36,12 @@
   color: #103a32;
 }
 
+.lobby-invite-top > button {
+  padding: 8px 12px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .lobby-invite-actions {
   display: flex;
   flex-wrap: wrap;
@@ -43,8 +49,11 @@
 }
 
 .lobby-invite-actions > button {
-  flex: 1 1 130px;
+  flex: 1 1 155px;
   min-height: 44px;
+  padding: 8px 12px;
+  white-space: nowrap;
+  justify-content: center;
 }
 
 .lobby-invite-url-row {
@@ -332,8 +341,11 @@
 }
 
 .lobby-dialog-actions > button {
-  flex: 1 1 130px;
+  flex: 1 1 155px;
   min-height: 44px;
+  padding: 8px 12px;
   border-radius: 10px;
   font-weight: 800;
+  white-space: nowrap;
+  justify-content: center;
 }

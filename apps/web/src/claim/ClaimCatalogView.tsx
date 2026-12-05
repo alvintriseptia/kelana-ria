@@ -1,4 +1,5 @@
 import type { RulebookEntitlementSummary } from "@kelana-ria/contracts";
+import { PageHeader } from "../ui/PageHeader";
 import { ClaimSlotAlert } from "./ClaimShared";
 import {
   claimPrimitiveLabel,
@@ -52,20 +53,19 @@ export function ClaimCatalogView({
 }) {
   return (
     <section class="rb-shell" aria-label="Katalog Claim the City">
+      <PageHeader title="Claim the City (1–6 Pemain)" actions={<>
+        <button type="button" class="secondary" data-nav="studio" onClick={onOpenStudio}>
+          Buka Studio Kreator
+        </button>
+        <button type="button" class="secondary" data-nav="back" onClick={onBack}>
+          Kembali ke Katalog
+        </button>
+      </>} />
       <div class="rb-card">
-        <h2>Claim the City (1–6 Pemain)</h2>
         <p>
           Rebut wilayah lewat Klaim, Kunci, dan Rebut landmark. Selesaikan tantangan di lokasi dan
           pakai kartu untuk balik keadaan.
         </p>
-        <div class="rb-actions">
-          <button type="button" class="secondary" data-nav="studio" onClick={onOpenStudio}>
-            Buka Studio Kreator
-          </button>
-          <button type="button" class="secondary" data-nav="back" onClick={onBack}>
-            Kembali ke Katalog
-          </button>
-        </div>
         {statusMsg && <p role="status">{statusMsg}</p>}
         <ClaimSlotAlert error={inlineError} slot="catalog" />
       </div>

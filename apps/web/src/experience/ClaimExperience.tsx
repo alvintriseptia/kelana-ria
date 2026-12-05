@@ -3,6 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef } from "preact/hooks";
 import type { ClaimTeamStanding } from "@kelana-ria/contracts";
 import { GameFxOverlay, type GameFxController } from "../game-fx-overlay";
 import { animateSheetIn, attachPress } from "../game-motion";
+import { RollingNumber } from "../ui/RollingNumber";
 import { MissionPanel, type MissionState, type MissionView } from "./MissionPanel";
 import "./experience.css";
 
@@ -39,11 +40,13 @@ export function ContextScore({ own, leader, onStandings }: {
       </span>
       {own.standing?.ownedLandmarks !== undefined && (
         <span class="exp-metric">
-          <b>{own.standing.ownedLandmarks}</b> landmark
+          <b><RollingNumber value={own.standing.ownedLandmarks} /></b> landmark
         </span>
       )}
       {own.standing?.rank !== undefined && (
-        <span class="exp-rank" aria-label={"Peringkat " + own.standing.rank}>#{own.standing.rank}</span>
+        <span class="exp-rank" aria-label={"Peringkat " + own.standing.rank}>
+          <RollingNumber value={own.standing.rank} prefix="#" />
+        </span>
       )}
       {leader && <span class="exp-leader">{leader}</span>}
       <span class="exp-score-link">Skor <span aria-hidden="true">›</span></span>

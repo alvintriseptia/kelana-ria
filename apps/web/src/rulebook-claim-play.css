@@ -1,11 +1,10 @@
-.cg-lobby-head, .cg-section-title, .cg-map-status, .cg-drawer-bar {
+.cg-section-title, .cg-map-status, .cg-drawer-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.cg-lobby-head .sg-room-menu { margin-left: auto; }
-.cg-lobby-head .sg-quiet { border: 1px solid #8cab9d; color: #122f29; background: #f6fbf7; }
+.page-header .qg-header-tools .sg-quiet { border: 1px solid #8cab9d; color: #122f29; background: #f6fbf7; }
 .cg-invite a { display: block; overflow-wrap: anywhere; }
 .cg-game [hidden] { display: none; }
 .cg-game .gfx-banner-stack { top: calc(max(12px, env(safe-area-inset-top)) + 168px); }

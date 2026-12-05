@@ -635,28 +635,17 @@ export function ClaimLandmarkDetail({
   const lm = room.landmarks.find((item) => item.landmarkId === selectedId);
 
   if (!lm || !meta) {
-    if (mapFailed) {
-      return (
-        <>
-          <div class="cg-section-title">
-            <h2>Tantangan</h2>
-          </div>
-          <p>Pilih landmark di daftar untuk melihat status dan check-in.</p>
-        </>
-      );
-    }
     return (
-      <ClaimLandmarkList
-        payload={payload}
-        selectedId={selectedId}
-        selfFix={selfFix}
-        liveLocationStatus={liveLocationStatus}
-        landmarkSort={landmarkSort}
-        busy={busy}
-        onSortChange={onSortChange}
-        onEnableLocation={onEnableLocation}
-        onSelectLandmark={onSelectLandmark}
-      />
+      <>
+        <div class="cg-section-title">
+          <h2>Tantangan</h2>
+        </div>
+        <p>
+          {mapFailed
+            ? "Pilih landmark di daftar untuk melihat status dan check-in."
+            : "Pilih landmark di peta untuk melihat status dan check-in."}
+        </p>
+      </>
     );
   }
 

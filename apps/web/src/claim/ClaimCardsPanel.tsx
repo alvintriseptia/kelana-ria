@@ -27,7 +27,7 @@ function ClaimRewardChoices({ offer, busy, canDeal, onPresented, onChoose }: {
             <RewardDrawCard key={item.instanceId} index={index} deal={deal} sourcePanel="cards"
               selected={selected === item.instanceId} onPresented={onPresented}>
               <div class="sg-reward-entry">
-                <button type="button" class="sg-reward-card" data-action="select-claim-reward"
+                <button type="button" class="sg-reward-card" data-augmented-ui="tl-clip br-clip border" data-action="select-claim-reward"
                   data-instance={item.instanceId} aria-pressed={selected === item.instanceId}
                   disabled={busy} onClick={() => select(selected === item.instanceId ? "" : item.instanceId)}>
                   <span class={`sg-reward-art cg-art-${art}`} aria-hidden="true" />
@@ -110,6 +110,7 @@ export function ClaimCardsPanel({
                   key={item.instanceId}
                   type="button"
                   class="cg-tactic"
+                  data-augmented-ui="tl-clip br-clip border"
                   data-action="select-card"
                   data-instance={item.instanceId}
                   disabled={busy}

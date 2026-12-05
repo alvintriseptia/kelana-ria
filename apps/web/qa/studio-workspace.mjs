@@ -88,6 +88,7 @@ try {
       const formatMeasurements = { entryBytes, navigationMs: {} };
       measurements.formats[tag] = formatMeasurements;
       const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
+      const stageActionBars = new Map();
       let canvas;
       if (tag === "claim" && !baseline) {
         await page.route("**/api/transit/jakarta", route => route.fulfill({
@@ -120,6 +121,17 @@ try {
           if (!baseline) {
             assert.ok(await page.locator("#st-current-step-heading").isVisible());
             await inspectViewport(page, `${tag} step ${number} at ${viewport.width}`);
+            if (viewport.width >= 731) {
+              const bar = await page.locator(".studio-stage-actions:visible").boundingBox();
+              assert.ok(bar, `Visible .studio-stage-actions required on ${tag} step ${number} at ${viewport.width}`);
+              const prevBtn = number > 1 ? await page.locator(".studio-stage-actions:visible > button:not(.primary)").first().boundingBox() : null;
+              const nextBtn = number < 4 ? await page.locator(".studio-stage-actions:visible > button.primary").first().boundingBox() : null;
+              if (prevBtn) assert.ok(Math.abs(prevBtn.x - bar.x) < 2, `Prev step button should align left on ${tag} step ${number} at ${viewport.width}`);
+              if (nextBtn) assert.ok(Math.abs((nextBtn.x + nextBtn.width) - (bar.x + bar.width)) < 2, `Next step button should align right on ${tag} step ${number} at ${viewport.width}`);
+              const byWidth = stageActionBars.get(viewport.width) ?? {};
+              byWidth[number] = bar;
+              stageActionBars.set(viewport.width, byWidth);
+            }
             if (number === 2) {
               assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")));
               if (viewport.width >= 731) {
@@ -137,10 +149,41 @@ try {
       }
 
       if (baseline) continue;
+      for (const [width, bars] of stageActionBars) {
+        const ref = bars[2];
+        for (const stepNum of [1, 3, 4]) {
+          const cur = bars[stepNum];
+          assert.ok(Math.abs(cur.y - ref.y) <= 2, `Step ${stepNum} actions y (${cur.y}) should match Step 2 (${ref.y}) on ${tag} at ${width}`);
+          assert.ok(Math.abs(cur.x - ref.x) <= 2, `Step ${stepNum} actions x (${cur.x}) should match Step 2 (${ref.x}) on ${tag} at ${width}`);
+          assert.ok(Math.abs(cur.width - ref.width) <= 2, `Step ${stepNum} actions width (${cur.width}) should match Step 2 (${ref.width}) on ${tag} at ${width}`);
+        }
+      }
       await step(2).press("Enter");
       assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")),
         "The same MapLibre canvas must survive other steps and returning after validation");
       formatMeasurements.retainedCanvasAfterValidation = true;
+      await page.setViewportSize(viewports[0]);
+      const mapBeforeCollapse = await page.locator(".studio-map-board").boundingBox();
+      await page.locator('[data-map-action="toggle-left-rail"]').press("Enter");
+      assert.equal(await page.locator('[data-map-action="toggle-left-rail"]').getAttribute("aria-expanded"), "false");
+      const mapAfterCollapse = await page.locator(".studio-map-board").boundingBox();
+      assert.ok(mapAfterCollapse.width > mapBeforeCollapse.width + 80, "Collapsing left rail should expand map canvas");
+      assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")),
+        "Collapsing left rail must preserve the mounted MapLibre canvas");
+      await page.locator('[data-map-action="toggle-left-rail"]').press("Enter");
+      const leftGutter = page.locator('[data-split-gutter="left"]');
+      const leftBeforeResize = await page.locator(".studio-map-source").boundingBox();
+      await leftGutter.focus();
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowRight");
+      const leftAfterResize = await page.locator(".studio-map-source").boundingBox();
+      assert.ok(leftAfterResize.width > leftBeforeResize.width + 20, "Keyboard splitter resize should widen left rail");
+      await page.keyboard.press("Home");
+      await page.locator('[popovertarget="st-map-legend"]').first().click();
+      await page.locator("#st-map-legend:popover-open").waitFor();
+      await page.keyboard.press("Escape");
+      await page.locator("#st-map-legend").waitFor({ state: "hidden" });
+      await page.setViewportSize(viewports[5]);
       const transit = page.getByRole("button", { name: "Transit Jakarta", exact: true });
       const poi = page.locator('[data-map-drawer="osm-pois"]');
       await transit.press("Enter");

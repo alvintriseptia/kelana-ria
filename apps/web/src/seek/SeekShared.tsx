@@ -8,9 +8,9 @@ import { formatRelativeAge, freshnessBucket } from "../room-activity";
 import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { InlineAlert } from "../ui/InlineAlert";
+import { RollingClock } from "../ui/RollingNumber";
 import {
   cardCategoryLabels,
-  clockText,
   curseBlockerLabel,
   curseClearLabel,
   destructiveExitSpec,
@@ -56,13 +56,19 @@ export function SeekDeadline({
   className?: string;
   ariaLabel?: string;
 }) {
+  const remainingSeconds = Math.max(0, Math.ceil((deadline - (clockNowSig?.value ?? now ?? deadline)) / 1000));
   return (
     <span
       class={className}
       aria-label={ariaLabel}
       data-deadline={String(deadline)}
     >
-      {clockText(deadline - (clockNowSig?.value ?? now ?? deadline))}
+      <RollingClock
+        seconds={remainingSeconds}
+        autoHours={false}
+        padMinutes={false}
+        animated={Boolean(clockNowSig)}
+      />
     </span>
   );
 }
@@ -134,12 +140,21 @@ export function SeekRewardCard({
     </>
   );
 
+  const augShape =
+    card.category === "curse"
+      ? "tl-clip tr-clip bl-clip br-clip border"
+      : card.category === "time_bonus"
+        ? "tr-clip bl-clip border"
+        : "tl-clip br-clip border";
+
   return (
     <div class="sg-reward-entry">
       {action ? (
         <button
           type="button"
           class="sg-reward-card"
+          data-augmented-ui={augShape}
+          data-card-category={card.category}
           data-action={action}
           data-instance={card.instanceId}
           data-primitive={primitive}
@@ -150,7 +165,7 @@ export function SeekRewardCard({
           {content}
         </button>
       ) : (
-        <article class="sg-reward-card">{content}</article>
+        <article class="sg-reward-card" data-augmented-ui={augShape} data-card-category={card.category}>{content}</article>
       )}
       <CardInfo title={card.title} description={card.description} rules={seekCardRules(card.effect)} />
     </div>
@@ -212,7 +227,7 @@ export function SeekRoomMenu({
   };
 
   return (
-    <details ref={detailsRef} class="sg-room-menu">
+    <details ref={detailsRef} class={`sg-room-menu${payload.room.phase === "lobby" ? " player-lobby-menu" : ""}`}>
       <summary class="sg-quiet" aria-label="Menu permainan" title="Menu permainan">
         <span aria-hidden="true">⋯</span>
       </summary>
@@ -230,11 +245,11 @@ export function SeekRoomMenu({
           data-testid="menu-quick-guide-btn"
           disabled={busy}
           onClick={() => {
-            closeMenu();
+            closeMenu(payload.room.phase === "lobby");
             onOpenQuickGuide();
           }}
         >
-          ? Panduan
+          {payload.room.phase === "lobby" ? "Panduan" : "? Panduan"}
         </button>
         {board && (
           <button
@@ -280,7 +295,7 @@ export function SeekRoomMenu({
             data-testid="menu-leave-btn"
             disabled={busy}
             onClick={() => {
-              closeMenu();
+              closeMenu(payload.room.phase === "lobby");
               onConfirmLeave();
             }}
           >

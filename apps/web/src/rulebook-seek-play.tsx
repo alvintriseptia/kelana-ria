@@ -82,6 +82,7 @@ import { PhaseCueStrip } from "./ui/PhaseCueStrip";
 import { RestoreRulebookRoom } from "./ui/RestoreRulebookRoom";
 import "./rulebook-seek-play.css";
 import "./ui/player-board.css";
+import "./ui/game-frames.css";
 
 function isConfirmedClue({ status }: SeekEngineQuestion) {
   return status === "answered" || status === "timeout";
@@ -2851,7 +2852,13 @@ function SeekActiveGame({
             />
           )}
 
-          <SeekDockSheet panel={panel} open={showSheet}>
+          <SeekDockSheet
+            panel={panel}
+            open={showSheet}
+            locked={busy || !panel}
+            accentColor={isHider ? "#104a40" : "#122b56"}
+            onClose={panel ? () => ctrl.handleTogglePanel(panel) : undefined}
+          >
               {activeScreenAlert && (
                 <InlineAlert message={activeScreenAlert.message} tone={activeScreenAlert.tone} />
               )}
@@ -3198,14 +3205,13 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
         onCancelName={ctrl.handleCancelName}
         onMoveTurn={ctrl.handleMoveTurn}
         onShuffleTurns={ctrl.handleShuffleTurns}
-        onStartCheckIn={() => {
-          void ctrl.runGuardedAction("sim-start-checkin", "lobby-checkin", undefined, async () => {
+        onStartCheckIn={() =>
+          ctrl.runGuardedAction("sim-start-checkin", "lobby-checkin", undefined, async () => {
             await ctrl.postRoomAction({
               type: "check-in-start",
               fix: await ctrl.locationFix(live.room.turnStartPoint),
             });
-          });
-        }}
+          })}
         onMarkReady={() => {
           void ctrl.runGuardedAction("mark-ready", "lobby", undefined, async () => {
             await ctrl.postRoomAction({ type: "ready", ready: true });

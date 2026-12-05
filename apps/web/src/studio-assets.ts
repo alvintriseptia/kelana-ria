@@ -98,6 +98,50 @@ export function stepIconSvg(step: StudioStep): string {
   return icons[step];
 }
 
+export type StudioUiIcon =
+  | "landmark"
+  | "station"
+  | "zone"
+  | "poi"
+  | "start"
+  | "boundary"
+  | "transit"
+  | "curate"
+  | "search"
+  | "recenter"
+  | "undo"
+  | "cursor"
+  | "plus-pin"
+  | "legend"
+  | "panel-left"
+  | "panel-right"
+  | "sparkle"
+  | "info";
+
+export function studioUiIconSvg(kind: StudioUiIcon): string {
+  const paths: Record<StudioUiIcon, string> = {
+    landmark: `<path d="M10 3.2 16.2 10 10 16.8 3.8 10Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="10" cy="10" r="1.8" fill="currentColor"/>`,
+    station: `<rect x="4.5" y="3.5" width="11" height="11.5" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 12h.01M12.5 12h.01M6.5 17l1.5-2M13.5 17 12 15M4.5 9h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
+    zone: `<path d="M4.5 6.5 10 3.5l5.5 3v7L10 16.5l-5.5-3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>`,
+    poi: `<circle cx="10" cy="8.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 17s5-4.3 5-8.5a5 5 0 1 0-10 0c0 4.2 5 8.5 5 8.5Z" fill="none" stroke="currentColor" stroke-width="1.6"/>`,
+    start: `<circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8 13 2-6 2 6M8.7 11.2h2.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    boundary: `<path d="M4 5.5 11.5 3.5 16.5 9 13 16 4.5 14Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-dasharray="2.6 1.8" stroke-linejoin="round"/><circle cx="4" cy="5.5" r="1.4" fill="currentColor"/><circle cx="16.5" cy="9" r="1.4" fill="currentColor"/><circle cx="4.5" cy="14" r="1.4" fill="currentColor"/>`,
+    transit: `<rect x="3.5" y="4.5" width="13" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3.5 9.5h13M7 13h2M11 13h2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
+    curate: `<circle cx="9.2" cy="9.2" r="5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m13 13 3.5 3.5M9.2 7v4.4M7 9.2h4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
+    search: `<circle cx="9" cy="9" r="5.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 3.6 3.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+    recenter: `<circle cx="10" cy="10" r="4.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 2.8v2.4M10 14.8v2.4M2.8 10h2.4M14.8 10h2.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>`,
+    undo: `<path d="M6.2 7.5H12a4 4 0 1 1 0 8H8.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M8.5 5 5.5 7.5 8.5 10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
+    cursor: `<path d="m5 3.5 10 5.7-4.5 1.4-2.1 4.4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>`,
+    "plus-pin": `<path d="M10 16.5s4.6-4.1 4.6-8a4.6 4.6 0 1 0-9.2 0c0 3.9 4.6 8 4.6 8Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 6.2v4.4M7.8 8.4h4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
+    legend: `<circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 9.2v4.2M10 6.8h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+    "panel-left": `<rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 4v12" stroke="currentColor" stroke-width="1.7"/>`,
+    "panel-right": `<rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4v12" stroke="currentColor" stroke-width="1.7"/>`,
+    sparkle: `<path d="M10 2.5 11.7 7.3 16.5 9 11.7 10.7 10 15.5 8.3 10.7 3.5 9 8.3 7.3Z" fill="currentColor"/>`,
+    info: `<circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 9.2v4.1M10 6.7h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
+  };
+  return `<svg class="st-ui-ico" viewBox="0 0 20 20" aria-hidden="true">${paths[kind]}</svg>`;
+}
+
 export function mapPinIconSvg(
   kind: "start" | "mrt" | "lrt" | "krl" | "transjakarta" | "poi" | "zone",
 ): string {

@@ -15,6 +15,7 @@
     "jsxImportSource": "preact",
     "resolveJsonModule": true,
     "allowUmdGlobalAccess": true,
+    "skipLibCheck": true,
     "types": [
       "vite/client",
       "geojson"

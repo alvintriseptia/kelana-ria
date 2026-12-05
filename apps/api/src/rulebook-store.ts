@@ -918,14 +918,15 @@ export function rulebookStore(
   }
   function publicClaimEdition({ packId, version }: { packId: string; version: number }) {
     const record = getRecord(packId, version);
-    const inviteEnabled = packId === "official-jakarta-edition";
+    const invitePolicy = packId === "official-jakarta-edition" ? "flexible" as const
+      : packId === "official-rediscover-blok-m" ? "edition-capacity" as const : undefined;
     if (record?.isOfficial && record.status === "published" && record.pack.meta.priceIdr === 0 &&
         isClaimTeamRulebook(record.pack) && record.reviewNote?.startsWith("official-release:")) {
-      return { pack: record.pack, snapshot: record.snapshot, inviteEnabled };
+      return { pack: record.pack, snapshot: record.snapshot, invitePolicy };
     }
     const bundled = bundledClaimEditions.get(packId);
     if (record?.status !== "paused" && bundled?.version === version && isClaimTeamRulebook(bundled.pack)) {
-      return { pack: bundled.pack, snapshot: bundled.snapshot, inviteEnabled, bundledOnly: true as const };
+      return { pack: bundled.pack, snapshot: bundled.snapshot, invitePolicy, bundledOnly: true as const };
     }
   }
 
@@ -1219,7 +1220,7 @@ export function rulebookStore(
       })
       .map(r => {
         const listing = r.format === "claim-the-city" ? toPublicClaimListing(r) : toPublicSeekListing(r);
-        if (listing.format === "claim-the-city" && publicClaimEdition(r)?.inviteEnabled) listing.inviteLobby = true;
+        if (listing.format === "claim-the-city" && publicClaimEdition(r)?.invitePolicy) listing.inviteLobby = true;
         if (!r.communitySlug) return listing;
         if (!brands.has(r.communitySlug)) brands.set(r.communitySlug, communities.publicBrand(r.communitySlug));
         const brand = brands.get(r.communitySlug);

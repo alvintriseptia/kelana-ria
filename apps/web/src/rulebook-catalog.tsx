@@ -38,6 +38,7 @@ import { mountPwaInstallPrompt } from "./pwa-install";
 import { questionRepeatRules } from "./seek/types";
 import { AccountChip } from "./ui/AccountChip";
 import { InlineAlert } from "./ui/InlineAlert";
+import { PageHeader } from "./ui/PageHeader";
 import { mountPreact } from "./ui/mount";
 import {
   CatalogListings, EditionCover, EditionFacts, EditionNameplate, catalogBackHref, catalogLink,
@@ -244,6 +245,7 @@ type CheckoutReply = {
   entitlement?: RulebookEntitlementSummary;
 };
 type Options = {
+  mastSlot: HTMLElement;
   navigate: (href: string, fromArenaListing?: boolean) => void;
   openRoom: (format: RulebookFormat, code: string) => void;
   openStudio: () => void;
@@ -905,6 +907,37 @@ function CatalogApp({
       ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
     });
 
+  function openStudio() {
+    if (authSig.value && !authSig.value.authenticated) {
+      openAuthModal({
+        reason: "Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator.",
+        ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
+        onSignedIn: () => {
+          if (!signal.aborted) options.openStudio();
+        },
+      });
+      return;
+    }
+    options.openStudio();
+  }
+
+  useLayoutEffect(() => {
+    function CatalogMastActions() {
+      return (
+        <>
+          {!pack && !previewPack && !communityBrowser && (
+            <button type="button" id="chooser-studio" class="mast-nav-link" onClick={openStudio}>
+              Studio Kreator
+            </button>
+          )}
+          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
+        </>
+      );
+    }
+
+    return mountPreact(options.mastSlot, () => <CatalogMastActions />);
+  }, []);
+
   async function createInviteRoom(item: Edition, accountId: string) {
     if (signal.aborted || busySig.value) return;
     const storageKey = `kelana-claim-invite:${item.packId}:${item.version}:${accountId}`;
@@ -971,11 +1004,7 @@ function CatalogApp({
     if (!authSig.value?.authenticated) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-denied">
-          <div class="catalog-top">
-            {backLink}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
-          <h1>Pratinjau privat lokal</h1>
+          <PageHeader title="Pratinjau privat lokal" actions={backLink} />
           <InlineAlert
             message="Pratinjau kandidat privat hanya tersedia untuk akun penyelenggara lokal yang berwenang."
             tone="warn"
@@ -992,11 +1021,7 @@ function CatalogApp({
     if (!selectedPreview) {
       return (
         <article class="cat-detail" data-testid="catalog-preview-unavailable">
-          <div class="catalog-top">
-            {backLink}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
-          <h1>Pratinjau privat lokal</h1>
+          <PageHeader title="Pratinjau privat lokal" actions={backLink} />
           {loadingSig.value || previewsLoadingSig.value || !previewsCheckedSig.value ? (
             <p role="status">Memuat pratinjau privat…</p>
           ) : (
@@ -1031,10 +1056,7 @@ function CatalogApp({
 
     return (
       <article class="cat-detail" aria-label="Detail pratinjau kandidat privat" data-testid="catalog-preview-detail">
-        <div class="catalog-top">
-          {backLink}
-          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-        </div>
+        <PageHeader title={editionTitle(selectedPreview)} actions={backLink} />
         <div class="cat-cover cat-hero claim-the-city cat-preview-hero">
           <div class="cat-hero-copy">
             <div class="cat-hero-badges">
@@ -1045,7 +1067,6 @@ function CatalogApp({
                 {selectedPreview.unverifiedLabel}
               </span>
             </div>
-            <h1>{editionTitle(selectedPreview)}</h1>
             <p>{selectedPreview.cityLabel}</p>
           </div>
         </div>
@@ -1170,8 +1191,7 @@ function CatalogApp({
     if (!item) {
       return (
         <article class="cat-detail">
-          {backLink}
-          <h1>Edisi permainan</h1>
+          <PageHeader title="Edisi permainan" actions={backLink} />
           {loadingSig.value ? (
             <p role="status">Memuat edisi…</p>
           ) : (
@@ -1202,14 +1222,11 @@ function CatalogApp({
 
     return (
       <article class="cat-detail arena-detail" aria-label="Detail edisi">
-        <div class="catalog-top">
+        <PageHeader title={editionTitle(item)} actions={<>
           {backLink}
-          <div class="catalog-links">
-            {item.format === "claim-the-city" && item.inviteLobby &&
-              <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
-            <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          </div>
-        </div>
+          {item.format === "claim-the-city" && item.inviteLobby &&
+            <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
+        </>} />
 
         <div class="arena-detail-hero">
           <EditionCover item={item} detail />
@@ -1346,19 +1363,17 @@ function CatalogApp({
   }
 
   const editions = catalogSig.value?.editions;
+  const privatePreviews = previewsSig.value.filter(preview => !editions?.some(item =>
+    item.format === "claim-the-city" && item.packId === preview.packId && item.version === preview.version && item.inviteLobby));
   return (
     <>
-      <div class="catalog-top">
-        <div class="arena-heading">
+      <PageHeader id="arena-heading" title={communityBrowser ? "Edisi komunitas" : "Arena"} actions={<>
           {communityBrowser && <a class="cat-back" href={params.has("format") ?
             `/catalog?${new URLSearchParams({ format: params.get("format")! })}` : "/catalog"}
             onClick={event => catalogLink(event, href => {
               if (history.state?.fromArenaListing) history.back();
               else options.navigate(href);
             })}>‹ Kembali ke Arena</a>}
-          <h1 id="arena-heading" tabIndex={-1}>{communityBrowser ? "Edisi komunitas" : "Arena"}</h1>
-        </div>
-        <div class="catalog-links">
           <button
             type="button"
             class="secondary"
@@ -1371,30 +1386,7 @@ function CatalogApp({
           {!communityBrowser && <a class="cat-link" href="/?recaps=1">
             Riwayat pertandingan
           </a>}
-          <AccountChip auth={authSig.value} onOpenAccount={openAccount} onOpenAuth={openSignIn} />
-          {!communityBrowser && <button
-            type="button"
-            id="chooser-studio"
-            class="secondary"
-            data-cat-action="studio"
-            onClick={() => {
-              if (authSig.value && !authSig.value.authenticated) {
-                openAuthModal({
-                  reason: "Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator.",
-                  ownedCount: catalogSig.value?.ownedPackIds?.length ?? 0,
-                  onSignedIn: () => {
-                    if (!signal.aborted) options.openStudio();
-                  },
-                });
-                return;
-              }
-              options.openStudio();
-            }}
-          >
-            Studio Kreator
-          </button>}
-        </div>
-      </div>
+      </>} />
 
       {!communityBrowser && activeRoomSig.value && (
         <ResumeRoomBanner
@@ -1436,7 +1428,7 @@ function CatalogApp({
         alert={inlineErrorSig.value && <InlineAlert message={inlineErrorSig.value.message} tone={inlineErrorSig.value.tone} />}
       />
 
-      {!communityBrowser && previewsSig.value.length > 0 && (
+      {!communityBrowser && privatePreviews.length > 0 && (
         <section
           class="catalog-group cat-private-previews"
           aria-labelledby="catalog-private-previews"
@@ -1454,7 +1446,7 @@ function CatalogApp({
             </p>
           </div>
           <div class="catalog-grid">
-            {previewsSig.value.map((preview) => {
+            {privatePreviews.map((preview) => {
               const href = previewHref(preview);
               const travelText = formatTransitModes(preview.allowedTransitModes);
               return (

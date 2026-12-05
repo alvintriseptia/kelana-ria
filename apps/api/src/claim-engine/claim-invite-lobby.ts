@@ -4,15 +4,23 @@ import type { ClaimTeamLobbyState } from "./claim-team-lobby.js";
 
 type Player = { id: string; name: string };
 type Team = { teamId: string; name: string; captainId: string | null; ready: boolean; players: Player[] };
-export type ClaimInviteLobby = { code: string; nextTeam: number; teams: Team[]; addRequests: { id: string; name: string }[] };
+type Capacity = Pick<ClaimTeamRules, "maxTeams" | "maxTeamSize">;
+export type ClaimInviteLobby = {
+  code: string;
+  nextTeam: number;
+  teams: Team[];
+  addRequests: { id: string; name: string }[];
+  capacity?: Capacity;
+};
 type Minimums = Pick<ClaimTeamRules, "minTeams" | "minTeamSize">;
 
 function defaultTeam(number: number): Team {
   return { teamId: `team-${number}`, name: `Tim ${number}`, captainId: null, ready: false, players: [] };
 }
 
-export function createClaimInviteLobby(code: string, minTeams: number): ClaimInviteLobby {
-  return { code, nextTeam: minTeams + 1, teams: Array.from({ length: minTeams }, (_, i) => defaultTeam(i + 1)), addRequests: [] };
+export function createClaimInviteLobby(code: string, minTeams: number, capacity?: Capacity): ClaimInviteLobby {
+  return { code, nextTeam: minTeams + 1, teams: Array.from({ length: minTeams }, (_, i) => defaultTeam(i + 1)),
+    addRequests: [], ...(capacity && { capacity }) };
 }
 
 export function invitePlayerId(roomId: string, credential: string) {
@@ -31,7 +39,7 @@ export const findInviteTeam = (lobby: ClaimInviteLobby, playerId: string) =>
   lobby.teams.find(team => team.players.some(player => player.id === playerId));
 
 export function invitation(lobby: ClaimInviteLobby, key: Omit<ClaimRoomInvitation, "teams">): ClaimRoomInvitation {
-  return { ...key, teams: lobby.teams.map(summary) };
+  return { ...key, teams: lobby.teams.map(summary), ...(lobby.capacity && { maxTeamSize: lobby.capacity.maxTeamSize }) };
 }
 
 export function inviteLobbyView(lobby: ClaimInviteLobby, key: Pick<ClaimTeamLobbyView, "packId" | "version">,
@@ -50,14 +58,15 @@ export function inviteLobbyView(lobby: ClaimInviteLobby, key: Pick<ClaimTeamLobb
   const teamNames = new Map(lobby.teams.map(team => [team.teamId, team.name]));
   return { ...view, teams: view.teams.map(team => ({ ...team, name: teamNames.get(team.teamId) })),
     invite: { code: lobby.code, title, minTeams: rules.minTeams, minTeamSize: rules.minTeamSize,
-    names, playerId: own ? actor : null } };
+    names, playerId: own ? actor : null, ...lobby.capacity } };
 }
 
 export function inviteMatchRoster(lobby: ClaimInviteLobby, rules: Minimums): ClaimTeamLobbyState | undefined {
-  if (lobby.teams.length < rules.minTeams) return;
+  if (lobby.teams.length < rules.minTeams || (lobby.capacity && lobby.teams.length > lobby.capacity.maxTeams)) return;
   const roster: ClaimTeamLobbyState = [];
   for (const team of lobby.teams) {
-    if (!team.ready || !team.captainId || team.players.length < rules.minTeamSize) return;
+    if (!team.ready || !team.captainId || team.players.length < rules.minTeamSize ||
+        (lobby.capacity && team.players.length > lobby.capacity.maxTeamSize)) return;
     roster.push({ teamId: team.teamId, captainId: team.captainId, memberIds: team.players.map(player => player.id),
       ready: true, captainRevision: 0 });
   }
@@ -72,6 +81,7 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
     case "join-claim-invite": {
       if (own) return;
       if (!team) return "choose-team";
+      if (lobby.capacity && team.players.length >= lobby.capacity.maxTeamSize) return "claim-team-full";
       const name = cleanName(input.name);
       if (!name) return "invalid-player-name";
       if (lobby.teams.some(team => team.players.some(player => normalized(player.name) === normalized(name)))) {
@@ -93,6 +103,7 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
         if (typeof requestId !== "string" || !/^[\w-]{8,100}$/.test(requestId)) return "invalid-request";
         const previous = lobby.addRequests.find(request => request.id === requestId);
         if (previous) return previous.name === name ? undefined : "action-conflict";
+        if (lobby.capacity && lobby.teams.length >= lobby.capacity.maxTeams) return "claim-team-limit";
       }
       if (lobby.teams.some(candidate => candidate !== team && normalized(candidate.name) === normalized(name))) {
         return "duplicate-team-name";
@@ -118,6 +129,7 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
       const from = findInviteTeam(lobby, playerId);
       if (!from) return team ? "choose-team" : undefined;
       if (from === team) return;
+      if (team && lobby.capacity && team.players.length >= lobby.capacity.maxTeamSize) return "claim-team-full";
       if (from.captainId === playerId && from.players.length > 1) return "transfer-before-moving";
       const player = from.players.find(candidate => candidate.id === playerId)!;
       from.players = from.players.filter(candidate => candidate !== player);

@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardType, type ClaimTeamChallengeView, type ClaimTeamCurseSelection, type ClaimTeamEspionageSelection, type ClaimTeamFilteringCard, type ClaimTeamFilteringSelection, type ClaimTeamRewardOffer } from "@kelana-ria/contracts";
-import { animatePop } from "../game-motion";
+import { animateLightSweep, animatePop, animateSheetIn } from "../game-motion";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
 import { ClaimTeamNames } from "./claim-team-names";
 import { cardNames, TabletopCardFace } from "./TabletopCardFace";
@@ -132,6 +132,20 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
   const opponents = team.standings.filter(standing => standing.teamId !== team.teamId);
   const opponent = opponents.find(standing => standing.teamId === espionageTargetId);
   const doubleAgent = team.doubleAgentResult;
+  const doubleAgentSweep = useRef<HTMLSpanElement>(null);
+  const doubleAgentKey = doubleAgent ? `${doubleAgent.targetTeamId}:${doubleAgent.cardType}:${doubleAgent.held}` : undefined;
+  const lastDoubleAgentKey = useRef<string | undefined>(doubleAgentKey);
+  useLayoutEffect(() => {
+    if (!doubleAgentKey || restored || !visible) {
+      lastDoubleAgentKey.current = doubleAgentKey;
+      return;
+    }
+    if (doubleAgentKey !== lastDoubleAgentKey.current) {
+      lastDoubleAgentKey.current = doubleAgentKey;
+      return animateLightSweep(doubleAgentSweep.current, { delay: 0.05, duration: 0.62 });
+    }
+  }, [doubleAgentKey, restored, visible]);
+  const emptyPocketActive = team.curse.active?.cardType === "empty-pocket" && team.curse.active.expiresAt > now;
   const signalBlocked = team.curse.active?.cardType === "broken-signal" && team.curse.active.expiresAt > now;
   const [selectedId, select] = useState<string>();
   const [selections, setSelections] = useState<Record<string, Selection>>({});
@@ -199,6 +213,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
         heading.tabIndex = -1;
         heading.focus();
       }
+      return animateSheetIn(inspection.current, { offsetY: 8, preset: "snappy" });
     } else if (returnCard.current) {
       if (lastCardFocus.current?.inInspection) {
         const button = handList.current?.querySelector<HTMLButtonElement>(`button[data-instance="${CSS.escape(returnCard.current)}"]:enabled`);
@@ -235,10 +250,13 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
   return <div ref={cardArea}>
     <h2>Kartu tim</h2>
     {team.extraDrawPending && <p role="status">Extra Draw aktif untuk penemuan berikutnya.</p>}
-    {doubleAgent && <p role="status">Double Agent · {teamName(doubleAgent.targetTeamId)} memegang {cardNames[doubleAgent.cardType]} saat diperiksa?
-      {" "}<strong>{doubleAgent.held ? "Ya" : "Tidak"}</strong>.</p>}
+    {doubleAgent && <div class="kr-dossier-scan" data-augmented-ui="tr-clip bl-clip border inlay" role="status">
+      <span ref={doubleAgentSweep} class="kr-light-sweep" aria-hidden="true" />
+      <p style={{ margin: 0 }}>Double Agent · {teamName(doubleAgent.targetTeamId)} memegang {cardNames[doubleAgent.cardType]} saat diperiksa?
+        {" "}<strong>{doubleAgent.held ? "Ya" : "Tidak"}</strong>.</p>
+    </div>}
     {team.wiretap && team.wiretap.expiresAt > now && <p role="status">Wiretap aktif · {teamName(team.wiretap.targetTeamId)} · {duration(team.wiretap.expiresAt - now)} tersisa.</p>}
-    {team.wiretapEvents.length > 0 && <section class="tabletop-place" aria-label="Intel Wiretap">
+    {team.wiretapEvents.length > 0 && <section class="kr-intercept-card" data-augmented-ui="l-clip-y r-clip-y border inlay" aria-label="Intel Wiretap">
       <h3>Intel Wiretap</h3>
       <ul class="tabletop-standings">
         {team.wiretapEvents.map(event => <li key={event.sequence}>
@@ -263,6 +281,9 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
       </div> : <p>{expired ? "Waktu hadiah habis. Menunggu pembaruan ruang." :
         `${duration(offer.expiresAt - now)} tersisa · ${offer.drawCount} kartu tersedia · simpan hingga ${keepLimit}`}</p>}
       {offer.drawCount < offer.drawLimit && <p>Tarikan singkat · {offer.drawCount} dari {offer.drawLimit} kartu tersedia.</p>}
+      {emptyPocketActive && <div class="kr-cond-bar">
+        <span class="kr-cond-chip" data-augmented-ui="tr-clip bl-clip border inlay">ϟ Empty Pocket · Batas simpan 1 pada penemuan berikutnya</span>
+      </div>}
       <div class="tabletop-card-grid" role="group" aria-label="Kartu yang ditawarkan">
         {visible && offer.cards.map((card, index) => {
           const selected = keep.includes(card.instanceId);

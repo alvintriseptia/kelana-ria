@@ -3,6 +3,7 @@ import { CLAIM_TEAM_HAND_CAP, type ClaimTeamCardInstance, type ClaimTeamRewardOf
 import { cardNames, TabletopCardFace } from "../claim/TabletopCardFace";
 import { animatePop } from "../game-motion";
 import { RewardDrawCard } from "../ui/RewardDrawCard";
+import { RollingNumber } from "../ui/RollingNumber";
 import "./experience-cards.css";
 
 type PendingOffer = Extract<ClaimTeamRewardOffer, { status: "pending" }>;
@@ -22,7 +23,7 @@ function Offer({ offer, hand, location, now, pending, visible, deal, onPresented
   const replace = replacement.filter(id => hand.some(card => card.instanceId === id)).slice(0, needed);
   const disabled = pending || remaining === 0;
   return <section class="exp-card-panel" aria-label={`Hadiah ${location}`}>
-    <div class="exp-card-heading"><h3 tabIndex={-1}>Hadiah {location}</h3><strong>{remaining} dtk</strong></div>
+    <div class="exp-card-heading"><h3 tabIndex={-1}>Hadiah {location}</h3><strong><RollingNumber value={remaining} suffix=" dtk" trend={-1} /></strong></div>
     <p>{offer.drawCount} kartu tersedia · Simpan hingga {offer.keepLimit}</p>
     <div class="exp-card-grid" role="group" aria-label="Kartu yang ditawarkan">
       {visible && offer.cards.map((card, index) => {
@@ -142,7 +143,7 @@ export function ExperienceCards({ hand, offer, now, visible, location, pending, 
       </>}
       <button class="exp-card-quiet" type="button" disabled={Boolean(pending)} onClick={close}>Kembali ke kartu</button>
     </section>}
-    <div class="exp-card-heading"><h3 ref={inventory} tabIndex={-1}>Inventaris tim</h3><strong>{hand.length}/{CLAIM_TEAM_HAND_CAP}</strong></div>
+    <div class="exp-card-heading"><h3 ref={inventory} tabIndex={-1}>Inventaris tim</h3><strong><RollingNumber value={hand.length} />/{CLAIM_TEAM_HAND_CAP}</strong></div>
     {hand.length === 0 ? <p>Belum ada kartu di tangan.</p> : <ul ref={handList} class="exp-card-grid exp-card-hand" role="list" aria-label="Inventaris tim">
       {hand.map(card => <li key={card.instanceId}>
         <button class="exp-card" type="button" aria-label={`Periksa ${cardNames[card.cardType]}`} aria-pressed={active?.instanceId === card.instanceId}

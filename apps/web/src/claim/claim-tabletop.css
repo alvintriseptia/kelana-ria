@@ -31,6 +31,23 @@
   gap: 0.35rem;
 }
 
+.tabletop-captain-menu select {
+  background: #ffffff;
+  color: var(--ink, #153d34);
+  border: 1.5px solid #8995a6;
+  border-radius: 0.45rem;
+  padding: 0.45rem 0.65rem;
+}
+
+.claim-player-score .tabletop-captain-menu label {
+  flex-grow: 0.25;
+}
+
+.claim-player-score .tabletop-captain-menu select {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 .tabletop-header h1 { font-size: clamp(1.55rem, 6vw, 2.2rem); }
 
 .tabletop-actions {
@@ -105,14 +122,94 @@
   padding: 0;
   list-style: none;
 }
+.claim-lobby-team-list { margin: 0; }
 .claim-lobby-team-list > li {
   min-width: 0;
-  padding: 0.7rem;
-  border: 1px solid var(--rb-line, #cbd9cf);
+  border: 1px solid var(--lobby-border);
   border-radius: 0.65rem;
 }
-.claim-lobby-team-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem 0.75rem; }
-.claim-lobby-team-summary > span { font-size: 0.9rem; }
+.claim-lobby-team-list > li[data-lobby-selected] { border-color: var(--lobby-blue); box-shadow: none; }
+.claim-lobby-team-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  align-items: center;
+  column-gap: 6px;
+  padding: 2px 8px 7px;
+  border-radius: 0.55rem;
+}
+.claim-lobby-team-row:has(> .claim-lobby-team-buttons) { grid-template-columns: 28px minmax(0, 1fr) auto; }
+.claim-lobby-team-row[data-expanded] { background: var(--lobby-active); }
+.claim-lobby-team-buttons { display: flex; }
+.claim-lobby-team-row .claim-lobby-team-icon {
+  width: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--lobby-blue);
+  font-size: 1.15rem;
+}
+.claim-lobby-team-icon:focus-visible { outline-offset: -3px; }
+.claim-lobby-team-icon:hover:not(:disabled) { background: var(--lobby-active); }
+.claim-lobby-team-icon:disabled { opacity: .6; cursor: default; }
+.claim-lobby-team-buttons:has(> button + button) > button:first-child { justify-content: center; }
+.claim-lobby-team-buttons > .claim-lobby-team-icon + .claim-lobby-team-icon { justify-content: center; }
+.claim-lobby-team-emblem {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--lobby-navy);
+  color: var(--lobby-paper);
+  font-size: 0.8rem;
+}
+.claim-lobby-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 5px; }
+.claim-lobby-team-own { color: var(--lobby-blue); font-size: .75rem; font-weight: 750; white-space: nowrap; }
+.claim-lobby-team-meta {
+  grid-column: 2 / -1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  color: var(--lobby-muted);
+  font-size: .8rem;
+}
+.claim-lobby-team-meta > span { white-space: nowrap; }
+.claim-lobby-team-readiness { font-weight: 750; }
+.claim-lobby-team-chevron { line-height: 1; }
+.claim-lobby-team-row[data-expanded] .claim-lobby-team-chevron { transform: rotate(90deg); }
+.claim-lobby-team-detail { display: grid; gap: 8px; padding: 10px; border-top: 1px solid var(--lobby-border); }
+.claim-lobby-team-detail .claim-lobby-players { margin: 0; }
+.claim-lobby-team-action { display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--lobby-border); }
+.claim-lobby-team-action h4, .claim-lobby-team-action p { margin: 0; }
+.claim-lobby-team-action > button { justify-self: start; }
+.claim-lobby-team-action .tabletop-actions > label { flex: 1 1 110px; }
+.claim-lobby-team-note { color: var(--lobby-muted); font-size: .85rem; }
+#claim-teams-sheet .player-lobby-sheet-head h2 { margin: 0; }
+#claim-teams-sheet .claim-lobby-add-team { margin-inline-start: auto; }
+#claim-teams-sheet .claim-lobby-add-team:disabled { opacity: .6; cursor: default; }
+.claim-lobby-name-editor { display: grid; gap: 8px; min-width: 0; }
+.claim-lobby-name-editor input {
+  padding: 6px 10px;
+  border: 1px solid var(--lobby-border);
+  border-radius: 6px;
+  background: var(--lobby-paper);
+  color: var(--lobby-ink);
+}
+.claim-lobby-inline-name { min-width: 0; }
+.claim-lobby-inline-name input {
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--lobby-blue);
+  border-radius: 0;
+  background: transparent;
+  color: var(--lobby-ink);
+  font-weight: 700;
+}
+.claim-lobby-inline-name input:focus-visible { outline-offset: -2px; }
+.claim-lobby-inline-error { margin: 0 8px 8px; }
+.claim-lobby-name-editor .tabletop-actions { justify-content: flex-end; }
 .claim-lobby-panel > .lobby-invite-card { margin: 0; }
 .claim-lobby-panel > .lobby-invite-card .lobby-invite-code { overflow-wrap: anywhere; }
 

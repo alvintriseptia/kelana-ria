@@ -40,10 +40,10 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   const initial = await readMatch();
   assert.equal(initial.match.attempt, null);
   const map = page.getByTestId("tabletop-map");
-  const detail = page.locator("#tabletop-place");
+  const detail = page.getByRole("dialog", { name: point.name, exact: true });
   const checkIn = detail.getByRole("button", { name: "Periksa posisi" });
   const title = detail.getByRole("heading", { name: point.name, exact: true });
-  const task = page.getByRole("region", { name: "Tantangan aktif" });
+  const task = detail.getByRole("form", { name: "Tantangan aktif" });
   await tab(page, "Skor").press("Enter");
   await ownScore(page).getByText("Tim kamu").waitFor();
   assert.equal(await points(ownScore(page)).innerText(), "0");
@@ -53,6 +53,16 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     ? ["Peringkat", "Tim", "Poin"] : ["Peringkat", "Tim", "Dikuasai", "Penemuan"]);
   await assertFits(page);
   assert.ok(await contrastRatio(tab(page, "Skor")) >= 4.5);
+  const captainTransfer = page.getByText("Ganti kapten", { exact: true });
+  if (await captainTransfer.count()) {
+    await captainTransfer.click();
+    const captainMenu = page.locator("details.tabletop-captain-menu[open]");
+    await captainMenu.waitFor();
+    assert.equal(await captainMenu.evaluate(el => getComputedStyle(el).position), "static");
+    assert.ok(await contrastRatio(captainMenu.locator("select").first()) >= 4.5);
+    assert.ok(await contrastRatio(captainMenu.getByRole("button", { name: "Alihkan kapten" }).first()) >= 4.5);
+    await captainTransfer.click();
+  }
   await tab(page, "Kartu").press("Enter");
   await page.getByText("Belum ada penawaran aktif.").waitFor();
   await page.getByText("0 dari 5 kartu", { exact: true }).waitFor();
@@ -64,14 +74,16 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     await member.getByText(/Peta belum dapat dibuka/).waitFor();
     await choosePlace(member, point.name).click();
     assert.equal(await member.getByRole("button", { name: "Periksa posisi" }).count(), 0);
-    await member.getByRole("button", { name: "Tutup detail landmark" }).click();
+    await member.getByRole("button", { name: "Kembali ke peta" }).click();
     await map.locator("canvas").waitFor();
+    assert.equal(await page.locator(".tabletop-landmarks").count(), 0, "Landmark list must not render when Claim map is active");
     const marker = map.locator(`[data-map-point="${point.id}"]`);
     const oldPosition = await marker.evaluate(el => {
       window.claimMapCanvas = document.querySelector('[data-testid="tabletop-map"] canvas');
       return el.style.transform;
     });
     const box = await map.boundingBox();
+    assert.ok(box.height >= 500, `Expected full-screen Claim map height >= 500px, got ${box.height}`);
     await page.mouse.move(box.x + box.width / 4, box.y + box.height / 4);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 4 + 55, box.y + box.height / 4 + 38, { steps: 8 });
@@ -86,13 +98,29 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     await page.screenshot({ path: join(results, "claim-player-peta-390.png"), animations: "disabled" });
   }
 
-  await choosePlace(page, point.name).press("Enter");
+  await map.locator(`button[data-map-point="${point.id}"]`).press("Enter");
   await title.waitFor();
-  await page.waitForFunction(() => document.activeElement?.id === "tabletop-place-title");
-  await detail.getByText(`Tantangan · ${point.challenge.timeLimitMs / 60_000}:00`, { exact: true }).waitFor();
+  assert.ok(await title.evaluate(el => el === document.activeElement));
+  assert.equal(Math.round((await detail.boundingBox()).height), page.viewportSize().height);
+  const backSize = await detail.getByRole("button", { name: "Kembali ke peta", exact: true }).boundingBox();
+  assert.ok(backSize.width >= 160 && backSize.height >= 48, "The back button needs a 160×48 px target");
+  await detail.getByText(`${point.challenge.timeLimitMs / 60_000}:00`, { exact: true }).waitFor();
   assert.equal(await page.getByText(step.prompt, { exact: true }).count(), 0);
-  await tab(page, "Skor").press("Enter");
-  await tab(page, "Peta").press("Enter");
+  await page.keyboard.press("Escape");
+  await detail.waitFor({ state: "hidden" });
+  const marker = map.locator(`button[data-map-point="${point.id}"]`);
+  assert.ok(await marker.evaluate(el => el === document.activeElement));
+  if (!firstClaim) assert.ok(await map.locator("canvas").evaluate(el => el === window.claimMapCanvas));
+  await marker.press("Enter");
+  if (!firstClaim) {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 430, height: 932 });
+    await detail.waitFor();
+    assert.equal(Math.round((await detail.boundingBox()).height), 932);
+    await assertFits(page);
+    await page.screenshot({ path: join(results, "claim-player-brief-430.png"), animations: "disabled" });
+    await page.setViewportSize(size);
+  }
   await title.waitFor();
 
   await page.evaluate(({ latitude, longitude, timestamp }) => {
@@ -120,17 +148,17 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await checkIn.click();
   await task.waitFor();
   await member.getByRole("button", { name: "Lihat tantangan" }).click();
-  const memberTask = member.getByRole("region", { name: "Tantangan aktif" });
+  const memberTask = member.getByRole("form", { name: "Tantangan aktif" });
   await memberTask.getByText(/Kapten mengerjakan/).waitFor();
   assert.equal(await memberTask.locator("input").count(), 0);
   await assertFits(member);
 
   const answer = step.primitive === "observation_input"
-    ? task.getByLabel(step.prompt, { exact: true })
+    ? task.getByRole("textbox", { name: step.inputMode === "number" ? "Jawaban angka" : "Jawaban teks", exact: true })
     : task.getByRole("radio", { name: step.choices.find(choice => choice.id === step.correctChoiceId).label });
   if (step.primitive === "observation_input") await answer.fill(step.acceptedAnswers[0]);
   else await answer.check();
-  await task.getByRole("button", { name: "Tutup panel" }).click();
+  await detail.getByRole("button", { name: "Kembali ke peta" }).click();
   await task.waitFor({ state: "hidden" });
   await tab(page, "Skor").press("Enter");
   assert.equal(await points(ownScore(page)).innerText(), "0");
@@ -156,16 +184,17 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   try {
     await task.getByRole("button", { name: "Kirim jawaban" }).click();
     await page.getByRole("button", { name: "Mengirim jawaban…" }).waitFor();
+    await member.getByRole("button", { name: "Kembali ke peta" }).click();
     await tab(member, "Skor").press("Enter");
     assert.equal(await points(ownScore(member)).innerText(), "0");
     assert.equal((await readMatch()).match.discoveries.length, 0);
   } finally {
     pause.resolve();
   }
-  await page.locator(".room-recovery").getByRole("status")
+  await detail.locator(".room-recovery").getByRole("status")
     .filter({ hasText: firstClaim ? "Aksi terakhir diterima" : "Aksi terakhir belum tercatat" }).waitFor();
   if (!firstClaim) {
-    await task.getByText(/Jawaban tetap tersimpan/).waitFor();
+    await task.getByText(/Jawaban tetap tersimpan/i).waitFor();
     assert.ok(await answer.isChecked());
     assert.equal(requests.length, 1);
     verifying = true;
@@ -191,7 +220,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await detail.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(results, `claim-player-${edition}-confirmed.png`), animations: "disabled" });
 
-  await tab(page, /Kartu.*1/).press("Enter");
+  await detail.getByRole("button", { name: "Lihat hadiah tim" }).press("Enter");
   await tab(member, /Kartu.*1/).press("Enter");
   const offer = page.getByRole("region", { name: `Hadiah ${point.name}` });
   const reward = confirmed.rewardOffers[0];
@@ -234,24 +263,8 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
       responses: [{ choiceId: step.correctChoiceId }] });
     assert.equal(outcome.ownership, "conditional-right");
   }
-  await discover(head, 0);
   await memberPage.setViewportSize(tablet);
   await Promise.all([page.goto(roomUrl), memberPage.goto(roomUrl), tailPage.goto(roomUrl)]);
-  await queue(head).getByRole("heading", { name: "Penemuan tercatat" }).waitFor();
-  await queue(head).getByText(/Dilindungi · Tim Timur · Perlindungan/).waitFor();
-  await queue(head).getByText(/Penemuan dan hak hadiah tetap tercatat/).waitFor();
-  await queue(teammate).getByText("Kapten memilih langkah tim.").waitFor();
-  assert.equal(await queue(teammate).getByRole("button", { name: "Ikut antrean" }).count(), 0);
-  await assertFits(page);
-  assert.ok(await contrastRatio(queue(head).getByRole("button", { name: "Ikut antrean" })) >= 4.5);
-  await page.screenshot({ path: join(results, "claim-queue-decision-320.png"), animations: "disabled" });
-  await tab(page, "Skor").press("Enter");
-  assert.equal(await points(ownScore(page)).innerText(), "0");
-  assert.equal(await ownScore(page).locator("td").nth(2).innerText(), "1");
-  assert.equal(await ownScore(page).getAttribute("data-rank"), "2");
-  assert.equal(await page.getByRole("row").filter({ hasText: "Tim Utara" }).getAttribute("data-rank"), "3");
-  await discover(tail, 1);
-
   for (const player of [head, tail]) {
     await player.page.evaluate(fix => {
       window.queueFixtureFix = fix;
@@ -268,6 +281,29 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
       });
     }, fix);
   }
+  const dialog = page.getByRole("dialog", { name: point.name, exact: true });
+  await page.getByTestId("tabletop-map").locator(`button[data-map-point="${point.id}"]`).press("Enter");
+  await dialog.getByRole("button", { name: "Periksa posisi" }).click();
+  await dialog.getByRole("radio", { name: step.choices.find(choice => choice.id === step.correctChoiceId).label, exact: true }).check();
+  await page.screenshot({ path: join(results, "claim-player-challenge-320.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Kirim jawaban" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.id === "claim-queue-title");
+  await queue(head).getByRole("heading", { name: "Penemuan tercatat" }).waitFor();
+  await queue(head).getByText(/Dilindungi · Tim Timur · Perlindungan/).waitFor();
+  await queue(head).getByText(/Penemuan dan hak hadiah tetap tercatat/).waitFor();
+  await queue(teammate).getByText("Kapten memilih langkah tim.").waitFor();
+  assert.equal(await queue(teammate).getByRole("button", { name: "Ikut antrean" }).count(), 0);
+  await assertFits(page);
+  assert.ok(await contrastRatio(queue(head).getByRole("button", { name: "Ikut antrean" })) >= 4.5);
+  await page.screenshot({ path: join(results, "claim-queue-decision-320.png"), animations: "disabled" });
+  await tab(page, "Skor").press("Enter");
+  assert.equal(await points(ownScore(page)).innerText(), "0");
+  assert.equal(await ownScore(page).locator("td").nth(2).innerText(), "1");
+  assert.equal(await ownScore(page).getAttribute("data-rank"), "2");
+  assert.equal(await page.getByRole("row").filter({ hasText: "Tim Utara" }).getAttribute("data-rank"), "3");
+  await discover(tail, 1);
+
   const setMode = mode => page.evaluate(value => { window.queueFixtureMode = value; }, mode);
   const setTimestamp = player => player.page.evaluate(timestamp => { window.queueFixtureFix.timestamp = timestamp; }, clock());
   const wait = queue(head).getByRole("button", { name: "Ikut antrean" });
@@ -324,7 +360,7 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   assert.equal(await points(ownScore(memberPage)).innerText(), "0");
   await tab(page, "Peta").press("Enter");
   assert.ok(await canvas.evaluate(el => el === window.queueMapCanvas));
-  await page.locator("#tabletop-place").getByRole("heading", { name: point.name, exact: true }).waitFor();
+  await queue(head).getByText(point.name, { exact: true }).waitFor();
 
   await queue(head).getByRole("button", { name: "Lihat antrean" }).press("Enter");
   await setMode("denied");
@@ -360,12 +396,13 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   await tailPage.waitForFunction(() => document.activeElement?.textContent === "Keluar dari antrean");
   await position(tail, 1);
   await queue(head).getByRole("button", { name: "Lihat landmark" }).press("Enter");
-  const detail = page.locator("#tabletop-place");
+  const detail = page.getByRole("dialog", { name: point.name, exact: true });
   await detail.getByRole("button", { name: "Kunci permanen" }).click();
   await detail.getByText(/Gunakan satu token tim untuk mengunci/).waitFor();
   assert.equal((await read(head)).permanentLockToken.status, "available");
   await detail.getByRole("button", { name: "Gunakan token kunci" }).click();
   await detail.getByText(/Dikunci permanen · Tim Barat/).waitFor();
+  await detail.getByRole("button", { name: "Kembali ke peta" }).click();
   await queue(tail).getByRole("heading", { name: "Pemilik mengunci landmark" }).waitFor();
   assert.equal((await read(head)).permanentLockToken.status, "spent");
   assert.equal((await read(tail)).discoveries.length, 1);

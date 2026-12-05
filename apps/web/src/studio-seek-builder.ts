@@ -81,7 +81,6 @@ export function renderSeekStep3(
   saving = false,
 ): string {
   const dis = editable ? "" : "disabled";
-  const session = state.subTab === "timers";
 
   return `<div class="rb-card" data-studio-slot="rules-builder">
     <div class="studio-section-tabs" role="group" aria-label="Bagian aturan">
@@ -92,22 +91,17 @@ export function renderSeekStep3(
 
     ${
       state.subTab === "timers"
-        ? renderSeekTimers(pack, dis)
+        ? renderSeekTimers(pack, dis, editable, saving)
         : state.subTab === "book"
           ? renderSeekBook(pack, state, dis, editable)
           : renderSeekDeck(pack, state, dis, editable)
     }
 
     ${status ? `<p class="studio-save-feedback" role="status">${escapeText(status)}</p>` : ""}
-    <div class="rb-sticky-footer studio-step-actions">
-      ${editable && session ? `<button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button>` : ""}
-      <button type="button" class="studio-tool" data-step="2">← Peta</button>
-      <button type="button" class="studio-tool" data-step="4">Validasi →</button>
-    </div>
   </div>`;
 }
 
-function renderSeekTimers(pack: HideSeekRulebookPack, dis: string): string {
+function renderSeekTimers(pack: HideSeekRulebookPack, dis: string, editable: boolean, saving: boolean): string {
   return `<section class="studio-rule-panel" data-testid="seek-timers-panel" aria-label="Sesi &amp; Waktu">
     <h4>Sesi &amp; Waktu</h4>
     <fieldset class="rb-grid-2 studio-field-group">
@@ -141,6 +135,7 @@ function renderSeekTimers(pack: HideSeekRulebookPack, dis: string): string {
       <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-hand" type="number" min="3" max="8" value="${pack.deck.baseHandLimit}" ${dis}></label>
       <label class="rb-field"><span>Maks. Kutukan Pemblokir Aktif</span><input id="ed-max-curses" type="number" min="1" max="2" value="${pack.deck.maxActiveBlockingCurses}" ${dis}></label>
     </fieldset>
+    ${editable ? `<div class="studio-form-save-row"><button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button></div>` : ""}
   </section>`;
 }
 
@@ -202,14 +197,14 @@ function renderSeekBook(
             ? "<li>Belum ada pertanyaan di kategori ini.</li>"
             : items
                 .map(
-                  (item, idx) => `<li${state.editingQuestionIndex === idx ? ' class="st-editing-row"' : ""}>
-                    <div><strong>${escapeText(item.label)}</strong>
+                  (item, idx) => `<li class="studio-compact-row${state.editingQuestionIndex === idx ? " st-editing-row" : ""}">
+                    <div class="studio-compact-row-copy"><strong>${escapeText(item.label)}</strong>
                       ${"aiProvenance" in item && item.aiProvenance && !item.fieldVerified
                         ? '<span class="rb-badge rb-badge-warn">Perlu Cek Lapangan</span>' : ""}
                     </div>
                     ${
                       editable
-                        ? `<div class="rb-actions">
+                        ? `<div class="rb-actions studio-compact-row-actions">
                             <button type="button" class="secondary" data-s3-action="edit-book-item" data-index="${idx}">Sunting</button>
                             <button type="button" class="secondary" data-s3-action="delete-book-item" data-index="${idx}">Hapus</button>
                           </div>`

@@ -179,7 +179,7 @@ export function createClaimTeamRoomStore({
   onTickFailure?: (error: unknown) => void;
   onStorageError?: (error: unknown) => void;
   accessDraft: (key: RoomKey, credential: string) => DraftAccess | undefined;
-  publicEdition: (key: RoomKey) => (Edition & { bundledOnly?: true; inviteEnabled?: boolean }) | undefined;
+  publicEdition: (key: RoomKey) => (Edition & { bundledOnly?: true; invitePolicy?: "flexible" | "edition-capacity" }) | undefined;
   allowBundledRooms?: boolean;
 }) {
   db.exec(`
@@ -312,7 +312,8 @@ export function createClaimTeamRoomStore({
     if (state.schema !== 1) throw new Error("Unsupported saved Claim team room");
     // The roster was validated at staging. A removed account cannot authenticate again.
     const rules = rosterRules(state.pack, Boolean(state.tabletop));
-    const restoredLobby = createClaimTeamLobby(state.invite ? { ...rules, maxTeams: Infinity, maxTeamSize: Infinity } : rules,
+    const restoredLobby = createClaimTeamLobby(state.invite && !state.invite.capacity
+      ? { ...rules, maxTeams: Infinity, maxTeamSize: Infinity } : rules,
       state.lobby, () => true, state.lobby);
     if (!restoredLobby) throw new Error("Invalid saved Claim team lobby");
     const lobby: Lobby = restoredLobby;
@@ -786,12 +787,14 @@ export function createClaimTeamRoomStore({
           if (row) return reject("claim-team-lobby-exists", 409);
           if (!validateClaimTeamRulebook(draft.pack, draft.snapshot).ok) return reject("validation-failed");
           if (input.setup === "invite") {
-            if (!edition?.inviteEnabled || !createPublic) return unavailable;
+            if (!edition?.invitePolicy || !createPublic) return unavailable;
             let code = newInviteCode();
             while (getInvite.get(code)) code = newInviteCode();
+            const { minTeams, maxTeams, maxTeamSize } = draft.pack.session;
             const state: Snapshot = { schema: 1, pack: draft.pack, snapshot: draft.snapshot,
               organizerId: actor, lobby: [], match: null, history: [],
-              invite: createClaimInviteLobby(code, draft.pack.session.minTeams),
+              invite: createClaimInviteLobby(code, minTeams, edition.invitePolicy === "edition-capacity"
+                ? { maxTeams, maxTeamSize } : undefined),
               ...(edition.bundledOnly && { bundledOnly: true }) };
             insert.run(id, JSON.stringify(state), now());
             insertInvite.run(code, id);

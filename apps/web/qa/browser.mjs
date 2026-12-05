@@ -239,6 +239,29 @@ export async function exerciseChooser(context, origin, dist, results) {
     assert.match(await detail.innerText(), /Hide\s*&\s*Seek/);
     assert.ok(await detail.getByRole('button', { name: 'Buat ruang gratis', exact: true }).isDisabled());
     await checkChooserTraffic(traffic, origin, dist);
+
+    await context.setOffline(false);
+    await page.goto(`${origin}/?recaps=1`);
+    await page.getByRole('heading', { name: 'Riwayat pertandingan', exact: true }).waitFor();
+    const historySignIn = page.getByRole('banner').getByRole('button', { name: 'Masuk', exact: true });
+    assert.ok(await historySignIn.isVisible(), 'Match history puts sign-in in the app bar');
+    const historyContent = page.getByRole('main');
+    assert.ok(await historyContent.getByRole('link', { name: /Katalog/ }).isVisible());
+    assert.equal(await historyContent.getByRole('button', { name: 'Masuk', exact: true }).count(), 0);
+    assert.ok(await noOverflow(), 'Match history app bar fits the phone viewport');
+    await historyContent.getByText('Pertandingan yang kamu selesaikan akan muncul di sini.').waitFor();
+    await page.screenshot({ path: join(results, 'history-app-bar-390.png') });
+    await tabTo(page, historySignIn);
+    await page.keyboard.press('Enter');
+    const historyAuth = page.getByTestId('auth-modal');
+    await historyAuth.waitFor();
+    await page.keyboard.press('Escape');
+    await historyAuth.waitFor({ state: 'hidden' });
+    assert.ok(await historySignIn.evaluate(el => el === document.activeElement), 'Sign-in restores app bar focus');
+    await page.goto(`${origin}/?recap=QA-MISSING`);
+    await page.getByRole('heading', { name: 'Ringkasan pertandingan', exact: true }).waitFor();
+    assert.ok(await historySignIn.isVisible(), 'Private match summaries also use the app bar');
+
     assert.deepEqual(errors, [], 'Uncaught client errors');
     return pwa;
   } finally {

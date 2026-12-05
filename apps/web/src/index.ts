@@ -11,6 +11,7 @@ const roomPractice = document.querySelector<HTMLDialogElement>("#edition-practic
 const landing = document.getElementById("landing-root")!;
 const app = document.getElementById("app-main")!;
 const mast = document.querySelector<HTMLElement>("header.mast")!;
+const mastSlot = document.getElementById("mast-slot")!;
 const setup = document.getElementById("setup")!;
 const play = document.getElementById("play")!;
 let unmountPlay: (() => void) | undefined;
@@ -97,7 +98,14 @@ async function showRoute(focusHeading = false) {
     play.innerHTML = `<p role="status">${sharedId ? "Membuka ringkasan komunitas…" : "Membuka riwayat…"}</p>`;
     try {
       const { mountRulebookRecap } = await import("./rulebook-recap");
-      if (currentNavigation === navigation) mountRulebookRecap(play, params.get("recap"), routeEvents.signal, sharedId);
+      if (currentNavigation === navigation) {
+        mountRulebookRecap(play, {
+          mastSlot,
+          matchId: params.get("recap"),
+          sharedId,
+          signal: routeEvents.signal,
+        });
+      }
     } catch {
       if (currentNavigation === navigation) {
         play.innerHTML = '<p role="alert">Ringkasan belum bisa dibuka. Muat ulang untuk mencoba lagi.</p><a href="/catalog">Kembali ke katalog</a>';
@@ -130,6 +138,7 @@ async function showRoute(focusHeading = false) {
         const { mountRulebookCatalog } = await import("./rulebook-catalog");
         if (currentNavigation !== navigation) return;
         unmountPlay = mountRulebookCatalog(setup, {
+          mastSlot,
           navigate: navigateRoute,
           openRoom,
           openStudio,
@@ -185,7 +194,7 @@ async function showRoute(focusHeading = false) {
       }
     } catch {
       if (currentNavigation !== navigation) return;
-      setup.innerHTML = `<h1>Kelana Ria</h1>
+      setup.innerHTML = `<header class="page-header"><h1 class="page-title" tabindex="-1">${isCatalogPath ? "Arena" : "Kelana Ria"}</h1></header>
         <p class="intro" role="alert">Halaman belum bisa dibuka. Periksa koneksi lalu coba lagi.</p>
         <button id="setup-reload" class="secondary" type="button">Coba lagi</button>`;
       const { signal } = routeEvents;
@@ -202,17 +211,20 @@ async function showRoute(focusHeading = false) {
     document.title = studio ? "Studio Kreator · Kelana Ria" : `${format} · Kelana Ria`;
     play.innerHTML = '<p class="catalog-loading" role="status">Membuka permainan…</p>';
     try {
+      if (studio) {
+        const { mountRulebookStudio } = await import("./rulebook-studio");
+        if (currentNavigation === navigation) unmountPlay = mountRulebookStudio(play, returnToSetup, mastSlot);
+        return;
+      }
       const mount = gameMode === "rulebook-seek"
         ? (await import("./rulebook-seek-play")).mountRulebookSeekPlay
         : gameMode === "rulebook-claim"
           ? (await import("./rulebook-claim-play")).mountRulebookClaimPlay
-          : claimTabletop
-            ? (await import("./claim/ClaimTabletop")).mountClaimTabletop
-            : (await import("./rulebook-studio")).mountRulebookStudio;
+          : (await import("./claim/ClaimTabletop")).mountClaimTabletop;
       if (currentNavigation === navigation) unmountPlay = mount(play, returnToSetup);
     } catch {
       if (currentNavigation !== navigation) return;
-      play.innerHTML = `<h1>${studio ? "Studio Kreator" : format}</h1>
+      play.innerHTML = `<header class="page-header"><h1 class="page-title" tabindex="-1">${studio ? "Studio Kreator" : format}</h1></header>
         <p class="intro" role="alert">Permainan belum bisa dibuka. Periksa koneksi lalu coba lagi.</p>
         <button id="play-reload" class="secondary" type="button">Coba lagi</button>
         <button id="play-back" class="secondary" type="button">Kembali ke katalog</button>`;
