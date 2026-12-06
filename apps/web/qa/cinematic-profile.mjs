@@ -89,10 +89,15 @@ try {
       }));
       assert.ok(transferredJsBytes > 0);
       assert.ok(
-        !run.artwork.some((path) =>
-          /closing-|memory-|workshop-book/.test(path),
-        ),
-        "Late chapters loaded on entry",
+        run.artwork.some((path) => /monas-detail-/.test(path)),
+        "The Monas hero should load on entry",
+      );
+      assert.equal(
+        await page.evaluate(() => performance.getEntriesByType("resource").some(
+          (entry) => /\/landing-gsap-/.test(entry.name),
+        )),
+        false,
+        "GSAP should wait until the map reaches the viewport",
       );
       runs.push({ ...run, transferredJsBytes });
     } finally {

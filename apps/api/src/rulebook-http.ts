@@ -15,6 +15,9 @@ import type {
   RulebookFormat,
   SeekEngineAction,
   SeekMapPreviewRequest,
+  SeekPlaytestMode,
+  SeekPlaytestSpeed,
+  SeekSandboxAction,
 } from "@kelana-ria/contracts";
 import { AUTH_SESSION_COOKIE, ensureAdmin } from "./auth-http.js";
 import { clearCookie, credential, hasJsonBody, isId, isObject, json, requestBody, setCredential } from "./http.js";
@@ -24,6 +27,9 @@ import { isValidCoordinate } from "./seek-engine/rulebook-validator.js";
 import type { RoomStreamEvent, rulebookStore, StoredRulebookRecord } from "./rulebook-store.js";
 import { createStudioAiCoCreator } from "./studio-ai-cocreator.js";
 import { createStudioAiChat } from "./studio-ai-chat.js";
+import { isPayoutStatus } from "./community-payout-store.js";
+import { InvalidCommunityImageError, sanitizeCommunityImage } from "./community-media.js";
+import type { CommunityMediaUploads } from "./community-store.js";
 import { maxStudioKnowledgeBody, parseStudioDocument } from "./studio-document-parser.js";
 
 const cookieName = "kelana_rulebook";
@@ -34,6 +40,10 @@ const productionNotificationPath = "/api/rulebooks/midtrans-production-notificat
 const operatorPaymentsPath = "/api/rulebooks/admin/payments";
 const chatPath = "/api/rulebooks/studio/ai-chat";
 const communityPath = "/api/rulebooks/communities";
+const communityMediaRoute = /^\/api\/rulebooks\/communities\/([a-z0-9]+(?:-[a-z0-9]+)*)\/media\/(logo|banner)$/;
+const communitySlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const maxCommunityBodyBytes = 4 * 1024 * 1024;
+const payoutPath = "/api/rulebooks/payouts";
 const fieldTestPath = "/api/rulebooks/field-tests";
 const fieldFeedbackPath = fieldTestPath + "/feedback";
 const privateResponse = { "Cache-Control": "private, no-store" };
@@ -75,16 +85,59 @@ function sanitizeOfficialTeamPack(pack: ClaimTeamRulebookPack): ClaimTeamRuleboo
   };
 }
 
-function studioRecord({ ownerHash: _ownerHash, ...record }: StoredRulebookRecord, store?: Store) {
+function studioRecord(
+  { ownerHash: _ownerHash, ...record }: StoredRulebookRecord,
+  store?: Store,
+  exposeOfficialSecrets = false,
+) {
   if (record.isOfficial && record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta && record.pack.meta.schemaVersion === "claim-city-rulebook-v2") {
     const tabletopPreset = store?.getOfficialTabletopPreset(record.packId, record.version);
     return {
       ...record,
-      pack: sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack),
+      pack: exposeOfficialSecrets
+        ? record.pack as ClaimTeamRulebookPack
+        : sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack),
       ...(tabletopPreset ? { tabletopPreset } : {}),
     };
   }
   return record;
+}
+
+function parseSeekPlaytestMode(raw: unknown): SeekPlaytestMode | undefined {
+  return raw === "tabletop" || raw === "sandbox" ? raw : undefined;
+}
+
+function parseSeekPlaytestSpeed(raw: unknown): SeekPlaytestSpeed | undefined {
+  return raw === 1 || raw === 2 || raw === 4 ? raw : undefined;
+}
+
+function parseSeekSandboxAction(raw: unknown): SeekSandboxAction | undefined {
+  if (!isObject(raw)) return undefined;
+  const { type, durationMs, instanceId } = raw;
+  const count = Object.keys(raw).length;
+  if ((type === "pause" || type === "resume" || type === "phase-end") && count === 1) {
+    return { type };
+  }
+  if (
+    type === "advance" &&
+    count === 2 &&
+    typeof durationMs === "number" &&
+    Number.isSafeInteger(durationMs) &&
+    durationMs > 0 &&
+    durationMs <= 24 * 60 * 60_000
+  ) {
+    return { type, durationMs };
+  }
+  if (
+    type === "grant-card" &&
+    count === 2 &&
+    typeof instanceId === "string" &&
+    instanceId.length > 0 &&
+    instanceId.length <= 100
+  ) {
+    return { type, instanceId };
+  }
+  return undefined;
 }
 
 function studioDraftInput(packId: unknown, version: unknown) {
@@ -94,6 +147,10 @@ function studioDraftInput(packId: unknown, version: unknown) {
 
 function isPublicClaimRoom(value: unknown): value is string {
   return typeof value === "string" && /^C-[a-f0-9]{32}$/.test(value);
+}
+
+function isClaimPlaytestRoom(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 }
 
 function normalizeRoomCode(raw: unknown): string {
@@ -110,7 +167,7 @@ function resolveSeatName(raw: unknown, user: AuthUser | null, fallback: string):
 }
 
 export function rulebookHandler(
-  store: Store, now: () => number, secureCookie = false, allowHideSeekQa = false, allowSandboxCheckout = false,
+  store: Store, now: () => number, secureCookie = false, allowSandboxCheckout = false,
   resolveUser?: ResolveUserFn,
   allowSandboxAuthOtp = false,
   osmPoiOptions: OsmPoiCuratorOptions = {},
@@ -126,7 +183,7 @@ export function rulebookHandler(
   const activeSseStreams = new Set<() => void>();
 
   function streamClaimTeam(request: IncomingMessage, response: ServerResponse, draft: Parameters<Store["subscribeClaimTeam"]>[0]) {
-    const session = claimSession(request, response, draft.publicRoom);
+    const session = claimSession(request, response, draft.publicRoom ?? draft.playtestRoom);
     if (!session) return;
     let sentRevision = 0;
     let closed = false;
@@ -173,7 +230,7 @@ export function rulebookHandler(
 
   function resolveQaFix(action: Record<string, unknown>, roomCode: string, cred: string, ts: number): boolean {
     if (!isObject(action.fix) || !("qaLocationId" in action.fix)) return true;
-    if ((!allowHideSeekQa && !(allowPrivateFixtures && store.isDraftPlaytestRoom(roomCode))) || typeof action.fix.qaLocationId !== "string") {
+    if (!store.isPlaytestVirtualRoom(roomCode) || typeof action.fix.qaLocationId !== "string") {
       return false;
     }
     const fix = store.qaLocation(roomCode, cred, action.fix.qaLocationId, ts);
@@ -227,8 +284,8 @@ export function rulebookHandler(
     return { cred: `user:${user.userId}`, user };
   }
 
-  function claimSession(request: IncomingMessage, response: ServerResponse, publicRoom?: string | null, createGuest = false) {
-    if (publicRoom) return publicClaimSession(request, response, createGuest);
+  function claimSession(request: IncomingMessage, response: ServerResponse, invitationRoom?: string | null, createGuest = false) {
+    if (invitationRoom) return publicClaimSession(request, response, createGuest);
     const session = requireSignedIn(request, response, now());
     return session && { cred: session.cred,
       authenticated: () => resolveUser?.(request, undefined, now())?.userId === session.user.userId };
@@ -249,6 +306,26 @@ export function rulebookHandler(
     const user = resolveUser?.(request, response, ts) ?? null;
     if (!ensureAdmin(user, response)) return null;
     return { cred: `user:${user.userId}`, user };
+  }
+
+  function requireOfficialManager(request: IncomingMessage, response: ServerResponse, ts: number) {
+    const signedIn = requireSignedIn(request, response, ts);
+    if (!signedIn) return null;
+    if (!signedIn.user.isOfficialManager) {
+      json(response, 403, { ok: false, error: "official-manager-only" }, privateResponse);
+      return null;
+    }
+    return signedIn;
+  }
+
+  function requirePayoutOperator(request: IncomingMessage, response: ServerResponse, ts: number) {
+    const signedIn = requireSignedIn(request, response, ts);
+    if (!signedIn) return null;
+    if (signedIn.user.role !== "admin" && !signedIn.user.isOfficialManager) {
+      json(response, 403, { ok: false, error: "payout-operator-only" }, privateResponse);
+      return null;
+    }
+    return signedIn;
   }
 
   async function operatorPayments(request: IncomingMessage, response: ServerResponse, url: URL) {
@@ -351,6 +428,36 @@ export function rulebookHandler(
         if (!signedIn) return;
         return json(response, 200, { communities: store.communities.list(signedIn.user.userId) }, privateResponse);
       }
+      const mediaMatch = communityMediaRoute.exec(path);
+      if (mediaMatch) {
+        const [, slug, slot] = mediaMatch as unknown as [string, string, "logo" | "banner"];
+        let media = store.communities.readMedia(slug, slot);
+        if (!media) {
+          const viewer = resolveUser?.(request, undefined, now());
+          if (viewer) media = store.communities.readMedia(slug, slot, viewer.userId);
+        }
+        if (!media) return json(response, 404, { error: "media-not-found" }, privateResponse);
+        const etag = `"${media.assetId}"`;
+        if (media.isPublic && request.headers["if-none-match"] === etag) {
+          response.writeHead(304, {
+            ETag: etag,
+            "Cache-Control": "public, max-age=300",
+          });
+          response.end();
+          return;
+        }
+        response.writeHead(200, {
+          "Content-Type": media.contentType,
+          "Content-Length": media.bytes.length,
+          ...(media.isPublic
+            ? { ETag: etag, "Cache-Control": "public, max-age=300" }
+            : { "Cache-Control": "private, no-store" }),
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'",
+        });
+        response.end(media.bytes);
+        return;
+      }
       const slug = path.slice(communityPath.length + 1);
       if (!isId(slug)) return json(response, 404, { error: "community-not-found" });
       if (url.searchParams.get("manage") === "1") {
@@ -364,6 +471,16 @@ export function rulebookHandler(
       return community
         ? json(response, 200, { community, editions: store.listPublicListings(undefined, true, slug) })
         : json(response, 404, { error: "community-not-found" });
+    }
+    if (request.method === "GET" && path === payoutPath) {
+      const operator = requirePayoutOperator(request, response, now());
+      if (!operator) return;
+      const rawStatus = url.searchParams.get("status");
+      if (rawStatus !== null && rawStatus !== "all" && !isPayoutStatus(rawStatus)) {
+        return json(response, 400, { error: "invalid-request" }, privateResponse);
+      }
+      const filterStatus = rawStatus && rawStatus !== "all" ? rawStatus : undefined;
+      return json(response, 200, { ok: true, ...store.listOperatorPayouts(filterStatus) }, privateResponse);
     }
     if (request.method === "GET" && path === knowledgePath) {
       const signedIn = requireSignedIn(request, response, now());
@@ -403,17 +520,17 @@ export function rulebookHandler(
       const ownership = member
         ? store.getCallerOwnership(member, ts)
         : { ownedPackIds: [], entitlements: [] };
-      const editions = store.listPublicListings(undefined, true);
+      const editions = store.listPublicListings(undefined, true, undefined, ownership.ownedPackIds);
       json(response, 200, {
         editions,
         ...(store.productionPaymentsEnabled ? {
           productionCheckout: editions
-            .filter(({ packId, version }) => store.productionCheckout(packId, version))
+            .filter(({ packId, version, archived }) => !archived && store.productionCheckout(packId, version))
             .map(({ packId, version }) => ({ packId, version })),
         } : {}),
         sharedRecaps: store.listPublicRecaps(),
         activeRooms: [
-          ...(member ? store.listActiveRooms(member, ts).filter(room => allowPrivateFixtures || !store.isQaRoom(room.roomCode)) : []),
+          ...(member ? store.listActiveRooms(member, ts).filter(room => !store.isQaRoom(room.roomCode)) : []),
           ...store.listActivePublicClaimRooms({ account: user ? member : undefined, guest: credential(request, claimGuestCookie) }),
         ],
         ownedPackIds: ownership.ownedPackIds,
@@ -424,7 +541,7 @@ export function rulebookHandler(
           user,
           allowSandboxOtp: Boolean(allowSandboxAuthOtp),
         },
-      });
+      }, editions.some(edition => edition.archived) ? privateResponse : undefined);
       return;
     }
     if (request.method === "GET" && path === "/api/rulebooks/shared") {
@@ -472,17 +589,27 @@ export function rulebookHandler(
       if (role === "writer") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
-        const { versions, earnings, communities } = store.creatorStudio(signedIn.cred);
+        const officialManager = Boolean(signedIn.user.isOfficialManager);
+        const { versions, earnings, communities, communityEarnings, communityPayouts, communityLedgers, dashboard } =
+          store.creatorStudio(signedIn.cred);
         const ownership = store.getCallerOwnership(signedIn.cred, ts);
         json(response, 200, {
           role,
           listings,
-          versions: versions.filter(record => !hiddenPreview(record) && (!format || record.format === format)).map(record => studioRecord(record, store)),
+          templates: store.listStudioTemplates(format),
+          versions: versions
+            .filter(record => (officialManager || !hiddenPreview(record)) && (!format || record.format === format))
+            .map(record => studioRecord(record, store, officialManager)),
           earnings,
           communities,
+          communityEarnings,
+          communityPayouts,
+          communityLedgers,
+          dashboard,
           ownedPackIds: ownership.ownedPackIds,
           entitlements: ownership.entitlements,
           isAdmin: signedIn.user.role === "admin",
+          isOfficialManager: officialManager,
         }, privateResponse);
         return;
       }
@@ -490,14 +617,16 @@ export function rulebookHandler(
       const ownership = member
         ? store.getCallerOwnership(member, ts)
         : { ownedPackIds: [], entitlements: [] };
+      const callerListings = ownership.ownedPackIds.length
+        ? store.listPublicListings(format, false, undefined, ownership.ownedPackIds)
+        : listings;
       json(response, 200, {
         role: "public",
-        listings,
+        listings: callerListings,
         ownedPackIds: ownership.ownedPackIds,
         entitlements: ownership.entitlements,
-        allowHideSeekQa,
         allowSandboxCheckout,
-      });
+      }, callerListings.some(listing => listing.archived) ? privateResponse : undefined);
       return;
     }
 
@@ -508,13 +637,21 @@ export function rulebookHandler(
         : json(response, 404, { error: "claim-invite-closed" }, privateResponse);
     }
     const publicRoom = url.searchParams.get("claimRoom");
+    const playtestRoom = url.searchParams.get("playtestRoom");
     if (publicRoom !== null && !isPublicClaimRoom(publicRoom)) return json(response, 404, { error: "not-found" }, privateResponse);
+    if (playtestRoom !== null && (!isClaimPlaytestRoom(playtestRoom) || publicRoom)) {
+      return json(response, 404, { error: "not-found" }, privateResponse);
+    }
+    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(?:(tabletop|sandbox)\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
     if (!allowPrivateFixtures) {
       const room = /^\/api\/rulebooks\/rooms\/([^/]+)/.exec(path);
       let roomCode: string | undefined;
       try { if (room) roomCode = normalizeRoomCode(decodeURIComponent(room[1])); }
       catch { return json(response, 404, { error: "not-found" }, privateResponse); }
-      if ((!publicRoom && path.startsWith("/api/rulebooks/claim-team/")) || (roomCode && store.isQaRoom(roomCode))) {
+      const isLegacyNonPlaytestQa = Boolean(roomCode && store.isQaRoom(roomCode) && !store.isDraftPlaytestRoom(roomCode));
+      const isAnonPrivateClaim = !publicRoom && !playtestRoom &&
+        path.startsWith("/api/rulebooks/claim-team/") && !resolveUser?.(request, undefined, now());
+      if (isAnonPrivateClaim || isLegacyNonPlaytestQa) {
         return json(response, 404, { error: "not-found" }, privateResponse);
       }
       if (path === "/api/rulebooks/midtrans-notification") {
@@ -522,21 +659,23 @@ export function rulebookHandler(
       }
     }
 
-    const claimTeamEvents = /^\/api\/rulebooks\/claim-team\/(?:(tabletop|sandbox)\/)?([\w-]+)\/(\d+)\/events$/.exec(path);
     if (request.method === "GET" && claimTeamEvents) {
       const draft = studioDraftInput(claimTeamEvents[2], Number(claimTeamEvents[3]));
       if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
-      if (publicRoom && claimTeamEvents[1]) return json(response, 404, { error: "not-found" }, privateResponse);
+      if (publicRoom && claimTeamEvents[1]) {
+        return json(response, 404, { error: "not-found" }, privateResponse);
+      }
       return streamClaimTeam(request, response, {
         ...draft, roomMode: claimTeamEvents[1] === "tabletop" ? "competitive-tabletop" : claimTeamEvents[1] === "sandbox" ? "sandbox" : "real-gps",
         ...(publicRoom ? { publicRoom } : {}),
+        ...(playtestRoom ? { playtestRoom } : {}),
       });
     }
 
     const claimTeamPhoto = /^\/api\/rulebooks\/claim-team\/(tabletop\/)?photos\/([\w-]+)\/(\d+)\/([\w-]+)\/(\d+)$/.exec(path);
     if (request.method === "GET" && claimTeamPhoto) {
-      if (publicRoom && claimTeamPhoto[1]) return json(response, 404, { error: "not-found" }, privateResponse);
-      const session = claimSession(request, response, publicRoom);
+      if ((publicRoom || playtestRoom) && claimTeamPhoto[1]) return json(response, 404, { error: "not-found" }, privateResponse);
+      const session = claimSession(request, response, publicRoom ?? playtestRoom);
       if (!session) return;
       const draft = studioDraftInput(claimTeamPhoto[2], Number(claimTeamPhoto[3]));
       const photoIndex = Number(claimTeamPhoto[5]);
@@ -551,6 +690,7 @@ export function rulebookHandler(
         photoIndex,
         claimTeamPhoto[1] ? "competitive-tabletop" : "real-gps",
         publicRoom ?? undefined,
+        playtestRoom ?? undefined,
       );
       if (!result.ok) {
         return json(response, result.status, { ok: false, error: result.error }, privateResponse);
@@ -730,12 +870,15 @@ export function rulebookHandler(
     const isStudioChat = path === chatPath;
     const isStudioGeoSeed = path === geoSeedPath;
     const claimTeamUpload = /^\/api\/rulebooks\/claim-team\/([\w-]+)\/(\d+)\/submit$/.exec(path);
-    const uploadSession = claimTeamUpload ? claimSession(request, response, publicRoom) : null;
+    const uploadSession = claimTeamUpload ? claimSession(request, response, publicRoom ?? playtestRoom) : null;
     if (claimTeamUpload && !uploadSession) return;
     const uploadEdition = claimTeamUpload ? studioDraftInput(claimTeamUpload[1], Number(claimTeamUpload[2])) : undefined;
     if (claimTeamUpload && !uploadEdition) return json(response, 400, { error: "invalid-request" }, privateResponse);
-    if (publicRoom && uploadEdition && uploadSession && typeof uploadSession.cred !== "string" && !uploadSession.cred.account) {
-      const access = store.claimGuestPhotoAccess({ ...uploadEdition, publicRoom }, uploadSession.cred);
+    if ((publicRoom || playtestRoom) && uploadEdition && uploadSession &&
+        typeof uploadSession.cred !== "string" && !uploadSession.cred.account) {
+      const access = store.claimGuestPhotoAccess({
+        ...uploadEdition, roomMode: "real-gps", publicRoom: publicRoom ?? undefined, playtestRoom: playtestRoom ?? undefined,
+      }, uploadSession.cred);
       if (!access.ok) return json(response, access.status, access, privateResponse);
     }
     const isPrivateStudioPost = isStudioSuggestion || isKnowledgeIngest || isStudioChat || isStudioGeoSeed;
@@ -746,10 +889,14 @@ export function rulebookHandler(
       return;
     }
     const photoUpload = path === "/api/rulebooks/seek-photo" || path === "/api/rulebooks/claim-photo";
-    const bodyLimit = path === communityPath || path === fieldTestPath || path === fieldFeedbackPath
-      ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion || isStudioGeoSeed ? 32 * 1024 : 512 * 1024;
+    const bodyLimit = path === communityPath
+      ? maxCommunityBodyBytes
+      : path === payoutPath || path === fieldTestPath || path === fieldFeedbackPath
+        ? 16 * 1024 : isKnowledgeIngest ? maxStudioKnowledgeBody : isStudioSuggestion || isStudioGeoSeed ? 32 * 1024 : 512 * 1024;
     const raw = await requestBody(request, claimTeamUpload ? 8 * 1024 * 1024 : photoUpload ? maxBase64Length + 1024 : bodyLimit);
-    if (raw === undefined) return json(response, 413, { error: "invalid-request" });
+    if (raw === undefined) {
+      return json(response, 413, { error: path === communityPath ? "community-image-too-large" : "invalid-request" }, privateResponse);
+    }
     let body: unknown;
     try {
       body = JSON.parse(raw);
@@ -757,15 +904,18 @@ export function rulebookHandler(
       return json(response, 400, { error: "invalid-request" });
     }
     if (!isObject(body)) return json(response, 400, { error: "invalid-request" });
-    if (!allowPrivateFixtures && typeof body.roomCode === "string" && store.isQaRoom(normalizeRoomCode(body.roomCode))) {
-      return json(response, 404, { error: "not-found" }, privateResponse);
+    if (!allowPrivateFixtures && typeof body.roomCode === "string") {
+      const normalized = normalizeRoomCode(body.roomCode);
+      if (store.isQaRoom(normalized) && !store.isDraftPlaytestRoom(normalized)) {
+        return json(response, 404, { error: "not-found" }, privateResponse);
+      }
     }
     if (uploadEdition && uploadSession) {
       const authenticated = uploadSession.authenticated;
       if (!authenticated()) return json(response, 401, { error: "auth-required" }, privateResponse);
       const result = await store.claimTeamLobbyAction(uploadSession.cred, uploadEdition.packId, uploadEdition.version, {
         type: "claim-team-match-action", action: { ...body, type: "submit" },
-      }, authenticated, "real-gps", publicRoom ?? undefined);
+      }, authenticated, "real-gps", publicRoom ?? undefined, playtestRoom ?? undefined);
       return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
     }
 
@@ -954,10 +1104,80 @@ export function rulebookHandler(
     if (path === communityPath) {
       const signedIn = requireSignedIn(request, response, ts);
       if (!signedIn) return;
-      const result = store.communities.change(signedIn.user, body, ts);
+      let uploads: CommunityMediaUploads | undefined;
+      if ((body.type === "create" || body.type === "update") && (body.logoUpload !== undefined || body.bannerUpload !== undefined)) {
+        if (body.type === "update") {
+          const slug = typeof body.slug === "string" && body.slug.length <= 48 && communitySlugPattern.test(body.slug)
+            ? body.slug
+            : "";
+          if (!slug) return json(response, 400, { error: "invalid-community-profile" }, privateResponse);
+          if (store.communities.role(slug, signedIn.user.userId) !== "owner") {
+            return json(response, 403, { error: "community-owner-only" }, privateResponse);
+          }
+        }
+        try {
+          uploads = {};
+          if (body.logoUpload !== undefined) {
+            uploads.logo = await sanitizeCommunityImage("logo", body.logoUpload);
+          }
+          if (body.bannerUpload !== undefined) {
+            uploads.banner = await sanitizeCommunityImage("banner", body.bannerUpload);
+          }
+        } catch (error) {
+          if (error instanceof InvalidCommunityImageError) {
+            return json(response, 400, { error: "invalid-community-image" }, privateResponse);
+          }
+          throw error;
+        }
+      }
+      const result = store.communities.change(signedIn.user, body, ts, uploads);
       return result.status === 200
         ? json(response, 200, { ok: true, ...result.data }, privateResponse)
         : json(response, result.status, { error: result.error }, privateResponse);
+    }
+
+    if (path === payoutPath) {
+      const type = body.type;
+      if (type === "request") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const communitySlug = body.communitySlug;
+        if (!isId(communitySlug)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const result = store.requestCommunityPayout(signedIn.user, {
+          communitySlug,
+          amountIdr: body.amountIdr,
+          recipientLabel: body.recipientLabel,
+          payoutChannel: body.payoutChannel,
+          recipientNote: body.recipientNote,
+        }, ts);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      if (type === "cancel") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const communitySlug = body.communitySlug;
+        const payoutId = body.payoutId;
+        if (!isId(communitySlug) || !isId(payoutId)) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const result = store.cancelCommunityPayout(signedIn.user, communitySlug, payoutId, ts);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      if (type === "mark-paid" || type === "reject") {
+        const operator = requirePayoutOperator(request, response, ts);
+        if (!operator) return;
+        const payoutId = body.payoutId;
+        if (!isId(payoutId)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const result = store.resolveCommunityPayout(
+          operator.user,
+          payoutId,
+          type === "mark-paid" ? "paid" : "rejected",
+          { transferReference: body.transferReference, resolutionNote: body.resolutionNote },
+          ts,
+        );
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
+      return json(response, 400, { error: "invalid-request" }, privateResponse);
     }
 
     if (path === "/api/rulebooks/studio/curate-pois") {
@@ -1077,9 +1297,11 @@ export function rulebookHandler(
         return json(response, 400, { error: "invalid-request" });
       }
       if (type === "play") {
-        const { cred, user } = resolveWriteSession(request, response, ts);
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const { cred, user } = signedIn;
         const hostName = resolveSeatName(body.hostName, user, "Host");
-        const result = store.createFreeRoomFromRulebook(edition, version, cred, hostName, ts, false, mode, requestId);
+        const result = store.createFreeRoomFromRulebook(edition, version, cred, hostName, ts, mode, requestId);
         const status = result.ok ? 200 : result.error === "entitlement-active-room-exists" ? 409 : 400;
         return json(response, status, result);
       }
@@ -1144,11 +1366,24 @@ export function rulebookHandler(
         const res = store.reviewVersion(String(body.packId ?? ""), Number(body.version ?? 0), decision, admin.user, ts);
         return json(response, res.ok ? 200 : 400, res.ok ? { ...res, record: studioRecord(res.record) } : res);
       }
+      if (type === "publish-official-version" || type === "pause-official-version" || type === "resume-official-version") {
+        const official = requireOfficialManager(request, response, ts);
+        if (!official) return;
+        const packId = String(body.packId ?? "");
+        const version = Number(body.version ?? 0);
+        const res = type === "publish-official-version"
+          ? store.publishOfficialVersion(official.cred, packId, version, official.user, ts, String(body.note ?? ""))
+          : type === "pause-official-version"
+            ? store.pauseOfficialVersion(official.cred, packId, version, String(body.reason ?? body.note ?? ""), official.user, ts)
+            : store.resumeOfficialVersion(official.cred, packId, version, official.user, ts, String(body.note ?? ""));
+        return json(response, res.ok ? 200 : res.status, res.ok ? { ...res, record: studioRecord(res.record, store, true) } : res, privateResponse);
+      }
       if (type === "clone-official") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const communitySlug = body.communitySlug;
         if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
+        const officialManager = Boolean(signedIn.user.isOfficialManager);
         const res = store.cloneOfficialTemplate(
           String(body.templatePackId ?? ""),
           signedIn.cred,
@@ -1159,49 +1394,95 @@ export function rulebookHandler(
             priceIdr: Number(body.priceIdr ?? 0),
             autoAllocatePackId: body.autoAllocatePackId === true,
             communitySlug,
+            isOfficial: body.isOfficial === true,
           },
           ts,
         );
-        json(response, res.ok ? 200 : 400, res.ok ? { ...res, record: studioRecord(res.record) } : res);
+        json(response, res.ok ? 200 : res.error === "official-manager-only" ? 403 : 400,
+          res.ok ? { ...res, record: studioRecord(res.record, store, officialManager) } : res);
         return;
       }
+      if (type === "start-claim-playtest" || type === "read-claim-playtest-setup") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const draft = studioDraftInput(body.packId, body.version);
+        const { roomMode } = body;
+        if (!draft || (roomMode !== "sandbox" && roomMode !== "real-gps" && roomMode !== "competitive-tabletop")) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const result = store.claimStudioPlaytest(signedIn.cred, { ...draft, roomMode }, body);
+        return json(response, result.ok ? 200 : result.status, result, privateResponse);
+      }
       if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
-          type === "set-claim-team-ready" || type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
-          type === "start-claim-team-match" || type === "read-claim-team-match" ||
+          type === "set-claim-team-ready" || type === "set-claim-sandbox-speed" ||
+          type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
+          type === "start-claim-team-match" || type === "finish-claim-team-match" || type === "read-claim-team-match" ||
           type === "claim-team-match-action" || type === "claim-sandbox-control" || type === "read-claim-team-history" ||
           type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos" ||
           type === "read-claim-invite" || type === "join-claim-invite" || type === "save-claim-invite-team" ||
           type === "remove-claim-invite-team" || type === "move-claim-invite-player") {
         const room = body.publicRoom;
+        const privatePlaytest = body.playtestRoom;
+        const mode = body.roomMode;
         if (room !== undefined && (!isPublicClaimRoom(room) || (body.roomMode !== undefined && body.roomMode !== "real-gps"))) {
           return json(response, 404, { error: "not-found" }, privateResponse);
         }
-        if (!allowPrivateFixtures && !room) return json(response, 404, { error: "not-found" }, privateResponse);
-        const session = claimSession(request, response, room, type === "read-claim-invite" || type === "join-claim-invite");
+        if (privatePlaytest !== undefined && (!isClaimPlaytestRoom(privatePlaytest) || room !== undefined ||
+            (mode !== "sandbox" && mode !== "real-gps" && mode !== "competitive-tabletop"))) {
+          return json(response, 404, { error: "not-found" }, privateResponse);
+        }
+        if (!allowPrivateFixtures && !room && !privatePlaytest && !resolveUser?.(request, undefined, ts)) {
+          return json(response, 404, { error: "not-found" }, privateResponse);
+        }
+        const session = claimSession(request, response, room ?? privatePlaytest, type === "read-claim-invite" || type === "join-claim-invite");
         if (!session) return;
         const draft = studioDraftInput(body.packId, body.version);
         if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
-        const mode = body.roomMode;
         if (mode !== undefined && mode !== "real-gps" && mode !== "competitive-tabletop" && mode !== "sandbox") {
           return json(response, 400, { error: "invalid-request" }, privateResponse);
         }
         const result = await store.claimTeamLobbyAction(session.cred, draft.packId, draft.version, body,
-          session.authenticated, mode, room);
+          session.authenticated, mode, room, privatePlaytest);
         return json(response, result.ok ? 200 : typeof result.status === "number" ? result.status : 400, result, privateResponse);
+      }
+      if (type === "create-claim-studio-draft" || type === "check-claim-studio-draft") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        if (type === "check-claim-studio-draft") {
+          const draft = studioDraftInput(body.packId, body.version);
+          if (!draft) return json(response, 400, { error: "invalid-request" }, privateResponse);
+          const validation = store.checkClaimStudioDraft(signedIn.cred, draft.packId, draft.version);
+          return json(response, validation ? 200 : 404,
+            validation ? { ok: true, validation } : { error: "not-found" }, privateResponse);
+        }
+        const field = (value: unknown) => typeof value === "string" ? value.trim() : "";
+        const communitySlug = body.communitySlug;
+        if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const priceIdr = body.priceIdr === undefined ? 0 : Number(body.priceIdr);
+        const result = store.createClaimStudioDraft(signedIn.cred, {
+          title: field(body.title), byline: field(body.byline), cityLabel: field(body.cityLabel),
+          asOfficial: body.isOfficial === true, communitySlug, priceIdr,
+        }, ts);
+        return json(response, result.ok ? 200 : 400,
+          result.ok ? { ...result, record: studioRecord(result.record, store, Boolean(signedIn.user.isOfficialManager)) } : result,
+          privateResponse);
       }
       if (type === "save-draft") {
         const signedIn = requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const communitySlug = body.communitySlug;
         if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
+        const officialManager = Boolean(signedIn.user.isOfficialManager);
         const res = store.saveDraft(
           signedIn.cred,
           body.pack as HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack,
           body.snapshot as GeoSnapshot,
           ts,
-          { rehashSnapshot: Boolean(body.rehashSnapshot), communitySlug },
+          { rehashSnapshot: Boolean(body.rehashSnapshot), communitySlug, asOfficial: body.isOfficial === true,
+            studioEdit: body.intent === "studio-edit" },
         );
-        json(response, res.ok ? 200 : 400, res.ok ? { ...res, record: studioRecord(res.record) } : res);
+        const status = res.ok ? 200 : res.error === "community-owner-only" ? 403 : 400;
+        json(response, status, res.ok ? { ...res, record: studioRecord(res.record, store, officialManager) } : res);
         return;
       }
       if (type === "submit-draft") {
@@ -1218,12 +1499,34 @@ export function rulebookHandler(
         json(response, res.ok ? 200 : res.status, res);
         return;
       }
+      if (type === "archive-version" || type === "unarchive-version") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const packId = String(body.packId ?? "");
+        const version = Number(body.version ?? 0);
+        const res = type === "archive-version"
+          ? store.archiveVersion(signedIn.cred, packId, version, ts)
+          : store.unarchiveVersion(signedIn.cred, packId, version, ts);
+        return json(
+          response,
+          res.ok ? 200 : res.status,
+          res.ok ? { ...res, record: studioRecord(res.record, store) } : res,
+          privateResponse,
+        );
+      }
       if (type === "start-draft-playtest" || type === "start-admin-playtest") {
-        if (!allowPrivateFixtures) return json(response, 403, { error: "seek-qa-disabled" }, privateResponse);
         const access = type === "start-admin-playtest" ? "admin" : "creator";
         const signedIn = access === "admin" ? requireAdmin(request, response, ts) : requireSignedIn(request, response, ts);
         if (!signedIn) return;
         const mode = body.mode === "solo" || body.mode === "group" ? body.mode : undefined;
+        const playtestMode = body.playtestMode === undefined ? undefined : parseSeekPlaytestMode(body.playtestMode);
+        if (body.playtestMode !== undefined && !playtestMode) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
+        const speed = body.speed === undefined ? undefined : parseSeekPlaytestSpeed(body.speed);
+        if (body.speed !== undefined && !speed) {
+          return json(response, 400, { error: "invalid-request" }, privateResponse);
+        }
         const hostName = resolveSeatName(body.hostName, signedIn.user, access === "admin" ? "Admin" : "Kreator");
         const res = store.startPlaytest(
           access,
@@ -1233,9 +1536,32 @@ export function rulebookHandler(
           hostName,
           ts,
           mode,
+          { playtestMode, speed },
         );
-        json(response, res.ok ? 200 : res.status, res);
+        json(response, res.ok ? 200 : res.status, res, privateResponse);
         return;
+      }
+      if (type === "list-seek-playtests") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const res = store.listStudioPlaytestRooms(signedIn.cred, String(body.packId ?? ""), Number(body.version ?? 0), ts);
+        return json(response, res.ok ? 200 : res.status, res, privateResponse);
+      }
+      if (type === "read-seek-playtest-report") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const playtestMode = parseSeekPlaytestMode(body.playtestMode ?? body.roomMode);
+        if (!playtestMode) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const res = store.readSeekPlaytestReport(signedIn.cred, String(body.packId ?? ""), Number(body.version ?? 0), playtestMode, ts);
+        return json(response, res.ok ? 200 : res.status, res, privateResponse);
+      }
+      if (type === "close-seek-playtest") {
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const code = normalizeRoomCode(body.roomCode);
+        if (!code) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        const res = store.closeStudioPlaytestRoom(signedIn.cred, code);
+        return json(response, res.ok ? 200 : res.status, res, privateResponse);
       }
       if (type === "create-order") {
         const signedIn = requireSignedIn(request, response, ts);
@@ -1279,9 +1605,11 @@ export function rulebookHandler(
         return;
       }
 
-      const { cred, user } = resolveWriteSession(request, response, ts);
       if (type === "create-free-room" || type === "create-owned-room") {
-        if (body.qa === true && !allowHideSeekQa) return json(response, 403, { error: "seek-qa-disabled" });
+        if (body.qa === true) return json(response, 403, { error: "qa-studio-only" });
+        const signedIn = requireSignedIn(request, response, ts);
+        if (!signedIn) return;
+        const { cred, user } = signedIn;
         const requestId = typeof body.requestId === "string" && /^[\w-]{8,100}$/.test(body.requestId)
           ? body.requestId : undefined;
         const mode = body.mode === "solo" || body.mode === "group" ? body.mode : undefined;
@@ -1295,7 +1623,6 @@ export function rulebookHandler(
               ts,
               mode,
               requestId,
-              body.qa === true,
             )
           : store.createFreeRoomFromRulebook(
               String(body.packId ?? ""),
@@ -1303,7 +1630,6 @@ export function rulebookHandler(
               cred,
               hostName,
               ts,
-              body.qa === true,
               mode,
               requestId,
             );
@@ -1311,11 +1637,30 @@ export function rulebookHandler(
         json(response, status, res);
         return;
       }
+      const { cred, user } = resolveWriteSession(request, response, ts);
       const roomCode = type === "join-room" ? normalizeRoomCode(body.roomCode) : String(body.roomCode ?? "");
       const roomTs = store.roomTime(roomCode, ts);
+      if (type === "seek-sandbox-control") {
+        if (!store.isPlaytestVirtualRoom(roomCode)) {
+          return json(response, 403, { error: "qa-playtest-only" });
+        }
+        if (!store.isPlaytestSandboxRoom(roomCode)) {
+          return json(response, 403, { error: "qa-sandbox-only" });
+        }
+        const actionId = body.actionId;
+        const parsedAction = parseSeekSandboxAction(body.action);
+        if (typeof actionId !== "string" || actionId.length < 1 || actionId.length > 100 || !parsedAction) {
+          return json(response, 400, { error: "invalid-request" });
+        }
+        const res = store.applySeekSandboxControl(roomCode, cred, actionId, parsedAction, body.expectedDeadline, ts);
+        return json(response, "error" in res ? (res.error === "qa-host-only" || res.error === "qa-sandbox-only" ? 403 : 400) : 200, res);
+      }
       if (type === "seek-qa-advance" || type === "qa-advance") {
-        if (!allowHideSeekQa && !(allowPrivateFixtures && store.isDraftPlaytestRoom(roomCode))) {
-          return json(response, 403, { error: "seek-qa-disabled" });
+        if (!store.isPlaytestVirtualRoom(roomCode)) {
+          return json(response, 403, { error: "qa-playtest-only" });
+        }
+        if (!store.isPlaytestSandboxRoom(roomCode)) {
+          return json(response, 403, { error: "qa-sandbox-only" });
         }
         const { step, actionId, expectedDeadline } = body;
         if ((step !== "minute" && step !== "five-minutes" && step !== "phase-end") ||
@@ -1323,7 +1668,8 @@ export function rulebookHandler(
           return json(response, 400, { error: "invalid-request" });
         }
         const res = store.advanceQaClock(roomCode, cred, actionId, step, expectedDeadline, ts);
-        return json(response, res.error === "qa-host-only" ? 403 : res.error ? 400 : 200, res);
+        const err = "error" in res ? res.error : undefined;
+        return json(response, err === "qa-host-only" || err === "qa-sandbox-only" ? 403 : err ? 400 : 200, res);
       }
       if (type === "join-room") {
         const joinName = resolveSeatName(body.name, user, "Player");

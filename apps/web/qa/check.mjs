@@ -39,7 +39,7 @@ const report = {
   buildSha256: await buildDigest(),
   profile, budgets, runs: [],
 };
-const api = createSoloServer({ databasePath: ':memory:', runtimeMode: 'staging' });
+const api = createSoloServer({ databasePath: ':memory:', runtimeMode: 'staging', allowSandboxAuthOtp: true });
 api.listen(0, '127.0.0.1');
 await once(api, 'listening');
 const server = await preview({ root, preview: {

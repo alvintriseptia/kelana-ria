@@ -145,6 +145,7 @@ test("official Hide & Seek on both boards reaches play and preserves the termina
     const packId = loaded.pack.meta.packId;
     const version = loaded.pack.meta.version;
     const hider = makeClient(url);
+    await hider.signIn(`host-${packId}@kelana.test`);
     const seeker = makeClient(url);
     const created = await hider.request("POST", "/api/rulebooks", {
       type: "create-free-room",

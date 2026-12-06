@@ -1,6 +1,7 @@
 import type { GeoCoordinate } from "@kelana-ria/contracts";
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import { escapeText } from "./escape-text";
-import { isClaimStudioPack, type StudioVersionRecord } from "./studio-types";
+import { isClaimStudioPack, type StudioLibraryRecord, type StudioVersionRecord } from "./studio-types";
 
 export const MAX_BOUNDARY_VERTICES = 50;
 export const BOUNDARY_NUDGE_STEP = 0.0005;
@@ -207,7 +208,7 @@ function pointInsidePolygon(coord: GeoCoordinate, polygon: readonly GeoCoordinat
 
 export function validateBoundaryPolygon(
   points: readonly GeoCoordinate[],
-  record: StudioVersionRecord,
+  record: StudioLibraryRecord,
 ): BoundaryValidationIssue[] {
   const issues: BoundaryValidationIssue[] = [];
   if (points.length < 3) {
@@ -264,10 +265,11 @@ export function validateBoundaryPolygon(
 
   if (issues.length === 0) {
     const outsideNames: string[] = [];
-    if (!pointInsidePolygon(record.snapshot.startPoint, points)) {
+    if ((record.snapshot.startPoint.id || !isClaimTeamRulebook(record.pack)) &&
+        !pointInsidePolygon(record.snapshot.startPoint, points)) {
       outsideNames.push(`Titik mulai (${record.snapshot.startPoint.name})`);
     }
-    if (isClaimStudioPack(record.pack)) {
+    if (isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack)) {
       for (const lm of record.pack.geography.landmarks) {
         if (!pointInsidePolygon(lm, points)) outsideNames.push(lm.name);
       }

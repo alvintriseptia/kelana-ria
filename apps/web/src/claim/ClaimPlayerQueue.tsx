@@ -31,11 +31,11 @@ export function claimQueueOutcomeLabel(outcome: ClaimTeamClaimRightOutcome) {
   return outcome.wasQueued ? "Tim keluar dari antrean" : "Tim memilih lanjut eksplorasi";
 }
 
-function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck, checkNowOnMount: boolean) {
+function useQueuePresence(rightId: string | undefined, renew: QueuePresenceCheck | undefined, checkNowOnMount: boolean) {
   const [status, setStatus] = useState<{ id: string; pending: boolean; error?: string }>();
   const checkNow = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    if (!rightId) return;
+    if (!rightId || !renew) return;
     const id = rightId;
     const controller = new AbortController();
     const { signal } = controller;
@@ -89,7 +89,7 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
   error?: string;
   decide: (type: QueueAction, rightId: string, actionId: string) => Promise<boolean | undefined>;
   refresh: () => Promise<ClaimTeamChallengeView | undefined>;
-  renew: QueuePresenceCheck;
+  renew?: QueuePresenceCheck;
   onOpen: (id: string, focusQueue?: boolean) => void;
   onCloseDetail: () => void;
   onDismiss: () => void;
@@ -107,7 +107,7 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
   const prevPosition = useRef<number | undefined>(undefined);
   const waiting = right?.status === "queued";
   const captain = team.isCaptain && !roundEnded;
-  const location = useQueuePresence(captain && waiting && connected ? right.id : undefined, renew, right?.presence.status === "unverified");
+  const location = useQueuePresence(renew && captain && waiting && connected ? right.id : undefined, renew, right?.presence.status === "unverified");
   const point = team.landmarks.find(item => item.id === (right?.landmarkId ?? outcome?.landmarkId));
   const protection = point?.ownership.status === "protected" ? point.ownership.protectedUntil : undefined;
   const owner = point && "ownerTeamId" in point.ownership ? point.ownership.ownerTeamId : undefined;
@@ -239,7 +239,9 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
       </p>}
       <p>{waiting ? "Tetap di landmark. " : `${position} · `}{wait}</p>
       {!waiting && <p>Tetap di landmark jika memilih menunggu. Lanjut eksplorasi melepas hak klaim. {earned}</p>}
-      {waiting && detailOpen && <p>Klaim berpindah otomatis saat giliran tiba dan posisi terverifikasi. Keluar dari radius langsung melepas hak klaim.</p>}
+      {waiting && detailOpen && <p>{renew
+        ? "Klaim berpindah otomatis saat giliran tiba dan posisi terverifikasi. Keluar dari radius langsung melepas hak klaim."
+        : "Klaim berpindah otomatis saat giliran tim tiba."}</p>}
       {waiting && detailOpen && protectionNotice && <p>{protectionNotice}</p>}
       {right.blockedByUnverifiedTeam && <p>Tim di depan masih memverifikasi posisi. Posisi timmu tetap.</p>}
       {grace !== undefined && <div class="claim-queue-grace">
@@ -264,8 +266,8 @@ export function ClaimPlayerQueue({ team, now, busy, connected, detailOpen, round
         <button type="button" class="secondary" disabled={busy || expired} onClick={() => void send("leave-queue")}>Lanjut eksplorasi</button>
       </div> : !waiting && <p>Kapten memilih langkah tim.</p>}
       {waiting && captain && (detailOpen || grace !== undefined || location.error) && <div class="tabletop-actions">
-        <button type="button" class="secondary"
-          disabled={!connected || location.pending} onClick={location.check}>{location.pending ? "Memeriksa lokasi…" : "Periksa lokasi"}</button>
+        {renew && <button type="button" class="secondary"
+          disabled={!connected || location.pending} onClick={location.check}>{location.pending ? "Memeriksa lokasi…" : "Periksa lokasi"}</button>}
         {detailOpen && !pending && !confirming && <button type="button" class="secondary" ref={leaveButton}
           disabled={busy} onClick={() => setLeaveId(right.id)}>Keluar dari antrean</button>}
       </div>}

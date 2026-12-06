@@ -1,8 +1,18 @@
 # Artwork manifest and replacement guide
 
-The creative owner is the Kelana Ria design team. Sources below distinguish commissioned-art dependencies, generated review studies, licensed photography, and original interface graphics. The artwork registry at `apps/web/src/urban-journey/art.ts` binds each file to its chapter. Raster files live in its sibling `art/` folder.
+The creative owner is the Kelana Ria design team. Sources below distinguish commissioned-art dependencies, generated review studies, licensed photography, and original interface graphics. The current artwork registry at `apps/web/src/urban-journey/art.ts` points to raster files in its sibling `art/` folder.
 
-| Slot and current files | Provenance and use | Replacement brief |
+## Current homepage
+
+| Surface | Artwork and crop |
+| --- | --- |
+| Misi contoh | `monas-detail.webp` is a generated detail of the diorama. Use a top-centered crop so the gold shape stays in view on desktop and phones. The question and observation remain live text. |
+| City scene | `jakarta-diorama.webp` and `jakarta-diorama-mobile.webp` are desktop and mobile versions of the same generated maquette. Keep the route and landmark controls above the picture. The illustrated scene compresses real geography. |
+| Format choice | `jakarta-print.webp` and `blok-m-print.webp` reuse the generated Festival Poster screen prints. Keep the playable edition title and availability in live text. |
+
+## Festival Poster archive
+
+| Slot and historical files | Provenance and use | Replacement brief |
 | --- | --- | --- |
 | CH01 · `festival-friends.webp`, `festival-friends-mobile.webp`, `jakarta-print.webp`, `blok-m-print.webp` | Generated screen-print illustrations for the Festival Poster Design Lab direction. | Keep both friends and the raised photo visible. Keep the heading, edition titles and interactive controls in HTML. |
 | CH02 · `jakarta-diorama.webp`, `jakarta-diorama-mobile.webp` | Generated physical-maquette study. Spatial relationships are deliberately compressed. | Landscape source at least 2000 × 900. Preserve Kota Tua, Monas and the railway as three distinct silhouettes. The mobile interface crops around the middle. Check all three button anchors on each crop. The route motif connects CH01 to CH02. |

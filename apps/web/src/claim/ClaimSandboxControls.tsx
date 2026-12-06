@@ -30,7 +30,7 @@ export function SandboxControls({ targets, paused, teams, landmarks, act, busy }
     {teams.map(({ teamId }) => <option value={teamId} key={teamId}>{teamName(teamId)}</option>)}
   </select></label>;
 
-  return <details class="tabletop-menu">
+  return <details class="tabletop-menu sandbox-tools">
     <summary>Kontrol fasilitator Sandbox</summary>
     {retry && <div class="tabletop-actions">
       <p role="status">Status aksi belum terkonfirmasi.</p>

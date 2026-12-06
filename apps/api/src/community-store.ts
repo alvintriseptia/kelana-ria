@@ -10,10 +10,17 @@ import type {
   StudioCommunity,
 } from "@kelana-ria/contracts";
 import { normalizeEmail } from "./auth-store.js";
+import {
+  communityMediaUrl,
+  parseManagedCommunityMediaAssetId,
+  type CommunityMediaSlot,
+  type SanitizedCommunityImage,
+} from "./community-media.js";
 
 const inviteDurationMs = 7 * 24 * 60 * 60_000;
 const slugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
+export type CommunityMediaUploads = Partial<Record<CommunityMediaSlot, SanitizedCommunityImage>>;
 type StoredProfile = CommunityProfile & { isPublic: boolean };
 type Result = { status: 200; data: Record<string, unknown> } | { status: 400 | 403 | 404 | 409; error: string };
 
@@ -34,28 +41,46 @@ function profileText(value: unknown, maxLength: number): string | undefined {
   return value.trim();
 }
 
-function profileUrl(value: unknown, instagram = false): string | undefined {
+function profileUrl(
+  value: unknown,
+  options?: { instagram?: boolean; managed?: { slug: string; slot: CommunityMediaSlot; currentAssetId?: string } },
+): string | undefined {
   if (value === undefined || value === "") return "";
   if (typeof value !== "string" || value.length > 2048) return;
+  if (options?.managed?.currentAssetId) {
+    const assetId = parseManagedCommunityMediaAssetId(value, options.managed.slug, options.managed.slot);
+    if (assetId && assetId === options.managed.currentAssetId) return value;
+  }
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.username || url.password) return;
-    if (instagram && url.hostname !== "instagram.com" && url.hostname !== "www.instagram.com") return;
+    if (options?.instagram && url.hostname !== "instagram.com" && url.hostname !== "www.instagram.com") return;
     return url.href;
   } catch {
     return;
   }
 }
 
-function parseProfile(input: Record<string, unknown>): StoredProfile | undefined {
+function parseProfile(
+  input: Record<string, unknown>,
+  options?: {
+    existingAssets?: Partial<Record<CommunityMediaSlot, string>>;
+    uploads?: CommunityMediaUploads;
+  },
+): StoredProfile | undefined {
   const slug = profileSlug(input.slug);
+  if (!slug) return;
   const name = profileText(input.name, 80);
   const description = profileText(input.description ?? "", 400);
   const website = profileUrl(input.website);
-  const instagram = profileUrl(input.instagram, true);
-  const logoUrl = profileUrl(input.logoUrl);
-  const bannerUrl = profileUrl(input.bannerUrl);
-  if (!slug || !name || typeof input.isPublic !== "boolean" ||
+  const instagram = profileUrl(input.instagram, { instagram: true });
+  const logoUrl = options?.uploads?.logo
+    ? communityMediaUrl(slug, "logo", options.uploads.logo.assetId)
+    : profileUrl(input.logoUrl, { managed: { slug, slot: "logo", currentAssetId: options?.existingAssets?.logo } });
+  const bannerUrl = options?.uploads?.banner
+    ? communityMediaUrl(slug, "banner", options.uploads.banner.assetId)
+    : profileUrl(input.bannerUrl, { managed: { slug, slot: "banner", currentAssetId: options?.existingAssets?.banner } });
+  if (!name || typeof input.isPublic !== "boolean" ||
       [description, website, instagram, logoUrl, bannerUrl].some(value => value === undefined)) return;
   return {
     slug, name, description: description ?? "", website: website ?? "", instagram: instagram ?? "",
@@ -91,11 +116,32 @@ export function createCommunityStore(
       expires_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS community_invites_by_slug ON community_invites (slug, expires_at);
+    CREATE TABLE IF NOT EXISTS community_media (
+      slug TEXT NOT NULL REFERENCES communities(slug),
+      slot TEXT NOT NULL CHECK (slot IN ('logo', 'banner')),
+      asset_id TEXT NOT NULL,
+      content_type TEXT NOT NULL,
+      bytes BLOB NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (slug, slot)
+    );
   `);
 
   const getProfile = db.prepare("SELECT profile FROM communities WHERE slug = ?");
   const insertProfile = db.prepare("INSERT OR IGNORE INTO communities (slug, profile) VALUES (?, ?)");
   const updateProfile = db.prepare("UPDATE communities SET profile = ? WHERE slug = ?");
+  const getMedia = db.prepare("SELECT asset_id AS assetId, content_type AS contentType, bytes FROM community_media WHERE slug = ? AND slot = ?");
+  const getMediaAssetId = db.prepare("SELECT asset_id AS assetId FROM community_media WHERE slug = ? AND slot = ?");
+  const upsertMedia = db.prepare(`
+    INSERT INTO community_media (slug, slot, asset_id, content_type, bytes, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT (slug, slot) DO UPDATE SET
+      asset_id = excluded.asset_id,
+      content_type = excluded.content_type,
+      bytes = excluded.bytes,
+      updated_at = excluded.updated_at
+  `);
+  const deleteMedia = db.prepare("DELETE FROM community_media WHERE slug = ? AND slot = ?");
   const getRole = db.prepare("SELECT role, email FROM community_members WHERE slug = ? AND user_id = ?");
   const getMember = db.prepare(`
     SELECT user_id AS userId, display_name AS displayName, role FROM community_members WHERE slug = ? ORDER BY role DESC, display_name
@@ -158,16 +204,65 @@ export function createCommunityStore(
     };
   }
 
-  function change(user: AuthUser, body: Record<string, unknown>, now: number): Result {
+  function readMedia(slug: string, slot: CommunityMediaSlot, viewerUserId?: string): {
+    bytes: Buffer;
+    contentType: string;
+    assetId: string;
+    isPublic: boolean;
+  } | undefined {
+    const stored = profile(slug);
+    if (!stored) return;
+    if (!stored.isPublic && (!viewerUserId || !role(slug, viewerUserId))) return;
+    const row = getMedia.get(slug, slot) as { assetId: string; contentType: string; bytes: Uint8Array } | undefined;
+    if (!row) return;
+    return {
+      bytes: Buffer.from(row.bytes),
+      contentType: row.contentType,
+      assetId: row.assetId,
+      isPublic: stored.isPublic,
+    };
+  }
+
+  function currentMediaAssets(slug: string): Partial<Record<CommunityMediaSlot, string>> {
+    const logo = (getMediaAssetId.get(slug, "logo") as { assetId: string } | undefined)?.assetId;
+    const banner = (getMediaAssetId.get(slug, "banner") as { assetId: string } | undefined)?.assetId;
+    return {
+      ...(logo ? { logo } : {}),
+      ...(banner ? { banner } : {}),
+    };
+  }
+
+  function syncMedia(slug: string, community: StoredProfile, uploads: CommunityMediaUploads | undefined, now: number) {
+    const slots: Array<{ slot: CommunityMediaSlot; url: string }> = [
+      { slot: "logo", url: community.logoUrl },
+      { slot: "banner", url: community.bannerUrl },
+    ];
+    for (const { slot, url } of slots) {
+      const uploaded = uploads?.[slot];
+      if (uploaded) {
+        upsertMedia.run(slug, slot, uploaded.assetId, uploaded.contentType, uploaded.bytes, now);
+      } else if (!parseManagedCommunityMediaAssetId(url, slug, slot)) {
+        deleteMedia.run(slug, slot);
+      }
+    }
+  }
+
+  function change(
+    user: AuthUser,
+    body: Record<string, unknown>,
+    now: number,
+    uploads?: CommunityMediaUploads,
+  ): Result {
     const accountEmail = normalizeEmail(user.email);
     if (!accountEmail) return { status: 400, error: "invalid-request" };
     return transact(() => {
       if (body.type === "create") {
-        const community = parseProfile(body);
+        const community = parseProfile(body, { uploads });
         if (!community) return { status: 400, error: "invalid-community-profile" };
         if (!insertProfile.run(community.slug, JSON.stringify(community)).changes) {
           return { status: 409, error: "community-slug-in-use" };
         }
+        syncMedia(community.slug, community, uploads, now);
         addMember.run(community.slug, user.userId, accountEmail, user.displayName, "owner");
         return { status: 200, data: { community: { ...community, role: "owner" } } };
       }
@@ -191,9 +286,10 @@ export function createCommunityStore(
       if (role(slug, user.userId) !== "owner") return { status: 403, error: "community-owner-only" };
       switch (body.type) {
         case "update": {
-          const community = parseProfile(body);
+          const community = parseProfile(body, { existingAssets: currentMediaAssets(slug), uploads });
           if (!community) return { status: 400, error: "invalid-community-profile" };
           updateProfile.run(JSON.stringify(community), slug);
+          syncMedia(slug, community, uploads, now);
           return { status: 200, data: { community: { ...community, role: "owner" } } };
         }
         case "invite": {
@@ -233,5 +329,5 @@ export function createCommunityStore(
     });
   }
 
-  return { change, list, manage, publicProfile, publicBrand, role };
+  return { change, list, manage, publicProfile, publicBrand, readMedia, role, name: (slug: string) => profile(slug)?.name };
 }

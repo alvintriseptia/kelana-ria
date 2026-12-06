@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
+import { OTP_RATE_WINDOW_MS } from "../dist/auth-store.js";
 import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
@@ -309,7 +310,7 @@ test("transactional provider rejects stalled, malformed and oversized receipts w
   assert.doesNotMatch(JSON.stringify(email.events), /private-message-identifier/);
 });
 
-test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap migration, and cross-device ownership across restarts", async (t) => {
+test("Signed-in hosting, guest recap migration, and cross-device ownership across restarts", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "kelana-auth-e2e-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dbPath = join(dir, "e2e.sqlite");
@@ -319,7 +320,7 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
   let creatorUserId = "";
   let buyerUserId = "";
 
-  // Phase 1: Auth gates, guest free play + recap migration, creator publish, buyer purchase, guest join paid room
+  // Phase 1: Signed-in hosting, guest play and recap migration, creator publishing and paid rooms.
   {
     const server = api.createSoloServer({
       databasePath: dbPath,
@@ -354,25 +355,36 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
         401,
       );
 
-      // Guest can launch & finish a free official Hide & Seek room without signing in
-      const freeRoom = await guest.post("/api/rulebooks/catalog", {
+      const launch = {
         type: "play",
         edition: compactSeek.packId,
         version: compactSeek.version,
         mode: "group",
-        requestId: "req-guest-free-seek-0001",
-      });
+        requestId: "req-host-free-seek-0001",
+      };
+      for (const [path, body] of [
+        ["/api/rulebooks/catalog", launch],
+        ...["create-free-room", "create-owned-room"].map(type => [
+          "/api/rulebooks", { type, packId: compactSeek.packId, version: compactSeek.version },
+        ]),
+      ]) {
+        const denied = await guest.post(path, body);
+        assert.equal(denied.status, 401);
+        assert.deepEqual(denied.body, { error: "auth-required" });
+      }
+      const host = makeClient(baseUrl);
+      await signInWithSandboxOtp(host, "host@kelana.test");
+      const freeRoom = await host.post("/api/rulebooks/catalog", launch);
       assert.equal(freeRoom.status, 200);
       migratedMatchId = freeRoom.body.roomCode;
-      const freeGuest = makeClient(baseUrl);
-      assert.equal((await freeGuest.post("/api/rulebooks", {
+      assert.equal((await guest.post("/api/rulebooks", {
         type: "join-room", roomCode: migratedMatchId, name: "Teman Bermain",
       })).status, 200);
-      const roomView = await guest.get(`/api/rulebooks/rooms/${migratedMatchId}`);
+      const roomView = await host.get(`/api/rulebooks/rooms/${migratedMatchId}`);
       assert.equal(roomView.body.format, "hide-and-seek");
       const { latitude, longitude } = roomView.body.room.turnStartPoint;
       const fix = { latitude, longitude, accuracy: 10, timestamp: clock.now };
-      for (const [index, player] of [guest, freeGuest].entries()) {
+      for (const [index, player] of [host, guest].entries()) {
         assert.equal((await player.post("/api/rulebooks", {
           type: "room-action", roomCode: migratedMatchId,
           action: { type: "check-in-start", actionId: `ci-${index}`, fix },
@@ -382,12 +394,12 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
           action: { type: "ready", actionId: `ready-${index}`, ready: true },
         })).status, 200);
       }
-      const started = await guest.post("/api/rulebooks", {
+      const started = await host.post("/api/rulebooks", {
         type: "room-action", roomCode: migratedMatchId,
         action: { type: "start", actionId: "start" },
       });
       assert.equal(started.body.room.phase, "head_start");
-      const finished = await freeGuest.post("/api/rulebooks", {
+      const finished = await host.post("/api/rulebooks", {
         type: "room-action", roomCode: migratedMatchId,
         action: { type: "leave", actionId: "leave" },
       });
@@ -486,7 +498,7 @@ test("Guest-first play, auth-required checkout/Studio gates, atomic guest recap 
   }
 
   // Phase 2: Restart server and sign in on brand-new isolated devices -> identical accounts, packs, drafts, earnings & recaps!
-  clock.now += 120_000;
+  clock.now += OTP_RATE_WINDOW_MS + 1;
   {
     const server = api.createSoloServer({
       databasePath: dbPath,

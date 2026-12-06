@@ -314,10 +314,99 @@ export type SeekDeckHiderView = SeekDeckPublicView & {
   plantedTraps: SeekPlantedTrap[];
 };
 
+export type SeekPlaytestMode = "tabletop" | "sandbox";
+
+export type SeekPlaytestSpeed = 1 | 2 | 4;
+
+export type SeekSandboxAction =
+  | { type: "pause" }
+  | { type: "resume" }
+  | { type: "advance"; durationMs: number }
+  | { type: "phase-end" }
+  | { type: "grant-card"; instanceId: string };
+
+export type SeekSandboxAuditEntry = {
+  actionId: string;
+  action: SeekSandboxAction;
+  gameAt: number;
+  resultingGameAt: number;
+};
+
+export type SeekPlaytestDrawableCard = {
+  instanceId: string;
+  cardId: string;
+  title: string;
+  category: HideSeekCardCategory;
+};
+
+export type SeekPlaytestView = {
+  mode: SeekPlaytestMode;
+  speed: SeekPlaytestSpeed;
+  paused: boolean;
+  facilitator?: {
+    drawableCards: SeekPlaytestDrawableCard[];
+  };
+  audit?: SeekSandboxAuditEntry[];
+};
+
+export type SeekPlaytestRoomSummary = {
+  roomCode: string;
+  mode: SeekPlaytestMode;
+  speed: SeekPlaytestSpeed;
+  phase: SeekEnginePhase;
+  players: number;
+  maxPlayers: number;
+  paused: boolean;
+  createdAt: number;
+  active: boolean;
+};
+
+export type SeekPlaytestControlCounts = {
+  pause: number;
+  resume: number;
+  advance: number;
+  "phase-end": number;
+  "grant-card": number;
+};
+
+export type SeekPlaytestReport =
+  | {
+      mode: SeekPlaytestMode;
+      state: "no-data" | "in-progress";
+      roomCode?: string;
+    }
+  | {
+      mode: SeekPlaytestMode;
+      state: "available";
+      roomCode: string;
+      speed: SeekPlaytestSpeed;
+      playersCount: number;
+      turnsCompleted: number;
+      totalPlannedTurns: number;
+      outcomeReason: SeekEngineOutcome["reason"];
+      durationGameMs: number;
+      questions: {
+        asked: number;
+        answered: number;
+        vetoed: number;
+        timedOut: number;
+      };
+      cardActivations: number;
+      cursesApplied: number;
+      turns: {
+        turnNumber: number;
+        reason: SeekEngineTurnResult["reason"];
+        rawHidingMs: number;
+        adjustedMs: number;
+      }[];
+      controls?: SeekPlaytestControlCounts;
+    };
+
 export type SeekRoomPayloadResponse = {
   format: "hide-and-seek";
   qa?: true;
   draftPlaytest?: true;
+  playtest?: SeekPlaytestView;
   fieldPlaytest?: true;
   metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;

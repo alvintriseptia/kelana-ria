@@ -63,20 +63,8 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
       assert.equal((await host.send("create-claim-team-lobby", { roster }, 400)).error, "invalid-team-roster");
     }
     await outsider.send("read-claim-team-lobby", {}, 404);
-    await host.page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${packId}&version=1`);
-    const setup = host.page.getByRole("region", { name: "Siapkan ruang lapangan privat" });
-    await setup.getByText("Susun tim lapangan", { exact: true }).click();
-    const count = setup.getByLabel("Jumlah tim lapangan");
-    await count.selectOption("4");
-    await setup.getByRole("group", { name: "Tim Utara" }).waitFor();
-    await count.selectOption("2");
-    for (const [name, captain, member] of [["Tim Timur", east, eastMember], ["Tim Barat", west, westMember]]) {
-      const group = setup.getByRole("group", { name });
-      await group.getByLabel("ID akun kapten").fill(captain.id);
-      await group.getByLabel("ID anggota lain").fill(member.id);
-    }
-    await setup.getByRole("button", { name: "Buat lobi lapangan" }).click();
-    await host.page.waitForURL(field);
+    await host.send("create-claim-team-lobby", { roster: [eastTeam, westTeam] });
+    await host.page.goto(field);
     const startMatch = host.page.getByRole("button", { name: "Mulai pertandingan" });
     await startMatch.waitFor();
     assert.ok(await startMatch.isDisabled());
@@ -197,6 +185,88 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     assert.equal((await eastMember.context.request.get(photoUrl)).status(), 404);
     await outsider.send("read-claim-team-match", {}, 404);
     console.log("Private Jakarta field briefing, mock GPS, shared win, history and photo expiry passed");
+
+    await host.page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${packId}&version=1&step=4`);
+    await host.page.getByRole("button", { name: "Buka Uji Lapangan" }).click();
+    await host.page.getByText("Ruang tunggu · Penyelenggara · Uji Lapangan").waitFor();
+    const liveTestUrl = host.page.url();
+    assert.equal(new URL(liveTestUrl).searchParams.get("play"), "claim-field-preview");
+    assert.ok(new URL(liveTestUrl).searchParams.has("playtestRoom"));
+    await host.page.getByRole("button", { name: "Undang", exact: true }).click();
+    await host.page.getByTestId("share-invite-btn").waitFor();
+    await host.page.keyboard.press("Escape");
+
+    const guestContext = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+    contexts.push(guestContext);
+    const guest = await guestContext.newPage();
+    for (const [page, name, team] of [
+      [guest, "Kapten Nyata", "Tim 1"], [eastMember.page, "Anggota Nyata", "Tim 1"],
+      [west.page, "Kapten Kedua", "Tim 2"], [westMember.page, "Anggota Kedua", "Tim 2"],
+    ]) {
+      await page.goto(liveTestUrl);
+      await page.getByLabel("Nama Pemain").fill(name);
+      await page.getByText(team, { exact: true }).click();
+      await page.getByRole("button", { name: "Gabung Tim", exact: true }).click();
+      await page.getByText(name.startsWith("Kapten") ? "Kamu kapten" : "Kamu anggota", { exact: true }).waitFor();
+    }
+    await guest.getByRole("button", { name: "Tim siap" }).click();
+    await west.page.getByRole("button", { name: "Tim siap" }).click();
+    await host.page.getByRole("button", { name: "Mulai pertandingan" }).click();
+    const board = guest.locator("[data-player-board]");
+    await board.getByText(/Tim 1 · Uji Lapangan/).waitFor();
+    assert.equal(guest.url(), liveTestUrl);
+    assert.equal(await board.getByLabel("Lokasi virtual tim").count(), 0);
+    assert.equal(await board.getByText("Kontrol fasilitator Sandbox", { exact: true }).count(), 0);
+    assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const realLandmark = board.getByRole("button", { name: new RegExp(point.name) }).first();
+    await realLandmark.waitFor();
+    await guest.screenshot({ path: join(results, "claim-uji-lapangan-390.png"), fullPage: true });
+    await realLandmark.click();
+    await guest.evaluate(({ latitude, longitude, timestamp }) => {
+      Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
+        value: (success, failure) => {
+          if (window.fixtureGpsGranted) success({ coords: { latitude, longitude, accuracy: 15 }, timestamp });
+          else failure({ code: 1, message: "Synthetic permission denial" });
+        },
+      });
+    }, { latitude: point.latitude, longitude: point.longitude, timestamp: clock });
+    const challenge = guest.getByRole("dialog", { name: point.name });
+    await challenge.getByRole("button", { name: "Periksa posisi" }).click();
+    await challenge.getByRole("alert").filter({ hasText: /Izin lokasi ditolak/ }).waitFor();
+    await guest.evaluate(() => { window.fixtureGpsGranted = true; });
+    await challenge.getByRole("button", { name: "Periksa posisi" }).click();
+    await challenge.getByLabel("Jawaban teks").fill("taman");
+    await challenge.getByRole("button", { name: "Lanjut", exact: true }).click();
+    await challenge.locator('input[type="file"]').setInputFiles(buildLargeTestPhotoFile(64, 64));
+    await challenge.getByTestId("photo-size-badge").waitFor();
+    const submission = guest.waitForResponse(response => response.url().includes("/submit?playtestRoom=") && response.request().method() === "POST");
+    await challenge.getByRole("button", { name: "Kirim jawaban" }).click();
+    const submittedPhoto = await submission;
+    assert.ok(submittedPhoto.ok());
+    await challenge.getByRole("heading", { name: "Penemuan terkonfirmasi" }).waitFor();
+    const realKey = { playtestRoom: new URL(liveTestUrl).searchParams.get("playtestRoom"), roomMode: "real-gps" };
+    const receipt = await guestContext.request.post(`${origin}/api/rulebooks`, {
+      data: {
+        ...realKey, packId, version, type: "read-claim-team-match",
+        receiptActionId: submittedPhoto.request().postDataJSON().actionId,
+      },
+    });
+    assert.equal((await receipt.json()).actionAccepted, true);
+    clock = (await host.send("read-claim-team-match", realKey)).match.deadline;
+    await guest.reload();
+    await guest.getByText("Hasil akhir · Uji Lapangan", { exact: true }).waitFor();
+    await openHistory(guest);
+    await guest.getByRole("button", { name: "Lihat foto yang tersedia" }).click();
+    const privatePhoto = guest.getByRole("link", { name: /^Buka foto 1/ });
+    await privatePhoto.waitFor();
+    const privatePhotoUrl = origin + await privatePhoto.getAttribute("href");
+    assert.equal((await guestContext.request.get(privatePhotoUrl)).status(), 200);
+    assert.equal((await west.context.request.get(privatePhotoUrl)).status(), 403);
+    assert.equal((await fetch(privatePhotoUrl)).status, 404);
+    clock += 24 * 60 * 60 * 1000;
+    assert.equal((await guestContext.request.get(privatePhotoUrl)).status(), 404);
+    assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log("Studio Uji Lapangan lobby, simulated GPS permission recovery, real challenge submission and private recap passed");
   } finally {
     await Promise.all(contexts.map(context => context.close()));
     await new Promise(resolve => server.close(resolve));

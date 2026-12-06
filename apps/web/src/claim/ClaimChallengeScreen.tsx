@@ -118,7 +118,8 @@ function Primary({ children, disabled, pending, reducedMotion, type = "button", 
 
 export function ClaimChallengeBrief({
   subtitle, art, mapArt, ownership, owned, ownershipState, detoured, reducedMotion, description, duration, stepCount,
-  canCheckIn, checking, checkInDisabled, error, onCheckIn, children,
+  canCheckIn, checking, checkInDisabled, checkInLabel = "Periksa posisi", checkingLabel = "Memverifikasi kedatangan…",
+  error, onCheckIn, children,
 }: {
   subtitle?: string;
   art?: string;
@@ -134,6 +135,8 @@ export function ClaimChallengeBrief({
   canCheckIn: boolean;
   checking?: boolean;
   checkInDisabled?: boolean;
+  checkInLabel?: string;
+  checkingLabel?: string;
   error?: string;
   onCheckIn: () => void;
   children?: ComponentChildren;
@@ -183,9 +186,9 @@ export function ClaimChallengeBrief({
         {error && <p class="claim-challenge-alert" role="alert">{error}</p>}
       </div>
       {canCheckIn && <footer class="claim-challenge-footer">
-        {checking && <span class="claim-challenge-sr" role="status">Memverifikasi kedatangan…</span>}
+        {checking && <span class="claim-challenge-sr" role="status">{checkingLabel}</span>}
         <Primary disabled={checkInDisabled} pending={checking} reducedMotion={reducedMotion} onClick={onCheckIn}>
-          {checking ? "Memverifikasi kedatangan…" : "Periksa posisi"}
+          {checking ? checkingLabel : checkInLabel}
         </Primary>
       </footer>}
     </div>

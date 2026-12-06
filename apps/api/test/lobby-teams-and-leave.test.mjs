@@ -132,6 +132,7 @@ test("monotonic seat IDs avoid seat-taken collision on lobby leave and rejoin, a
   const s2 = makeClient(baseUrl);
   const s3 = makeClient(baseUrl);
   const s4 = makeClient(baseUrl);
+  await signIn(seekHost, "seek-host@kelana.test", "Host");
   const createdSeek = await seekHost.post("/api/rulebooks/catalog", {
     type: "play",
     edition: compactSeek.packId,

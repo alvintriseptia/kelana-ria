@@ -19,7 +19,7 @@ const readiness = {
 test("Hide & Seek field metrics count started rooms once and contain no participant inputs", async t => {
   let now = Date.UTC(2026, 10, 29);
   const server = createSoloServer({
-    databasePath: ":memory:", now: () => now, allowSandboxAuthOtp: true, allowHideSeekQa: true,
+    databasePath: ":memory:", now: () => now, allowSandboxAuthOtp: true,
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));

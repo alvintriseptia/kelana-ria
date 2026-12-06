@@ -32,6 +32,7 @@ test("GET /api/health reports operational modes without leaking secrets", async 
     mapMode: "geoapify-vector",
     staticWeb: false,
     allowSimulatedLocation: false,
+    allowStagingMatchFinish: false,
     demoVideoYoutubeId: null,
   });
 });

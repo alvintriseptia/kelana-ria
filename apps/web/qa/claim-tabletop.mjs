@@ -116,28 +116,18 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await east.page.getByRole("menuitem", { name: "Impor JSON" }).click();
     await east.page.getByLabel("JSON Bundel").fill(JSON.stringify(draft));
     await click(east.page, "Impor & Validasi JSON");
-    await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
-    assert.equal(await east.page.getByLabel("Tautan undangan").inputValue(), invitation);
-    await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
-    assert.equal(await east.page.getByLabel("Tautan undangan").inputValue(), invitation.replace("claim-tabletop", "claim-sandbox"));
-    await east.page.getByLabel("Mode uji privat").selectOption("competitive-tabletop");
-    await east.page.getByText("Siapkan ruang privat", { exact: true }).click();
-    await fit(east.page);
+    await east.page.getByTestId("studio-claim-team-draft").waitFor();
+    // Build a walking-room fixture through its compatibility API and exercise the stored session in the browser.
+    await east.send("create-claim-team-lobby", {
+      speed: 4,
+      roster: [
+        { teamId: "east", captainId: east.user.userId, memberIds: [east.user.userId, member.user.userId] },
+        { teamId: "west", captainId: west.user.userId, memberIds: [west.user.userId] },
+      ],
+      manifest: { starts: [{ teamId: "east", landmarkId: "garden" }, { teamId: "west", landmarkId: "hall" }], routes, challenges },
+    });
     await east.page.setViewportSize({ width: 390, height: 844 });
-    await fit(east.page);
-    assert.equal(await east.page.getByLabel("Kecepatan tetap").inputValue(), "2");
-    await east.page.getByLabel("Kecepatan tetap").selectOption("4");
-    await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
-    await east.page.getByRole("group", { name: "Tim Timur" }).getByLabel("ID anggota lain").fill(member.user.userId);
-    await east.page.getByLabel("Rute jalan yang telah disiapkan").fill("[]");
-    await click(east.page, "Bekukan draf dan buat lobi");
-    await east.page.getByRole("alert").getByText(/memerlukan rute/).waitFor();
-    await east.page.getByLabel("Rute jalan yang telah disiapkan").fill(JSON.stringify(routes));
-    await east.page.getByLabel("Parameter tantangan per landmark").fill(JSON.stringify(challenges));
-    await Promise.all([
-      east.page.waitForURL(invitation),
-      click(east.page, "Bekukan draf dan buat lobi"),
-    ]);
+    await east.page.goto(invitation);
 
     await west.page.goto(invitation);
     await member.page.goto(invitation);
@@ -501,11 +491,11 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
 
 async function verifyPlaytestReports({ origin, version, draft, routes, east, west, member, click, fit, results }) {
   async function openStudio(packId) {
-    await east.page.goto(`${origin}/?play=rulebook-studio`);
-    await east.page.locator(`button[data-draft="${packId}@${version}"]`).click();
+    await east.page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${packId}&version=${version}&step=4`);
   }
-
   await openStudio(draft.pack.meta.packId);
+  await east.page.getByRole("link", { name: "Buka sesi sebelumnya · Arsip uji" }).waitFor();
+  await east.page.getByText("Laporan sesi sebelumnya · Arsip uji", { exact: true }).click();
   await click(east.page, "Lihat laporan uji privat");
   await east.page.getByRole("status").getByText(/kurang dari 3 tim/).waitFor();
 
@@ -514,19 +504,19 @@ async function verifyPlaytestReports({ origin, version, draft, routes, east, wes
   bundle.pack.meta.packId = packId;
   await east.send("save-draft", { ...bundle, rehashSnapshot: true });
   await openStudio(packId);
-  await click(east.page, "Lihat laporan uji privat");
-  await east.page.getByRole("status").getByText("Belum ada sesi dimulai untuk mode ini.").waitFor();
-  await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
-  await east.page.getByText("Siapkan ruang privat", { exact: true }).click();
-  await east.page.getByLabel("Jumlah tim uji").selectOption("3");
-  await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
-  await east.page.getByRole("group", { name: "Tim Tengah" }).getByLabel("ID akun kapten").fill(member.user.userId);
-  await east.page.getByLabel("Rute jalan yang telah disiapkan").fill(JSON.stringify(routes));
-  const link = `${origin}/?play=claim-sandbox&pack=${packId}&version=${version}`;
-  await Promise.all([east.page.waitForURL(link), click(east.page, "Bekukan draf dan buat lobi")]);
-
+  await east.page.getByText("Laporan privat · Sandbox", { exact: true }).click();
+  await east.page.getByRole("status").getByText("Belum ada sesi Sandbox baru.").waitFor();
   const send = (actor, type, fields = {}, expected = 200) =>
     actor.send(type, { packId, roomMode: "sandbox", ...fields }, expected);
+  const roster = [[east, "east"], [west, "west"], [member, "central"]].map(([actor, teamId]) => ({
+    teamId, captainId: actor.user.userId, memberIds: [actor.user.userId],
+  }));
+  await send(east, "create-claim-team-lobby", {
+    speed: 2, roster, manifest: {
+      starts: roster.map(({ teamId }, index) => ({ teamId, landmarkId: bundle.pack.geography.landmarks[index].id })),
+      routes,
+    },
+  });
   for (const actor of [east, west, member]) await send(actor, "set-claim-team-ready", { ready: true });
   await send(east, "start-claim-team-match");
   const control = (type, fields = {}) => send(east, "claim-sandbox-control", {
@@ -539,12 +529,15 @@ async function verifyPlaytestReports({ origin, version, draft, routes, east, wes
   await control("force-outcome", { teamId: "east", attemptId: challenge.attemptId, success: true });
   await control("advance", { durationMs: bundle.pack.session.durationMs });
   await send(member, "read-claim-playtest-report", {}, 404);
+  await send(east, "start-claim-playtest");
 
   await openStudio(packId);
-  await east.page.getByLabel("Mode uji privat").selectOption("sandbox");
+  await east.page.getByRole("link", { name: "Lanjutkan Sandbox" }).waitFor();
+  await east.page.getByRole("link", { name: "Buka sesi sebelumnya · Sandbox" }).waitFor();
+  await east.page.getByText("Laporan sesi sebelumnya · Sandbox", { exact: true }).click();
   await click(east.page, "Lihat laporan uji privat");
   await east.page.getByRole("status").getByText("Laporan Sandbox tersedia.").waitFor();
-  const report = east.page.getByRole("region", { name: "Laporan uji privat" });
+  const report = east.page.getByRole("region", { name: "Laporan sesi sebelumnya · Sandbox" });
   await report.getByText(/Kecepatan 2× · 3 tim mulai/).waitFor();
   await report.getByText("1/1 selesai", { exact: true }).waitFor();
   await report.getByRole("heading", { name: "Kontrol Sandbox yang diterima" }).waitFor();
@@ -553,10 +546,7 @@ async function verifyPlaytestReports({ origin, version, draft, routes, east, wes
     await fit(east.page);
     await report.screenshot({ path: join(results, `claim-playtest-report-${viewport.width}.png`) });
   }
-  await east.page.getByLabel("Mode uji privat").selectOption("competitive-tabletop");
-  await click(east.page, "Lihat laporan uji privat");
-  await east.page.getByRole("status").getByText("Belum ada sesi dimulai untuk mode ini.").waitFor();
-  assert.equal(await report.getByRole("heading", { name: "Kontrol Sandbox yang diterima" }).count(), 0);
+  assert.equal(await east.page.getByRole("link", { name: "Buka sesi sebelumnya · Arsip uji" }).count(), 0);
 }
 
 async function verifySandboxControls({ origin, version, draft, routes, east, west, member, click, fit, place, results }) {
@@ -1761,27 +1751,26 @@ async function verifyBlokMPreview({ origin, databasePath, east, west, outsider, 
   await east.page.setViewportSize({ width: 390, height: 844 });
   await studioBtn.click();
   await east.page.getByText("Rediscover Blok M (Kandidat Privat)").first().click();
-  await east.page.getByRole("heading", { name: "Competitive Tabletop", exact: true }).waitFor();
-  await east.page.getByRole("status").filter({ hasText: /dimuat otomatis/ }).waitFor();
+  await east.page.getByRole("navigation", { name: "Tahap penyusunan paket" }).locator('[data-step="4"]').click();
+  const studioPlaytest = east.page.getByTestId("studio-claim-playtest");
+  await studioPlaytest.getByRole("button", { name: "Buka Sandbox" }).click();
+  await east.page.waitForURL(/play=claim-sandbox/);
   await fit(east.page);
 
-  // Fill only the second captain ID — routes & challenges are preloaded with zero manual JSON import.
-  await east.page.getByRole("group", { name: "Tim Barat" }).getByLabel("ID akun kapten").fill(west.user.userId);
-  const blokMLink = `${origin}/?play=claim-tabletop&pack=official-rediscover-blok-m&version=1`;
-  await Promise.all([
-    east.page.waitForURL(blokMLink),
-    click(east.page, "Bekukan draf dan buat lobi"),
-  ]);
-
-  await west.page.goto(blokMLink);
-  await outsider.page.goto(blokMLink);
+  const blokMLink = east.page.url();
+  await outsider.page.goto(`${origin}/?play=claim-tabletop&pack=official-rediscover-blok-m&version=1`);
   await outsider.page.getByRole("alert").getByText(/Ruang belum tersedia/).waitFor();
-  await click(east.page, "Tim siap");
-  await click(west.page, "Tim siap");
+  for (const [tester, label] of [[west, "Tim 1"], [outsider, "Tim 2"]]) {
+    await tester.page.goto(blokMLink);
+    await tester.page.getByLabel("Nama Pemain").fill(`Kapten ${label}`);
+    await tester.page.getByText(label, { exact: true }).click();
+    await click(tester.page, "Gabung Tim");
+    await click(tester.page, "Tim siap");
+  }
   await click(east.page, "Mulai pertandingan");
-  await east.page.getByTestId("tabletop-map").locator("canvas").waitFor();
-  await east.page.getByLabel("Daftar landmark").getByRole("button", { name: /Taman Literasi Martha Christina Tiahahu/ }).waitFor();
-  assert.equal(await east.page.getByLabel("Daftar landmark").getByRole("button").count(), 16);
-  await fit(east.page);
-  await east.page.screenshot({ path: join(results, "claim-tabletop-blok-m-390.png"), fullPage: true });
+  const virtualLocation = west.page.getByLabel("Lokasi virtual tim");
+  await virtualLocation.waitFor();
+  assert.equal(await virtualLocation.locator("option").count(), 16);
+  await fit(west.page);
+  await west.page.screenshot({ path: join(results, "claim-tabletop-blok-m-390.png"), fullPage: true });
 }

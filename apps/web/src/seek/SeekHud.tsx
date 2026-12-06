@@ -5,6 +5,8 @@ import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { SeekDeadline, SeekRelativeAge, SeekRoomMenu } from "./SeekShared";
 import {
   isDraftPlaytest,
+  isPlaytestSandbox,
+  isPlaytestVirtual,
   phaseLabels,
   type SeekPanel,
   type SeekRoomPayload,
@@ -45,6 +47,10 @@ export function SeekHud({
   const staleClock = connectionStateSig.value !== "connected";
   const isHider = room.role === "hider";
   const isDraft = isDraftPlaytest(payload);
+  const virtualPlaytest = isPlaytestVirtual(payload);
+  const sandbox = isPlaytestSandbox(payload);
+  const paused = Boolean(payload.playtest?.paused);
+  const speed = payload.playtest?.speed ?? 1;
   const station = [room.turnStartPoint, ...publicBoard.stations].find(
     (item) => item.id === room.seekerPosition?.stationId,
   );
@@ -68,45 +74,31 @@ export function SeekHud({
         <div class="sg-hud-actions">
           {payload.fieldPlaytest ? (
             <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
-          ) : isDraft ? (
+          ) : virtualPlaytest ? (
             <button
               type="button"
               class="sg-quiet sg-qa-badge"
               data-testid="draft-playtest-badge"
               data-action="game-panel"
               data-panel="qa"
-              aria-label="Kontrol Uji Draf"
+              aria-label={sandbox ? "Kontrol Sandbox" : "Lokasi Virtual Uji Meja"}
               aria-expanded={panel === "qa"}
               disabled={busy}
               onClick={onToggleQaPanel}
             >
-              Uji Draf
-            </button>
-          ) : payload.qa ? (
-            <button
-              type="button"
-              class="sg-quiet sg-qa-badge"
-              data-testid="seek-qa-badge"
-              data-action="game-panel"
-              data-panel="qa"
-              aria-label="Mode QA"
-              aria-expanded={panel === "qa"}
-              disabled={busy}
-              onClick={onToggleQaPanel}
-            >
-              QA
+              {sandbox ? (paused ? "Sandbox · Dijeda" : "Sandbox") : `Uji Meja · ${speed}×`}
             </button>
           ) : null}
           {room.phaseEndsAt !== null && (
             <div class="sg-hud-clock"><SeekDeadline
               deadline={room.phaseEndsAt}
-              clockNowSig={staleClock ? undefined : clockNowSig}
+              clockNowSig={staleClock || paused ? undefined : clockNowSig}
               now={lastServerNow}
               className="sg-timer"
               ariaLabel={
-                staleClock ? "Waktu terakhir diterima" : room.phase === "head_start" ? "Waktu hingga pencarian dimulai" : "Sisa waktu"
+                paused ? "Waktu dijeda" : staleClock ? "Waktu terakhir diterima" : room.phase === "head_start" ? "Waktu hingga pencarian dimulai" : "Sisa waktu"
               }
-            /><small aria-hidden="true">{staleClock ? "Waktu terakhir" : room.phase === "head_start" ? "Sisa bersiap" : "Sisa pencarian"}</small></div>
+            /><small aria-hidden="true">{paused ? "Dijeda" : staleClock ? "Waktu terakhir" : room.phase === "head_start" ? "Sisa bersiap" : "Sisa pencarian"}</small></div>
           )}
           <SeekRoomMenu
             payload={payload}

@@ -27,6 +27,7 @@ import {
   hydrateAuthFromCatalog,
   onAuthChange,
   openAuthModal,
+  openHostSignIn,
 } from "./auth-modal";
 import { readRememberedGuestName } from "./guest-name";
 import { openJoinRoomModal } from "./join-room-modal";
@@ -118,6 +119,7 @@ export type CatalogEdition = {
   packId: string;
   version: number;
   isOfficial: boolean;
+  archived?: boolean;
   title: string;
   byline: string;
   community?: CommunityBrand;
@@ -700,7 +702,11 @@ function CatalogApp({
   }
 
   async function submit(type: string, item: Edition, mode = playMode(item, modeSig.value)) {
-    if (!freshSig.value || busySig.value) return;
+    if (signal.aborted || !freshSig.value || busySig.value) return;
+    if (type === "play" && !authSig.value?.authenticated) {
+      openHostSignIn(() => void submit(type, item, mode));
+      return;
+    }
     if (
       (type === "buy" || type === "check-payment" || type === "simulate-payment") &&
       !authSig.value?.authenticated
@@ -736,7 +742,8 @@ function CatalogApp({
           user: null,
           allowSandboxOtp: Boolean(authSig.value?.allowSandboxOtp),
         };
-        promptCheckoutSignIn(item, mode);
+        if (type === "play") openHostSignIn(() => void submit(type, item, mode));
+        else promptCheckoutSignIn(item, mode);
         return;
       }
       if (reply.error || !ok) {
@@ -768,6 +775,16 @@ function CatalogApp({
           role: item.format === "claim-the-city" ? mode : "none",
         });
         options.openRoom(item.format, code);
+      } else if (reply.order?.status === "settled") {
+        setAttempt(item, mode);
+        await load();
+        if (!signal.aborted) {
+          toastRef.current?.show({
+            message: "Pembayaran berhasil. Paket kini dimiliki — klik Buat ruang untuk mulai.",
+            tone: "info",
+            dedupeKey: `settled:${reply.order.orderId}`,
+          });
+        }
       } else if (reply.order) {
         setAttempt(item, mode, { ...attempt, order: reply.order });
       }
@@ -953,7 +970,7 @@ function CatalogApp({
         store(storageKey, undefined);
         options.navigate(tabletopLink({ ...key, publicRoom: data.publicRoom }, true));
       } else if (status === 401) {
-        openAuthModal({ onSignedIn: user => void createInviteRoom(item, user.userId) });
+        openHostSignIn(user => void createInviteRoom(item, user.userId));
       } else {
         inlineErrorSig.value = { message: tabletopError(data.error), tone: "error", area: "screen" };
       }
@@ -1118,9 +1135,8 @@ function CatalogApp({
     } else if (edition.format === "claim-the-city" && edition.inviteLobby) {
       const user = authSig.value?.user;
       if (user) void createInviteRoom(edition, user.userId);
-      else openAuthModal({ reason: "Masuk dengan email untuk membuat ruang. Teman bisa bergabung sebagai tamu.",
-        onSignedIn: user => void createInviteRoom(edition, user.userId) });
-    } else if (edition.priceIdr === 0 && claimFieldEdition(edition)) {
+      else openHostSignIn(user => void createInviteRoom(edition, user.userId));
+    } else if ((edition.priceIdr === 0 || isOwned(edition.packId)) && claimFieldEdition(edition)) {
       claimSetupSig.value = editionKey(edition);
       if (!authSig.value?.authenticated) openSignIn();
     } else {
@@ -1224,8 +1240,6 @@ function CatalogApp({
       <article class="cat-detail arena-detail" aria-label="Detail edisi">
         <PageHeader title={editionTitle(item)} actions={<>
           {backLink}
-          {item.format === "claim-the-city" && item.inviteLobby &&
-            <button type="button" class="secondary" onClick={joinRoom}>Gabung Ruang</button>}
         </>} />
 
         <div class="arena-detail-hero">
@@ -1260,6 +1274,12 @@ function CatalogApp({
         )}
 
         {offlineNode}
+
+        {item.archived && owned && (
+          <p class="cat-message" role="status">
+            Edisi ini diarsipkan dari katalog publik, tetapi kamu tetap dapat memainkannya kembali.
+          </p>
+        )}
 
         <div class="cat-actions arena-actions" id="edition-action" aria-busy={busySig.value}>
           {item.priceIdr === 0 || owned ? (

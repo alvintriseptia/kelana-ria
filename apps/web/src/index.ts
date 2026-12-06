@@ -153,9 +153,7 @@ async function showRoute(focusHeading = false) {
             .catch(() => {});
         }
       } else {
-        const poster = matchMedia("(max-width: 640px)").matches
-          ? new URL("./urban-journey/art/festival-friends-mobile.webp", import.meta.url)
-          : new URL("./urban-journey/art/festival-friends.webp", import.meta.url);
+        const poster = new URL("./urban-journey/art/monas-detail.webp", import.meta.url);
         if (!document.head.querySelector('link[data-landing-poster]')) {
           const preload = document.createElement("link");
           preload.rel = "preload";
@@ -184,10 +182,7 @@ async function showRoute(focusHeading = false) {
           throw error;
         }
         landingLocation = url.pathname + url.search;
-        const chapter = landing.querySelectorAll<HTMLElement>("main > section");
-        const destination = Array.from(chapter).find(section => "#" + section.id === location.hash);
-        if (destination) destination.scrollIntoView();
-        if (focusHeading) {
+        if (focusHeading && !location.hash) {
           const heading = landing.querySelector<HTMLElement>("h1");
           heading?.focus();
         }

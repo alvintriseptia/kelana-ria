@@ -2,13 +2,21 @@
 
 Reuse the authoritative Claim the City engine for live and virtual sessions. Virtual rooms simulate travel and challenge outcomes while the same engine applies competitive rules. The server freezes the mode and versioned private draft snapshot. Label virtual evidence and report it separately from field observations.
 
+## Studio playtest rooms
+
+**Uji Permainan** opens a private **Sandbox** or **Uji Lapangan** room from the saved edition. Both use Claim's invite lobby and player screens. Organizers share invitations and manage teams in the lobby. Sandbox opens with two teams and supports a third within the edition's capacity. The organizer can set the clock to 1×, 2× or 4× before starting. Uji Lapangan uses the edition's team requirements and a 1× clock.
+
+Sandbox captains choose their team's virtual location from saved landmarks. The server persists each move, checks captain authority and the deadline, and blocks movement during an active challenge or Claim Right. Detour uses selectable landmarks and existing eligibility rules. Timed sampling and the audited facilitator controls apply.
+
+Uji Lapangan uses the live Claim rules for GPS, answers, photos and timers. Invited participants play the frozen edition in a private room. Browser GPS fixtures are simulated QA. Record physical access, travel and safety observations during field validation.
+
 ## Modes
 
 | Mode | Inputs | Permissions and scope |
 |---|---|---|
-| Competitive Tabletop (P0) | Timed walking to chosen destinations and timed sampled challenge outcomes | Human captains compete. No teleport, forced results, card injection, pause or time skipping. |
+| Competitive Tabletop (historical and internal QA) | Frozen walking routes or saved landmark locations and timed sampled challenge outcomes | Existing rooms and reports remain accessible. The Studio launcher offers Sandbox and Uji Lapangan. |
 | Sandbox (P1) | Force outcomes, teleport, grant cards, pause or advance the game clock | Authorized facilitator only in a separate test-only session. Record control actions. |
-| Field Test | Real captain GPS and real challenges at 1× | Private field testing when practical. Use real observations for field evidence. |
+| Uji Lapangan | Real captain GPS and real challenges at 1× | Private field testing when practical. Use real observations for field evidence. |
 
 Virtual mini-games, bot opponents, automated AI balancing and full replay are deferred.
 
@@ -27,7 +35,7 @@ Per-landmark settings can replace these starting hypotheses. Fix the server game
 
 ## Facilitator Sandbox
 
-A draft organizer can create a separate private Sandbox room from the same edition used in Competitive Tabletop. Only the current organizer can send test controls. Invited teammates use the normal virtual match controls and see the paused state. Test controls and the organizer’s audit are scoped to that Sandbox room. The recap identifies the session as a Sandbox test.
+A draft organizer can create a private Sandbox room. Only the current organizer can send test controls. Invited teammates use the normal Claim player screens with virtual location and see the paused state. Test controls and the organizer’s audit are scoped to that Sandbox room. The recap identifies the session as a Sandbox test.
 
 - Pause freezes game time. Resume continues at the original speed from the frozen time. Normal plays can continue while paused at the same game timestamp.
 - Advance works only while paused and stops at the original game deadline. The shared engine settles events due strictly before cutoff in its usual order. Cutoff takes precedence over events due exactly at the deadline.

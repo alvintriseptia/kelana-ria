@@ -30,6 +30,7 @@ export function triggerStudioBundleDownload(record: StudioLibraryRecord): void {
 export function parseStudioBundleJson(
   rawText: string,
   expectedFormat: "hide-and-seek" | "claim-the-city",
+  options: { preserveOfficial?: boolean } = {},
 ): { ok: true; bundle: StudioJsonBundle } | { ok: false; error: string } {
   let parsed: unknown;
   try {
@@ -55,7 +56,12 @@ export function parseStudioBundleJson(
       error: `Format pack JSON (${String(pack.meta.format)}) tidak cocok dengan format Studio aktif (${expectedFormat}).`,
     };
   }
-  // Enforce community authorship invariant on import.
-  pack.meta.isOfficial = false;
+  if (options.preserveOfficial) {
+    pack.meta.isOfficial = true;
+    pack.meta.priceIdr = 0;
+  } else {
+    // Enforce community authorship invariant on import.
+    pack.meta.isOfficial = false;
+  }
   return { ok: true, bundle: { pack, snapshot } };
 }

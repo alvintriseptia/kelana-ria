@@ -16,7 +16,6 @@ async function startServer(databasePath, clockRef, midtrans = api.createRecorded
     midtrans,
     emailAdapter: api.createRecordedEmailOtpAdapter(),
     allowRulebookSandboxCheckout: true,
-    allowHideSeekQa: true,
     allowSandboxAuthOtp: true,
     adminEmails: [TEST_ADMIN.email],
   });

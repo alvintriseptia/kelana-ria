@@ -14,6 +14,44 @@ function positive(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
+// Unfinished editor saves may have validation findings. Keep their runtime shape safe to reopen.
+export function isEditableClaimDraftShape(pack: ClaimTeamRulebookPack, snapshot: GeoSnapshot): boolean {
+  const object = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const string = (value: unknown) => typeof value === "string";
+  const coordinate = (value: unknown): boolean => object(value) && isValidCoordinate(value as GeoSnapshot["startPoint"]);
+  const namedCoordinate = (value: { id: string; name: string }) => coordinate(value) && string(value.id) && string(value.name);
+  const namedPoint = (value: GeoSnapshot["startPoint"]) => namedCoordinate(value) && string(value.accessNotes);
+  const { meta, session, geography } = pack;
+  return object(meta) && [meta.title, meta.byline, meta.cityLabel, meta.difficulty].every(string) &&
+    (meta.summary === undefined || string(meta.summary)) &&
+    Number.isSafeInteger(meta.priceIdr) && object(session) &&
+    [session.minTeams, session.maxTeams, session.minTeamSize, session.maxTeamSize, session.durationMs].every(Number.isFinite) &&
+    object(snapshot) && string(snapshot.id) && namedPoint(snapshot.startPoint) &&
+    Array.isArray(snapshot.boundaryPolygon) && snapshot.boundaryPolygon.every(coordinate) &&
+    Array.isArray(snapshot.stations) && snapshot.stations.every(namedCoordinate) &&
+    Array.isArray(snapshot.pois) && snapshot.pois.every(namedCoordinate) &&
+    Array.isArray(snapshot.attributions) && snapshot.attributions.every(item =>
+      string(item) || object(item) && [item.source, item.retrievedAt, item.notice].every(string)) &&
+    object(geography) && [geography.checkInRadiusMeters, geography.maxGpsAccuracyMeters, geography.maxGpsFixAgeMs].every(Number.isFinite) &&
+    Array.isArray(geography.allowedTransitModes) && geography.allowedTransitModes.every(string) &&
+    Array.isArray(geography.landmarks) && geography.landmarks.every(point => {
+      if (!namedPoint(point) || ![point.publicHours, point.transitSummary].every(string)) return false;
+      const challenge = point.challenge;
+      if (challenge === undefined) return true;
+      return object(challenge) && [challenge.timeLimitMs, challenge.effortMinutes].every(Number.isFinite) &&
+        Array.isArray(challenge.steps) && challenge.steps.every(step => {
+          if (!object(step) || !string(step.prompt)) return false;
+          if (step.primitive === "photo_proof") return true;
+          if (step.primitive === "observation_mcq") return string(step.correctChoiceId) &&
+            Array.isArray(step.choices) && step.choices.every(choice => object(choice) && [choice.id, choice.label].every(string));
+          return step.primitive === "observation_input" &&
+            (step.acceptedAnswers === undefined || Array.isArray(step.acceptedAnswers) && step.acceptedAnswers.every(string)) &&
+            (step.numericRange === undefined || object(step.numericRange) &&
+              [step.numericRange.min, step.numericRange.max].every(Number.isFinite));
+        });
+    });
+}
+
 function isPreviewImageUrl(value: unknown): boolean {
   if (!text(value, 1) || /[\s\\]/.test(value)) return false;
   return (value.startsWith("/") && !value.startsWith("//")) || URL.canParse(value) && new URL(value).protocol === "https:";
@@ -84,8 +122,8 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
       add("invalid-team-range", "session.minTeams", "Configure an ordered range with at least two teams.");
     }
     if (!Number.isSafeInteger(session.minTeamSize) || !Number.isSafeInteger(session.maxTeamSize) ||
-        session.minTeamSize < 2 || session.maxTeamSize < session.minTeamSize) {
-      add("invalid-team-size", "session.minTeamSize", "Configure an ordered range with at least two players per team.");
+        session.minTeamSize < 1 || session.maxTeamSize < session.minTeamSize) {
+      add("invalid-team-size", "session.minTeamSize", "Configure an ordered range with at least one player per team.");
     }
     if (!positive(session.durationMs)) add("invalid-duration", "session.durationMs", "Duration must be positive.");
     if (session.ownershipPolicy !== undefined && session.ownershipPolicy !== "contestable" && session.ownershipPolicy !== "first-claim") {
@@ -108,7 +146,7 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
   const validBoundary = Array.isArray(boundary) && boundary.length >= 3 &&
     boundary.every(point => point && isValidCoordinate(point));
   if (!validBoundary) add("invalid-boundary", "snapshot.boundaryPolygon", "Provide a valid game area.");
-  if (!snapshot?.startPoint || !isValidCoordinate(snapshot.startPoint) || !text(snapshot.startPoint.accessNotes, 4) ||
+  if (!snapshot?.startPoint || !text(snapshot.startPoint.name, 1) || !isValidCoordinate(snapshot.startPoint) || !text(snapshot.startPoint.accessNotes, 4) ||
       (validBoundary && !pointInPolygon(snapshot.startPoint, boundary))) {
     add("invalid-start-point", "snapshot.startPoint", "Provide an accessible start inside the game area.");
   }
@@ -172,4 +210,23 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
   }
 
   return { ok: errors.length === 0, errors, warnings: [], summary: { landmarkCount: Array.isArray(landmarks) ? landmarks.length : 0 } };
+}
+
+export function validateClaimStudioReadiness(pack: ClaimTeamRulebookPack, snapshot: GeoSnapshot) {
+  const validation = validateClaimTeamRulebook(pack, snapshot);
+  const landmarks = pack.geography?.landmarks;
+  const errors = [...validation.errors];
+  if (Array.isArray(landmarks)) {
+    if (!landmarks.length) errors.push({
+      code: "claim-landmark-required", path: "geography.landmarks",
+      message: "Tambahkan minimal satu landmark.", severity: "error",
+    });
+    for (const [index, point] of landmarks.entries()) {
+      if (point && !point.challenge) errors.push({
+        code: "claim-team-challenges-required", path: `geography.landmarks[${index}].challenge`,
+        message: "Tambahkan tantangan di landmark ini.", severity: "error",
+      });
+    }
+  }
+  return { ...validation, errors, ok: errors.length === 0 };
 }

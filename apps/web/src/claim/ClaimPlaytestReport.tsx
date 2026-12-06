@@ -36,7 +36,7 @@ function ReportTotals({ report }: { report: Extract<Report, { state: "available"
   </>;
 }
 
-export function ClaimPlaytestReport({ room }: { room: TabletopKey }) {
+export function ClaimPlaytestReport({ room, labelledBy }: { room: TabletopKey; labelledBy?: string }) {
   const [controller] = useState(() => new AbortController());
   const [report, setReport] = useState<Report | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,8 +59,8 @@ export function ClaimPlaytestReport({ room }: { room: TabletopKey }) {
     }
   }
 
-  return <section class="tabletop-playtest-report" aria-labelledby="playtest-report-title">
-    <h5 id="playtest-report-title">Laporan uji privat</h5>
+  return <section class="tabletop-playtest-report" aria-labelledby={labelledBy ?? "playtest-report-title"}>
+    {!labelledBy && <h5 id="playtest-report-title">Laporan uji privat</h5>}
     <p>Data simulasi. Bukti lapangan tersedia di laporan Uji Lapangan.</p>
     <button type="button" class="secondary" disabled={busy} onClick={() => void load()}>
       {report ? "Perbarui laporan" : "Lihat laporan uji privat"}
@@ -71,7 +71,7 @@ export function ClaimPlaytestReport({ room }: { room: TabletopKey }) {
     {report?.state === "in-progress" && <p role="status">Laporan tersedia setelah sesi berakhir.</p>}
     {report?.state === "insufficient-cohort" && <p role="status">Ringkasan disembunyikan untuk sesi dengan kurang dari {report.minimumTeams} tim.</p>}
     {report?.state === "available" && <>
-      <p role="status">Laporan {report.mode === "sandbox" ? "Sandbox" : "Competitive Tabletop"} tersedia.</p>
+      <p role="status">{report.mode === "sandbox" ? "Laporan Sandbox tersedia." : "Laporan sesi tersedia."}</p>
       <ReportTotals report={report} />
     </>}
   </section>;

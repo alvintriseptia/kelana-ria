@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import test from "node:test";
 import * as api from "../dist/index.js";
 import { createMapBudget } from "../dist/map-budget.js";
-import { makeClient } from "./auth-client.mjs";
+import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const SECRET_ACCOUNT_ID = "cf-acct-secret-99887766";
 const SECRET_API_TOKEN = "cf-token-secret-aabbccdd";
@@ -265,6 +265,7 @@ test("provider HTTP 503 outages and malformed Geoapify payloads fall back to lab
   const server = api.createSoloServer({
     databasePath: ":memory:",
     now: () => now,
+    allowSandboxAuthOtp: true,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   context.after(() => new Promise((resolve) => server.close(resolve)));
@@ -272,6 +273,7 @@ test("provider HTTP 503 outages and malformed Geoapify payloads fall back to lab
 
   const callsBeforePlay = totalCalls;
   const host = makeClient(apiUrl);
+  await signInWithSandboxOtp(host, "provider-qa-host@kelana.test");
   const guest = makeClient(apiUrl);
   const { packId, version } = api.loadOfficialSeekPacks()
     .find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;

@@ -29,7 +29,8 @@ export type PackVersionStatus =
   | "submitted"
   | "changes-requested"
   | "published"
-  | "paused";
+  | "paused"
+  | "archived";
 
 export type PackOrderStatus = "pending" | "settled" | "expired";
 export type PackPaymentMode = "midtrans-sandbox" | "recorded-sandbox" | "midtrans-production";
@@ -66,6 +67,8 @@ export type PackEarningsEntry = {
   version: number;
   title: string;
   byline: string;
+  communitySlug?: string;
+  communityName?: string;
   currency: "IDR";
   grossAmountIdr: number;
   platformFeeIdr: number;

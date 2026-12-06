@@ -85,6 +85,13 @@ export function closeAuthModal() {
   activeCloseModal?.();
 }
 
+export function openHostSignIn(onSignedIn: NonNullable<OpenAuthModalOptions["onSignedIn"]>) {
+  openAuthModal({
+    reason: "Masuk dengan email untuk membuat ruang. Teman bisa bergabung sebagai tamu.",
+    onSignedIn,
+  });
+}
+
 export function openAuthModal(options: OpenAuthModalOptions = {}) {
   activeCloseModal?.();
 
@@ -182,6 +189,7 @@ export function openAuthModal(options: OpenAuthModalOptions = {}) {
             <small>${escapeText(user.email)}</small>
           </div>
           ${user.role === "admin" ? '<span class="auth-role-badge" data-testid="auth-admin-badge">Admin</span>' : ""}
+          ${user.isOfficialManager ? '<span class="auth-role-badge" data-testid="auth-official-badge">Pengelola Edisi Resmi</span>' : ""}
         </div>
         <span class="auth-stat-pill" data-testid="auth-owned-count">✓ ${owned} paket dimiliki</span>
         ${alertHtml}

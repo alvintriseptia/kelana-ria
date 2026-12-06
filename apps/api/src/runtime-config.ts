@@ -15,7 +15,7 @@ type HostedMode = Extract<RuntimeMode, "staging" | "public">;
 export type HttpsProxy = { origin: string; peer: string };
 
 const sandboxFlags = [
-  "ALLOW_SIMULATED_LOCATION", "ALLOW_HIDE_SEEK_QA", "ALLOW_SANDBOX_AUTH_OTP",
+  "ALLOW_SIMULATED_LOCATION", "ALLOW_SANDBOX_AUTH_OTP",
   "ALLOW_RULEBOOK_SANDBOX_CHECKOUT", "ALLOW_OFFICIAL_PREVIEW",
 ] as const;
 const providerEndpoints = [
@@ -128,12 +128,19 @@ export function readRuntimeConfig(env: Env) {
     proxy = { origin: origin.origin, peer };
   }
   if (stage && !proxy && !["127.0.0.1", "::1", "localhost"].includes(host)) invalid("HOST", "KELANA_PUBLIC_ORIGIN");
+  const rawOfficialEmail = env.OFFICIAL_EDITION_EMAIL?.trim();
+  let officialEditionEmail: string | undefined;
+  if (rawOfficialEmail) {
+    const normalized = rawOfficialEmail.includes(",") ? null : normalizeEmail(rawOfficialEmail);
+    if (!normalized) invalid("OFFICIAL_EDITION_EMAIL");
+    officialEditionEmail = normalized;
+  }
   const development = mode === "local" && env.NODE_ENV === "development";
   return {
     mode, providerEnv, productionMidtrans, proxy, host, port, databasePath, mapDailyCredits, opsMetricsToken,
+    officialEditionEmail,
     secureCookie: Boolean(proxy) || cookieFlag,
     allowSimulatedLocation: flags.ALLOW_SIMULATED_LOCATION || development,
-    allowHideSeekQa: flags.ALLOW_HIDE_SEEK_QA,
     allowSandboxAuthOtp: flags.ALLOW_SANDBOX_AUTH_OTP || development,
     allowRulebookSandboxCheckout: flags.ALLOW_RULEBOOK_SANDBOX_CHECKOUT,
   };

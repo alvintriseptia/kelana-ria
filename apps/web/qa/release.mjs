@@ -9,6 +9,7 @@ import { preview } from "vite";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { phoneOptions } from "./profile.mjs";
 import { catalogUrl, openEdition } from "./catalog.mjs";
+import { signInQaContext } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const results = join(root, "qa-results");
@@ -20,6 +21,7 @@ const api = createSoloServer({
   now: () => now,
   midtrans: createRecordedMidtransAdapter(),
   allowSimulatedLocation: true,
+  allowSandboxAuthOtp: true,
 });
 api.listen(0, "127.0.0.1");
 await once(api, "listening");
@@ -96,6 +98,7 @@ try {
   {
     const { context, page } = await openDevice();
     try {
+      await signInQaContext(context, origin, "release-admission-check@kelana.test");
       await page.goto(catalogUrl(origin), { waitUntil: "networkidle" });
       await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
       for (const [board, packId] of [
@@ -125,6 +128,7 @@ try {
     const host = await openDevice();
     const guest = await openDevice();
     try {
+      await signInQaContext(host.context, origin, `release-${board}-host@kelana.test`);
       const arenaTypography = await selectEdition(host.page, "hide-and-seek", board);
       await host.page.getByRole("region", { name: "Aturan edisi" })
         .getByText(/Setiap pertanyaan.*sekali per giliran/).waitFor();
@@ -275,6 +279,7 @@ try {
     const host = await openDevice();
     const guest = await openDevice();
     try {
+      await signInQaContext(host.context, origin, `release-${terminal}-host@kelana.test`);
       async function post(device, data) {
         const response = await device.context.request.post(`${origin}/api/rulebooks`, { data });
         const body = await response.json();

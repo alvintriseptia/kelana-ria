@@ -120,7 +120,7 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
     tone: "warn",
   },
   "invalid-qa-location": {
-    message: "Titik simulasi QA tidak valid. Pilih titik simulasi lain dari daftar.",
+    message: "Titik simulasi uji coba tidak valid. Pilih titik lokasi lain dari daftar.",
     placement: "inline-location",
     tone: "warn",
   },
@@ -131,6 +131,12 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
     placement: "inline-screen",
     tone: "warn",
     recoverable: false,
+  },
+  "pack-purchase-required": {
+    message: "Beli edisi ini terlebih dahulu untuk membuka ruang permainan.",
+    placement: "inline-screen",
+    tone: "warn",
+    recoverable: true,
   },
   "pack-not-found": {
     message: "Edisi yang dicari tidak ditemukan. Kembali ke katalog untuk memilih edisi lain.",
@@ -861,14 +867,14 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
     tone: "warn",
   },
 
-  // QA controls
+  // Playtest & Sandbox controls
   "qa-deadline-changed": {
-    message: "Fase permainan sudah berubah. Pilih langkah waktu QA lagi.",
+    message: "Fase permainan sudah berubah. Pilih kontrol waktu lagi.",
     placement: "toast",
     tone: "info",
   },
   "qa-host-only": {
-    message: "Hanya Host yang bisa memajukan waktu di ruang QA.",
+    message: "Hanya Host yang bisa menggunakan kontrol Sandbox di ruang ini.",
     placement: "toast",
     tone: "info",
   },
@@ -878,17 +884,52 @@ const ERROR_CATALOG: Record<string, CatalogEntry> = {
     tone: "info",
   },
   "qa-room-required": {
-    message: "Kontrol waktu ini hanya tersedia di ruang QA.",
+    message: "Kontrol Sandbox hanya tersedia di ruang uji coba Studio.",
     placement: "toast",
     tone: "info",
   },
+  "qa-studio-only": {
+    message: "Mode uji coba hanya dapat dibuat dari Studio Kreator.",
+    placement: "inline-screen",
+    tone: "info",
+  },
+  "qa-playtest-only": {
+    message: "Kontrol uji coba hanya tersedia di ruang uji coba Studio.",
+    placement: "toast",
+    tone: "info",
+  },
+  "qa-sandbox-only": {
+    message: "Kontrol fasilitator hanya tersedia di mode Sandbox fasilitator.",
+    placement: "toast",
+    tone: "info",
+  },
+  "card-not-in-draw-pile": {
+    message: "Kartu tersebut sudah tidak tersedia di tumpukan tarik.",
+    placement: "toast",
+    tone: "info",
+  },
+  "sandbox-turn-required": {
+    message: "Pemberian kartu hanya tersedia saat giliran sembunyi atau cari aktif.",
+    placement: "toast",
+    tone: "info",
+  },
+  "official-manager-only": {
+    message: "Aksi ini hanya tersedia untuk akun pengelola Edisi Resmi.",
+    placement: "inline-screen",
+    tone: "warn",
+  },
+  "official-cannot-belong-to-community": {
+    message: "Edisi resmi tidak dapat dikaitkan ke komunitas.",
+    placement: "inline-screen",
+    tone: "warn",
+  },
   "seek-qa-disabled": {
-    message: "Mode ruang QA tidak aktif pada server ini.",
+    message: "Mode uji coba belum aktif pada server ini.",
     placement: "inline-screen",
     tone: "info",
   },
   "seek-qa-only": {
-    message: "Ruang QA hanya tersedia untuk edisi Hide & Seek.",
+    message: "Ruang uji coba ini hanya tersedia untuk edisi Hide & Seek.",
     placement: "inline-screen",
     tone: "info",
   },

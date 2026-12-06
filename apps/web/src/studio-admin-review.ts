@@ -1,9 +1,11 @@
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   AdminAccountSummary,
   ClaimCardEffect,
   ClaimChallengeItem,
   ClaimChallengePrimitive,
   ClaimRulebookPack,
+  ClaimTeamRulebookPack,
   CurseClearCondition,
   GeoCoordinate,
   GeoSnapshot,
@@ -17,10 +19,10 @@ import type {
 import { escapeText } from "./escape-text";
 import { formatHeroCardSvg, questionFamilyTileMeta, renderGameCardPreviewHtml } from "./studio-assets";
 import { resolveValidationJump } from "./studio-dry-run";
-import { isClaimStudioPack, type StudioValidationState, type StudioVersionRecord } from "./studio-types";
+import { isClaimStudioPack, type StudioLibraryRecord, type StudioValidationState } from "./studio-types";
 import "./studio-admin-review.css";
 
-export type AdminReviewRecord = StudioVersionRecord & {
+export type AdminReviewRecord = StudioLibraryRecord & {
   updatedAt: number;
   validation: StudioValidationState;
   auditLog: RulebookReviewAuditEntry[];
@@ -146,8 +148,21 @@ function renderSeekLocations(snapshot: GeoSnapshot) {
 
 function renderSession(record: AdminReviewRecord) {
   const { pack } = record;
-  const { geography, session } = pack;
   const transit = { walk: "Jalan kaki", mrt: "MRT", krl: "KRL", transjakarta: "Transjakarta", lrt: "LRT", other: "Lainnya" };
+  if (isClaimTeamRulebook(pack)) {
+    const { geography, session } = pack;
+    const rows: Fact[] = [
+      ["Tim", `${session.minTeams}–${session.maxTeams} tim`],
+      ["Anggota per Tim", `${session.minTeamSize}–${session.maxTeamSize} pemain`],
+      ["Durasi Sesi", duration(session.durationMs)],
+      ["Radius Lapor Lokasi", meters(geography.checkInRadiusMeters)],
+      ["Akurasi GPS Maksimal", meters(geography.maxGpsAccuracyMeters)],
+      ["Usia Data GPS Maksimal", duration(geography.maxGpsFixAgeMs)],
+      ["Moda yang Diizinkan", geography.allowedTransitModes.map(mode => transit[mode]).join(", ")],
+    ];
+    return `<p>${escapeText(pack.meta.summary ?? "")}</p>${facts(rows)}`;
+  }
+  const { geography, session } = pack;
   const common: Fact[] = [
     ["Pemain", `${session.minPlayers}–${session.maxPlayers} pemain`],
     ["Wajib Lapor di Titik Awal", yesNo(session.requireStartCheckIn)],
@@ -408,6 +423,9 @@ function cardEffectFacts(effect: ClaimCardEffect | HideSeekCardEffect): Fact[] {
 }
 
 function renderDeck(pack: AdminReviewRecord["pack"]) {
+  if (isClaimTeamRulebook(pack)) {
+    return "<p>Menggunakan dek standar 60 kartu tim Claim the City.</p>";
+  }
   const claim = isClaimStudioPack(pack);
   const cards = claim ? pack.tacticalDeck.cards : pack.deck.cards;
   const settings: Fact[] = claim ? [
@@ -474,9 +492,23 @@ function renderValidationIssue(issue: RulebookValidationIssue, record: AdminRevi
   </li>`;
 }
 
+function renderClaimTeamLocations(pack: ClaimTeamRulebookPack) {
+  const landmarks = pack.geography.landmarks;
+  if (!landmarks.length) return "<p>Belum ada landmark.</p>";
+  return `<ul class="admin-review-list">${landmarks.map(point => `<li>
+    <strong>${escapeText(point.name)}</strong>
+    ${facts([
+      ["Koordinat", `${point.latitude}, ${point.longitude}`],
+      ["Cek Lapangan", yesNo(point.fieldVerified === true)],
+      ["Tantangan", point.challenge ? `${point.challenge.steps.length} langkah` : "Belum diatur"],
+    ])}
+  </li>`).join("")}</ul>`;
+}
+
 export function renderAdminInspection(record: AdminReviewRecord): string {
   const { pack, snapshot, validation } = record;
   const issues = [...validation.errors, ...(validation.warnings ?? [])];
+  const team = isClaimTeamRulebook(pack);
   return `<div class="admin-review-inspection">
     <section><h4>Validasi Paket</h4>
       ${issues.length
@@ -484,16 +516,27 @@ export function renderAdminInspection(record: AdminReviewRecord): string {
         : "<p>Paket lolos validasi.</p>"}
     </section>
     <section><h4>Aturan Sesi &amp; Waktu</h4>${renderSession(record)}</section>
-    <section><h4>Lokasi</h4>${isClaimStudioPack(pack) ? renderClaimLocations(pack, snapshot) : renderSeekLocations(snapshot)}</section>
-    ${isClaimStudioPack(pack)
-      ? `<section><h4>Tantangan</h4>${renderClaimChallenges(pack)}</section>`
-      : `<section><h4>Pertanyaan &amp; Petunjuk</h4>${renderSeekQuestions(pack, snapshot)}</section>`}
+    <section><h4>Lokasi</h4>${team ? renderClaimTeamLocations(pack) : isClaimStudioPack(pack) ? renderClaimLocations(pack, snapshot) : renderSeekLocations(snapshot)}</section>
+    ${team
+      ? ""
+      : isClaimStudioPack(pack)
+        ? `<section><h4>Tantangan</h4>${renderClaimChallenges(pack)}</section>`
+        : `<section><h4>Pertanyaan &amp; Petunjuk</h4>${renderSeekQuestions(pack, snapshot)}</section>`}
     <section><h4>Dek Kartu</h4>${renderDeck(pack)}</section>
     ${renderAudit(record.auditLog)}
   </div>`;
 }
 
 function itemCounts({ pack, snapshot }: AdminReviewRecord): string[] {
+  if (isClaimTeamRulebook(pack)) {
+    const withChallenges = pack.geography.landmarks.filter(point => Boolean(point.challenge)).length;
+    return [
+      `${pack.session.minTeams}–${pack.session.maxTeams} tim`,
+      `${pack.geography.landmarks.length} landmark`,
+      `${withChallenges} tantangan`,
+      "60 kartu standar",
+    ];
+  }
   if (isClaimStudioPack(pack)) {
     const { landmarkChallenges, backupPool, challengeHandPool } = pack.challenges;
     const challengeCount = Object.values(landmarkChallenges).reduce((total, items) => total + items.length, 0)
@@ -508,6 +551,7 @@ function itemCounts({ pack, snapshot }: AdminReviewRecord): string[] {
 
 function renderSubmission(record: AdminReviewRecord, state: AdminReviewState) {
   const { format, pack, packId, status, validation, version } = record;
+  const team = isClaimTeamRulebook(pack);
   const key = `${packId}@${version}`;
   const expanded = state.expanded.has(key);
   const meta = pack.meta;
@@ -539,8 +583,8 @@ function renderSubmission(record: AdminReviewRecord, state: AdminReviewState) {
       ${expanded ? renderAdminInspection(record) : ""}
     </details>
     <div class="admin-review-actions">
-      <button type="button" class="primary" data-action="admin-playtest" ${target}>Uji Coba (Admin QA)</button>
-      ${status === "submitted" ? `<button type="button" class="secondary" data-action="publish" ${target}>Terbitkan ke Katalog</button>
+      ${team ? "" : `<button type="button" class="primary" data-action="admin-playtest" ${target}>Uji Coba (Peninjau)</button>`}
+      ${status === "submitted" ? `<button type="button" class="${team ? "primary" : "secondary"}" data-action="publish" ${target}>Terbitkan ke Katalog</button>
         <button type="button" class="secondary" data-action="request-changes" ${target}>Minta Revisi</button>` : ""}
       ${status === "published" ? `<button type="button" class="secondary" data-action="pause" ${target}>Jeda Penjualan</button>` : ""}
       ${status === "paused" ? `<button type="button" class="secondary" data-action="resume" ${target}>Aktifkan Kembali</button>` : ""}

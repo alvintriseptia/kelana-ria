@@ -23,7 +23,6 @@ test("Private Hide & Seek field rooms enforce consent, freeze a saved draft, and
     databasePath: join(dir, "field.sqlite"),
     now: () => now,
     allowSandboxAuthOtp: true,
-    allowHideSeekQa: true,
     allowSandboxCheckout: true,
   });
   let server = create();

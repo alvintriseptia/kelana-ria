@@ -133,7 +133,7 @@ export function EditionFacts({ item }: { item: CatalogEdition }) {
 
 function AccessBadge({ item, owned }: { item: CatalogEdition; owned: boolean }) {
   return <span class="arena-access" data-testid={owned ? "owned-badge" : undefined} data-access={owned ? "owned" : item.priceIdr ? "paid" : "free"}>
-    {owned ? "✓ Dimiliki" : price(item)}
+    {owned ? (item.archived ? "✓ Dimiliki · Diarsipkan" : "✓ Dimiliki") : price(item)}
   </span>;
 }
 

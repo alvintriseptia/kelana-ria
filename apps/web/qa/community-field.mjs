@@ -14,7 +14,6 @@ const server = createSoloServer({
   databasePath: ":memory:",
   staticDir: path.join(root, "dist"),
   allowSandboxAuthOtp: true,
-  allowHideSeekQa: true,
   allowSimulatedLocation: true,
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));

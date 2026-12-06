@@ -3,6 +3,7 @@ import http from "node:http";
 import { test } from "node:test";
 import { gunzipSync } from "node:zlib";
 import * as api from "../dist/index.js";
+import { signInWithSandboxOtp } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
 
@@ -12,7 +13,7 @@ async function startServer(clockRef) {
     now: () => clockRef.now,
     midtrans: api.createRecordedMidtransAdapter(),
     allowRulebookSandboxCheckout: true,
-    allowHideSeekQa: true,
+    allowSandboxAuthOtp: true,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = server.address().port;
@@ -83,6 +84,7 @@ test("GET /api/rulebooks/rooms/:code exposes monotonic stateRev, seat-scoped ETa
 
   const host = makeClient(baseUrl);
   const guest = makeClient(baseUrl);
+  await signInWithSandboxOtp(host, "payload-host@kelana.test");
 
   const seekListing = (await host.get("/api/rulebooks?format=hide-and-seek")).body.listings.find(
     (l) => l.packId === "official-jakarta-compact-seek",
@@ -94,7 +96,6 @@ test("GET /api/rulebooks/rooms/:code exposes monotonic stateRev, seat-scoped ETa
     packId: seekListing.packId,
     version: seekListing.version,
     hostName: "Hider Host",
-    qa: true,
     requestId: "req-etag-seek-room-0001",
   });
   assert.equal(created.status, 200);
@@ -233,6 +234,7 @@ test("apps/api/src/http.ts gzips JSON responses > 1 KiB when Accept-Encoding inc
 
   // 4. Room GET response > 1 KiB with Accept-Encoding: gzip returns both ETag and Content-Encoding: gzip
   const host = makeClient(baseUrl);
+  await signInWithSandboxOtp(host, "gzip-host@kelana.test");
   const seekListing = (await host.get("/api/rulebooks?format=hide-and-seek")).body.listings[0];
   const created = await host.post("/api/rulebooks", {
     type: "create-free-room",

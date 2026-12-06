@@ -1,8 +1,8 @@
-import type { HideSeekQuestionFamily, SeekCardInstance } from "@kelana-ria/contracts";
+import type { HideSeekQuestionFamily, SeekCardInstance, SeekSandboxAction } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { CardInfo } from "../card-info";
 import { seekCardRules } from "../card-rules";
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { FieldFeedbackButton } from "../field-feedback-entry";
 import { formatRelativeAge, freshnessBucket } from "../room-activity";
 import { FieldRoomSafety } from "../ui/FieldRoomSafety";
@@ -16,6 +16,7 @@ import {
   destructiveExitSpec,
   isBoardPhase,
   isDraftPlaytest,
+  isPlaytestSandbox,
   qaPoint,
   roomPoints,
   type SeekInlineError,
@@ -307,31 +308,49 @@ export function SeekRoomMenu({
   );
 }
 
+const sandboxActionLabels: Record<SeekSandboxAction["type"], string> = {
+  pause: "Jeda waktu",
+  resume: "Lanjutkan waktu",
+  advance: "Majukan waktu",
+  "phase-end": "Akhir fase",
+  "grant-card": "Berikan kartu",
+};
+
 export function SeekQaPanel({
   payload,
   qaStationId,
   busy,
   onSelectQaLocation,
   onAdvanceClock,
+  onSandboxControl,
 }: {
   payload: SeekRoomPayload;
   qaStationId: string;
   busy: boolean;
   onSelectQaLocation: (stationId: string) => void;
   onAdvanceClock: (step: "minute" | "five-minutes" | "phase-end") => void;
+  onSandboxControl?: (action: SeekSandboxAction) => void;
 }) {
-  const { room } = payload;
+  const { room, playtest } = payload;
   const host = room.seats.some((seat) => seat.seatId === room.seatId && seat.isHost);
   const point = qaPoint(payload, qaStationId);
   const points = roomPoints(payload);
+  const sandbox = isPlaytestSandbox(payload);
+  const speed = playtest?.speed ?? 1;
+  const paused = Boolean(playtest?.paused);
+  const drawableCards = playtest?.facilitator?.drawableCards ?? [];
+  const audit = playtest?.audit ?? [];
+  const activeTurn = (room.phase === "head_start" || room.phase === "seeking") && !room.outcome;
+  const [advanceSeconds, setAdvanceSeconds] = useState("30");
+  const [grantCardId, setGrantCardId] = useState("");
 
   return (
     <>
       <h2 id="sg-panel-title" tabIndex={-1}>
-        Mode QA
+        {sandbox ? "Kontrol Sandbox" : `Uji Meja · ${speed}×`}
       </h2>
       <label class="rb-field">
-        Lokasi simulasi kamu
+        {sandbox ? "Lokasi simulasi kamu" : "Lokasi virtual kamu"}
         <select
           id="sg-qa-location"
           value={point.id}
@@ -346,47 +365,152 @@ export function SeekQaPanel({
         </select>
       </label>
       <p class="sg-qa-note">
-        Aksi berbasis GPS memakai lokasi ini sampai kamu memilih titik lain.
+        {sandbox
+          ? "Aksi berbasis GPS memakai lokasi ini sampai kamu memilih titik lain."
+          : `Kecepatan jam ${speed}× tanpa kontrol fasilitator. Aksi berbasis GPS memakai titik virtual pilihanmu.`}
       </p>
-      {host && room.phaseEndsAt !== null ? (
-        <div class="sg-qa-clock">
-          <p>Majukan waktu untuk semua pemain di ruang ini</p>
-          <div class="rb-actions">
-            <button
-              type="button"
-              class="sg-pick"
-              data-action="qa-advance"
-              data-step="minute"
-              disabled={busy}
-              onClick={() => onAdvanceClock("minute")}
-            >
-              +1 menit
-            </button>
-            <button
-              type="button"
-              class="sg-pick"
-              data-action="qa-advance"
-              data-step="five-minutes"
-              disabled={busy}
-              onClick={() => onAdvanceClock("five-minutes")}
-            >
-              +5 menit
-            </button>
-            <button
-              type="button"
-              class="sg-pick"
-              data-action="qa-advance"
-              data-step="phase-end"
-              disabled={busy}
-              onClick={() => onAdvanceClock("phase-end")}
-            >
-              Akhir fase
-            </button>
+      {sandbox && (
+        host ? (
+          <div class="sg-qa-clock" data-testid="seek-sandbox-controls">
+            {onSandboxControl && (
+              <div class="rb-actions">
+                <button
+                  type="button"
+                  class="sg-pick"
+                  data-sandbox-action={paused ? "resume" : "pause"}
+                  disabled={busy}
+                  onClick={() => onSandboxControl({ type: paused ? "resume" : "pause" })}
+                >
+                  {paused ? "Lanjutkan waktu" : "Jeda waktu"}
+                </button>
+              </div>
+            )}
+            {room.phaseEndsAt !== null && (
+              <>
+                <p>Majukan waktu untuk semua pemain di ruang ini</p>
+                <div class="rb-actions">
+                  <button
+                    type="button"
+                    class="sg-pick"
+                    data-action="qa-advance"
+                    data-step="minute"
+                    disabled={busy}
+                    onClick={() => onAdvanceClock("minute")}
+                  >
+                    +1 menit
+                  </button>
+                  <button
+                    type="button"
+                    class="sg-pick"
+                    data-action="qa-advance"
+                    data-step="five-minutes"
+                    disabled={busy}
+                    onClick={() => onAdvanceClock("five-minutes")}
+                  >
+                    +5 menit
+                  </button>
+                  <button
+                    type="button"
+                    class="sg-pick"
+                    data-action="qa-advance"
+                    data-step="phase-end"
+                    disabled={busy}
+                    onClick={() => onAdvanceClock("phase-end")}
+                  >
+                    Akhir fase
+                  </button>
+                </div>
+                {onSandboxControl && (
+                  <form
+                    class="rb-actions"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const secs = Math.floor(Number(advanceSeconds));
+                      if (!Number.isFinite(secs) || secs <= 0) return;
+                      onSandboxControl({ type: "advance", durationMs: secs * 1000 });
+                    }}
+                  >
+                    <label class="rb-field">
+                      <span>Waktu maju (detik)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={advanceSeconds}
+                        disabled={busy}
+                        onInput={(event) => setAdvanceSeconds(event.currentTarget.value)}
+                      />
+                    </label>
+                    <button
+                      type="submit"
+                      class="sg-pick"
+                      data-sandbox-action="advance"
+                      disabled={busy}
+                    >
+                      Majukan waktu
+                    </button>
+                  </form>
+                )}
+              </>
+            )}
+            {onSandboxControl && activeTurn && (
+              <form
+                class="rb-actions"
+                data-testid="seek-sandbox-grant-card"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const chosen = grantCardId || drawableCards[0]?.instanceId;
+                  if (!chosen) return;
+                  onSandboxControl({ type: "grant-card", instanceId: chosen });
+                  setGrantCardId("");
+                }}
+              >
+                <label class="rb-field">
+                  <span>Berikan kartu ke Penyembunyi</span>
+                  <select
+                    value={grantCardId}
+                    disabled={busy || drawableCards.length === 0}
+                    onChange={(event) => setGrantCardId(event.currentTarget.value)}
+                  >
+                    <option value="">{drawableCards.length ? "Pilih kartu dari tumpukan tarik" : "Tumpukan tarik kosong"}</option>
+                    {drawableCards.map((card) => (
+                      <option key={card.instanceId} value={card.instanceId}>
+                        {card.title} ({cardCategoryLabels[card.category]})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  class="sg-pick"
+                  data-sandbox-action="grant-card"
+                  disabled={busy || drawableCards.length === 0}
+                >
+                  Berikan kartu
+                </button>
+              </form>
+            )}
           </div>
-        </div>
-      ) : !host ? (
-        <p class="sg-qa-note">Host mengatur waktu ruang.</p>
-      ) : null}
+        ) : (
+          <p class="sg-qa-note">Host mengatur kontrol Sandbox untuk ruang ini.</p>
+        )
+      )}
+      {sandbox && audit.length > 0 && (
+        <details class="rb-accordion" data-testid="seek-sandbox-audit">
+          <summary>Riwayat kontrol Sandbox ({audit.length})</summary>
+          <ol class="rb-list">
+            {audit.map((entry) => (
+              <li key={entry.actionId}>
+                <strong>{sandboxActionLabels[entry.action.type]}</strong>
+                {entry.action.type === "advance" && ` · +${Math.round(entry.action.durationMs / 1000)} dtk`}
+                {entry.action.type === "phase-end" && entry.resultingGameAt > entry.gameAt
+                  ? ` · +${Math.round((entry.resultingGameAt - entry.gameAt) / 1000)} dtk`
+                  : ""}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </>
   );
 }

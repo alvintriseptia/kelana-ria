@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ClaimRoomInvitation, ClaimTeamLobbyView, ClaimTeamRules } from "@kelana-ria/contracts";
+import type { ClaimTeamLobbyView, ClaimTeamRules } from "@kelana-ria/contracts";
 import type { ClaimTeamLobbyState } from "./claim-team-lobby.js";
 
 type Player = { id: string; name: string };
@@ -11,6 +11,7 @@ export type ClaimInviteLobby = {
   teams: Team[];
   addRequests: { id: string; name: string }[];
   capacity?: Capacity;
+  fixedTeams?: true;
 };
 type Minimums = Pick<ClaimTeamRules, "minTeams" | "minTeamSize">;
 
@@ -18,9 +19,9 @@ function defaultTeam(number: number): Team {
   return { teamId: `team-${number}`, name: `Tim ${number}`, captainId: null, ready: false, players: [] };
 }
 
-export function createClaimInviteLobby(code: string, minTeams: number, capacity?: Capacity): ClaimInviteLobby {
+export function createClaimInviteLobby(code: string, minTeams: number, capacity?: Capacity, fixedTeams?: true): ClaimInviteLobby {
   return { code, nextTeam: minTeams + 1, teams: Array.from({ length: minTeams }, (_, i) => defaultTeam(i + 1)),
-    addRequests: [], ...(capacity && { capacity }) };
+    addRequests: [], ...(capacity && { capacity }), ...(fixedTeams && { fixedTeams }) };
 }
 
 export function invitePlayerId(roomId: string, credential: string) {
@@ -38,7 +39,7 @@ const normalized = (name: string) => name.normalize("NFKC").toLocaleLowerCase("i
 export const findInviteTeam = (lobby: ClaimInviteLobby, playerId: string) =>
   lobby.teams.find(team => team.players.some(player => player.id === playerId));
 
-export function invitation(lobby: ClaimInviteLobby, key: Omit<ClaimRoomInvitation, "teams">): ClaimRoomInvitation {
+export function invitation<T extends { packId: string; version: number; title: string }>(lobby: ClaimInviteLobby, key: T) {
   return { ...key, teams: lobby.teams.map(summary), ...(lobby.capacity && { maxTeamSize: lobby.capacity.maxTeamSize }) };
 }
 
@@ -58,7 +59,7 @@ export function inviteLobbyView(lobby: ClaimInviteLobby, key: Pick<ClaimTeamLobb
   const teamNames = new Map(lobby.teams.map(team => [team.teamId, team.name]));
   return { ...view, teams: view.teams.map(team => ({ ...team, name: teamNames.get(team.teamId) })),
     invite: { code: lobby.code, title, minTeams: rules.minTeams, minTeamSize: rules.minTeamSize,
-    names, playerId: own ? actor : null, ...lobby.capacity } };
+    names, playerId: own ? actor : null, ...lobby.capacity, ...(lobby.fixedTeams && { fixedTeams: lobby.fixedTeams }) } };
 }
 
 export function inviteMatchRoster(lobby: ClaimInviteLobby, rules: Minimums): ClaimTeamLobbyState | undefined {
@@ -98,6 +99,7 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
       if (!name) return "invalid-team-name";
       const edit = input.teamId !== undefined;
       if (edit && !team) return "choose-team";
+      if (!edit && lobby.fixedTeams) return "invalid-request";
       const requestId = input.requestId;
       if (!edit) {
         if (typeof requestId !== "string" || !/^[\w-]{8,100}$/.test(requestId)) return "invalid-request";
@@ -118,6 +120,7 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
     }
     case "remove-claim-invite-team":
       if (!organizer) return "organizer-only";
+      if (lobby.fixedTeams) return "invalid-request";
       if (!team) return;
       if (team.players.length) return "team-not-empty";
       lobby.teams = lobby.teams.filter(candidate => candidate !== team);

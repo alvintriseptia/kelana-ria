@@ -57,6 +57,35 @@
   gap: 0.5rem;
 }
 
+.studio-claim-playtest {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-claim-playtest h3, .studio-claim-playtest p {
+  margin: 0;
+}
+
+.studio-claim-playtest-mode {
+  display: grid;
+  justify-items: start;
+  gap: 0.45rem;
+}
+
+.studio-claim-playtest-mode + .studio-claim-playtest-mode {
+  border-top: 1px solid var(--line, #d1ddd9);
+  padding-block-start: 0.7rem;
+}
+
+.claim-lobby-clock-speed {
+  width: min(100%, 12rem);
+}
+
+.studio-claim-playtest details[open] > summary {
+  margin-block-end: 0.5rem;
+}
+
 .claim-tabletop :is(button, summary, input, select),
 .tabletop-setup :is(button, summary, input, select, a) {
   min-height: 44px;
@@ -141,7 +170,8 @@
 .claim-lobby-team-row[data-expanded] { background: var(--lobby-active); }
 .claim-lobby-team-buttons { display: flex; }
 .claim-lobby-team-row .claim-lobby-team-icon {
-  width: 32px;
+  min-width: 44px;
+  width: 44px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -151,8 +181,12 @@
 .claim-lobby-team-icon:focus-visible { outline-offset: -3px; }
 .claim-lobby-team-icon:hover:not(:disabled) { background: var(--lobby-active); }
 .claim-lobby-team-icon:disabled { opacity: .6; cursor: default; }
-.claim-lobby-team-buttons:has(> button + button) > button:first-child { justify-content: center; }
-.claim-lobby-team-buttons > .claim-lobby-team-icon + .claim-lobby-team-icon { justify-content: center; }
+.claim-lobby-team-row .claim-lobby-team-buttons:has(> button + button) > button:first-child {
+  padding-inline-start: 6px;
+}
+.claim-lobby-team-row .claim-lobby-team-buttons > .claim-lobby-team-icon + .claim-lobby-team-icon {
+  padding-inline-end: 6px;
+}
 .claim-lobby-team-emblem {
   display: grid;
   place-items: center;

@@ -6,6 +6,9 @@ import type {
   GeoSnapshot,
   HideSeekRulebookPack,
   SeekEngineActionReply,
+  SeekPlaytestMode,
+  SeekPlaytestSpeed,
+  SeekSandboxAuditEntry,
 } from "@kelana-ria/contracts";
 import type { ClaimEngineMatch } from "./claim-engine/claim-engine.js";
 import type { ClaimTacticalDeckState } from "./claim-engine/tactical-deck.js";
@@ -13,6 +16,24 @@ import { createRoomActivity, type RoomActivitySnapshot } from "./rulebook-activi
 import type { RulebookRoomPass } from "./rulebook-store.js";
 import type { SeekDeckEngineState } from "./seek-engine/deck-engine.js";
 import type { SeekEngineMatch } from "./seek-engine/seek-engine.js";
+import type { SeekPlaytestStats } from "./seek-engine/seek-playtest-report.js";
+
+export type SeekPlaytestState = {
+  mode: SeekPlaytestMode;
+  speed: SeekPlaytestSpeed;
+  clock: {
+    gameAt: number;
+    wallAt: number;
+    paused: boolean;
+  };
+  audit: SeekSandboxAuditEntry[];
+  appliedControls: Set<string>;
+  stats: SeekPlaytestStats;
+};
+
+export type SerializedSeekPlaytestState = Omit<SeekPlaytestState, "appliedControls"> & {
+  appliedControls: string[];
+};
 
 export type LiveSeekSession = {
   format: "hide-and-seek";
@@ -23,6 +44,7 @@ export type LiveSeekSession = {
   appliedDeckActions: Map<string, { ok: boolean; error?: string; [key: string]: unknown }>;
   activity: ReturnType<typeof createRoomActivity>;
   qa?: { offsetMs: number; advances: Set<string> };
+  playtest?: SeekPlaytestState;
   recapSaved?: boolean;
   stateRev: number;
 };
@@ -76,6 +98,7 @@ export type SerializedLiveSeekSession = {
   appliedDeckActions: [string, { ok: boolean; error?: string; [key: string]: unknown }][];
   activity: RoomActivitySnapshot;
   qa?: { offsetMs: number; advances: string[] };
+  playtest?: SerializedSeekPlaytestState;
   recapSaved: boolean;
   stateRev: number;
 };
@@ -122,6 +145,16 @@ export function serializeLiveSession(session: LiveSession): SerializedLiveSessio
     appliedDeckActions: [...session.appliedDeckActions.entries()],
     activity: session.activity.snapshot(),
     ...(session.qa ? { qa: { offsetMs: session.qa.offsetMs, advances: [...session.qa.advances] } } : {}),
+    ...(session.playtest ? {
+      playtest: {
+        mode: session.playtest.mode,
+        speed: session.playtest.speed,
+        clock: { ...session.playtest.clock },
+        audit: session.playtest.audit.map((entry) => ({ ...entry, action: { ...entry.action } })),
+        appliedControls: [...session.playtest.appliedControls],
+        stats: { ...session.playtest.stats },
+      },
+    } : {}),
     recapSaved: Boolean(session.recapSaved),
     stateRev: session.stateRev,
   };
@@ -194,6 +227,19 @@ export function deserializeLiveSession(
     appliedDeckActions: new Map(raw.appliedDeckActions),
     activity: createRoomActivity(raw.activity),
     ...(raw.qa ? { qa: { offsetMs: raw.qa.offsetMs, advances: new Set(raw.qa.advances) } } : {}),
+    ...(raw.playtest ? {
+      playtest: {
+        mode: raw.playtest.mode,
+        speed: raw.playtest.speed,
+        clock: { ...raw.playtest.clock },
+        audit: raw.playtest.audit.map((entry) => ({ ...entry, action: { ...entry.action } })),
+        appliedControls: new Set(raw.playtest.appliedControls),
+        stats: {
+          cardActivations: raw.playtest.stats?.cardActivations ?? 0,
+          cursesApplied: raw.playtest.stats?.cursesApplied ?? 0,
+        },
+      },
+    } : {}),
     recapSaved: Boolean(raw.recapSaved),
     stateRev,
   };

@@ -23,6 +23,7 @@ const travelTime = (distance: number) => Math.ceil(distance / speedMetersPerMs);
 export function createTabletopTravel(
   manifest: FrozenTabletopManifest, map: ClaimTabletopMap, saved: TabletopTravelState | undefined,
   record: (fact: ClaimTeamHistoryFact) => void,
+  directLocation = false,
 ) {
   const teams: TabletopTravelState = saved ?? manifest.starts.map(({ teamId, landmarkId }) => ({
     teamId, position: { landmarkId }, receipts: [],
@@ -117,7 +118,12 @@ export function createTabletopTravel(
     if (receipt) return receipt.landmarkId === landmarkId ? undefined : "action-conflict";
     if (busy) return "team-busy";
     const position = positionAt(team, at);
-    if (landmarkId === null) {
+    if (directLocation) {
+      if (!landmarkId || !landmarks.has(landmarkId)) return "invalid-location";
+      if ("landmarkId" in position && position.landmarkId === landmarkId) return "already-at-landmark";
+      team.position = { landmarkId };
+      record({ activity: "movement", kind: "arrived", teamId, landmarkId, at });
+    } else if (landmarkId === null) {
       if (!team.trip) return "not-walking";
       record({ activity: "movement", kind: "canceled", teamId, landmarkId: team.trip.landmarkId, at });
       team.position = position;
@@ -186,7 +192,7 @@ export function createTabletopTravel(
       team.teamId === teamId && !team.trip && "landmarkId" in team.position && team.position.landmarkId === landmarkId),
     reachableLandmarks: (teamId: string, at: number) => {
       const team = teams.find(entry => entry.teamId === teamId);
-      return team ? new Set(routesFrom(positionAt(team, at)).keys()) : new Set<string>();
+      return team ? new Set(directLocation ? landmarks.keys() : routesFrom(positionAt(team, at)).keys()) : new Set<string>();
     },
     nextArrivalAt: () => teams.reduce((at, team) => Math.min(at, team.trip?.arrivesAt ?? Infinity), Infinity),
   };

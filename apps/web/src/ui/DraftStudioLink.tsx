@@ -24,7 +24,7 @@ export function DraftStudioLink({
   const returnToAdmin = adminPlaytest && isAdmin;
   const href = returnToAdmin
     ? "/?play=rulebook-studio&studio=review"
-    : `/?play=rulebook-studio&studio=editor&format=${format}&draft=${encodeURIComponent(pass.packId)}&version=${pass.version}`;
+    : `/?play=rulebook-studio&studio=editor&format=${format}&draft=${encodeURIComponent(pass.packId)}&version=${pass.version}&step=4`;
 
   return (
     <a

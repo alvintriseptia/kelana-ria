@@ -43,6 +43,7 @@ const browser = await chromium.launch({
 try {
   // 0. Quick check: launching Hide & Seek from /catalog opens Official Jakarta Compact Hide & Seek room + invite link
   const ctxRoot = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await signInQaContext(ctxRoot, baseUrl, "seek-root-host@kelana.test");
   const pageRoot = await ctxRoot.newPage();
   await pageRoot.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
   await openEdition(pageRoot, "hide-and-seek");
@@ -972,7 +973,7 @@ async function refreshSeekRoom(page) {
     await recapViewer.close();
   }
   await pageG2.locator('header.mast a.brand[href="/"]').click();
-  await pageG2.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
+  await pageG2.getByRole("heading", { name: "Kota ini punya petunjuk.", level: 1 }).waitFor();
   assert.equal(await pageG2.getByTestId("resume-room-banner").count(), 0, "Completed Hide & Seek room must not show resume banner on landing");
   await pageG2.getByTestId("landing-choose-game").click();
   await pageG2.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
@@ -990,6 +991,7 @@ async function refreshSeekRoom(page) {
   }
   // #142: Hide & Seek Home Gabung Ruang modal, offline SVG QR, Host start gate, turn-order reorder/shuffle, and Host cancel SSE
   const sHostCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: "reduce" });
+  await signInQaContext(sHostCtx, baseUrl, "seek-invite-host@kelana.test");
   const sGuestCtx = await browser.newContext({ viewport: { width: 320, height: 640 }, reducedMotion: "reduce" });
   const sHost = await sHostCtx.newPage();
   const sGuest = await sGuestCtx.newPage();
@@ -1115,6 +1117,7 @@ async function refreshSeekRoom(page) {
       });
     });
 
+    await signInQaContext(locHiderCtx, baseUrl, "seek-location-host@kelana.test");
     const { listings } = await locHiderCtx.request.get(`${baseUrl}/api/rulebooks?format=hide-and-seek`).then(r => r.json());
     const compact = listings.find(listing => listing.packId === "official-jakarta-compact-seek");
     assert.ok(compact, "Official Compact Seek should be listed");

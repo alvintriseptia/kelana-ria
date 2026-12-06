@@ -83,7 +83,7 @@ function explainResult(result: ClaimTeamMatchResult, firstClaim: boolean, teamNa
 }
 
 export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamName, history, loadHistory, refresh,
-  connection, onArena, loadPhotos, photoHref, placeName, queueEnded }: {
+  connection, onArena, studioHref, loadPhotos, photoHref, placeName, queueEnded, modeLabel }: {
   title: string;
   packId: string;
   result: ClaimTeamMatchResult | null;
@@ -95,16 +95,20 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
   refresh: () => void;
   connection?: string;
   onArena: () => void;
-  loadPhotos: () => Promise<ClaimTeamPhotoSummary[] | undefined>;
+  studioHref?: string;
+  loadPhotos?: () => Promise<ClaimTeamPhotoSummary[] | undefined>;
   photoHref: (photo: ClaimTeamPhotoSummary) => string;
   placeName: (id: string) => string;
   queueEnded?: boolean;
+  modeLabel?: string;
 }) {
   const [tab, setTab] = useState<ResultTab>("result");
   const [historyState, setHistoryState] = useState<"idle" | "loading" | "error">("idle");
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
   const decision = result && explainResult(result, firstClaim, teamName);
+  const exit = studioHref ? <a class="secondary" href={studioHref}>Kembali ke Studio</a>
+    : <button type="button" class="secondary" onClick={onArena}>Kembali ke Arena</button>;
   useLayoutEffect(() => {
     if (result) resultHeading.current?.focus();
   }, [result?.endedAt]);
@@ -121,7 +125,7 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
     }}>
     <section hidden={tab !== "result"} aria-label="Hasil akhir">
       {result && decision ? <>
-        <ResultOutcome headingRef={resultHeading} label="Hasil akhir · Waktu habis"
+        <ResultOutcome headingRef={resultHeading} label={modeLabel ? `Hasil akhir · ${modeLabel}` : "Hasil akhir · Waktu habis"}
           title={decision.title} description={decision.reason}>
           {decision.score && <strong>{decision.score}</strong>}
           <time dateTime={new Date(result.endedAt).toISOString()}>Selesai {finishedAt.format(result.endedAt)}</time>
@@ -131,14 +135,14 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
           <ClaimStandings standings={result.standings} firstClaim={firstClaim} teamId={teamId} teamName={teamName}
             winners={result.winnerTeamIds} final />
           {queueEnded && <p>Antrean ditutup saat ronde berakhir. Penemuan dan hak hadiah tetap tercatat.</p>}
-          <div class="player-result-actions"><button type="button" class="secondary" onClick={onArena}>Kembali ke Arena</button></div>
+          <div class="player-result-actions">{exit}</div>
         </div>
       </> : <div class="player-result-panel" aria-busy={!connection}>
         <h2 ref={resultHeading} tabIndex={-1}>{connection ? "Hasil belum dimuat" : "Memuat hasil akhir…"}</h2>
         {connection ? <p role="alert">{connection}</p> : <p role="status">Menunggu hasil pertandingan terkonfirmasi.</p>}
         <div class="player-result-actions">
           <button type="button" class="secondary" onClick={refresh}>Muat ulang hasil</button>
-          <button type="button" class="secondary" onClick={onArena}>Kembali ke Arena</button>
+          {exit}
         </div>
       </div>}
     </section>
@@ -153,7 +157,7 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
         <div class="player-result-actions"><button type="button" class="secondary" onClick={() => void requestHistory()}>Coba muat ulang</button></div>
       </>}
       {history}
-      {history !== null && <ClaimPhotoArchive load={loadPhotos} photoHref={photoHref} placeName={placeName} />}
+      {history !== null && loadPhotos && <ClaimPhotoArchive load={loadPhotos} photoHref={photoHref} placeName={placeName} />}
     </section>
   </PlayerResults>;
 }

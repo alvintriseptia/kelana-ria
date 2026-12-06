@@ -47,6 +47,24 @@
         ],
         "createdAt": "2026-12-05T07:13:49.228Z",
         "reason": "Codex review: both matches are existing 3px bottom inset shadows on the edition link and share button. They give the primary controls the same tactile edge as the catalog actions."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "apps/web/src/rulebook-seek-play.css"
+        ],
+        "createdAt": "2026-12-06T09:18:36.624Z",
+        "reason": "Agent: the approved Hide & Seek storyboard uses the leading accent for confirmation notices, and the button inset is tactile bottom depth under design-system D4."
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "apps/web/src/ui/player-board.css"
+        ],
+        "createdAt": "2026-12-06T09:18:36.654Z",
+        "reason": "Agent: both findings are bottom inset shadows that provide the restrained depth specified in design-system D4 for the role marker and sheet action."
       }
     ]
   }

@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import type { LocationFix } from "@kelana-ria/contracts";
+import type { LocationFix, SeekSandboxAction } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { evaluateCheckInProximity, type LiveLocationStatus } from "../live-location";
@@ -23,6 +23,8 @@ import {
   clockText,
   familyLabels,
   isDraftPlaytest,
+  isPlaytestSandbox,
+  isPlaytestVirtual,
   orderedSeekSeats,
   phaseLabels,
   questionRepeatRules,
@@ -34,7 +36,6 @@ import {
 export function SeekRoomShellView({
   payload,
   ownedPackIds,
-  allowHideSeekQa,
   recovery,
   statusMsg,
   inlineError,
@@ -66,9 +67,9 @@ export function SeekRoomShellView({
   onMarkReady,
   onUnmarkReady,
   onStartMatch,
-  onStartQa,
   onSelectQaLocation,
   onAdvanceQaClock,
+  onSandboxControl,
   onRegroupCheckIn,
   onOpenQuickGuide,
   onRefresh,
@@ -79,7 +80,6 @@ export function SeekRoomShellView({
 }: {
   payload: SeekRoomPayload;
   ownedPackIds: string[];
-  allowHideSeekQa: boolean;
   recovery?: ComponentChildren;
   statusMsg: string;
   inlineError: SeekInlineError;
@@ -111,9 +111,9 @@ export function SeekRoomShellView({
   onMarkReady: () => void;
   onUnmarkReady: () => void;
   onStartMatch: () => void;
-  onStartQa: (packId: string, version: number) => void;
   onSelectQaLocation: (stationId: string) => void;
   onAdvanceQaClock: (step: "minute" | "five-minutes" | "phase-end") => void;
+  onSandboxControl: (action: SeekSandboxAction) => void;
   onRegroupCheckIn: () => void;
   onOpenQuickGuide: () => void;
   onRefresh: () => void;
@@ -385,15 +385,13 @@ export function SeekRoomShellView({
     data-action="start-match" disabled={busy || !canStart} onClick={onStartMatch} aria-label="Mulai Permainan">
     {starting ? "Memulai permainan…" : "Mulai Permainan"}
   </button>;
-  const qaControl = allowHideSeekQa && !payload.fieldPlaytest && !payload.qa && !pass.paid && room.phase === "lobby" && isHost && (
-    <button type="button" class="secondary" data-action="start-qa" data-pack={pass.packId} data-version={pass.version}
-      disabled={busy} onClick={() => onStartQa(pass.packId, pass.version)}>
-      Buat Ruang QA dari Paket Ini
-    </button>
-  );
-  const qaPanel = payload.qa && !room.outcome && <section class="rb-card" aria-label="Kontrol QA">
+  const virtualPlaytest = isPlaytestVirtual(payload);
+  const sandbox = isPlaytestSandbox(payload);
+  const paused = Boolean(payload.playtest?.paused);
+  const speed = payload.playtest?.speed ?? 1;
+  const qaPanel = virtualPlaytest && !room.outcome && <section class="rb-card" aria-label={sandbox ? "Kontrol Sandbox" : "Lokasi Virtual Uji Meja"}>
     <SeekQaPanel payload={payload} qaStationId={qaStationId} busy={busy}
-      onSelectQaLocation={onSelectQaLocation} onAdvanceClock={onAdvanceQaClock} />
+      onSelectQaLocation={onSelectQaLocation} onAdvanceClock={onAdvanceQaClock} onSandboxControl={onSandboxControl} />
   </section>;
   const invite = { roomCode: room.code, inviteUrl, copiedCode, copiedLink, onCopyCode, onShareInvite };
 
@@ -440,8 +438,6 @@ export function SeekRoomShellView({
         {requiresCheckIn && !selfNeedsCheckIn && checkIn("secondary")}
         {sheet === "start" && <SeekSlotAlert error={inlineError} slot="lobby-checkin" />}
       </LobbySheet>
-      {qaControl}
-      {qaPanel}
     </PlayerLobby>;
   }
 
@@ -457,13 +453,9 @@ export function SeekRoomShellView({
             <span class="rb-badge">Peran: {isHider ? "Penyembunyi" : room.role === "seeker" ? "Pencari" : "Lobi"}</span>
             {payload.fieldPlaytest ? (
               <span class="rb-badge" data-testid="field-playtest-badge">Uji Lapangan</span>
-            ) : isDraft ? (
+            ) : virtualPlaytest ? (
               <span class="rb-badge sg-qa-badge" data-testid="draft-playtest-badge">
-                Uji Draf
-              </span>
-            ) : payload.qa ? (
-              <span class="rb-badge sg-qa-badge" data-testid="seek-qa-badge">
-                Ruang QA
+                {sandbox ? (paused ? "Sandbox · Dijeda" : "Sandbox") : `Uji Meja · ${speed}×`}
               </span>
             ) : null}
             {!isDraft &&
@@ -485,7 +477,6 @@ export function SeekRoomShellView({
         {recovery}
         {statusMsg && <p role="status">{statusMsg}</p>}
         <SeekSlotAlert error={inlineError} slot="lobby" />
-        {qaControl}
       </div>
 
       {room.phase === "regroup" && payload.activity.events.length > 0 && (

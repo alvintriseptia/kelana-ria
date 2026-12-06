@@ -349,3 +349,62 @@ export type RulebookEntitlementSummary = {
   activeRoomCode: string | null;
 };
 
+export type StudioTemplateSummary = {
+  packId: string;
+  title: string;
+  format: RulebookFormat;
+  isOfficial: boolean;
+  builtIn?: true;
+  description?: string;
+};
+
+export type StudioEditionMetrics = {
+  packId: string;
+  title: string;
+  format: RulebookFormat;
+  latestVersion: number;
+  status: string;
+  priceIdr: number;
+  communitySlug?: string;
+  communityName?: string;
+  salesCount: number;
+  uniqueBuyers: number;
+  grossIdr: number;
+  creatorShareIdr: number;
+  roomsCreated: number;
+  activeRooms: number;
+  completedMatches: number;
+  participants: number;
+  lastActivityAt: number | null;
+};
+
+export type StudioCreatorDashboard = {
+  summary: {
+    totalEditions: number;
+    publishedEditions: number;
+    totalSales: number;
+    uniqueBuyers: number;
+    totalGrossIdr: number;
+    totalCreatorShareIdr: number;
+    availableCommunityBalanceIdr: number;
+    pendingPayoutIdr: number;
+    paidOutIdr: number;
+    roomsCreated: number;
+    activeRooms: number;
+    completedMatches: number;
+    totalParticipants: number;
+  };
+  editions: StudioEditionMetrics[];
+  recentSales: {
+    orderId: string;
+    packId: string;
+    version: number;
+    title: string;
+    communitySlug?: string;
+    communityName?: string;
+    grossAmountIdr: number;
+    creatorShareIdr: number;
+    settledAt: number;
+  }[];
+};
+

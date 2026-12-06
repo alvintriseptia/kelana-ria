@@ -16,7 +16,7 @@ export type LandingGsapContextArgs = {
   reducedMotion: boolean;
 };
 
-export type LandingGsapSetup = (args: LandingGsapContextArgs) => void;
+export type LandingGsapSetup = (args: LandingGsapContextArgs) => void | (() => void);
 
 export type LandingGsapHandle = { revert: () => void };
 
@@ -34,7 +34,7 @@ export function mountLandingGsap(
     (context) => {
       const reducedMotion = Boolean(context.conditions?.reduceMotion);
       root.dataset.landingGsap = reducedMotion ? "reduced" : "active";
-      setup({ gsap, ScrollTrigger, root, reducedMotion });
+      return setup({ gsap, ScrollTrigger, root, reducedMotion });
     },
   );
   return {

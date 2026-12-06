@@ -8,7 +8,7 @@ import { test } from "node:test";
 import * as api from "../dist/index.js";
 import { createRoomActivity } from "../dist/rulebook-activity.js";
 import { serializeLiveSession } from "../dist/rulebook-session-codec.js";
-import { makeClient } from "./auth-client.mjs";
+import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const T0 = 1_800_000_000_000;
@@ -62,7 +62,7 @@ test("Claim presence cannot expose or mutate a stored prototype room or a Seek r
       seed.close();
     }
 
-    server = api.createSoloServer({ databasePath, now: () => T0 });
+    server = api.createSoloServer({ databasePath, now: () => T0, allowSandboxAuthOtp: true });
     await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
     const client = makeClient(`http://127.0.0.1:${server.address().port}`);
     const members = [hostToken, rivalToken, "x".repeat(43)];
@@ -76,6 +76,7 @@ test("Claim presence cannot expose or mutate a stored prototype room or a Seek r
     assert.deepEqual(signedOut.body, { error: "room-not-found" });
 
     const seek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek");
+    await signInWithSandboxOtp(client, "presence-host@kelana.test");
     const created = await client.post(route, {
       type: "create-free-room", packId: seek.pack.meta.packId, version: seek.pack.meta.version, hostName: "Hider",
     });

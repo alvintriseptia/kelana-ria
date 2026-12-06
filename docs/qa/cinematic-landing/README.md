@@ -1,59 +1,46 @@
-# Kelana Ria cinematic landing review
+# Kelana Ria landing review
 
-The Festival Poster landing page opens at `/`.
+The homepage at `/` is a short introduction for first-time players. The first screen offers a Monas clue, direct access to the catalog, and an entry for players with a room code.
 
-## Launch
+## Review walk
 
-Use the Node version in `.nvmrc` and run these commands from the repository root.
+1. Select **Buka petunjuk**. Try **Bunga** or **Bintang**, read the hint, then choose **Lidah api**. Read the answer, replay the clue, or choose **Pilih edisi**. The [Monas explanation](https://enjoy.jakarta.go.id/article/monumen-nasional-monas) is sourced from Jakarta Tourism. Try the same steps with images blocked and after going offline.
+2. Scroll to **Kota yang sama. Petualangan baru.** The route draws as the diorama comes into view. Try Kota Tua, Monas, and Jalur transit with touch and keyboard. In reduced motion the route is fully visible.
+3. Compare Hide & Seek and Claim the City. Follow a published edition into Arena, or open the full catalog. Rediscover Blok M displays its field-verification status while it is unavailable.
+4. Use **Punya kode?** to join a room. Return with an active room to check **Lanjutkan sesi**. Open the menu or footer to check account, Studio, history, about, the configured demo video, and installation when the device offers it.
 
-```sh
-npm ci
-npm run build
-PORT=3000 KELANA_ENV=local KELANA_DATABASE_PATH=:memory: npm start
-```
+## Design and behavior
 
-Open [the homepage](http://localhost:3000/). Restarting the in-memory API resets review rooms.
-
-## A short review walk
-
-1. Open either edition cover to read its introduction. **Pilih edisi** opens the catalog. **Punya kode?** opens the shared join dialog. Use **Menu** to choose a chapter.
-2. Select one of the three numbered locations in the city. Read its story below the model. Try keyboard Tab and Enter as well as touch.
-3. Inspect Monas, answer the clue, and read the story. Compare both answers, try replay, or skip. Mission state is local to the mounted page. The fact about the flame is sourced from [Jakarta Tourism](https://enjoy.jakarta.go.id/article/monumen-nasional-monas).
-4. Switch between the transit and landmark paths. The available edition links come from the running catalog API. With the current official local seed, two Hide & Seek editions are listed. Rediscover Blok M remains in field verification, tracked by [#339](https://github.com/alvintriseptia/kelana-ria/issues/339).
-5. Turn a journal page. In Studio Kreator, open the sketch and return to the model. Follow the Studio CTA to reach the existing signed-out gate. The final scene leads to the catalog.
-6. Exercise returning-player paths in **Menu**. A local room created through the catalog also appears above the opening. The menu and footer expose the existing account, join, history, about and supported install actions. The demo appears when the API supplies a valid video ID.
-
-## Decisions
-
-The opening uses the Festival Poster direction with cobalt and orange screen prints, live typography, and equal space for Jakarta Edition and Rediscover Blok M. Each cover expands with a keyboard or touch. A matching published catalog title links to its pack and version. Other covers lead to the adventure selector.
-
-The Monas observation uses the gameplay Lab's `MissionPanel` and Nature Green styling. The local example accepts “api”, “nyala api”, “lidah api” and “obor”. Both outcomes return to the map. Completing the example changes no room or score.
-
-The four later chapters use format-specific miniatures, a photographic journal, the creator's sketchbook and a closing panorama. Native chapter links and the menu provide direct access throughout.
-
-## Implementation boundary
-
-| Concern | Source and behavior |
+| Surface | Decision |
 | --- | --- |
-| Chapters and input | `apps/web/src/urban-journey/` contains shared Preact views driven by an artwork map, catalog view data and callbacks. |
-| Landing adapter | `apps/web/src/landing-page.tsx` connects existing room storage, account, join modal, catalog, runtime video configuration and PWA helpers to the shared view. Edition links carry the actual pack ID and version from the catalog. Purchases and admissions remain in their normal flows. |
-| Motion | The existing lazy `mountLandingGsap` lifecycle runs camera movement and a route draw after scrolling begins. Local CSS feedback handles selection and press. The reduced-motion composition settles immediately. Page disposal aborts listeners and requests, and reverts GSAP. |
-| Isolation | The router loads the landing page on demand. Its artwork and motion stay outside the catalog precache. |
-| Fixtures and failure states | Browser QA uses an isolated in-memory server, local rooms, failed image/API requests, emulated offline mode, and an intercepted configured video. Replay and reset are available without external services. |
-| Artwork | [Manifest, provenance, layer contract and crop specifications](ARTWORK.md) |
-| Evidence | [Rendered screenshots and measurements](evidence/README.md) |
+| Opening | Warm Cream and Forest frame the Monas illustration. Lime highlights the path into the sample. The clue opens in place with three answers, a retry hint, and a result. The [shared vocabulary](../../../CONTEXT.md) distinguishes the sample from edition practice. |
+| City scene | A dark atlas surface frames a single GSAP ScrollTrigger timeline for the route trace and diorama. Landmarks use the existing illustrated map, with stable labels and independent selection. The route appears when motion is reduced or the GSAP chunk fails to load. |
+| Editions | Hide & Seek is selected initially. Links use the catalog's pack IDs and versions. The selector retains its catalog destination during loading, empty and failed responses. |
+| Route and motion | `#pembuka`, `#misi`, `#dunia`, `#jalur`, and `#studio` target visible content. Legacy `#jurnal` and `#cakrawala` open the city and editions respectively. The city timeline loads on viewport approach, respects live motion settings, and reverts on unmount. The catalog and shell precache exclude the landing assets and GSAP. |
 
-## Verification commands
+The earlier Festival Poster screenshots and licensing record remain available as [historical evidence](evidence/README.md). See the [artwork manifest](ARTWORK.md) for source and crop notes.
+
+## Verification
+
+Use the Node version in `.nvmrc`.
 
 ```sh
 npm run build
 npm run qa:landing --workspace @kelana-ria/web
 npm run qa --workspace @kelana-ria/web
-node apps/web/qa/cinematic-landing.mjs
 node apps/web/qa/cinematic-profile.mjs
 python3 -m unittest discover -s factory -v
 ```
 
-The browser checks accept the existing `CHROMIUM_PATH` override. The profile measures the production homepage. It writes its results under `apps/web/qa-results/cinematic-landing/`.
+The browser checks support `CHROMIUM_PATH`. The landing suite and profile write viewport screenshots, a city scroll trace, journey results, and cold-load metrics under `apps/web/qa-results/cinematic-landing/`. Browser runs are synthetic. First-time-player comprehension, device behavior in the field, and actual trial conversion need participant evidence.
 
-Physical-device behavior and first-time visitor comprehension still need field review.
+### Cold phone comparison
+
+Three runs per build at 390 × 844 with Chromium 159, the same throttled profile, and the service worker disabled.
+
+| Homepage | Median LCP | Median CLS | Initial JavaScript transfer |
+| --- | ---: | ---: | ---: |
+| Before redesign | 2.108 s | 0.00011 | 115,776 B |
+| Monas clue | 2.184 s | 0.00065 | 106,568 B |
+
+The GSAP bundle loaded when the city scene entered the viewport. The 390 × 844 cold start completed before that point.

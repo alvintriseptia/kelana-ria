@@ -27,9 +27,15 @@ Geoapify assets and route preparation share `GEOAPIFY_DAILY_CREDIT_LIMIT` on the
 
 Private operational metrics are off by default. For an authorized scraper set `KELANA_OPS_METRICS_TOKEN` or the staging-only `KELANA_STAGING_OPS_METRICS_TOKEN` in the secret store. See the [monitoring and capacity runbook](operational-monitoring.md).
 
+## Official Edition Manager and Studio Playtest
+
+Set `OFFICIAL_EDITION_EMAIL` to a single email address to designate the Official Edition Manager account across `local`, `test`, `staging`, and `public` profiles. The server rejects comma-separated lists or malformed email values at startup and provides no default when unset. That account signs in through the standard Email OTP flow and manages official Hide & Seek and Claim the City editions in Creator Studio (authoring, versioning, direct publish/pause/resume, and private Studio Playtests).
+
+Hide & Seek QA controls are never exposed in the public player catalog or public player lobby (`create-free-room` and `create-owned-room` reject `qa: true` in all profiles). Authenticated creators and the Official Edition Manager can run isolated Studio Playtest rooms — Hide & Seek (`Uji Meja (Virtual)` and `Sandbox fasilitator`) and Claim the City (`Uji Meja`, `Sandbox fasilitator`, and private `Uji Lapangan`) — in all runtime profiles including `public`. Studio Playtest rooms require authentication to create, never appear in public catalog `activeRooms`, do not create payment passes or public recaps, and keep Sandbox overrides strictly scoped to Sandbox-mode playtest rooms.
+
 Use provider variables prefixed with `KELANA_STAGING_` in staging. Staging rejects unscoped provider keys, endpoint overrides and database variables. A sandbox Midtrans key has the `SB-Mid-server-` prefix. Local and staging checkout require the existing explicit sandbox enablement. The recorded adapters and prepared/offline fallbacks retain their respective labels.
 
-Public rejects QA and preview flags, sandbox checkout configuration and POI fixture mode. Private Claim preview routes, QA rooms and the sandbox payment notification endpoint are unavailable in public. Public Claim play requires an [approved release](../../README.md#official-edition-seeder-and-dummy-claim-cleanup). [Production Midtrans](midtrans-production.md) defaults to disabled and requires the approved merchant, channels and exact products. Live verification and activation require the approvals tracked in the production epic.
+Public rejects preview flags, sandbox checkout configuration, and POI fixture mode. Legacy non-draft QA rooms, unauthenticated private Claim team requests, and the sandbox payment notification endpoint remain unavailable in public. Public Claim play requires an [approved release](../../README.md#official-edition-seeder-and-dummy-claim-cleanup). [Production Midtrans](midtrans-production.md) defaults to disabled and requires the approved merchant, channels and exact products. Live verification and activation require the approvals tracked in the production epic.
 
 ## Verification
 

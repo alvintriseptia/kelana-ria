@@ -21,6 +21,9 @@ import type {
   CommunityFieldInvitationPreview,
   CommunityFieldInvite,
   CommunityFieldTest,
+  CommunityLedgerSummary,
+  CommunityPayoutRequest,
+  CommunityPayoutStatus,
   CommunityRole,
   GeoCoordinate,
   FieldFeedbackContext,
@@ -46,7 +49,17 @@ import type {
   SeekEngineActionReply,
   SeekEngineRoomView,
   SeekMapPreviewRequest,
+  SeekPlaytestMode,
+  SeekPlaytestReport,
+  SeekPlaytestRoomSummary,
+  SeekPlaytestSpeed,
+  SeekPlaytestView,
+  SeekSandboxAction,
+  StudioCreatorDashboard,
+  StudioEditionMetrics,
+  StudioTemplateSummary,
 } from "@kelana-ria/contracts";
+import { findBuiltInClaimTemplate, listBuiltInClaimTemplates } from "./claim-engine/claim-studio-templates.js";
 import {
   applyClaimEngineAction,
   cancelClaimEngineMatch,
@@ -57,6 +70,7 @@ import {
   type ClaimEngineMatch,
 } from "./claim-engine/claim-engine.js";
 import { validateClaimRulebook, validateClaimTeamRulebook } from "./claim-engine/claim-rulebook-validator.js";
+import { isEditableClaimDraftShape, validateClaimStudioReadiness } from "./claim-engine/claim-team-validator.js";
 import { createClaimTeamRoomStore } from "./claim-engine/claim-team-room-store.js";
 import { claimTeamTacticalDeckSize } from "./claim-engine/claim-team-tactical-deck.js";
 import {
@@ -76,6 +90,7 @@ import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-
 import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
 import { createCommunityFieldStore, readFieldIterationPlan, readFieldTestReadiness } from "./community-field-store.js";
 import { createCommunityStore } from "./community-store.js";
+import { createCommunityPayoutStore } from "./community-payout-store.js";
 import { compareFieldIterations, type FieldComparisonInput } from "./field-comparison.js";
 import { plainFieldNote } from "./field-note-text.js";
 import { sanitizeSeekPhoto } from "./seek-photo.js";
@@ -97,8 +112,10 @@ import {
   type LiveClaimSession,
   type LiveSeekSession,
   type LiveSession,
+  type SeekPlaytestState,
   type SerializedLiveSession,
 } from "./rulebook-session-codec.js";
+import { buildSeekPlaytestReport } from "./seek-engine/seek-playtest-report.js";
 import {
   buyoutSeekCurse,
   chooseSeekDrawCards,
@@ -178,6 +195,7 @@ export type HideSeekPublicListing = {
   format: "hide-and-seek";
   isOfficial: boolean;
   status: "published";
+  archived?: true;
   community?: CommunityBrand;
   title: string;
   byline: string;
@@ -217,6 +235,7 @@ export type ClaimPublicListing = {
   startPolicy?: ClaimTeamRulebookPack["session"]["startPolicy"];
   isOfficial: boolean;
   status: "published";
+  archived?: true;
   community?: CommunityBrand;
   title: string;
   byline: string;
@@ -359,11 +378,18 @@ function supportsMode(pack: AnyRulebookPack, mode?: RulebookPlayMode): boolean {
     : pack.session.maxPlayers >= 2;
 }
 
-// Only supported editions may cross the room creation and checkout boundary.
+// Only supported editions may cross the Hide & Seek room creation boundary.
 function supportsRoomAdmission<T extends { pack: AnyRulebookPack }>(
   edition: T,
 ): edition is T & { pack: HideSeekRulebookPack } {
   return edition.pack.meta.format === "hide-and-seek" && !isClaimTeamRulebook(edition.pack);
+}
+
+// Hide & Seek and redesigned Claim the City (claim-city-rulebook-v2) support paid checkout.
+function supportsPaidCheckout<T extends { pack: AnyRulebookPack }>(
+  edition: T,
+): edition is T & { pack: HideSeekRulebookPack | ClaimTeamRulebookPack } {
+  return supportsRoomAdmission(edition) || isClaimTeamRulebook(edition.pack);
 }
 
 function isClaimPack(pack: AnyRulebookPack): pack is ClaimRulebookPack | ClaimTeamRulebookPack {
@@ -556,8 +582,10 @@ export function rulebookStore(
     productionPayments?: ProductionOrderPolicy;
     officialPacksDir?: string;
     publishBundledClaimEditions?: boolean;
+    allowStagingMatchFinish?: boolean;
     now?: () => number;
     hasAccount?: (id: string) => boolean;
+    isOfficialManager?: (credential: string) => boolean;
     onClaimRoomRecovered?: () => void;
     onClaimTickFailure?: (error: unknown) => void;
     onClaimStorageError?: (error: unknown) => void;
@@ -691,6 +719,7 @@ export function rulebookStore(
           fieldTests.get(testId)?.communitySlug === slug) stopFieldRoom(session, now);
     }
   });
+  const communityPayoutsStore = createCommunityPayoutStore(db);
   const fieldTests = createCommunityFieldStore(db);
   let fieldFeedback: ReturnType<typeof createFieldFeedbackStore> | undefined;
   try {
@@ -725,12 +754,14 @@ export function rulebookStore(
     }
   }, 60_000).unref();
 
+  const isOfficialManager = options.isOfficialManager ?? (() => false);
+
   function communityRole(credential: string, slug: string): CommunityRole | undefined {
     if (credential.startsWith("user:")) return communities.role(slug, credential.slice(5));
   }
 
   function canAuthor(record: StoredRulebookRecord, credential: string, ownerOnly = false): boolean {
-    if (record.isOfficial) return false;
+    if (record.isOfficial) return isOfficialManager(credential);
     if (!record.communitySlug) return record.ownerHash === digest(credential);
     const role = communityRole(credential, record.communitySlug);
     return role === "owner" || (!ownerOnly && role === "editor");
@@ -813,6 +844,12 @@ export function rulebookStore(
   );
   const listEntitlementsByOwnerStmt = db.prepare(
     "SELECT entitlement_id, pack_id, order_id, created_at FROM rulebook_entitlements WHERE owner_hash = ? ORDER BY created_at DESC",
+  );
+  const listAllEntitlementsStmt = db.prepare(
+    "SELECT pack_id, owner_hash FROM rulebook_entitlements",
+  );
+  const listAllRecapsStmt = db.prepare(
+    "SELECT completed_at, payload FROM rulebook_recaps",
   );
   const transferEntitlementOwnerStmt = db.prepare(
     "UPDATE rulebook_entitlements SET owner_hash = ? WHERE entitlement_id = ?",
@@ -902,10 +939,13 @@ export function rulebookStore(
   }
 
   const initNow = (options.now ?? Date.now)();
+  const officialClaimBundles = loadVersionedOfficialClaimBundles(options.officialPacksDir).filter(
+    (bundle) => !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(bundle.pack.meta.packId),
+  );
   const bundledClaimEditions = new Map<string, StoredRulebookRecord>();
   if (options.publishBundledClaimEditions) {
     for (const [edition, title] of [["jakarta-edition", "Jakarta Edition"], ["rediscover-blok-m", "Rediscover Blok M"]]) {
-      const [bundle] = loadVersionedOfficialClaimBundles(options.officialPacksDir, { edition, version: 1 });
+      const bundle = officialClaimBundles.find((item) => item.manifest.edition === edition && item.manifest.version === 1);
       if (!bundle) continue;
       const { pack, snapshot } = bundle;
       const { packId, version } = pack.meta;
@@ -916,13 +956,41 @@ export function rulebookStore(
       });
     }
   }
-  function publicClaimEdition({ packId, version }: { packId: string; version: number }) {
+  function officialClaimBundleRecord(bundle: LoadedOfficialClaimBundle): StoredRulebookRecord {
+    const { pack, snapshot, manifest, contentHash } = bundle;
+    const bundled = bundledClaimEditions.get(pack.meta.packId);
+    if (bundled && bundled.version === pack.meta.version) return bundled;
+    return {
+      packId: pack.meta.packId,
+      version: pack.meta.version,
+      format: "claim-the-city",
+      isOfficial: true,
+      status: "draft",
+      ownerHash: "official",
+      pack: structuredClone(pack),
+      snapshot: structuredClone(snapshot),
+      updatedAt: initNow,
+      publishedAt: null,
+      reviewNote: `official-bundle:${manifest.stage}:${contentHash}`,
+      pausedReason: null,
+    };
+  }
+  function publicClaimEdition({ packId, version }: { packId: string; version: number }, callerCredential?: string) {
     const record = getRecord(packId, version);
     const invitePolicy = packId === "official-jakarta-edition" ? "flexible" as const
       : packId === "official-rediscover-blok-m" ? "edition-capacity" as const : undefined;
     if (record?.isOfficial && record.status === "published" && record.pack.meta.priceIdr === 0 &&
         isClaimTeamRulebook(record.pack) && record.reviewNote?.startsWith("official-release:")) {
       return { pack: record.pack, snapshot: record.snapshot, invitePolicy };
+    }
+    if (record && !record.isOfficial && isClaimTeamRulebook(record.pack)) {
+      if (record.status === "published") {
+        return { pack: record.pack, snapshot: record.snapshot, invitePolicy: "edition-capacity" as const };
+      }
+      if (record.status === "archived" && record.pack.meta.priceIdr > 0 && callerCredential &&
+          getEntitlementByOwnerPackStmt.get(digest(callerCredential), packId)) {
+        return { pack: record.pack, snapshot: record.snapshot, invitePolicy: "edition-capacity" as const };
+      }
     }
     const bundled = bundledClaimEditions.get(packId);
     if (record?.status !== "paused" && bundled?.version === version && isClaimTeamRulebook(bundled.pack)) {
@@ -936,17 +1004,36 @@ export function rulebookStore(
     onTickFailure: options.onClaimTickFailure,
     onStorageError: options.onClaimStorageError,
     allowBundledRooms: options.publishBundledClaimEditions,
+    allowStagingMatchFinish: options.allowStagingMatchFinish,
     publicEdition: publicClaimEdition,
     accessDraft({ packId, version }, credential) {
       const record = getRecord(packId, version);
-      if (!record || !isClaimTeamRulebook(record.pack) ||
-          (record.status !== "draft" && record.status !== "changes-requested")) return;
-      const isOfficialPreviewOwner = record.isOfficial && record.status === "draft" &&
-        record.ownerHash !== "official" && record.ownerHash === digest(credential);
+      if (record) {
+        if (!isClaimTeamRulebook(record.pack)) return;
+        if (record.isOfficial) {
+          const isOfficialPreviewOwner = record.status === "draft" &&
+            record.ownerHash !== "official" && record.ownerHash === digest(credential);
+          return {
+            pack: record.pack,
+            snapshot: record.snapshot,
+            organizer: isOfficialManager(credential) || isOfficialPreviewOwner,
+          };
+        }
+        if (record.status !== "draft" && record.status !== "changes-requested") return;
+        return {
+          pack: record.pack,
+          snapshot: record.snapshot,
+          organizer: canAuthor(record, credential, true),
+        };
+      }
+      const bundle = officialClaimBundles.find(
+        (item) => item.pack.meta.packId === packId && item.pack.meta.version === version,
+      );
+      if (!bundle) return;
       return {
-        pack: record.pack,
-        snapshot: record.snapshot,
-        organizer: canAuthor(record, credential, true) || isOfficialPreviewOwner,
+        pack: bundle.pack,
+        snapshot: bundle.snapshot,
+        organizer: isOfficialManager(credential),
       };
     },
   });
@@ -1163,7 +1250,9 @@ export function rulebookStore(
       const { ownerHash: _ownerHash, ...record } = JSON.parse(row.payload) as StoredRulebookRecord;
       return {
         ...record,
-        validation: validateAnyPack(record.pack, record.snapshot),
+        validation: isClaimTeamRulebook(record.pack)
+          ? validateClaimStudioReadiness(record.pack, record.snapshot)
+          : validateAnyPack(record.pack, record.snapshot),
         auditLog: JSON.parse(row.audit_log) as RulebookReviewAuditEntry[],
       };
     });
@@ -1174,18 +1263,308 @@ export function rulebookStore(
     return Math.max(latest?.version ?? 0, audited.version ?? 0) + 1;
   }
 
+  function latestKnownRecord(packId: string): StoredRulebookRecord | undefined {
+    const dbLatest = latestRecord(packId);
+    const matchingBundles = officialClaimBundles
+      .filter((bundle) => bundle.pack.meta.packId === packId)
+      .sort((a, b) => b.pack.meta.version - a.pack.meta.version);
+    const bundleLatest = matchingBundles[0] ? officialClaimBundleRecord(matchingBundles[0]) : undefined;
+    if (!dbLatest) return bundleLatest;
+    if (!bundleLatest) return dbLatest;
+    return dbLatest.version >= bundleLatest.version ? dbLatest : bundleLatest;
+  }
+
   function creatorStudio(creatorCredential: string) {
     const ownerHash = digest(creatorCredential);
+    const officialManager = isOfficialManager(creatorCredential);
     const memberships = credentialCommunities(creatorCredential);
     const communitySlugs = new Set(memberships.map(community => community.slug));
-    const versions = allRecords().filter(record =>
+    const stored = allRecords();
+    const versions = stored.filter(record =>
       (!record.isOfficial &&
         (record.communitySlug ? communitySlugs.has(record.communitySlug) : record.ownerHash === ownerHash)) ||
-      (record.isOfficial && record.status === "draft" && record.ownerHash !== "official" && record.ownerHash === ownerHash),
+      (record.isOfficial && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(record.packId) && (
+        officialManager ||
+        (record.status === "draft" && record.ownerHash !== "official" && record.ownerHash === ownerHash)
+      )),
     );
+    if (officialManager) {
+      const seen = new Set(versions.map((record) => `${record.packId}@${record.version}`));
+      for (const bundle of officialClaimBundles) {
+        const key = `${bundle.pack.meta.packId}@${bundle.pack.meta.version}`;
+        if (!seen.has(key)) {
+          versions.push(officialClaimBundleRecord(bundle));
+          seen.add(key);
+        }
+      }
+    }
+    const allEarnings = listEarnings();
     const owned = new Set(versions.filter(record => !record.isOfficial && !record.communitySlug).map(record => `${record.packId}@${record.version}`));
-    const earnings = listEarnings().filter(entry => owned.has(`${entry.packId}@${entry.version}`));
-    return { versions, earnings, communities: memberships };
+    const earnings = allEarnings.filter(entry => !entry.communitySlug && owned.has(`${entry.packId}@${entry.version}`));
+    const ownedCommunitySlugs = memberships.filter(community => community.role === "owner").map(community => community.slug);
+    const ownedCommunitySet = new Set(ownedCommunitySlugs);
+    const communityEarnings = ownedCommunitySlugs.length
+      ? allEarnings.filter(entry => {
+          const slug = entry.communitySlug ?? getRecord(entry.packId, entry.version)?.communitySlug;
+          return Boolean(slug && ownedCommunitySet.has(slug));
+        })
+      : [];
+    const communityPayouts: CommunityPayoutRequest[] = [];
+    const communityLedgers: CommunityLedgerSummary[] = [];
+    for (const slug of ownedCommunitySlugs) {
+      const slugEarnings = communityEarningsForSlug(slug, communityEarnings);
+      const slugPayouts = communityPayoutsStore.listForCommunity(slug);
+      communityPayouts.push(...slugPayouts);
+      communityLedgers.push(communityPayoutsStore.summarize(slug, slugEarnings, slugPayouts));
+    }
+    communityPayouts.sort((a, b) => b.requestedAt - a.requestedAt || b.payoutId.localeCompare(a.payoutId));
+
+    const creatorVersions = versions.filter(record => !record.isOfficial);
+    const communityNames = new Map(memberships.map(c => [c.slug, c.name]));
+    const latestByPack = new Map<string, StoredRulebookRecord>();
+    for (const record of creatorVersions) {
+      const prev = latestByPack.get(record.packId);
+      if (!prev || record.version > prev.version) latestByPack.set(record.packId, record);
+    }
+
+    const combinedEarnings = [...earnings, ...communityEarnings];
+    const creatorPackIds = new Set(latestByPack.keys());
+    const buyersByPack = new Map<string, Set<string>>();
+    const allBuyers = new Set<string>();
+    for (const row of listAllEntitlementsStmt.all() as { pack_id: string; owner_hash: string }[]) {
+      if (!creatorPackIds.has(row.pack_id)) continue;
+      allBuyers.add(row.owner_hash);
+      let set = buyersByPack.get(row.pack_id);
+      if (!set) {
+        set = new Set();
+        buyersByPack.set(row.pack_id, set);
+      }
+      set.add(row.owner_hash);
+    }
+
+    const claimStats = claimTeamRooms.summarizePublicRoomStats();
+    const playByPack = new Map<string, {
+      roomsCreated: number;
+      activeRooms: number;
+      completedMatches: number;
+      participants: number;
+      lastActivityAt: number | null;
+    }>();
+    const ensurePlay = (packId: string) => {
+      let bucket = playByPack.get(packId);
+      if (!bucket) {
+        bucket = { roomsCreated: 0, activeRooms: 0, completedMatches: 0, participants: 0, lastActivityAt: null };
+        playByPack.set(packId, bucket);
+      }
+      return bucket;
+    };
+    for (const [packId, stats] of claimStats.entries()) {
+      if (!creatorPackIds.has(packId)) continue;
+      playByPack.set(packId, { ...stats });
+    }
+    const seenLiveRooms = new Set<string>();
+    for (const session of liveRooms.values()) {
+      const { pass } = session;
+      if (pass.draftPlaytest || session.qa || !creatorPackIds.has(pass.packId)) continue;
+      seenLiveRooms.add(pass.roomCode);
+      const bucket = ensurePlay(pass.packId);
+      bucket.roomsCreated += 1;
+      const finished = session.format === "hide-and-seek"
+        ? Boolean(session.match.outcome || session.match.phase === "finished")
+        : Boolean(session.match.outcome || session.match.phase === "finished");
+      if (finished) bucket.completedMatches += 1;
+      else bucket.activeRooms += 1;
+      const playerCount = session.format === "hide-and-seek"
+        ? session.match.seats.length
+        : session.match.seats.filter(seat => seat.leftAt == null).length;
+      bucket.participants += playerCount;
+      const activityAt = session.match.outcome?.at ?? pass.createdAt;
+      if (bucket.lastActivityAt === null || activityAt > bucket.lastActivityAt) {
+        bucket.lastActivityAt = activityAt;
+      }
+    }
+    for (const row of listAllRecapsStmt.all() as { completed_at: number; payload: string }[]) {
+      let parsed: { packId?: string; roomCode?: string; simulated?: boolean; players?: unknown[] };
+      try {
+        parsed = JSON.parse(row.payload) as typeof parsed;
+      } catch {
+        continue;
+      }
+      if (!parsed.packId || parsed.simulated || !creatorPackIds.has(parsed.packId)) continue;
+      if (parsed.roomCode && seenLiveRooms.has(parsed.roomCode)) continue;
+      const bucket = ensurePlay(parsed.packId);
+      bucket.roomsCreated += 1;
+      bucket.completedMatches += 1;
+      bucket.participants += Array.isArray(parsed.players) ? parsed.players.length : 0;
+      if (bucket.lastActivityAt === null || row.completed_at > bucket.lastActivityAt) {
+        bucket.lastActivityAt = row.completed_at;
+      }
+    }
+
+    const editions: StudioEditionMetrics[] = [...latestByPack.values()].map(record => {
+      const packEarnings = combinedEarnings.filter(entry => entry.packId === record.packId);
+      const play = playByPack.get(record.packId);
+      const lastSaleAt = packEarnings.reduce<number | null>((max, entry) =>
+        max === null || entry.settledAt > max ? entry.settledAt : max, null);
+      const lastActivityAt = lastSaleAt !== null && play?.lastActivityAt !== null && play?.lastActivityAt !== undefined
+        ? Math.max(lastSaleAt, play.lastActivityAt)
+        : (lastSaleAt ?? play?.lastActivityAt ?? null);
+      return {
+        packId: record.packId,
+        title: record.pack.meta.title,
+        format: record.format,
+        latestVersion: record.version,
+        status: record.status,
+        priceIdr: record.pack.meta.priceIdr,
+        ...(record.communitySlug
+          ? { communitySlug: record.communitySlug, communityName: communityNames.get(record.communitySlug) ?? record.communitySlug }
+          : {}),
+        salesCount: packEarnings.length,
+        uniqueBuyers: buyersByPack.get(record.packId)?.size ?? 0,
+        grossIdr: packEarnings.reduce((sum, entry) => sum + entry.grossAmountIdr, 0),
+        creatorShareIdr: packEarnings.reduce((sum, entry) => sum + entry.creatorShareIdr, 0),
+        roomsCreated: play?.roomsCreated ?? 0,
+        activeRooms: play?.activeRooms ?? 0,
+        completedMatches: play?.completedMatches ?? 0,
+        participants: play?.participants ?? 0,
+        lastActivityAt,
+      };
+    }).sort((a, b) =>
+      (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0) ||
+      (b.salesCount + b.completedMatches + b.activeRooms) - (a.salesCount + a.completedMatches + a.activeRooms) ||
+      a.title.localeCompare(b.title),
+    );
+
+    const recentSales = [...combinedEarnings]
+      .sort((a, b) => b.settledAt - a.settledAt || b.orderId.localeCompare(a.orderId))
+      .slice(0, 12)
+      .map(entry => ({
+        orderId: entry.orderId,
+        packId: entry.packId,
+        version: entry.version,
+        title: entry.title,
+        ...(entry.communitySlug
+          ? { communitySlug: entry.communitySlug, communityName: entry.communityName ?? communityNames.get(entry.communitySlug) ?? entry.communitySlug }
+          : {}),
+        grossAmountIdr: entry.grossAmountIdr,
+        creatorShareIdr: entry.creatorShareIdr,
+        settledAt: entry.settledAt,
+      }));
+
+    const dashboard: StudioCreatorDashboard = {
+      summary: {
+        totalEditions: editions.length,
+        publishedEditions: editions.filter(item => item.status === "published").length,
+        totalSales: combinedEarnings.length,
+        uniqueBuyers: allBuyers.size,
+        totalGrossIdr: combinedEarnings.reduce((sum, entry) => sum + entry.grossAmountIdr, 0),
+        totalCreatorShareIdr: combinedEarnings.reduce((sum, entry) => sum + entry.creatorShareIdr, 0),
+        availableCommunityBalanceIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.availableBalanceIdr, 0),
+        pendingPayoutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.pendingPayoutIdr, 0),
+        paidOutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.paidOutIdr, 0),
+        roomsCreated: editions.reduce((sum, item) => sum + item.roomsCreated, 0),
+        activeRooms: editions.reduce((sum, item) => sum + item.activeRooms, 0),
+        completedMatches: editions.reduce((sum, item) => sum + item.completedMatches, 0),
+        totalParticipants: editions.reduce((sum, item) => sum + item.participants, 0),
+      },
+      editions,
+      recentSales,
+    };
+
+    return { versions, earnings, communities: memberships, communityEarnings, communityPayouts, communityLedgers, dashboard };
+  }
+
+  function communityEarningsForSlug(slug: string, allEarnings = listEarnings()): PackEarningsEntry[] {
+    return allEarnings.filter(entry => {
+      const resolvedSlug = entry.communitySlug ?? getRecord(entry.packId, entry.version)?.communitySlug;
+      return resolvedSlug === slug;
+    });
+  }
+
+  function requestCommunityPayout(
+    user: Pick<AuthUser, "userId" | "displayName">,
+    input: {
+      communitySlug: string;
+      amountIdr: unknown;
+      recipientLabel: unknown;
+      payoutChannel: unknown;
+      recipientNote: unknown;
+    },
+    now: number,
+  ):
+    | { ok: true; payout: CommunityPayoutRequest; ledger: CommunityLedgerSummary }
+    | { ok: false; status: 400 | 403 | 404 | 409; error: string } {
+    return transact(() => {
+      if (communities.role(input.communitySlug, user.userId) !== "owner") {
+        return { ok: false as const, status: 403, error: "community-owner-only" };
+      }
+      const communityName = communities.name(input.communitySlug);
+      if (!communityName) return { ok: false as const, status: 404, error: "community-not-found" };
+      const slugEarnings = communityEarningsForSlug(input.communitySlug);
+      const currentLedger = communityPayoutsStore.summarize(input.communitySlug, slugEarnings);
+      const created = communityPayoutsStore.createRequest(
+        { ...input, communityName },
+        currentLedger.availableBalanceIdr,
+        user,
+        now,
+      );
+      if (!created.ok) return created;
+      const ledger = communityPayoutsStore.summarize(input.communitySlug, slugEarnings);
+      return { ok: true as const, payout: created.payout, ledger };
+    });
+  }
+
+  function cancelCommunityPayout(
+    user: Pick<AuthUser, "userId" | "displayName">,
+    communitySlug: string,
+    payoutId: string,
+    now: number,
+  ):
+    | { ok: true; payout: CommunityPayoutRequest; ledger: CommunityLedgerSummary }
+    | { ok: false; status: 403 | 404 | 409; error: string } {
+    return transact(() => {
+      if (communities.role(communitySlug, user.userId) !== "owner") {
+        return { ok: false as const, status: 403, error: "community-owner-only" };
+      }
+      const canceled = communityPayoutsStore.cancelRequest(communitySlug, payoutId, user, now);
+      if (!canceled.ok) return canceled;
+      const ledger = communityPayoutsStore.summarize(communitySlug, communityEarningsForSlug(communitySlug));
+      return { ok: true as const, payout: canceled.payout, ledger };
+    });
+  }
+
+  function resolveCommunityPayout(
+    operator: Pick<AuthUser, "userId" | "displayName">,
+    payoutId: string,
+    decision: "paid" | "rejected",
+    details: { transferReference?: unknown; resolutionNote?: unknown },
+    now: number,
+  ):
+    | { ok: true; payout: CommunityPayoutRequest; ledger: CommunityLedgerSummary }
+    | { ok: false; status: 400 | 404 | 409; error: string } {
+    return transact(() => {
+      const resolved = communityPayoutsStore.resolveRequest(payoutId, decision, operator, details, now);
+      if (!resolved.ok) return resolved;
+      const slug = resolved.payout.communitySlug;
+      const ledger = communityPayoutsStore.summarize(slug, communityEarningsForSlug(slug));
+      return { ok: true as const, payout: resolved.payout, ledger };
+    });
+  }
+
+  function listOperatorPayouts(status?: CommunityPayoutStatus) {
+    const payouts = communityPayoutsStore.listAll(status);
+    const allPayouts = status ? communityPayoutsStore.listAll() : payouts;
+    const allEarnings = listEarnings();
+    const slugs = new Set<string>();
+    for (const item of allPayouts) slugs.add(item.communitySlug);
+    for (const entry of allEarnings) {
+      const slug = entry.communitySlug ?? getRecord(entry.packId, entry.version)?.communitySlug;
+      if (slug) slugs.add(slug);
+    }
+    const ledgers = [...slugs].sort().map(slug =>
+      communityPayoutsStore.summarize(slug, communityEarningsForSlug(slug, allEarnings)),
+    );
+    return { payouts, ledgers };
   }
 
   function credentialCommunities(credential: string) {
@@ -1196,11 +1575,19 @@ export function rulebookStore(
     return (listEarningsStmt.all() as { payload: string }[]).map(row => JSON.parse(row.payload) as PackEarningsEntry);
   }
 
-  function listPublicListings(format?: RulebookFormat, everyVersion = false, communitySlug?: string): RulebookPublicListing[] {
+  function listPublicListings(
+    format?: RulebookFormat,
+    everyVersion = false,
+    communitySlug?: string,
+    ownedPackIds?: readonly string[],
+  ): RulebookPublicListing[] {
     const officialSeekIds = new Set<string>();
     const brands = new Map<string, CommunityBrand | undefined>();
+    const ownedSet = ownedPackIds?.length ? new Set(ownedPackIds) : undefined;
     const stored = allRecords();
-    const published = stored.filter(r => r.status === "published" &&
+    const published = stored.filter(r =>
+      (r.status === "published" ||
+        Boolean(ownedSet && !communitySlug && !r.isOfficial && r.status === "archived" && r.pack.meta.priceIdr > 0 && ownedSet.has(r.packId))) &&
       !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId) &&
       (!format || r.format === format) && (!communitySlug || r.communitySlug === communitySlug));
     if (!communitySlug && (!format || format === "claim-the-city")) {
@@ -1220,7 +1607,10 @@ export function rulebookStore(
       })
       .map(r => {
         const listing = r.format === "claim-the-city" ? toPublicClaimListing(r) : toPublicSeekListing(r);
-        if (listing.format === "claim-the-city" && publicClaimEdition(r)?.invitePolicy) listing.inviteLobby = true;
+        if (r.status === "archived") listing.archived = true;
+        if (listing.format === "claim-the-city" && (publicClaimEdition(r)?.invitePolicy || (r.status === "archived" && isClaimTeamRulebook(r.pack)))) {
+          listing.inviteLobby = true;
+        }
         if (!r.communitySlug) return listing;
         if (!brands.has(r.communitySlug)) brands.set(r.communitySlug, communities.publicBrand(r.communitySlug));
         const brand = brands.get(r.communitySlug);
@@ -1228,39 +1618,104 @@ export function rulebookStore(
       });
   }
 
+  function listStudioTemplates(format?: RulebookFormat): StudioTemplateSummary[] {
+    const out: StudioTemplateSummary[] = [];
+    const seen = new Set<string>();
+    if (!format || format === "claim-the-city") {
+      for (const builtIn of listBuiltInClaimTemplates()) {
+        seen.add(builtIn.packId);
+        out.push(builtIn);
+      }
+    }
+    const candidates: StoredRulebookRecord[] = allRecords().filter(r =>
+      r.isOfficial && r.status === "published" && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId) &&
+      (r.format === "hide-and-seek" || isClaimTeamRulebook(r.pack)) &&
+      (!format || r.format === format),
+    );
+    if (!format || format === "claim-the-city") {
+      for (const bundled of bundledClaimEditions.values()) {
+        if (!OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(bundled.packId) && isClaimTeamRulebook(bundled.pack)) {
+          candidates.push(bundled);
+        }
+      }
+    }
+    for (const record of candidates) {
+      if (seen.has(record.packId)) continue;
+      seen.add(record.packId);
+      out.push({
+        packId: record.packId,
+        title: record.pack.meta.title,
+        format: record.format,
+        isOfficial: true,
+        ...(record.pack.meta.summary ? { description: record.pack.meta.summary } : {}),
+      });
+    }
+    return out;
+  }
+
   function cloneOfficialTemplate(
     templatePackId: string,
     creatorCredential: string,
     overrides: {
-      packId: string; title: string; byline: string; priceIdr: number; autoAllocatePackId?: boolean; communitySlug?: string;
+      packId: string; title: string; byline: string; priceIdr: number; autoAllocatePackId?: boolean; communitySlug?: string; isOfficial?: boolean;
     },
     now: number,
   ): { ok: true; record: StoredRulebookRecord } | { ok: false; error: string } {
-    const template = allRecords().find((r) =>
-      r.packId === templatePackId && r.isOfficial && r.status === "published" &&
-      r.format === "hide-and-seek" && !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId));
+    if (OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(templatePackId)) {
+      return { ok: false, error: "template-not-found" };
+    }
+    const builtIn = findBuiltInClaimTemplate(templatePackId);
+    const storedTemplate = builtIn
+      ? undefined
+      : allRecords().find((r) =>
+          r.packId === templatePackId && r.isOfficial && r.status === "published" &&
+          (r.format === "hide-and-seek" || isClaimTeamRulebook(r.pack)) &&
+          !OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(r.packId),
+        ) ?? bundledClaimEditions.get(templatePackId);
+    const template: { format: RulebookFormat; pack: AnyRulebookPack; snapshot: GeoSnapshot } | undefined = builtIn
+      ? { format: "claim-the-city", pack: builtIn.pack, snapshot: builtIn.snapshot }
+      : storedTemplate
+        ? { format: storedTemplate.format, pack: storedTemplate.pack, snapshot: storedTemplate.snapshot }
+        : undefined;
     if (!template) return { ok: false, error: "template-not-found" };
     if (!overrides.packId.trim() || !overrides.title.trim() || !overrides.byline.trim()) {
       return { ok: false, error: "invalid-metadata" };
     }
+    if (!Number.isSafeInteger(overrides.priceIdr) || overrides.priceIdr < 0) {
+      return { ok: false, error: "invalid-metadata" };
+    }
     return transact(() => {
+      const asOfficial = overrides.isOfficial === true;
       const communitySlug = overrides.communitySlug;
-      if (communitySlug) {
+      if (asOfficial) {
+        if (!isOfficialManager(creatorCredential)) return { ok: false, error: "official-manager-only" };
+        if (communitySlug) return { ok: false, error: "official-cannot-belong-to-community" };
+        if (OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(overrides.packId)) return { ok: false, error: "pack-unavailable" };
+      } else if (communitySlug) {
         if (communityRole(creatorCredential, communitySlug) !== "owner") return { ok: false, error: "community-owner-only" };
-        if (overrides.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
+        if (!Number.isSafeInteger(overrides.priceIdr) || overrides.priceIdr < 0) return { ok: false, error: "invalid-metadata" };
       }
-      const ownerHash = digest(communitySlug ? `community:${communitySlug}` : creatorCredential);
+      const ownerHash = asOfficial ? "official" : digest(communitySlug ? `community:${communitySlug}` : creatorCredential);
       let packId = overrides.packId;
-      const previous = latestRecord(packId);
+      const previous = latestKnownRecord(packId);
       let version = nextVersionFor(packId, previous);
       if (overrides.autoAllocatePackId) {
         // Reserve the ID and save under the same write lock so simultaneous clones stay separate.
         for (let suffix = 2; version > 1; suffix++) {
           packId = `${overrides.packId}-${suffix}`;
-          version = nextVersionFor(packId, latestRecord(packId));
+          version = nextVersionFor(packId, latestKnownRecord(packId));
         }
-      } else if (previous && (previous.isOfficial || previous.ownerHash !== ownerHash || previous.communitySlug !== communitySlug || previous.format !== template.format)) {
+      } else if (previous && (
+        asOfficial
+          ? (!previous.isOfficial || previous.format !== template.format)
+          : (previous.isOfficial || previous.ownerHash !== ownerHash || previous.communitySlug !== communitySlug || previous.format !== template.format)
+      )) {
         return { ok: false, error: "pack-unavailable" };
+      }
+      const clonedSnapshot = structuredClone(template.snapshot);
+      if (isClaimTeamRulebook(template.pack)) {
+        clonedSnapshot.id = `${packId}-geo`;
+        clonedSnapshot.hash = computeGeoSnapshotHash(clonedSnapshot);
       }
       const clonedPack: AnyRulebookPack = {
         ...structuredClone(template.pack),
@@ -1268,22 +1723,31 @@ export function rulebookStore(
           ...template.pack.meta,
           packId,
           version,
-          isOfficial: false,
+          isOfficial: asOfficial,
           title: overrides.title,
           byline: overrides.byline,
-          priceIdr: overrides.priceIdr,
+          priceIdr: asOfficial ? 0 : overrides.priceIdr,
         },
+        ...(isClaimTeamRulebook(template.pack)
+          ? {
+              geography: {
+                ...structuredClone(template.pack.geography),
+                geoSnapshotId: clonedSnapshot.id,
+                geoSnapshotHash: clonedSnapshot.hash,
+              },
+            }
+          : {}),
       } as AnyRulebookPack;
       const record: StoredRulebookRecord = {
         packId,
         version,
         format: template.format,
-        isOfficial: false,
+        isOfficial: asOfficial,
         status: "draft",
         ownerHash,
-        ...(communitySlug ? { communitySlug } : {}),
+        ...(!asOfficial && communitySlug ? { communitySlug } : {}),
         pack: clonedPack,
-        snapshot: structuredClone(template.snapshot),
+        snapshot: clonedSnapshot,
         updatedAt: now,
         publishedAt: null,
         reviewNote: null,
@@ -1299,15 +1763,31 @@ export function rulebookStore(
     pack: AnyRulebookPack,
     snapshot: GeoSnapshot,
     now: number,
-    options?: { rehashSnapshot?: boolean; communitySlug?: string },
+    options?: { rehashSnapshot?: boolean; communitySlug?: string; asOfficial?: boolean; studioEdit?: boolean },
   ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string; validation?: AnyRulebookValidationResult } {
     if (!pack?.meta?.packId) return { ok: false, error: "invalid-metadata" };
-    if (pack.meta.isOfficial) return { ok: false, error: "cannot-author-official-pack" };
+    const wantsOfficial = Boolean(pack.meta.isOfficial || options?.asOfficial);
+    if (wantsOfficial && !isOfficialManager(creatorCredential)) {
+      return { ok: false, error: "cannot-author-official-pack" };
+    }
+    if (wantsOfficial && OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(pack.meta.packId)) {
+      return { ok: false, error: "pack-unavailable" };
+    }
+    if (wantsOfficial && options?.communitySlug) {
+      return { ok: false, error: "official-cannot-belong-to-community" };
+    }
     if (isClaimTeamRulebook(pack) && (!snapshot || typeof snapshot !== "object")) {
       return { ok: false, error: "invalid-snapshot" };
     }
+    if (options?.studioEdit && (!isClaimTeamRulebook(pack) || !isEditableClaimDraftShape(pack, snapshot))) {
+      return { ok: false, error: "invalid-draft-shape" };
+    }
     return transact(() => {
-      const existing = getRecord(pack.meta.packId, pack.meta.version);
+      const existingDb = getRecord(pack.meta.packId, pack.meta.version);
+      const existingBundle = !existingDb
+        ? officialClaimBundles.find((b) => b.pack.meta.packId === pack.meta.packId && b.pack.meta.version === pack.meta.version)
+        : undefined;
+      const existing = existingDb ?? (existingBundle ? officialClaimBundleRecord(existingBundle) : undefined);
       if (existing && (!canAuthor(existing, creatorCredential) || (existing.status !== "draft" && existing.status !== "changes-requested"))) {
         return { ok: false, error: "version-immutable" };
       }
@@ -1316,40 +1796,62 @@ export function rulebookStore(
       if (existing && claimTeamRooms.has(existing)) {
         return { ok: false, error: "claim-team-lobby-exists" };
       }
-      const previous = existing ?? latestRecord(pack.meta.packId);
+      const previous = existing ?? latestKnownRecord(pack.meta.packId);
       if (previous && (!canAuthor(previous, creatorCredential, !existing) || previous.format !== pack.meta.format)) {
+        return { ok: false, error: "pack-unavailable" };
+      }
+      if (previous && Boolean(previous.isOfficial) !== wantsOfficial) {
         return { ok: false, error: "pack-unavailable" };
       }
       if (previous && isClaimTeamRulebook(previous.pack) && !isClaimTeamRulebook(pack)) {
         return { ok: false, error: "invalid-schema-change" };
       }
-      const requestedCommunity = !previous ? options?.communitySlug : undefined;
+      const requestedCommunity = !wantsOfficial && !previous ? options?.communitySlug : undefined;
       if (requestedCommunity && communityRole(creatorCredential, requestedCommunity) !== "owner") {
         return { ok: false, error: "community-owner-only" };
       }
-      const communitySlug = previous?.communitySlug ?? requestedCommunity;
-      if (communitySlug && pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-      const ownerHash = previous?.ownerHash ?? digest(communitySlug ? `community:${communitySlug}` : creatorCredential);
+      const communitySlug = wantsOfficial ? undefined : (previous?.communitySlug ?? requestedCommunity);
+      if (communitySlug) {
+        if (!Number.isSafeInteger(pack.meta.priceIdr) || pack.meta.priceIdr < 0) {
+          return { ok: false, error: "invalid-metadata" };
+        }
+        if (existing && communityRole(creatorCredential, communitySlug) !== "owner" &&
+            pack.meta.priceIdr !== existing.pack.meta.priceIdr) {
+          return { ok: false, error: "community-owner-only" };
+        }
+      }
+      const ownerHash = wantsOfficial
+        ? "official"
+        : (previous?.ownerHash ?? digest(communitySlug ? `community:${communitySlug}` : creatorCredential));
       const version = existing?.version ?? nextVersionFor(pack.meta.packId, previous);
-      const normalizedSnapshot: GeoSnapshot = options?.rehashSnapshot
+      const rehash = options?.rehashSnapshot || options?.studioEdit;
+      const normalizedSnapshot: GeoSnapshot = rehash
         ? { ...snapshot, hash: computeGeoSnapshotHash(snapshot) }
         : snapshot;
       const normalizedPack = {
         ...pack,
-        meta: { ...pack.meta, version, isOfficial: false },
-        geography: options?.rehashSnapshot
+        meta: {
+          ...pack.meta,
+          version,
+          isOfficial: wantsOfficial,
+          ...(wantsOfficial ? { priceIdr: 0 } : {}),
+        },
+        geography: rehash
           ? { ...pack.geography, geoSnapshotHash: normalizedSnapshot.hash }
           : pack.geography,
       } as AnyRulebookPack;
-      const validation = validateAnyPack(normalizedPack, normalizedSnapshot, true);
-      if (isClaimTeamRulebook(normalizedPack) && !validation.ok) {
+      const validation = options?.studioEdit && isClaimTeamRulebook(normalizedPack)
+        ? validateClaimStudioReadiness(normalizedPack, normalizedSnapshot)
+        : validateAnyPack(normalizedPack, normalizedSnapshot, true);
+      if (isClaimTeamRulebook(normalizedPack) && !validation.ok &&
+          (!options?.studioEdit || validation.errors.some(issue => issue.code.startsWith("unsupported-")))) {
         return { ok: false, error: "validation-failed", validation };
       }
       const record: StoredRulebookRecord = {
         packId: normalizedPack.meta.packId,
         version,
         format: normalizedPack.meta.format,
-        isOfficial: false,
+        isOfficial: wantsOfficial,
         status: "draft",
         ownerHash,
         ...(communitySlug ? { communitySlug } : {}),
@@ -1365,6 +1867,35 @@ export function rulebookStore(
     });
   }
 
+  function createClaimStudioDraft(credential: string, input: {
+    title: string; byline: string; cityLabel: string; asOfficial: boolean; communitySlug?: string; priceIdr?: number;
+  }, at: number) {
+    const { title, byline, cityLabel, asOfficial, communitySlug } = input;
+    const priceIdr = asOfficial ? 0 : (input.priceIdr ?? 0);
+    if (title.length < 3 || byline.length < 2 || cityLabel.length < 2 || !Number.isSafeInteger(priceIdr) || priceIdr < 0) {
+      return { ok: false as const, error: "invalid-metadata" };
+    }
+    const packId = `pack-${randomUUID()}`;
+    const snapshot: GeoSnapshot = {
+      id: `${packId}-geo`, hash: "", boundaryPolygon: [], stations: [], pois: [],
+      startPoint: { id: "", name: "", accessNotes: "", latitude: 0, longitude: 0 },
+      attributions: [{ source: "manual", retrievedAt: new Date(at).toISOString(), notice: "Lokasi disiapkan oleh kreator." }],
+    };
+    const pack: ClaimTeamRulebookPack = {
+      meta: { packId, version: 1, schemaVersion: "claim-city-rulebook-v2", format: "claim-the-city",
+        isOfficial: asOfficial, title, byline, cityLabel, summary: "", difficulty: "starter", priceIdr },
+      session: { minTeams: 2, maxTeams: 2, minTeamSize: 2, maxTeamSize: 4, durationMs: 120 * 60_000 },
+      geography: { geoSnapshotId: snapshot.id, geoSnapshotHash: "", landmarks: [], allowedTransitModes: ["walk"],
+        checkInRadiusMeters: 45, maxGpsAccuracyMeters: 45, maxGpsFixAgeMs: 30_000 },
+    };
+    return saveDraft(credential, pack, snapshot, at, { studioEdit: true, communitySlug, asOfficial });
+  }
+
+  function checkClaimStudioDraft(credential: string, packId: string, version: number) {
+    const record = creatorStudio(credential).versions.find(item => item.packId === packId && item.version === version);
+    return record && isClaimTeamRulebook(record.pack) ? validateClaimStudioReadiness(record.pack, record.snapshot) : undefined;
+  }
+
   function submitDraft(
     creatorCredential: string,
     packId: string,
@@ -1376,9 +1907,9 @@ export function rulebookStore(
       if (!rec || rec.isOfficial) return { ok: false, error: "not-found" };
       if (!canAuthor(rec, creatorCredential, true)) return { ok: false, error: "owner-only" };
       if (rec.status !== "draft" && rec.status !== "changes-requested") return { ok: false, error: "invalid-status" };
-      if (rec.communitySlug && rec.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-      if (isClaimTeamRulebook(rec.pack)) return { ok: false, error: "pack-unavailable" };
-      const validation = validateAnyPack(rec.pack, rec.snapshot, true);
+      const validation = isClaimTeamRulebook(rec.pack)
+        ? validateClaimStudioReadiness(rec.pack, rec.snapshot)
+        : validateAnyPack(rec.pack, rec.snapshot, true);
       if (!validation.ok) return { ok: false, error: "validation-failed", validation };
       rec.status = "submitted";
       rec.updatedAt = now;
@@ -1399,7 +1930,10 @@ export function rulebookStore(
     }
     return transact(() => {
       const rec = getRecord(packId, version);
-      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      if (!rec) return { ok: false, status: 404, error: "not-found" };
+      if (rec.isOfficial && !isOfficialManager(creatorCredential)) {
+        return { ok: false, status: 404, error: "not-found" };
+      }
       if (!canAuthor(rec, creatorCredential, true)) return { ok: false, status: 403, error: "forbidden" };
       if (rec.status !== "draft" && rec.status !== "changes-requested") {
         return { ok: false, status: 400, error: "invalid-status" };
@@ -1409,7 +1943,8 @@ export function rulebookStore(
       }
       if (claimTeamRooms.hasStarted({ packId, version }) ||
           claimTeamRooms.hasStarted({ packId, version, roomMode: "competitive-tabletop" }) ||
-          claimTeamRooms.hasStarted({ packId, version, roomMode: "sandbox" })) {
+          claimTeamRooms.hasStarted({ packId, version, roomMode: "sandbox" }) ||
+          claimTeamRooms.hasStartedPlaytests(packId, version)) {
         return { ok: false, status: 400, error: "claim-team-match-started" } as const;
       }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
@@ -1417,8 +1952,59 @@ export function rulebookStore(
       claimTeamRooms.closeLobby({ packId, version });
       claimTeamRooms.closeLobby({ packId, version, roomMode: "competitive-tabletop" });
       claimTeamRooms.closeLobby({ packId, version, roomMode: "sandbox" });
+      claimTeamRooms.closePlaytestLobbies(packId, version);
       const closedPlaytestRooms = closeDraftPlaytests(({ pass }) => pass.packId === packId && pass.version === version);
       return { ok: true, packId, version, closedPlaytestRooms };
+    });
+  }
+
+  function archiveVersion(
+    creatorCredential: string,
+    packId: string,
+    version: number,
+    now: number,
+  ):
+    | { ok: true; record: StoredRulebookRecord }
+    | { ok: false; status: 400 | 403 | 404; error: string } {
+    if (!packId || !Number.isInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    return transact(() => {
+      const rec = getRecord(packId, version);
+      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      if (!canAuthor(rec, creatorCredential, true)) return { ok: false, status: 403, error: "forbidden" };
+      if (rec.status !== "published") return { ok: false, status: 400, error: "invalid-status" };
+      rec.status = "archived";
+      rec.updatedAt = now;
+      saveRecord(rec);
+      return { ok: true, record: rec };
+    });
+  }
+
+  function unarchiveVersion(
+    creatorCredential: string,
+    packId: string,
+    version: number,
+    now: number,
+  ):
+    | { ok: true; record: StoredRulebookRecord }
+    | { ok: false; status: 400 | 403 | 404; error: string; validation?: AnyRulebookValidationResult } {
+    if (!packId || !Number.isInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    return transact(() => {
+      const rec = getRecord(packId, version);
+      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      if (!canAuthor(rec, creatorCredential, true)) return { ok: false, status: 403, error: "forbidden" };
+      if (rec.status !== "archived") return { ok: false, status: 400, error: "invalid-status" };
+      const validation = isClaimTeamRulebook(rec.pack)
+        ? validateClaimStudioReadiness(rec.pack, rec.snapshot)
+        : validateAnyPack(rec.pack, rec.snapshot, false);
+      if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
+      rec.status = "published";
+      rec.updatedAt = now;
+      saveRecord(rec);
+      return { ok: true, record: rec };
     });
   }
 
@@ -1460,14 +2046,18 @@ export function rulebookStore(
       const record = getRecord(packId, version);
       if (!record || record.isOfficial) return { ok: false, error: "not-found" };
       const action = decision.action;
-      const expected = action === "resume" ? "paused" : action === "pause" ? "published" : "submitted";
-      if (record.status !== expected) return { ok: false, error: "invalid-status" };
+      const validStatus = action === "resume"
+        ? record.status === "paused"
+        : action === "pause"
+          ? record.status === "published" || record.status === "archived"
+          : record.status === "submitted";
+      if (!validStatus) return { ok: false, error: "invalid-status" };
 
       const note = (action === "pause" ? decision.reason : decision.note)?.trim() || null;
       if (action === "publish" || action === "resume") {
-        if (isClaimTeamRulebook(record.pack)) return { ok: false, error: "pack-unavailable" };
-        if (record.communitySlug && record.pack.meta.priceIdr !== 0) return { ok: false, error: "community-paid-disabled" };
-        const validation = validateAnyPack(record.pack, record.snapshot, action === "publish");
+        const validation = isClaimTeamRulebook(record.pack)
+          ? validateClaimStudioReadiness(record.pack, record.snapshot)
+          : validateAnyPack(record.pack, record.snapshot, action === "publish");
         if (!validation.ok) return { ok: false, error: "validation-failed", validation };
         record.status = "published";
         if (action === "publish") record.publishedAt = now;
@@ -1484,6 +2074,128 @@ export function rulebookStore(
       saveRecord(record);
       insertAuditStmt.run(randomUUID(), packId, version, action, admin.userId, admin.email, admin.displayName, note, now);
       return { ok: true, record };
+    });
+  }
+
+  function resolveOfficialRecord(packId: string, version: number): StoredRulebookRecord | undefined {
+    const dbRec = getRecord(packId, version);
+    if (dbRec) return dbRec;
+    const bundle = officialClaimBundles.find((item) => item.pack.meta.packId === packId && item.pack.meta.version === version);
+    return bundle ? officialClaimBundleRecord(bundle) : undefined;
+  }
+
+  function publishOfficialVersion(
+    credential: string,
+    packId: string,
+    version: number,
+    actor: Pick<AuthUser, "userId" | "email" | "displayName">,
+    now: number,
+    note = "",
+  ):
+    | { ok: true; record: StoredRulebookRecord }
+    | { ok: false; status: 400 | 403 | 404; error: string; validation?: AnyRulebookValidationResult } {
+    if (!isOfficialManager(credential)) return { ok: false, status: 403, error: "official-manager-only" };
+    if (!packId || !Number.isInteger(version) || version < 1) return { ok: false, status: 400, error: "invalid-request" };
+    return transact(() => {
+      const record = resolveOfficialRecord(packId, version);
+      if (!record || !record.isOfficial || OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(packId)) {
+        return { ok: false, status: 404, error: "not-found" };
+      }
+      if (record.status !== "draft" && record.status !== "changes-requested") {
+        return { ok: false, status: 400, error: "invalid-status" };
+      }
+      const validation = validateAnyPack(record.pack, record.snapshot, true);
+      if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
+      if (record.pack.meta.priceIdr !== 0) {
+        return { ok: false, status: 400, error: "official-pack-must-be-free" };
+      }
+      let reviewNote: string | null = note.trim() || null;
+      if (isClaimTeamRulebook(record.pack)) {
+        if (record.pack.geography.landmarks.length === 0 ||
+            record.pack.geography.landmarks.some((point) => point.fieldVerified !== true || !point.challenge)) {
+          return { ok: false, status: 400, error: "claim-edition-not-ready-for-free-release" };
+        }
+        reviewNote = `official-release:${computeOfficialBundleHash(record.pack, record.snapshot)}`;
+      }
+      const published: StoredRulebookRecord = {
+        ...record,
+        ownerHash: "official",
+        status: "published",
+        publishedAt: now,
+        updatedAt: now,
+        reviewNote,
+        pausedReason: null,
+      };
+      saveRecord(published);
+      insertAuditStmt.run(randomUUID(), packId, version, "publish", actor.userId, actor.email, actor.displayName, note.trim() || null, now);
+      return { ok: true, record: published };
+    });
+  }
+
+  function pauseOfficialVersion(
+    credential: string,
+    packId: string,
+    version: number,
+    reason: string,
+    actor: Pick<AuthUser, "userId" | "email" | "displayName">,
+    now: number,
+  ):
+    | { ok: true; record: StoredRulebookRecord }
+    | { ok: false; status: 400 | 403 | 404; error: string } {
+    if (!isOfficialManager(credential)) return { ok: false, status: 403, error: "official-manager-only" };
+    if (!packId || !Number.isInteger(version) || version < 1) return { ok: false, status: 400, error: "invalid-request" };
+    const trimmed = reason.trim();
+    if (!trimmed) return { ok: false, status: 400, error: "reason-required" };
+    return transact(() => {
+      const record = resolveOfficialRecord(packId, version);
+      if (!record || !record.isOfficial || OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(packId)) {
+        return { ok: false, status: 404, error: "not-found" };
+      }
+      if (record.status !== "published") return { ok: false, status: 400, error: "invalid-status" };
+      const paused: StoredRulebookRecord = {
+        ...record,
+        ownerHash: "official",
+        status: "paused",
+        pausedReason: trimmed,
+        updatedAt: now,
+      };
+      saveRecord(paused);
+      insertAuditStmt.run(randomUUID(), packId, version, "pause", actor.userId, actor.email, actor.displayName, trimmed, now);
+      return { ok: true, record: paused };
+    });
+  }
+
+  function resumeOfficialVersion(
+    credential: string,
+    packId: string,
+    version: number,
+    actor: Pick<AuthUser, "userId" | "email" | "displayName">,
+    now: number,
+    note = "",
+  ):
+    | { ok: true; record: StoredRulebookRecord }
+    | { ok: false; status: 400 | 403 | 404; error: string; validation?: AnyRulebookValidationResult } {
+    if (!isOfficialManager(credential)) return { ok: false, status: 403, error: "official-manager-only" };
+    if (!packId || !Number.isInteger(version) || version < 1) return { ok: false, status: 400, error: "invalid-request" };
+    return transact(() => {
+      const record = getRecord(packId, version);
+      if (!record || !record.isOfficial || OBSOLETE_OFFICIAL_CLAIM_ID_SET.has(packId)) {
+        return { ok: false, status: 404, error: "not-found" };
+      }
+      if (record.status !== "paused") return { ok: false, status: 400, error: "invalid-status" };
+      const validation = validateAnyPack(record.pack, record.snapshot, false);
+      if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
+      const resumed: StoredRulebookRecord = {
+        ...record,
+        ownerHash: "official",
+        status: "published",
+        publishedAt: record.publishedAt ?? now,
+        pausedReason: null,
+        updatedAt: now,
+      };
+      saveRecord(resumed);
+      insertAuditStmt.run(randomUUID(), packId, version, "resume", actor.userId, actor.email, actor.displayName, note.trim() || null, now);
+      return { ok: true, record: resumed };
     });
   }
 
@@ -1544,6 +2256,7 @@ export function rulebookStore(
     draftPlaytest = false,
     fieldTestId?: string,
     fieldMetricsVersion?: 1,
+    playtest?: SeekPlaytestState,
   ): LiveSeekSession {
     return transact(() => {
       let roomCode: string;
@@ -1592,6 +2305,7 @@ export function rulebookStore(
         appliedDeckActions: new Map(),
         activity: createRoomActivity(),
         ...(qa ? { qa: { offsetMs: 0, advances: new Set<string>() } } : {}),
+        ...(playtest ? { playtest } : {}),
         stateRev: 1,
       };
 
@@ -1611,17 +2325,21 @@ export function rulebookStore(
     now: number,
     mode?: RulebookPlayMode,
     requestId?: string,
-    qa = false,
   ):
     | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView }
     | { ok: false; error: string; roomCode?: string } {
     const rec = getRecord(packId, version);
-    if (!rec || rec.status !== "published" || !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
+    if (!rec || (rec.status !== "published" && rec.status !== "archived") || !supportsRoomAdmission(rec)) {
+      return { ok: false, error: "pack-unavailable" };
+    }
+    if (rec.status === "archived" && rec.pack.meta.priceIdr <= 0) {
+      return { ok: false, error: "pack-unavailable" };
+    }
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
     const hostHash = digest(hostCredential);
     const entitlement = getEntitlementByOwnerPackStmt.get(hostHash, packId) as EntitlementRow | undefined;
-    if (!entitlement) return { ok: false, error: "payment-required" };
-    const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, qa, requestId]) : undefined;
+    if (!entitlement) return { ok: false, error: rec.status === "archived" ? "pack-unavailable" : "payment-required" };
+    const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, false, requestId]) : undefined;
     const previousCode = requestKey && catalogRooms.get(requestKey);
     const previous = previousCode ? liveRooms.get(previousCode) : undefined;
     if (previous?.format === "hide-and-seek") {
@@ -1633,7 +2351,7 @@ export function rulebookStore(
       return { ok: false, error: "entitlement-active-room-exists", roomCode: activeRoomCode };
     }
     const session = transact(() => {
-      const created = instantiateRoom(rec, hostHash, hostName, now, null, qa, mode, entitlement.entitlement_id);
+      const created = instantiateRoom(rec, hostHash, hostName, now, null, false, mode, entitlement.entitlement_id);
       if (requestKey) {
         upsertCatalogRoomStmt.run(requestKey, created.pass.roomCode, now);
         onCommit(() => catalogRooms.set(requestKey, created.pass.roomCode));
@@ -1650,28 +2368,32 @@ export function rulebookStore(
     hostCredential: string,
     hostName: string,
     now: number,
-    qa = false,
     mode?: RulebookPlayMode,
     requestId?: string,
   ):
     | { ok: true; roomCode: string; pass: RulebookRoomPass; room: SeekEngineRoomView }
     | { ok: false; error: string; roomCode?: string } {
     const rec = getRecord(packId, version);
-    if (!rec || rec.status !== "published" || !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
+    if (!rec || (rec.status !== "published" && rec.status !== "archived") || !supportsRoomAdmission(rec)) {
+      return { ok: false, error: "pack-unavailable" };
+    }
+    if (rec.status === "archived" && rec.pack.meta.priceIdr <= 0) {
+      return { ok: false, error: "pack-unavailable" };
+    }
     if (rec.pack.meta.priceIdr > 0) {
       const hostHash = digest(hostCredential);
       if (getEntitlementByOwnerPackStmt.get(hostHash, packId)) {
-        return createOwnedRoomFromRulebook(packId, version, hostCredential, hostName, now, mode, requestId, qa);
+        return createOwnedRoomFromRulebook(packId, version, hostCredential, hostName, now, mode, requestId);
       }
-      return { ok: false, error: "payment-required" };
+      return { ok: false, error: rec.status === "archived" ? "pack-unavailable" : "payment-required" };
     }
     if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
     const hostHash = digest(hostCredential);
-    const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, qa, requestId]) : undefined;
+    const requestKey = requestId ? JSON.stringify([hostHash, packId, version, mode, false, requestId]) : undefined;
     const previousCode = requestKey && catalogRooms.get(requestKey);
     const previous = previousCode ? liveRooms.get(previousCode) : undefined;
     const session = previous?.format === "hide-and-seek" ? previous : transact(() => {
-      const created = instantiateRoom(rec, hostHash, hostName, now, null, qa, mode);
+      const created = instantiateRoom(rec, hostHash, hostName, now, null, false, mode);
       if (requestKey) {
         upsertCatalogRoomStmt.run(requestKey, created.pass.roomCode, now);
         onCommit(() => catalogRooms.set(requestKey, created.pass.roomCode));
@@ -1690,6 +2412,7 @@ export function rulebookStore(
     hostName: string,
     now: number,
     requestedMode?: RulebookPlayMode,
+    options?: { playtestMode?: SeekPlaytestMode; speed?: SeekPlaytestSpeed },
   ):
     | {
         ok: true;
@@ -1697,6 +2420,8 @@ export function rulebookStore(
         format: RulebookFormat;
         qa: true;
         draftPlaytest: true;
+        playtestMode: SeekPlaytestMode;
+        speed: SeekPlaytestSpeed;
         pass: RulebookRoomPass;
         room: SeekEngineRoomView;
       }
@@ -1704,11 +2429,16 @@ export function rulebookStore(
     if (!packId || !Number.isInteger(version) || version < 1) {
       return { ok: false, status: 400, error: "invalid-request" };
     }
+    const playtestMode: SeekPlaytestMode = options?.playtestMode ?? "sandbox";
+    const speed: SeekPlaytestSpeed = options?.speed ?? (playtestMode === "tabletop" ? 2 : 1);
     return transact(() => {
       const rec = getRecord(packId, version);
-      if (!rec || rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
+      if (!rec) return { ok: false, status: 404, error: "not-found" };
+      if (access === "admin" && rec.isOfficial) return { ok: false, status: 404, error: "not-found" };
       const hostHash = digest(principal);
-      if (access === "creator" && !canAuthor(rec, principal)) return { ok: false, status: 403, error: "forbidden" };
+      if (access === "creator" && !canAuthor(rec, principal)) {
+        return { ok: false, status: 403, error: rec.isOfficial ? "official-manager-only" : "forbidden" };
+      }
       if (access === "admin" && rec.status !== "submitted" && rec.status !== "published" && rec.status !== "paused") {
         return { ok: false, status: 400, error: "invalid-status" };
       }
@@ -1716,7 +2446,17 @@ export function rulebookStore(
       const validation = validateHideSeekRulebook(rec.pack, rec.snapshot);
       if (!validation.ok) return { ok: false, status: 400, error: "validation-failed", validation };
       if (requestedMode === "solo") return { ok: false, status: 400, error: "mode-unavailable" };
-      const session = instantiateRoom(rec, hostHash, hostName, now, null, true, undefined, null, true);
+      const playtestState: SeekPlaytestState = {
+        mode: playtestMode,
+        speed,
+        clock: { gameAt: now, wallAt: now, paused: false },
+        audit: [],
+        appliedControls: new Set(),
+        stats: { cardActivations: 0, cursesApplied: 0 },
+      };
+      const session = instantiateRoom(
+        rec, hostHash, hostName, now, null, true, undefined, null, true, undefined, undefined, playtestState,
+      );
       const room = viewSeekEngineMatch(session.match, "seat-1", now);
       return {
         ok: true,
@@ -1724,10 +2464,124 @@ export function rulebookStore(
         format: rec.format,
         qa: true,
         draftPlaytest: true,
+        playtestMode,
+        speed,
         pass: session.pass,
         room,
       };
     });
+  }
+
+  function listStudioPlaytestRooms(
+    credential: string,
+    packId: string,
+    version: number,
+    now: number,
+  ): { ok: true; rooms: SeekPlaytestRoomSummary[] } | { ok: false; status: 400 | 403 | 404; error: string } {
+    if (!packId || !Number.isInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    const rec = getRecord(packId, version);
+    if (!rec) return { ok: false, status: 404, error: "not-found" };
+    if (!canAuthor(rec, credential)) {
+      return { ok: false, status: 403, error: rec.isOfficial ? "official-manager-only" : "forbidden" };
+    }
+    const rooms: SeekPlaytestRoomSummary[] = [];
+    for (const session of [...liveRooms.values()].reverse()) {
+      if (
+        session.format !== "hide-and-seek" ||
+        !session.pass.draftPlaytest ||
+        session.pass.fieldTestId ||
+        session.pass.packId !== packId ||
+        session.pass.version !== version
+      ) continue;
+      const ts = roomTime(session.pass.roomCode, now);
+      syncSeekReadState(session, ts);
+      const mode: SeekPlaytestMode = session.playtest?.mode ?? "sandbox";
+      const speed: SeekPlaytestSpeed = session.playtest?.speed ?? 1;
+      const active = !session.match.outcome && session.match.phase !== "canceled";
+      rooms.push({
+        roomCode: session.pass.roomCode,
+        mode,
+        speed,
+        phase: session.match.phase,
+        players: session.match.seats.length,
+        maxPlayers: session.pass.maxPlayers,
+        paused: Boolean(session.playtest?.clock.paused),
+        createdAt: session.pass.createdAt,
+        active,
+      });
+    }
+    rooms.sort((a, b) => b.createdAt - a.createdAt);
+    return { ok: true, rooms };
+  }
+
+  function readSeekPlaytestReport(
+    credential: string,
+    packId: string,
+    version: number,
+    mode: SeekPlaytestMode,
+    now: number,
+  ): { ok: true; report: SeekPlaytestReport } | { ok: false; status: 400 | 403 | 404; error: string } {
+    if (!packId || !Number.isInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    const rec = getRecord(packId, version);
+    if (!rec) return { ok: false, status: 404, error: "not-found" };
+    if (!canAuthor(rec, credential)) {
+      return { ok: false, status: 403, error: rec.isOfficial ? "official-manager-only" : "forbidden" };
+    }
+    const matching: LiveSeekSession[] = [];
+    for (const session of liveRooms.values()) {
+      if (
+        session.format !== "hide-and-seek" ||
+        !session.pass.draftPlaytest ||
+        session.pass.fieldTestId ||
+        session.pass.packId !== packId ||
+        session.pass.version !== version
+      ) continue;
+      const sessionMode: SeekPlaytestMode = session.playtest?.mode ?? "sandbox";
+      if (sessionMode !== mode) continue;
+      const ts = roomTime(session.pass.roomCode, now);
+      syncSeekReadState(session, ts);
+      matching.push(session);
+    }
+    matching.sort((a, b) => b.pass.createdAt - a.pass.createdAt);
+    const chosen = matching.find((s) => s.match.startedAt !== null && s.match.outcome !== null)
+      ?? matching.find((s) => s.match.startedAt !== null)
+      ?? matching[0];
+    if (!chosen) return { ok: true, report: buildSeekPlaytestReport(mode) };
+    return {
+      ok: true,
+      report: buildSeekPlaytestReport(mode, {
+        roomCode: chosen.pass.roomCode,
+        mode,
+        speed: chosen.playtest?.speed ?? 1,
+        match: chosen.match,
+        audit: chosen.playtest?.audit ?? [],
+        stats: chosen.playtest?.stats ?? { cardActivations: 0, cursesApplied: 0 },
+      }),
+    };
+  }
+
+  function closeStudioPlaytestRoom(
+    credential: string,
+    roomCode: string,
+  ): { ok: true; roomCode: string } | { ok: false; status: 403 | 404; error: string } {
+    const session = liveRooms.get(roomCode);
+    if (!session || session.format !== "hide-and-seek" || !session.pass.draftPlaytest || session.pass.fieldTestId) {
+      return { ok: false, status: 404, error: "room-not-found" };
+    }
+    const rec = getRecord(session.pass.packId, session.pass.version);
+    const hostHash = digest(credential);
+    const isHost = session.match.seats.some((seat) => seat.isHost && seat.credentialHash === hostHash);
+    if (!isHost && (!rec || !canAuthor(rec, credential))) {
+      return { ok: false, status: 403, error: "forbidden" };
+    }
+    transact(() => {
+      closeDraftPlaytests(({ pass }) => pass.roomCode === roomCode);
+    });
+    return { ok: true, roomCode };
   }
 
   function summarizeFieldTest(
@@ -2261,7 +3115,7 @@ export function rulebookStore(
     requestId?: string,
   ): Promise<{ ok: true; order: RulebookOrder } | { ok: false; error: string }> {
     const rec = getRecord(packId, version);
-    if (rec && !supportsRoomAdmission(rec)) return { ok: false, error: "pack-unavailable" };
+    if (rec && !supportsPaidCheckout(rec)) return { ok: false, error: "pack-unavailable" };
 
     if (production && (!requestId || !isProductionBuyer(buyerCredential))) return { ok: false, error: "auth-required" };
     const buyerHash = digest(buyerCredential);
@@ -2286,11 +3140,11 @@ export function rulebookStore(
     if (production && !approvedProductionProduct(rec)) return { ok: false, error: "checkout-unavailable" };
     if (!rec || rec.status !== "published") return { ok: false, error: "pack-unavailable" };
     if (rec.pack.meta.priceIdr <= 0) return { ok: false, error: "pack-is-free" };
-    if (!supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
+    if (!isClaimTeamRulebook(rec.pack) && !supportsMode(rec.pack, mode)) return { ok: false, error: "mode-unavailable" };
     if (getEntitlementByOwnerPackStmt.get(buyerHash, packId)) {
       return { ok: false, error: "pack-already-owned" };
     }
-    const task = createProviderOrder(rec, orderId, buyerHash, now, mode);
+    const task = createProviderOrder(rec as StoredRulebookRecord & { pack: HideSeekRulebookPack | ClaimTeamRulebookPack }, orderId, buyerHash, now, mode);
     pendingOrders.set(orderId, task);
     try {
       return await task;
@@ -2307,19 +3161,23 @@ export function rulebookStore(
   }
 
   async function createProviderOrder(
-    rec: StoredRulebookRecord & { pack: HideSeekRulebookPack }, orderId: string, buyerHash: string, now: number, mode?: RulebookPlayMode,
+    rec: StoredRulebookRecord & { pack: HideSeekRulebookPack | ClaimTeamRulebookPack }, orderId: string, buyerHash: string, now: number, mode?: RulebookPlayMode,
   ): Promise<{ ok: true; order: RulebookOrder } | { ok: false; error: string }> {
     const gross = rec.pack.meta.priceIdr;
     const fee = production ? 0 : Math.round(gross * PLATFORM_FEE_RATE);
     const share = production ? 0 : gross - fee;
+    const players: 1 | 2 = isClaimTeamRulebook(rec.pack)
+      ? 2
+      : (mode === "solo" || (rec.pack.session.minPlayers === 1 && rec.pack.session.maxPlayers === 1) ? 1 : 2);
+    const isClaimTeam = isClaimTeamRulebook(rec.pack);
     const order: RulebookOrder = {
       orderId,
       packId: rec.packId,
       version: rec.version,
       title: rec.pack.meta.title,
       byline: rec.pack.meta.byline,
-      players: mode === "solo" || (rec.pack.session.minPlayers === 1 && rec.pack.session.maxPlayers === 1) ? 1 : 2,
-      ...(mode ? { mode } : {}),
+      players,
+      ...(!isClaimTeam && mode ? { mode } : {}),
       currency: "IDR",
       grossAmountIdr: gross,
       platformFeeIdr: fee,
@@ -2429,7 +3287,7 @@ export function rulebookStore(
     }
     // A disabled edition may replay an existing receipt above but cannot be newly fulfilled.
     const edition = getRecord(order.packId, order.version);
-    if (!production && edition && !supportsRoomAdmission(edition)) return { ok: false, error: "pack-unavailable" };
+    if (!production && edition && !supportsPaidCheckout(edition)) return { ok: false, error: "pack-unavailable" };
     if (!production && now >= order.expiresAt) {
       transact(() => {
         order.status = "expired";
@@ -2540,7 +3398,7 @@ export function rulebookStore(
         }
       }
       if (!rec) return { ok: false as const, error: "pack-not-found" };
-      if (!supportsRoomAdmission(rec)) return { ok: false as const, error: "pack-unavailable" };
+      if (!supportsPaidCheckout(rec)) return { ok: false as const, error: "pack-unavailable" };
 
       const existingEntitlement = (getEntitlementByOrderStmt.get(orderId) ??
         getEntitlementByOwnerPackStmt.get(freshRow.buyer_hash, rec.packId)) as EntitlementRow | undefined;
@@ -2556,12 +3414,25 @@ export function rulebookStore(
         );
       }
 
-      const existingPassRow = getPassByOrderStmt.get(orderId) as { payload: string } | undefined;
-      const pass = existingPassRow
-        ? (JSON.parse(existingPassRow.payload) as RulebookRoomPass)
-        : instantiateRoom(rec, freshRow.buyer_hash, hostName, confirmedAt, orderId, false, freshOrder.mode, entitlementId).pass;
+      const isClaimTeam = isClaimTeamRulebook(rec.pack);
+      const existingPassRow = isClaimTeam ? undefined : (getPassByOrderStmt.get(orderId) as { payload: string } | undefined);
+      const pass = isClaimTeam
+        ? undefined
+        : existingPassRow
+          ? (JSON.parse(existingPassRow.payload) as RulebookRoomPass)
+          : instantiateRoom(
+              rec as StoredRulebookRecord & { pack: HideSeekRulebookPack },
+              freshRow.buyer_hash,
+              hostName,
+              confirmedAt,
+              orderId,
+              false,
+              freshOrder.mode,
+              entitlementId,
+            ).pass;
 
       const existingEarningRow = getEarningByOrderStmt.get(orderId) as { payload: string } | undefined;
+      const communityName = rec.communitySlug ? (communities.name(rec.communitySlug) ?? rec.pack.meta.byline) : undefined;
       const earning: PackEarningsEntry = existingEarningRow
         ? (JSON.parse(existingEarningRow.payload) as PackEarningsEntry)
         : {
@@ -2571,6 +3442,7 @@ export function rulebookStore(
             version: rec.version,
             title: rec.pack.meta.title,
             byline: rec.pack.meta.byline,
+            ...(rec.communitySlug ? { communitySlug: rec.communitySlug, communityName } : {}),
             currency: "IDR",
             grossAmountIdr: freshOrder.grossAmountIdr,
             platformFeeIdr: freshOrder.platformFeeIdr,
@@ -2586,8 +3458,8 @@ export function rulebookStore(
       freshOrder.status = "settled";
       freshOrder.settledAt = confirmedAt;
       if (production) delete freshOrder.snapRedirectUrl;
-      freshOrder.passId = pass.passId;
-      freshOrder.roomCode = pass.roomCode;
+      freshOrder.passId = pass?.passId ?? null;
+      freshOrder.roomCode = pass?.roomCode ?? null;
       freshOrder.earningsEntryId = earning.earningsEntryId;
       upsertOrderStmt.run(orderId, freshRow.buyer_hash, freshOrder.packId, freshOrder.version, JSON.stringify(freshOrder));
       deletePendingOrderStmt.run(orderId);
@@ -2596,7 +3468,7 @@ export function rulebookStore(
         packId: rec.packId,
         orderId,
         purchasedAt: existingEntitlement?.created_at ?? confirmedAt,
-        activeRoomCode: pass.roomCode,
+        activeRoomCode: pass?.roomCode ?? null,
       };
       return {
         ok: true as const,
@@ -2942,6 +3814,11 @@ export function rulebookStore(
 
   function roomTime(roomCode: string, now: number): number {
     const session = liveRooms.get(roomCode);
+    if (session?.format === "hide-and-seek" && session.playtest) {
+      const { clock, speed } = session.playtest;
+      if (clock.paused) return clock.gameAt;
+      return clock.gameAt + Math.max(0, now - clock.wallAt) * speed;
+    }
     return now + (session?.qa?.offsetMs ?? 0);
   }
 
@@ -2950,12 +3827,28 @@ export function rulebookStore(
   }
 
   function isQaRoom(roomCode: string): boolean {
-    return Boolean(liveRooms.get(roomCode)?.qa);
+    const session = liveRooms.get(roomCode);
+    return Boolean(session?.qa || (session?.format === "hide-and-seek" && session.playtest));
+  }
+
+  function isPlaytestVirtualRoom(roomCode: string): boolean {
+    const session = liveRooms.get(roomCode);
+    if (!session || !session.pass.draftPlaytest || session.pass.fieldTestId) return false;
+    return Boolean(session.qa || (session.format === "hide-and-seek" && session.playtest));
+  }
+
+  function isPlaytestSandboxRoom(roomCode: string): boolean {
+    const session = liveRooms.get(roomCode);
+    if (!session || !isPlaytestVirtualRoom(roomCode)) return false;
+    if (session.format === "hide-and-seek") {
+      return (session.playtest?.mode ?? "sandbox") === "sandbox";
+    }
+    return Boolean(session.qa);
   }
 
   function qaLocation(roomCode: string, credential: string, locationId: string, now: number): LocationFix | undefined {
     const session = liveRooms.get(roomCode);
-    if (!session?.qa || session.pass.fieldTestId) return undefined;
+    if (!session || !isPlaytestVirtualRoom(roomCode)) return undefined;
     const credHash = digest(credential);
     if (session.format === "claim-the-city") {
       if (!authorizedRoomSeat(session, credHash)) return undefined;
@@ -2972,6 +3865,121 @@ export function rulebookStore(
     return point ? { latitude: point.latitude, longitude: point.longitude, accuracy: 10, timestamp: now } : undefined;
   }
 
+  function ensureSeekPlaytestState(session: LiveSeekSession, now: number): SeekPlaytestState {
+    if (!session.playtest) {
+      const offsetMs = session.qa?.offsetMs ?? 0;
+      session.playtest = {
+        mode: "sandbox",
+        speed: 1,
+        clock: { gameAt: now + offsetMs, wallAt: now, paused: false },
+        audit: [],
+        appliedControls: new Set(session.qa?.advances ?? []),
+        stats: { cardActivations: 0, cursesApplied: 0 },
+      };
+    }
+    return session.playtest;
+  }
+
+  function applySeekSandboxControl(
+    roomCode: string,
+    credential: string,
+    actionId: string,
+    action: SeekSandboxAction,
+    expectedDeadline: unknown,
+    now: number,
+  ): { ok: true } | { error: string } {
+    const session = liveRooms.get(roomCode);
+    if (!session || session.format !== "hide-and-seek" || !isPlaytestVirtualRoom(roomCode)) {
+      return { error: "qa-room-required" };
+    }
+    const playtest = ensureSeekPlaytestState(session, now);
+    if (playtest.mode !== "sandbox") return { error: "qa-sandbox-only" };
+    const { match } = session;
+    const seatId = findSeekEngineSeat(match, digest(credential));
+    if (!match.seats.some((seat) => seat.isHost && seat.seatId === seatId)) return { error: "qa-host-only" };
+    if (playtest.appliedControls.has(actionId)) return { ok: true };
+
+    return transact(() => {
+      const current = roomTime(roomCode, now);
+      const beforeRoom = expireRoomPhotos(session, current);
+      const beforeDeck = expireSeekDeckAndCurses(session.deck, match, current);
+      const persistIfBeforeChanged = () => {
+        if (beforeRoom.changed || beforeRoom.photoChanged || beforeRoom.recapChanged || beforeDeck.changed) {
+          persistLiveSession(session, current, true);
+        }
+      };
+
+      if (action.type === "pause") {
+        if (playtest.clock.paused) {
+          playtest.appliedControls.add(actionId);
+          return { ok: true };
+        }
+        playtest.clock = { gameAt: current, wallAt: now, paused: true };
+        playtest.appliedControls.add(actionId);
+        playtest.audit.push({ actionId, action, gameAt: current, resultingGameAt: current });
+        persistLiveSession(session, current, true);
+        return { ok: true };
+      }
+
+      if (action.type === "resume") {
+        if (!playtest.clock.paused) {
+          playtest.appliedControls.add(actionId);
+          return { ok: true };
+        }
+        playtest.clock = { gameAt: current, wallAt: now, paused: false };
+        playtest.appliedControls.add(actionId);
+        playtest.audit.push({ actionId, action, gameAt: current, resultingGameAt: current });
+        persistLiveSession(session, current, true);
+        return { ok: true };
+      }
+
+      if (action.type === "grant-card") {
+        if ((match.phase !== "head_start" && match.phase !== "seeking") || match.outcome) {
+          persistIfBeforeChanged();
+          return { error: "sandbox-turn-required" };
+        }
+        const index = session.deck.drawPile.findIndex((card) => card.instanceId === action.instanceId);
+        if (index < 0) {
+          persistIfBeforeChanged();
+          return { error: "card-not-in-draw-pile" };
+        }
+        const [granted] = session.deck.drawPile.splice(index, 1);
+        session.deck.hand.push(granted);
+        playtest.appliedControls.add(actionId);
+        playtest.audit.push({ actionId, action, gameAt: current, resultingGameAt: current });
+        session.activity.observeSeek(match, session.deck, current);
+        persistLiveSession(session, current, true);
+        return { ok: true };
+      }
+
+      if (match.phaseEndsAt === null) {
+        persistIfBeforeChanged();
+        return { error: "qa-no-active-clock" };
+      }
+      if (action.type === "phase-end" && expectedDeadline !== undefined && expectedDeadline !== match.phaseEndsAt) {
+        persistIfBeforeChanged();
+        return { error: "qa-deadline-changed" };
+      }
+      const delta = action.type === "phase-end"
+        ? Math.max(0, match.phaseEndsAt - current)
+        : action.durationMs;
+      const advanced = current + delta;
+      playtest.clock = { gameAt: advanced, wallAt: now, paused: playtest.clock.paused };
+      if (session.qa) {
+        session.qa.offsetMs = advanced - now;
+        session.qa.advances.add(actionId);
+      }
+      playtest.appliedControls.add(actionId);
+      playtest.audit.push({ actionId, action, gameAt: current, resultingGameAt: advanced });
+      expireRoomPhotos(session, advanced);
+      expireSeekDeckAndCurses(session.deck, match, advanced);
+      session.activity.observeSeek(match, session.deck, advanced);
+      captureCompletedMatch(session);
+      persistLiveSession(session, advanced, true);
+      return { ok: true };
+    });
+  }
+
   function advanceQaClock(
     roomCode: string,
     credential: string,
@@ -2981,67 +3989,40 @@ export function rulebookStore(
     now: number,
   ) {
     const session = liveRooms.get(roomCode);
-    if (!session?.qa || session.pass.fieldTestId) return { error: "qa-room-required" };
-    const { qa } = session;
-    if (session.format === "claim-the-city") {
-      const { match } = session;
-      const seatId = findClaimEngineSeat(match, digest(credential));
-      if (!match.seats.some((seat) => seat.isHost && seat.seatId === seatId)) return { error: "qa-host-only" };
-      if (qa.advances.has(actionId)) return { ok: true };
-      return transact(() => {
-        const current = now + qa.offsetMs;
-        const beforeExp = expireClaimEngineMatch(match, current);
-        if (match.deadline === null || match.phase !== "active") {
-          if (beforeExp.changed) persistLiveSession(session, current, true);
-          return { error: "qa-no-active-clock" };
-        }
-        if (step === "phase-end" && expectedDeadline !== match.deadline) {
-          if (beforeExp.changed) persistLiveSession(session, current, true);
-          return { error: "qa-deadline-changed" };
-        }
-        const delta = step === "phase-end" ? match.deadline - current : step === "minute" ? 60_000 : 300_000;
-        qa.offsetMs += delta;
-        qa.advances.add(actionId);
-        const advanced = now + qa.offsetMs;
-        expireClaimEngineMatch(match, advanced);
-        const pending = pendingClaimPhotos(session);
-        for (const id of [...session.photos.keys()]) {
-          if (!pending.has(id)) deleteRoomPhoto(session, id);
-        }
-        session.activity.observeClaim(match, advanced);
-        captureCompletedMatch(session);
-        persistLiveSession(session, advanced, true);
-        return { ok: true };
-      });
+    if (!session || !isPlaytestVirtualRoom(roomCode)) return { error: "qa-room-required" };
+    if (session.format === "hide-and-seek") {
+      const action: SeekSandboxAction = step === "phase-end"
+        ? { type: "phase-end" }
+        : { type: "advance", durationMs: step === "minute" ? 60_000 : 300_000 };
+      return applySeekSandboxControl(roomCode, credential, actionId, action, expectedDeadline, now);
     }
+    const { qa } = session;
+    if (!qa) return { error: "qa-room-required" };
     const { match } = session;
-    const seatId = findSeekEngineSeat(match, digest(credential));
-    if (!match.seats.some(seat => seat.isHost && seat.seatId === seatId)) return { error: "qa-host-only" };
+    const seatId = findClaimEngineSeat(match, digest(credential));
+    if (!match.seats.some((seat) => seat.isHost && seat.seatId === seatId)) return { error: "qa-host-only" };
     if (qa.advances.has(actionId)) return { ok: true };
-
     return transact(() => {
       const current = now + qa.offsetMs;
-      const beforeRoom = expireRoomPhotos(session, current);
-      const beforeDeck = expireSeekDeckAndCurses(session.deck, match, current);
-      if (match.phaseEndsAt === null) {
-        if (beforeRoom.changed || beforeRoom.photoChanged || beforeRoom.recapChanged || beforeDeck.changed) {
-          persistLiveSession(session, current, true);
-        }
+      const beforeExp = expireClaimEngineMatch(match, current);
+      if (match.deadline === null || match.phase !== "active") {
+        if (beforeExp.changed) persistLiveSession(session, current, true);
         return { error: "qa-no-active-clock" };
       }
-      if (step === "phase-end" && expectedDeadline !== match.phaseEndsAt) {
-        if (beforeRoom.changed || beforeRoom.photoChanged || beforeRoom.recapChanged || beforeDeck.changed) {
-          persistLiveSession(session, current, true);
-        }
+      if (step === "phase-end" && expectedDeadline !== match.deadline) {
+        if (beforeExp.changed) persistLiveSession(session, current, true);
         return { error: "qa-deadline-changed" };
       }
-      const delta = step === "phase-end" ? match.phaseEndsAt - current : step === "minute" ? 60_000 : 300_000;
+      const delta = step === "phase-end" ? match.deadline - current : step === "minute" ? 60_000 : 300_000;
       qa.offsetMs += delta;
       qa.advances.add(actionId);
       const advanced = now + qa.offsetMs;
-      expireRoomPhotos(session, advanced);
-      expireSeekDeckAndCurses(session.deck, match, advanced);
-      session.activity.observeSeek(match, session.deck, advanced);
+      expireClaimEngineMatch(match, advanced);
+      const pending = pendingClaimPhotos(session);
+      for (const id of [...session.photos.keys()]) {
+        if (!pending.has(id)) deleteRoomPhoto(session, id);
+      }
+      session.activity.observeClaim(match, advanced);
       captureCompletedMatch(session);
       persistLiveSession(session, advanced, true);
       return { ok: true };
@@ -3219,7 +4200,14 @@ export function rulebookStore(
     return transact(() => {
       const roomExp = expireRoomPhotos(session, now);
       const deckExp = expireSeekDeckAndCurses(session.deck, session.match, now);
+      const cursesBefore = session.deck.activeCurses.length;
       const result = playSeekDeckCard(session.deck, session.match, params, now);
+      if (result.ok && session.playtest) {
+        session.playtest.stats.cardActivations++;
+        if (session.deck.activeCurses.length > cursesBefore) {
+          session.playtest.stats.cursesApplied += session.deck.activeCurses.length - cursesBefore;
+        }
+      }
       const actChanged = session.activity.observeSeek(session.match, session.deck, now);
       if (dedupKey && result.ok) session.appliedDeckActions.set(dedupKey, result);
       if (result.ok || roomExp.changed || roomExp.photoChanged || roomExp.recapChanged || deckExp.changed || actChanged) {
@@ -3431,10 +4419,36 @@ export function rulebookStore(
     syncSeekReadState(session, now);
     const room = viewSeekEngineMatch(session.match, seatId, now);
     const deck = viewSeekDeck(session.deck, room.role === "hider");
+    const isHost = session.match.seats.some((seat) => seat.seatId === seatId && seat.isHost);
+    let seekPlaytestView: SeekPlaytestView | undefined;
+    if (isPlaytestVirtualRoom(roomCode)) {
+      const mode: SeekPlaytestMode = session.playtest?.mode ?? "sandbox";
+      const speed: SeekPlaytestSpeed = session.playtest?.speed ?? 1;
+      const paused = Boolean(session.playtest?.clock.paused);
+      seekPlaytestView = {
+        mode,
+        speed,
+        paused,
+        ...(mode === "sandbox" ? {
+          audit: (session.playtest?.audit ?? []).map((entry) => ({ ...entry, action: { ...entry.action } })),
+          ...(isHost ? {
+            facilitator: {
+              drawableCards: session.deck.drawPile.map((card) => ({
+                instanceId: card.instanceId,
+                cardId: card.cardId,
+                title: card.title,
+                category: card.category,
+              })),
+            },
+          } : {}),
+        } : {}),
+      };
+    }
     return {
       format: "hide-and-seek" as const,
       ...(session.qa ? { qa: true as const } : {}),
       ...playtest,
+      ...(seekPlaytestView ? { playtest: seekPlaytestView } : {}),
       stateRev: session.stateRev,
       room,
       deck,
@@ -4067,10 +5081,29 @@ export function rulebookStore(
     }),
     listOrders: () => (listOrdersStmt.all() as { payload: string }[]).map((r) => JSON.parse(r.payload) as PackOrderSummary),
     listEarnings,
+    listOperatorPayouts,
+    requestCommunityPayout,
+    cancelCommunityPayout,
+    resolveCommunityPayout,
     getPassByRoomCode,
+    listStudioTemplates,
     cloneOfficialTemplate,
     saveDraft,
+    createClaimStudioDraft,
+    checkClaimStudioDraft,
     async createPublicClaimLobby(credential: string, packId: string, version: number, requestId: string, roster: unknown, setup?: "invite") {
+      const rec = getRecord(packId, version);
+      if (rec && !rec.isOfficial && isClaimTeamRulebook(rec.pack)) {
+        if (rec.status === "archived") {
+          if (rec.pack.meta.priceIdr <= 0 || !getEntitlementByOwnerPackStmt.get(digest(credential), packId)) {
+            return { ok: false as const, status: 404, error: "claim-team-lobby-unavailable" };
+          }
+        } else if (rec.status === "published" && rec.pack.meta.priceIdr > 0) {
+          if (!getEntitlementByOwnerPackStmt.get(digest(credential), packId)) {
+            return { ok: false as const, status: 403, error: "pack-purchase-required" };
+          }
+        }
+      }
       const publicRoom = `C-${digest(JSON.stringify([credential, packId, version, requestId])).slice(0, 32)}`;
       const result = await claimTeamRooms.action(credential, { packId, version, publicRoom },
         { type: "create-claim-team-lobby", roster, setup }, undefined, true);
@@ -4079,23 +5112,32 @@ export function rulebookStore(
     claimTeamLobbyAction: (
       credential: Parameters<typeof claimTeamRooms.action>[0], packId: string, version: number, input: Record<string, unknown>,
       stillAuthenticated?: () => boolean,
-      roomMode?: ClaimTeamRoomMode, publicRoom?: string,
-    ) => claimTeamRooms.action(credential, { packId, version, roomMode, publicRoom }, input, stillAuthenticated),
+      roomMode?: ClaimTeamRoomMode, publicRoom?: string, playtestRoom?: string,
+    ) => claimTeamRooms.action(credential, { packId, version, roomMode, publicRoom, playtestRoom }, input, stillAuthenticated),
+    claimStudioPlaytest: claimTeamRooms.studioPlaytest,
     readClaimTeamPhoto: (
       credential: Parameters<typeof claimTeamRooms.readPhoto>[0], packId: string, version: number, attemptId: string, photoIndex: number,
       roomMode?: ClaimTeamRoomMode,
-      publicRoom?: string,
-    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode, publicRoom }, attemptId, photoIndex),
+      publicRoom?: string, playtestRoom?: string,
+    ) => claimTeamRooms.readPhoto(credential, { packId, version, roomMode, publicRoom, playtestRoom }, attemptId, photoIndex),
     subscribeClaimTeam: claimTeamRooms.subscribe,
     findClaimInvitation: claimTeamRooms.findInvitation,
     listActivePublicClaimRooms: claimTeamRooms.listActivePublicRooms,
     claimGuestPhotoAccess: claimTeamRooms.guestPhotoAccess,
     submitDraft,
     deleteDraft,
+    archiveVersion,
+    unarchiveVersion,
     reviewVersion,
+    publishOfficialVersion,
+    pauseOfficialVersion,
+    resumeOfficialVersion,
     createFreeRoomFromRulebook,
     createOwnedRoomFromRulebook,
     startPlaytest,
+    listStudioPlaytestRooms,
+    readSeekPlaytestReport,
+    closeStudioPlaytestRoom,
     listFieldTests,
     readFieldMetrics,
     readFieldExperienceAnalytics,
@@ -4114,6 +5156,8 @@ export function rulebookStore(
     joinFieldTest,
     isDraftPlaytestRoom,
     isQaRoom,
+    isPlaytestVirtualRoom,
+    isPlaytestSandboxRoom,
     migrateOwner,
     createOrder,
     viewCatalogOrder,
@@ -4138,6 +5182,7 @@ export function rulebookStore(
     roomTime,
     previewSeekQuestion,
     qaLocation,
+    applySeekSandboxControl,
     advanceQaClock,
     seedGeoFromOfficialFixture,
     close: () => {

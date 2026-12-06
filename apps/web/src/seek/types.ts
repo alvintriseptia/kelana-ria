@@ -13,6 +13,7 @@ import type {
   SeekEngineRoomView,
   SeekMapPreview,
   SeekMapPreviewRequest,
+  SeekPlaytestView,
   SeekPublicBoard,
 } from "@kelana-ria/contracts";
 import type { PlayerErrorTone } from "../player-errors";
@@ -54,6 +55,7 @@ export type SeekRoomPayload = {
   publicBoard: SeekPublicBoard;
   qa?: true;
   draftPlaytest?: true;
+  playtest?: SeekPlaytestView;
   fieldPlaytest?: true;
   metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;
@@ -283,6 +285,15 @@ export function isBoardPhase(room: SeekEngineRoomView): boolean {
 
 export function isDraftPlaytest(payload: SeekRoomPayload | null): boolean {
   return Boolean(payload?.draftPlaytest || payload?.pass?.draftPlaytest);
+}
+
+export function isPlaytestVirtual(payload: SeekRoomPayload | null): boolean {
+  return Boolean(payload && isDraftPlaytest(payload) && !payload.fieldPlaytest && (payload.playtest || payload.qa));
+}
+
+export function isPlaytestSandbox(payload: SeekRoomPayload | null): boolean {
+  if (!isPlaytestVirtual(payload)) return false;
+  return payload?.playtest ? payload.playtest.mode === "sandbox" : Boolean(payload?.qa);
 }
 
 export function roomPoints({ room, publicBoard }: SeekRoomPayload): SeekBoardPoint[] {

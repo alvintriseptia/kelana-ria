@@ -81,6 +81,7 @@ test("Hide & Seek persists room retries, private state, activity and photos acro
 
   let version;
   let roomCode;
+  let freeRoomCode;
   let anchorId;
   let photoQuestionId;
   let expectedDeadline;
@@ -92,15 +93,19 @@ test("Hide & Seek persists room retries, private state, activity and photos acro
   let savedCurseCardInstanceId;
   let expectedActiveCurseCount = 0;
 
-  // Phase 1: Play Hide & Seek QA room into seeking with radar clue, photo clue, drawn hand, and curse/bonus if drawn
+  // Phase 1: Play Hide & Seek Sandbox playtest room into seeking with radar clue, photo clue, drawn hand, and curse/bonus if drawn
   {
-    const store = api.rulebookStore(dbPath, { now: () => T0 });
+    const store = api.rulebookStore(dbPath, { now: () => T0, isOfficialManager: (cred) => cred === hider });
     try {
       const seekListing = store.listPublicListings("hide-and-seek").find((l) => l.packId === packId);
       assert.ok(seekListing);
       version = seekListing.version;
 
-      const created = store.createFreeRoomFromRulebook(packId, version, hider, "Hider A", T0, true, "group", requestId);
+      const freeCreated = store.createFreeRoomFromRulebook(packId, version, hider, "Hider Free", T0, "group", requestId);
+      assert.equal(freeCreated.ok, true);
+      freeRoomCode = freeCreated.roomCode;
+
+      const created = store.startPlaytest("creator", hider, packId, version, "Hider A", T0, "group", { playtestMode: "sandbox" });
       assert.equal(created.ok, true);
       roomCode = created.roomCode;
       assert.equal(store.joinRoom(roomCode, seeker, "Seeker B", T0 + 500).ok, true);
@@ -224,12 +229,12 @@ test("Hide & Seek persists room retries, private state, activity and photos acro
 
   // Phase 2: Restart store and verify everything survived with strict seeker secret isolation!
   {
-    const restarted = api.rulebookStore(dbPath, { now: () => T0 + 10_000 });
+    const restarted = api.rulebookStore(dbPath, { now: () => T0 + 10_000, isOfficialManager: (cred) => cred === hider });
     try {
-      // The original free-room request and QA advance still resolve to existing state.
-      const retry = restarted.createFreeRoomFromRulebook(packId, version, hider, "Hider A", T0 + 10_000, true, "group", requestId);
+      // The original free-room request and Sandbox advance still resolve to existing state.
+      const retry = restarted.createFreeRoomFromRulebook(packId, version, hider, "Hider Free", T0 + 10_000, "group", requestId);
       assert.ok(retry.ok);
-      assert.equal(retry.roomCode, roomCode);
+      assert.equal(retry.roomCode, freeRoomCode);
       const offsetAfter = restarted.roomTime(roomCode, T0 + 10_000) - (T0 + 10_000);
       assert.equal(offsetAfter, expectedQaOffset);
       const dupQa = restarted.advanceQaClock(roomCode, hider, "qa-adv-one-min", "minute", null, T0 + 10_000);
@@ -293,7 +298,11 @@ test("Hide & Seek persists room retries, private state, activity and photos acro
       assert.equal(terminal.room.phase, "incomplete");
       assert.equal(terminal.room.outcome.reason, "regroup_timeout");
       assert.equal(restarted.viewRoomPhoto(roomCode, seeker, photoQuestionId, regroup.room.phaseEndsAt), undefined);
-      assert.equal(restarted.readRecap(roomCode, seeker).players.length, 2);
+      assert.equal(restarted.readRecap(roomCode, seeker), undefined, "Studio playtest rooms must not create public recaps");
+      const playtestReport = restarted.readSeekPlaytestReport(hider, packId, version, "sandbox", regroup.room.phaseEndsAt);
+      assert.equal(playtestReport.ok, true);
+      assert.equal(playtestReport.report.state, "available");
+      assert.equal(playtestReport.report.playersCount, 2);
 
       const inspect = new DatabaseSync(dbPath, { timeout: 5000 });
       try {

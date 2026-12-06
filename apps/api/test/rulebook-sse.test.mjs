@@ -20,7 +20,7 @@ async function startServer(clockRef) {
     now: () => clockRef.now,
     midtrans: api.createRecordedMidtransAdapter(),
     allowRulebookSandboxCheckout: true,
-    allowHideSeekQa: true,
+    officialEditionEmail: "official@kelana.test",
     allowSandboxAuthOtp: true,
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -180,6 +180,7 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
   try {
     const host = makeClient(baseUrl);
     const outsider = makeClient(baseUrl);
+    await signInWithSandboxOtp(host, "sse-privacy-host@kelana.test");
 
     const created = await host.post("/api/rulebooks", {
       type: "create-free-room",
@@ -191,14 +192,8 @@ test("SSE rejects unauthenticated and non-member requests without leaking room e
     assert.equal(created.status, 200);
     const roomCode = created.body.roomCode;
 
-    // Issue a valid guest cookie for outsider by creating an unrelated free room (not a member of roomCode)
-    await outsider.post("/api/rulebooks", {
-      type: "create-free-room",
-      packId: compactSeek.packId,
-      version: compactSeek.version,
-      hostName: "Outsider",
-      mode: "group",
-    });
+    // An invite preview gives the outsider a guest cookie without taking a seat.
+    await outsider.get(`/api/rulebooks/rooms/${roomCode}/invite`);
     assert.ok(outsider.cookie.includes("kelana_rulebook="));
 
     const unauth = await fetch(`${baseUrl}/api/rulebooks/rooms/${roomCode}/events`);
@@ -275,6 +270,7 @@ test("Hide & Seek two-seat SSE pushes immediate rev updates on join, ready, star
   try {
     const p1 = makeClient(baseUrl);
     const p2 = makeClient(baseUrl);
+    await signInWithSandboxOtp(p1, "sse-hider@kelana.test");
 
     const created = await p1.post("/api/rulebooks", {
       type: "create-free-room",
@@ -339,19 +335,20 @@ test("Hide & Seek SSE pushes clue, photo, deck, and QA clock updates without lea
   const clock = { now: T0 };
   const { server, port, baseUrl } = await startServer(clock);
   try {
-    const hider = makeClient(baseUrl);
+    const hider = makeAuthClient(baseUrl);
     const seeker = makeClient(baseUrl);
+    await signInWithSandboxOtp(hider, "official@kelana.test");
 
     const listingsRes = await hider.get("/api/rulebooks?format=hide-and-seek");
     const compactSeek = listingsRes.body.listings.find((l) => l.packId === "official-jakarta-compact-seek");
     assert.ok(compactSeek, "Expected official-jakarta-compact-seek listing");
 
     const created = await hider.post("/api/rulebooks", {
-      type: "create-free-room",
+      type: "start-draft-playtest",
       packId: compactSeek.packId,
       version: compactSeek.version,
       hostName: "Hider",
-      qa: true,
+      playtestMode: "sandbox",
     });
     assert.equal(created.status, 200);
     const roomCode = created.body.roomCode;
@@ -375,7 +372,8 @@ test("Hide & Seek SSE pushes clue, photo, deck, and QA clock updates without lea
       action: { type: "start", actionId: "seek-go" },
     });
 
-    const hiderStream = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`, hider.cookie);
+    const hiderCookie = [...hider.cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ");
+    const hiderStream = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`, hiderCookie);
     const seekerStream = await openSseStream(port, `/api/rulebooks/rooms/${roomCode}/events`, seeker.cookie);
     try {
       const seekerInit = await seekerStream.waitForEvent((ev) => ev.event === "rev");
@@ -533,6 +531,7 @@ test("server.close() cleanly terminates all active SSE streams without hanging",
   const clock = { now: T0 };
   const { server, port, baseUrl } = await startServer(clock);
   const host = makeClient(baseUrl);
+  await signInWithSandboxOtp(host, "sse-shutdown-host@kelana.test");
   const created = await host.post("/api/rulebooks", {
     type: "create-free-room",
     packId: compactSeek.packId,

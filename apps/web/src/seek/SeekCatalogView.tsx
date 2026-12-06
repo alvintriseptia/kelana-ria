@@ -14,7 +14,6 @@ export function SeekCatalogView({
   listings,
   ownedPackIds,
   entitlements,
-  allowHideSeekQa,
   allowSandboxCheckout,
   activeOrderId,
   statusMsg,
@@ -26,7 +25,6 @@ export function SeekCatalogView({
   onJoinRoom,
   onStartFree,
   onStartOwned,
-  onStartQa,
   onResumeOwned,
   onBuyPack,
   onSettleOrder,
@@ -36,7 +34,6 @@ export function SeekCatalogView({
   listings: SeekPublicListing[];
   ownedPackIds: string[];
   entitlements: RulebookEntitlementSummary[];
-  allowHideSeekQa: boolean;
   allowSandboxCheckout: boolean;
   activeOrderId: string | null;
   statusMsg: string;
@@ -48,7 +45,6 @@ export function SeekCatalogView({
   onJoinRoom: () => void;
   onStartFree: (packId: string, version: number) => void;
   onStartOwned: (packId: string, version: number) => void;
-  onStartQa: (packId: string, version: number) => void;
   onResumeOwned: (roomCode: string) => void;
   onBuyPack: (packId: string, version: number) => void;
   onSettleOrder: (orderId: string) => void;
@@ -216,19 +212,6 @@ export function SeekCatalogView({
                 <p>Edisi berbayar belum tersedia pada uji publik ini.</p>
               )}
             </div>
-            {allowHideSeekQa && item.priceIdr === 0 && (
-              <button
-                type="button"
-                class="secondary"
-                data-action="start-qa"
-                data-pack={item.packId}
-                data-version={item.version}
-                disabled={busy}
-                onClick={() => onStartQa(item.packId, item.version)}
-              >
-                Buat Ruang QA
-              </button>
-            )}
           </article>
         );
       })}

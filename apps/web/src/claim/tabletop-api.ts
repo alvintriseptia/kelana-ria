@@ -1,12 +1,12 @@
 import type {
-  ClaimPlaytestReport, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement,
+  ClaimPlaytestInvitation, ClaimPlaytestReport, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement,
   ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo, ClaimTeamRoomMode,
   ClaimTeamPhotoSummary,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
-export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string };
+export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string; playtestRoom?: string };
 export type TabletopMatch = { map: ClaimTabletopMap; movement: ClaimTabletopMovement | null } & (
   | { scope: "team"; match: ClaimTeamChallengeView }
   | { scope: "organizer"; match: ClaimTeamMatchOverview }
@@ -18,7 +18,7 @@ export type TabletopReply = {
   started?: boolean;
   actionAccepted?: boolean;
   publicRoom?: string;
-  invitation?: ClaimRoomInvitation;
+  invitation?: ClaimRoomInvitation | ClaimPlaytestInvitation;
   lobby?: ClaimTeamLobbyView;
   room?: ClaimTeamRoomInfo;
   field?: { map: ClaimTabletopMap };
@@ -35,15 +35,26 @@ export type TabletopReply = {
   tabletop?: { map: ClaimTabletopMap; movement: null };
 } | { scope?: undefined });
 
-export function tabletopLink({ packId, version, roomMode, publicRoom }: TabletopKey, invite = false) {
+export function tabletopLink({ packId, version, roomMode, publicRoom, playtestRoom }: TabletopKey, invite = false) {
   const play = publicRoom ? "claim-field" : roomMode === "real-gps" ? "claim-field-preview" : roomMode === "sandbox" ? "claim-sandbox" : "claim-tabletop";
   return "/?" + new URLSearchParams({ play, pack: packId, version: String(version),
-    ...(publicRoom && { claimRoom: publicRoom }), ...(invite && { invite: "1" }) });
+    ...(publicRoom && { claimRoom: publicRoom }), ...(playtestRoom && { playtestRoom }), ...(invite && { invite: "1" }) });
 }
 
-export function sendTabletop(key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal) {
-  return fetchApiJson<TabletopReply>("/api/rulebooks", {
+export function sendTabletop<Reply extends { ok?: boolean; error?: string } = TabletopReply>(
+  key: TabletopKey, type: string, fields: Record<string, unknown>, signal: AbortSignal,
+) {
+  return fetchApiJson<Reply>("/api/rulebooks", {
     body: { ...fields, ...key, type, roomMode: key.roomMode ?? "competitive-tabletop" },
+    signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+    cache: "no-store",
+  });
+}
+
+export function submitClaimPlaytestAnswer(key: TabletopKey & { playtestRoom: string }, action: unknown, signal: AbortSignal) {
+  const query = new URLSearchParams({ playtestRoom: key.playtestRoom });
+  return fetchApiJson<TabletopReply>(`/api/rulebooks/claim-team/${key.packId}/${key.version}/submit?${query}`, {
+    body: action,
     signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
     cache: "no-store",
   });
@@ -71,6 +82,7 @@ const errors: Record<string, string> = {
   "teams-not-ready": "Tunggu semua kapten menyatakan siap, lalu coba lagi.",
   "captain-only": "Hanya kapten saat ini yang dapat melakukan aksi ini.",
   "route-unavailable": "Tidak ada rute tersimpan ke landmark ini dari posisi tim saat ini.",
+  "invalid-location": "Pilih landmark yang tersedia di ruang uji.",
   "already-at-landmark": "Tim sudah berada di landmark ini.",
   "reward-expired": "Waktu penawaran hadiah sudah habis.",
   "reward-unavailable": "Penawaran hadiah sudah ditutup atau tidak tersedia untuk tim ini.",
@@ -126,6 +138,7 @@ const errors: Record<string, string> = {
   "lock-unavailable": "Token kunci tidak digunakan di edisi ini.",
   "lock-token-spent": "Token kunci tim sudah digunakan.",
   "organizer-only": "Hanya fasilitator ruang ini yang dapat melakukan aksi ini.",
+  "staging-only": "Kontrol ini hanya tersedia pada lingkungan staging.",
   "sandbox-clock-running": "Jeda waktu sebelum memajukannya.",
   "sandbox-clock-unchanged": "Status waktu sudah berubah. Periksa status lalu coba lagi.",
   "sandbox-attempt-unavailable": "Percobaan ini sudah tidak aktif. Pilih percobaan lain.",
@@ -133,6 +146,7 @@ const errors: Record<string, string> = {
   "sandbox-card-unavailable": "Kartu ini sudah tidak tersedia di tumpukan tarik.",
   "action-conflict": "Permintaan dengan ID ini sudah diproses. Periksa keadaan ruang.",
   "claim-team-match-started": "Permainan sudah dimulai. Perbarui tampilan.",
+  "pack-purchase-required": "Beli edisi ini di katalog terlebih dahulu sebelum membuat ruang.",
 };
 
 export function tabletopError(code?: string) {
@@ -140,7 +154,6 @@ export function tabletopError(code?: string) {
     ?? "Aksi belum dapat dikonfirmasi. Perbarui ruang dan periksa status tim sebelum mencoba lagi.";
 }
 
-export const TABLETOP_TEAMS = ["east", "west"] as const;
 const teamNames = new Map([["east", "Tim Timur"], ["west", "Tim Barat"], ["central", "Tim Tengah"], ["north", "Tim Utara"],
   ["south", "Tim Selatan"], ["extra", "Tim Enam"]]);
 export const teamName = (id: string) => teamNames.get(id) ?? id;

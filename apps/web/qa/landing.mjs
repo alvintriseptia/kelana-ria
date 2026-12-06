@@ -55,7 +55,11 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
     try {
       const page = await context.newPage();
       await page.goto(unconfiguredBase, { waitUntil: "networkidle" });
-      await page.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Kota ini punya petunjuk.", level: 1 }).waitFor();
+      const appLogo = await page.locator("header.mast .brand img").getAttribute("src");
+      const landingLogos = page.locator(".uj .uj-brand img");
+      assert.deepEqual(await landingLogos.evaluateAll(images => images.map(image => image.getAttribute("src"))), [appLogo, appLogo]);
+      await landingLogos.first().evaluate(image => image.decode());
       assert.equal(await page.getByRole("button", { name: "Tonton demo" }).count(), 0);
       await assertCleanUiCopy(page, "landing");
       await page.getByTestId("landing-choose-game").click();
@@ -63,8 +67,11 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       const response = await page.reload();
       assert.equal(response.status(), 200);
       await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
+      assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(
+        ({ name }) => /\/assets\/(landing-(page|gsap)|monas-detail|jakarta-diorama|jakarta-print|blok-m-print)-/.test(name),
+      )), false, "Catalog entry must not request landing code or art");
       await page.locator('header.mast a.brand[href="/"]').click();
-      await page.getByRole("heading", { name: "Lihat kota lebih dekat.", level: 1 }).waitFor();
+      await page.getByRole("heading", { name: "Kota ini punya petunjuk.", level: 1 }).waitFor();
       assert.equal(new URL(page.url()).pathname, "/");
     } finally {
       await context.close();
@@ -168,7 +175,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       }
     }
 
-    console.log("Festival Poster landing, catalog routing, and PWA install checks passed.");
+    console.log("Mission landing, catalog routing, and PWA install checks passed.");
   } finally {
     await new Promise((resolve) => unconfiguredServer.close(resolve));
     await new Promise((resolve) => configuredServer.close(resolve));

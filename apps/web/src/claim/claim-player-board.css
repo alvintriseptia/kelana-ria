@@ -50,6 +50,16 @@
   overflow-y: auto;
 }
 
+.claim-tabletop[data-player-board] > :is(.tabletop-virtual-location, .sandbox-tools) {
+  flex: none;
+  margin-inline: clamp(0.55rem, 2vw, 1rem);
+}
+
+.claim-tabletop[data-player-board] > .sandbox-tools {
+  max-height: 32dvh;
+  overflow-y: auto;
+}
+
 .claim-tabletop[data-player-board] > .claim-player-queue {
   max-height: 60dvh;
   overflow-y: auto;
@@ -433,6 +443,58 @@
   background: linear-gradient(90deg, transparent, rgba(217, 241, 129, 0.55), rgba(16, 74, 64, 0.26), transparent);
   opacity: 0;
   pointer-events: none;
+}
+
+/* Staging-only simulated GPS controls (strictly absent in public runtime) */
+.claim-staging-gps {
+  margin-block: 0.35rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px dashed #17428d;
+  border-radius: 0.55rem;
+  background: #edf3ff;
+  font-size: 0.84rem;
+}
+.claim-staging-gps > span {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-weight: 700;
+  color: #102548;
+}
+.claim-staging-gps > span small {
+  padding: 0.08rem 0.4rem;
+  border-radius: 999px;
+  background: #17428d;
+  color: #fffdf8;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+.claim-staging-gps select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 2.35rem;
+}
+.claim-staging-brief-gps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px dashed #17428d;
+  border-radius: 0.55rem;
+  background: #edf3ff;
+  color: #102548;
+  font-size: 0.85rem;
+}
+.claim-staging-brief-gps button {
+  min-height: 2.35rem;
+}
+.claim-staging-finish-btn {
+  color: #8f1d1d;
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

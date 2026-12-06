@@ -15,11 +15,12 @@ import type {
   SeekEngineRoomView,
   SeekMapPreview,
   SeekPublicBoard,
+  SeekSandboxAction,
 } from "@kelana-ria/contracts";
 import { batch, computed, signal, type Signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { clearActiveRoom, saveActiveRoom } from "./active-room-storage";
-import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
+import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal, openHostSignIn } from "./auth-modal";
 import type { BoardMapHandle, BoardMapOptions, BoardMapUpdateOptions } from "./board-map";
 import { getLocation } from "./device-location";
 import { motionAllowed, playGameMotion } from "./game-motion";
@@ -58,6 +59,8 @@ import {
   destructiveExitSpec,
   inlineSlotForSeekAction,
   isBoardPhase,
+  isPlaytestSandbox,
+  isPlaytestVirtual,
   orderedSeekSeats,
   qaPoint,
   questionNames,
@@ -121,7 +124,6 @@ class SeekController {
   readonly listingsSig = signal<SeekPublicListing[]>([]);
   readonly ownedPackIdsSig = signal<string[]>([]);
   readonly entitlementsSig = signal<RulebookEntitlementSummary[]>([]);
-  readonly allowHideSeekQaSig = signal(false);
   readonly allowSandboxCheckoutSig = signal(false);
   readonly activeOrderIdSig = signal<string | null>(null);
   readonly liveSig = signal<SeekRoomPayload | null>(null);
@@ -361,7 +363,10 @@ class SeekController {
   }
 
   currentNow(): number {
-    return this.roomNow + performance.now() - this.clockBase;
+    const pt = this.liveSig.peek()?.playtest;
+    if (pt?.paused) return this.roomNow;
+    const speed = pt?.speed ?? 1;
+    return this.roomNow + (performance.now() - this.clockBase) * speed;
   }
 
   applySignedInJoinName(displayName?: string | null): void {
@@ -597,9 +602,9 @@ class SeekController {
   async locationFix(point?: GeoCoordinate): Promise<CapturedLocation> {
     const current = this.liveSig.peek();
     const room = current?.room;
-    if (current?.qa) {
-      const { id, latitude, longitude } = qaPoint(current, this.qaStationIdSig.peek());
-      return { latitude, longitude, accuracy: 10, timestamp: current.room.now, qaLocationId: id };
+    if (isPlaytestVirtual(current)) {
+      const { id, latitude, longitude } = qaPoint(current!, this.qaStationIdSig.peek());
+      return { latitude, longitude, accuracy: 10, timestamp: current!.room.now, qaLocationId: id };
     }
     if (!current?.fieldPlaytest && room && point && (await isSimulatedLocationAllowed(this.lifecycle.signal))) {
       return { latitude: point.latitude, longitude: point.longitude, accuracy: 10, timestamp: room.now };
@@ -644,7 +649,7 @@ class SeekController {
       room.code,
       room.turnNumber,
       room.phase,
-      current.qa ? qaPoint(current, this.qaStationIdSig.peek()).id : stationId,
+      isPlaytestVirtual(current) ? qaPoint(current, this.qaStationIdSig.peek()).id : stationId,
     ]);
     const query = { family, itemId: option, customRadiusMeters };
     return { query, referenceKey, key: JSON.stringify([referenceKey, query]) };
@@ -851,7 +856,6 @@ class SeekController {
         listings?: SeekPublicListing[];
         ownedPackIds?: string[];
         entitlements?: RulebookEntitlementSummary[];
-        allowHideSeekQa?: boolean;
         allowSandboxCheckout?: boolean;
       }>("/api/rulebooks?format=hide-and-seek", { signal: this.lifecycle.signal });
       if (this.lifecycle.signal.aborted) return;
@@ -861,7 +865,6 @@ class SeekController {
       const entitlements = Array.isArray(data.entitlements) ? data.entitlements : [];
 
       batch(() => {
-        this.allowHideSeekQaSig.value = data.allowHideSeekQa === true;
         this.allowSandboxCheckoutSig.value = data.allowSandboxCheckout === true;
         this.listingsSig.value = listings;
         this.ownedPackIdsSig.value = ownedPackIds;
@@ -903,6 +906,12 @@ class SeekController {
             return;
           }
           this.clearPendingAction(persistKey);
+          if (status === 401 && !this.lifecycle.signal.aborted) {
+            openHostSignIn(() => {
+              if (!this.lifecycle.signal.aborted) void this.loadCatalog();
+            });
+            return;
+          }
           this.reportError(
             { error: res.error, status },
             {
@@ -1027,7 +1036,7 @@ class SeekController {
         clearActiveRoom(payload.room.code);
       }
       if (previous?.room.code !== payload.room.code) {
-        this.qaStationIdSig.value = payload.qa
+        this.qaStationIdSig.value = isPlaytestVirtual(payload)
           ? sessionStorage.getItem(`seek-qa-location:${payload.room.code}`) ?? ""
           : "";
         this.qaAdvanceRetry = undefined;
@@ -1606,9 +1615,8 @@ class SeekController {
     await this.refreshRoom();
   }
 
-  async executePlayAgain(): Promise<void> {
-    const current = this.liveSig.peek();
-    if (!current || this.busySig.peek() || this.actionPending) return;
+  async executePlayAgain(current = this.liveSig.peek()): Promise<void> {
+    if (!current || this.lifecycle.signal.aborted || this.busySig.peek() || this.actionPending) return;
     const { room, pass } = current;
     const ownSeat = room.seats.find((s) => s.seatId === room.seatId);
     const requestType = pass.paid ? "create-owned-room" : "create-free-room";
@@ -1644,6 +1652,12 @@ class SeekController {
       if (this.lifecycle.signal.aborted) return;
       if (ok && res.ok && res.roomCode) {
         await this.switchToSeekRoom(res.roomCode, `Ruang baru ${res.roomCode} siap dimainkan.`);
+        return;
+      }
+      if (status === 401) {
+        openHostSignIn(() => {
+          if (this.roomCode === room.code) void this.executePlayAgain(current);
+        });
         return;
       }
       this.reportError(
@@ -1908,14 +1922,14 @@ class SeekController {
     });
   };
 
-  handleCreateRoom = (kind: "start-free" | "start-qa" | "start-owned", packId: string, version: number) => {
+  handleCreateRoom = (kind: "start-free" | "start-owned", packId: string, version: number) => {
+    if (this.lifecycle.signal.aborted) return;
     void this.runGuardedAction(kind, "catalog", packId, async () => {
       this.busySig.value = true;
-      const isQa = kind === "start-qa";
       const isOwnedLaunch = kind === "start-owned";
-      const persistKey = `kelana-seek-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}:${isQa ? 1 : 0}`;
+      const persistKey = `kelana-seek-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}`;
       const pending = this.ensurePendingAction(
-        `create-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}:${isQa ? 1 : 0}`,
+        `create-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}`,
         isOwnedLaunch ? "create-owned-room" : "create-free-room",
         undefined,
         persistKey,
@@ -1932,7 +1946,6 @@ class SeekController {
             packId,
             version,
             requestId: pending.id,
-            ...(isQa ? { qa: true } : {}),
           },
         });
         this.clearPendingAction(persistKey);
@@ -1943,6 +1956,8 @@ class SeekController {
           this.toast.clear();
           this.toast.resetDedupe();
           await this.refreshRoom(false, true);
+        } else if (status === 401 && !this.lifecycle.signal.aborted) {
+          openHostSignIn(() => this.handleCreateRoom(kind, packId, version));
         } else {
           this.reportError(
             { error: res.error ?? "invalid-request", status },
@@ -2169,18 +2184,61 @@ class SeekController {
 
   handleSelectQaLocation = (nextId: string) => {
     const current = this.liveSig.peek();
-    if (!current?.qa) return;
+    if (!isPlaytestVirtual(current)) return;
     batch(() => {
       this.qaStationIdSig.value = nextId;
       this.stationIdSig.value = "";
     });
-    sessionStorage.setItem(`seek-qa-location:${current.room.code}`, nextId);
+    sessionStorage.setItem(`seek-qa-location:${current!.room.code}`, nextId);
+  };
+
+  handleSandboxControl = (action: SeekSandboxAction) => {
+    const current = this.liveSig.peek();
+    if (!isPlaytestSandbox(current)) return;
+    const expectedDeadline = action.type === "phase-end" ? current!.room.phaseEndsAt : undefined;
+    void this.runGuardedAction("qa-advance", "board-checkin", action.type, async () => {
+      ++this.seq;
+      this.busySig.value = true;
+      try {
+        const { ok, status, data: res } = await fetchApiJson<{ error?: string }>("/api/rulebooks", {
+          signal: this.lifecycle.signal,
+          body: {
+            type: "seek-sandbox-control",
+            roomCode: this.roomCode,
+            actionId: crypto.randomUUID(),
+            action,
+            ...(expectedDeadline !== undefined ? { expectedDeadline } : {}),
+          },
+        });
+        if (res.error || !ok) {
+          this.reportError(
+            { error: res.error ?? "invalid-request", status },
+            { action: "qa-advance", target: action.type },
+            "board-checkin",
+          );
+        } else {
+          this.toast.clear();
+          this.toast.resetDedupe();
+        }
+        await this.refreshRoom(false, true).catch(() => {});
+      } catch (error) {
+        if (!this.lifecycle.signal.aborted) {
+          this.reportError(
+            error,
+            { action: "qa-advance", target: action.type },
+            "board-checkin",
+          );
+        }
+      } finally {
+        this.flushPendingPayloadAndUnlock();
+      }
+    });
   };
 
   handleAdvanceQaClock = (step: "minute" | "five-minutes" | "phase-end") => {
     const current = this.liveSig.peek();
-    if (!current?.qa) return;
-    const expectedDeadline = current.room.phaseEndsAt;
+    if (!isPlaytestSandbox(current)) return;
+    const expectedDeadline = current!.room.phaseEndsAt;
     void this.runGuardedAction("qa-advance", "board-checkin", step, async () => {
       if (
         this.qaAdvanceRetry?.roomCode !== this.roomCode ||
@@ -2876,13 +2934,14 @@ function SeekActiveGame({
               {panel === "activity" && (
                 <SeekActivityPanel feed={payload.activity} clockNowSig={ctrl.clockNowSig} />
               )}
-              {panel === "qa" && payload.qa && (
+              {panel === "qa" && isPlaytestVirtual(payload) && (
                 <SeekQaPanel
                   payload={payload}
                   qaStationId={qaStationId}
                   busy={busy}
                   onSelectQaLocation={ctrl.handleSelectQaLocation}
                   onAdvanceClock={ctrl.handleAdvanceQaClock}
+                  onSandboxControl={ctrl.handleSandboxControl}
                 />
               )}
               {panel === "found-code" && foundCode && (
@@ -3143,7 +3202,6 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
         listings={ctrl.listingsSig.value}
         ownedPackIds={ctrl.ownedPackIdsSig.value}
         entitlements={ctrl.entitlementsSig.value}
-        allowHideSeekQa={ctrl.allowHideSeekQaSig.value}
         allowSandboxCheckout={ctrl.allowSandboxCheckoutSig.value}
         activeOrderId={ctrl.activeOrderIdSig.value}
         statusMsg={statusMsg}
@@ -3157,7 +3215,6 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
         onJoinRoom={ctrl.handleJoinRoom}
         onStartFree={(packId, version) => ctrl.handleCreateRoom("start-free", packId, version)}
         onStartOwned={(packId, version) => ctrl.handleCreateRoom("start-owned", packId, version)}
-        onStartQa={(packId, version) => ctrl.handleCreateRoom("start-qa", packId, version)}
         onResumeOwned={ctrl.handleResumeOwned}
         onBuyPack={ctrl.handleBuyPack}
         onSettleOrder={ctrl.handleSettleOrder}
@@ -3174,7 +3231,6 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
           onRetry={() => ctrl.roomEvents.retry()} />}
         payload={live}
         ownedPackIds={ctrl.ownedPackIdsSig.value}
-        allowHideSeekQa={ctrl.allowHideSeekQaSig.value}
         statusMsg={statusMsg}
         inlineError={inlineError}
         busy={busy || ctrl.connectionStateSig.value !== "connected"}
@@ -3227,9 +3283,9 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
             await ctrl.postRoomAction({ type: "start" });
           });
         }}
-        onStartQa={(packId, version) => ctrl.handleCreateRoom("start-qa", packId, version)}
         onSelectQaLocation={ctrl.handleSelectQaLocation}
         onAdvanceQaClock={ctrl.handleAdvanceQaClock}
+        onSandboxControl={ctrl.handleSandboxControl}
         onRegroupCheckIn={() => {
           void ctrl.runGuardedAction("regroup", "regroup-checkin", undefined, async () => {
             const fix = live.room.regroupPoint

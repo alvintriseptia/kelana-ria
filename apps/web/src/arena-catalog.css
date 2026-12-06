@@ -7,7 +7,6 @@
   --arena-sand: #f9f3e2;
   --arena-active: #e3ecfc;
   --arena-blue: #184582;
-  --arena-yellow: #ffdf60;
 }
 
 .arena-catalog, .community-browser, .arena-detail { color: var(--arena-ink); }
@@ -24,19 +23,15 @@
 .arena-button, .arena-actions .primary {
   min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
   gap: 8px; padding: 7px 12px; border: 1px solid var(--arena-line); border-radius: 6px;
-  background: var(--arena-paper); color: var(--arena-ink); font-size: .9rem; font-weight: 800;
+  font-size: .9rem; font-weight: 800;
   line-height: 1.25; text-align: center; text-decoration: none;
 }
+.arena-button { background: var(--arena-paper); color: var(--arena-ink); }
 .arena-button:hover, .arena-row:hover { background: var(--arena-active); }
 .arena-button[aria-pressed="true"] {
   color: #fff; background: var(--arena-blue); border-color: var(--arena-blue);
 }
-.arena-actions .primary, .arena-actions .arena-primary {
-  border: 1px solid #806821; background: var(--arena-yellow); color: var(--arena-ink);
-  box-shadow: inset 0 -2px #c7a241;
-}
-.arena-actions .primary:hover, .arena-actions .arena-primary:hover { background: #ffe783; }
-.arena-button:disabled, .arena-actions .primary:disabled {
+.arena-button:disabled {
   opacity: 1; background: #e7ebef; color: #4d5769; cursor: default; box-shadow: none;
 }
 .arena-columns {

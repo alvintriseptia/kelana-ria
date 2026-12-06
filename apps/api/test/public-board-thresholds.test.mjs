@@ -35,6 +35,7 @@ test("Hide & Seek public boards expose the published pack thresholds while Claim
   const srv = await startServer();
   try {
     const host = makeClient(srv.baseUrl);
+    await signInWithSandboxOtp(host, "threshold-host@kelana.test");
     const catalog = await host.get("/api/rulebooks/catalog");
     assert.equal(catalog.status, 200);
 

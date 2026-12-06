@@ -22,8 +22,12 @@ import type { CatalogEdition } from "./rulebook-catalog";
 import { mountPreact } from "./ui/mount";
 import { Journey } from "./urban-journey/Journey";
 import type { EditionLink } from "./urban-journey/shared";
-import { landingArt } from "./urban-journey/art";
 import "./rulebook-catalog.css";
+
+const legacyAnchors = new Map([
+  ["#jurnal", "#dunia"],
+  ["#cakrawala", "#jalur"],
+]);
 
 function roomHref(format: RulebookFormat, room: string) {
   return (
@@ -121,7 +125,6 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
   }, []);
   return (
     <Journey
-      art={landingArt}
       actions={{
         editions,
         catalogFailed,
@@ -159,10 +162,28 @@ export function mountLandingPage(root: HTMLElement, options: LandingOptions): ()
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const unmount = mountPreact(root, () => <LandingPage options={options} signal={signal} />);
+
+  function focusSection(hash: string, scroll: boolean) {
+    const target = document.getElementById((legacyAnchors.get(hash) ?? hash).slice(1));
+    if (!target || !root.contains(target)) return;
+    if (scroll) target.scrollIntoView();
+    target.focus({ preventScroll: true });
+  }
+
+  focusSection(location.hash, true);
+  window.addEventListener("hashchange", () => {
+    if (legacyAnchors.has(location.hash)) focusSection(location.hash, true);
+  }, { signal });
   root.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="/"]');
+    const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[href]");
     if (!link || link.origin !== location.origin || link.target || link.hasAttribute("download")) return;
+    const href = link.getAttribute("href")!;
+    if (href.startsWith("#")) {
+      focusSection(href, false);
+      return;
+    }
+    if (!href.startsWith("/")) return;
     event.preventDefault();
     options.navigate(link.href);
   }, { signal });

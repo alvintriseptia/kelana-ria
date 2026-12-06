@@ -87,6 +87,7 @@ export function LobbyInviteCard({
   onShowQr,
   qrExpanded,
   inviteLinkLabel,
+  showRoomCode = true,
 }: {
   roomCode: string;
   inviteUrl: string;
@@ -98,6 +99,7 @@ export function LobbyInviteCard({
   onShowQr: () => void;
   qrExpanded?: boolean;
   inviteLinkLabel?: string;
+  showRoomCode?: boolean;
 }) {
   const cardRef = useRef<HTMLElement | null>(null);
   const copyBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -131,7 +133,7 @@ export function LobbyInviteCard({
       aria-label="Undang teman ke ruang"
       data-testid="lobby-invite-card"
     >
-      <div class="lobby-invite-top">
+      {showRoomCode && <div class="lobby-invite-top">
         <div class="lobby-invite-code-wrap">
           <span class="lobby-invite-label">Kode Ruang</span>
           <code class="lobby-invite-code" data-testid="lobby-room-code">
@@ -148,7 +150,7 @@ export function LobbyInviteCard({
         >
           {copiedCode ? "✓ Tersalin" : "Salin Kode"}
         </button>
-      </div>
+      </div>}
       <div class="lobby-invite-actions">
         <button
           ref={shareBtnRef}
@@ -192,7 +194,8 @@ export function LobbyInviteSheet({ id, open, onClose, children, ...invite }:
     <LobbyInviteCard {...invite} inviteLinkLabel="Buka tautan undangan" qrExpanded={qr.value}
       onShowQr={() => { qr.value = !qr.value; }} />
     {qr.value && <div class="lobby-qr-box" data-testid="qr-modal"
-      dangerouslySetInnerHTML={{ __html: renderQrSvg(invite.inviteUrl, `Kode QR untuk ruang ${invite.roomCode}`) }} />}
+      dangerouslySetInnerHTML={{ __html: renderQrSvg(invite.inviteUrl, invite.showRoomCode === false
+        ? "Kode QR undangan" : `Kode QR untuk ruang ${invite.roomCode}`) }} />}
     {children}
   </LobbySheet>;
 }

@@ -13,6 +13,7 @@ const DEMO_VIDEO_CACHE_KEY = "kelana-demo-video-id";
 
 type RuntimeHealth = {
   allowSimulatedLocation?: boolean;
+  allowStagingMatchFinish?: boolean;
   demoVideoYoutubeId?: string | null;
 };
 
@@ -107,6 +108,12 @@ export async function isSimulatedLocationAllowed(signal: AbortSignal): Promise<b
   if (import.meta.env.DEV) return true;
   const health = await fetchRuntimeHealth(signal);
   return Boolean(health?.allowSimulatedLocation);
+}
+
+export async function isStagingMatchFinishAllowed(signal: AbortSignal): Promise<boolean> {
+  if (import.meta.env.DEV) return true;
+  const health = await fetchRuntimeHealth(signal);
+  return Boolean(health?.allowStagingMatchFinish);
 }
 
 export async function resolveDemoVideoYoutubeId(signal: AbortSignal): Promise<string | null> {

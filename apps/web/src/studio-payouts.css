@@ -1,0 +1,143 @@
+.studio-payouts {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+}
+.studio-payouts :is(h3, p, dl, dd, dt) { margin: 0; }
+.studio-payouts-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.studio-payouts-head > div { display: grid; gap: .25rem; min-inline-size: 0; max-width: 68ch; }
+.studio-payouts-head > button { width: auto; flex: 0 0 auto; }
+.studio-payouts-lead,
+.studio-payouts-empty {
+  color: #365649;
+  font-size: .88rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.studio-payouts-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: .6rem;
+}
+.studio-payouts-notice {
+  color: #1f5134;
+  background: #edf7e8;
+  border: 1px solid #bfd7b5;
+  border-radius: 10px;
+  padding: .6rem .8rem;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.studio-payouts-notice:empty,
+.studio-payouts-notice[hidden] { display: none; }
+.studio-payouts-notice[data-error="true"] {
+  color: #862d21;
+  background: #fff4ef;
+  border-color: #d9a094;
+}
+.studio-payouts-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: .75rem;
+}
+.studio-payout-card {
+  display: grid;
+  gap: .65rem;
+  padding: .9rem;
+  border: 1px solid #c7d5c3;
+  border-radius: 12px;
+  background: #fbfff6;
+  min-inline-size: 0;
+}
+.studio-payout-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.studio-payout-card-head > div { display: grid; gap: .15rem; min-inline-size: 0; overflow-wrap: anywhere; }
+.studio-payout-card-head small { color: #365649; font-size: .8rem; }
+.studio-payout-card-head code,
+.studio-payout-meta code {
+  font-size: .8rem;
+  color: #16392e;
+  background: #edf4e8;
+  padding: .08rem .32rem;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.studio-payout-card-head code {
+  display: inline-block;
+  white-space: nowrap;
+  max-width: 100%;
+}
+@media (max-width: 560px) {
+  .studio-payouts-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.studio-payout-amount {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #10332b;
+  font-variant-numeric: tabular-nums;
+}
+.studio-payout-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: .18rem .58rem;
+  border-radius: 999px;
+  font-size: .76rem;
+  font-weight: 700;
+}
+.studio-payout-badge[data-payout-state="pending"] {
+  background: #fff2dc;
+  color: #7d4512;
+  border: 1px solid #e0b878;
+}
+.studio-payout-badge[data-payout-state="paid"] {
+  background: #e1f4e8;
+  color: #145233;
+  border: 1px solid #8cc2a3;
+}
+.studio-payout-badge[data-payout-state="rejected"],
+.studio-payout-badge[data-payout-state="canceled"] {
+  background: #fff4ef;
+  color: #862d21;
+  border: 1px solid #d9a094;
+}
+.studio-payout-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: .45rem .85rem;
+  font-size: .85rem;
+}
+.studio-payout-meta dt { color: #365649; font-size: .76rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.studio-payout-meta dd { color: #16392e; overflow-wrap: anywhere; }
+.studio-payout-actions,
+.studio-payout-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.studio-payout-actions > button,
+.studio-payout-dialog-actions > button {
+  width: auto;
+  flex: 0 0 auto;
+}
+.studio-payout-dialog-actions { justify-content: flex-end; margin-top: .25rem; }
+.studio-shell button.studio-payout-reject {
+  color: #8d2d23;
+  background: #fff7ef;
+  border-color: #c88677;
+}

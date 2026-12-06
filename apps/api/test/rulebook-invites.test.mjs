@@ -36,6 +36,7 @@ test("Rulebook invitation previews show display metadata without taking a seat",
   for (const edition of [compact, wide]) {
     const { format, title, packId } = edition;
     const host = client();
+    await signInWithSandboxOtp(host, `preview-host-${packId}@kelana.test`);
     const guest = client();
     const { roomCode } = await openRoom(host, edition);
     const before = await host.get(`${rulebooks}/rooms/${roomCode}`);
@@ -69,6 +70,7 @@ test("Rulebook invitation previews distinguish missing, full and closed rooms wh
   for (const edition of [compact, wide]) {
     const { format, title, packId } = edition;
     const host = client();
+    await signInWithSandboxOtp(host, `room-host-${packId}@kelana.test`);
     const { roomCode, pass } = await openRoom(host, edition);
     for (let seats = 1; seats < pass.maxPlayers; seats++) {
       const joined = await client().post(rulebooks, { type: "join-room", roomCode });
@@ -118,6 +120,7 @@ test("Stored passes identify closed rooms after restart while keeping draft titl
   await t.test("cancel the room", async previous => {
     const client = await listen(previous, databasePath);
     const host = client();
+    await signInWithSandboxOtp(host, "closed-preview-host@kelana.test");
     ({ roomCode } = await openRoom(host, compact));
     const canceled = await host.post(rulebooks, {
       type: "room-action", roomCode, action: { type: "leave", actionId: "cancel-room" },

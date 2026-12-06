@@ -318,10 +318,10 @@ export type GameServerOptions = {
   staticDir?: string;
   healthMeta?: { aiMode: string; routeMode: string };
   allowSimulatedLocation?: boolean;
-  allowHideSeekQa?: boolean;
   allowRulebookSandboxCheckout?: boolean;
   allowSandboxAuthOtp?: boolean;
   adminEmails?: string[];
+  officialEditionEmail?: string;
   demoVideoYoutubeId?: string | null;
   osmPoi?: OsmPoiCuratorOptions;
   studioAi?: StudioAiOptions;
@@ -341,31 +341,34 @@ export function createSoloServer({
   staticDir,
   healthMeta,
   allowSimulatedLocation = false,
-  allowHideSeekQa = false,
   allowRulebookSandboxCheckout = false,
   allowSandboxAuthOtp = false,
   adminEmails = [],
+  officialEditionEmail,
   demoVideoYoutubeId = null,
   osmPoi,
   studioAi,
   opsMetricsToken,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
+  const allowStagingMatchFinish = !publicRuntime && (runtimeMode === "staging" || Boolean(allowSimulatedLocation));
   if (Boolean(productionPayments) !== (midtrans?.mode === "midtrans-production") ||
       (productionPayments && !publicRuntime)) throw new Error("Invalid runtime configuration: production payments");
   if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
-      allowSimulatedLocation || allowHideSeekQa || allowRulebookSandboxCheckout || allowSandboxAuthOtp ||
+      allowSimulatedLocation || allowRulebookSandboxCheckout || allowSandboxAuthOtp ||
       osmPoi?.mode === "fixture" || (studioAi?.mode && studioAi.mode !== "live"))) {
     throw new Error("Invalid runtime configuration: public server options");
   }
   const token = readOpsMetricsToken(opsMetricsToken);
   const ops = token ? createOpsMetrics(token, databasePath) : undefined;
-  const auth = authStore(databasePath, { adminEmails });
+  const auth = authStore(databasePath, { adminEmails, officialEditionEmail });
   const resolvedEmailAdapter =
     emailAdapter ?? createEmailOtpAdapterFromEnv(process.env, { allowSandboxFallback: allowSandboxAuthOtp });
   const rulebooks = rulebookStore(databasePath, {
     midtrans, productionPayments, now, hasAccount: auth.hasUser,
+    isOfficialManager: (credential) => credential.startsWith("user:") && auth.isOfficialManager(credential.slice(5)),
     publishBundledClaimEditions: runtimeMode === "local" || runtimeMode === "staging",
+    allowStagingMatchFinish,
     onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
     onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
     onClaimStorageError: ops?.sqliteError,
@@ -401,7 +404,6 @@ export function createSoloServer({
     rulebooks,
     now,
     secureCookie,
-    allowHideSeekQa,
     allowRulebookSandboxCheckout,
     handleAuth.resolveUser,
     allowSandboxAuthOtp,
@@ -445,6 +447,7 @@ export function createSoloServer({
           mapMode,
           staticWeb: Boolean(handleStatic),
           allowSimulatedLocation: Boolean(allowSimulatedLocation),
+          allowStagingMatchFinish,
           demoVideoYoutubeId: resolvedDemoVideoYoutubeId,
         }, { "Cache-Control": "no-store" });
         return;
@@ -543,7 +546,6 @@ if (import.meta.main) {
       secureCookie: runtime.secureCookie,
       staticDir,
       allowSimulatedLocation: runtime.allowSimulatedLocation,
-      allowHideSeekQa: runtime.allowHideSeekQa,
       allowRulebookSandboxCheckout: runtime.allowRulebookSandboxCheckout,
       allowSandboxAuthOtp: runtime.allowSandboxAuthOtp,
       emailAdapter: createEmailOtpAdapterFromEnv(providerEnv, { allowSandboxFallback: runtime.allowSandboxAuthOtp }),
@@ -556,6 +558,7 @@ if (import.meta.main) {
         products: runtime.productionMidtrans.products,
       },
       adminEmails: env.ADMIN_EMAILS?.split(","),
+      officialEditionEmail: runtime.officialEditionEmail,
       demoVideoYoutubeId: env.DEMO_VIDEO_YOUTUBE_ID,
       osmPoi: {
         overpassApiUrl: providerEnv.OVERPASS_API_URL,

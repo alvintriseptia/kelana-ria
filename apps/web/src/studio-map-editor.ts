@@ -1,9 +1,9 @@
 import { openedZoneRing, studioZoneShapes, type StudioZonePreview } from "./studio-zone-editor";
 import { BOUNDARY_NUDGE_STEP, MAX_BOUNDARY_VERTICES, midpointOf, roundCoord, type StudioBoundaryPreview } from "./studio-boundary-editor";
 import * as maplibregl from "maplibre-gl";
-import { MAX_CLAIM_ZONE_POLYGONS, type GeoCoordinate, type MapConfig, type StudioPoiCandidate } from "@kelana-ria/contracts";
+import { isClaimTeamRulebook, MAX_CLAIM_ZONE_POLYGONS, type GeoCoordinate, type MapConfig, type StudioPoiCandidate } from "@kelana-ria/contracts";
 import { absolutizeMapUrl, absolutizeStyleSpec, circlePolygon, mapAttributionMarkup, mapProviderUnavailable, sameOriginMapRequest } from "./board-map";
-import type { StudioVersionRecord } from "./studio-types";
+import type { StudioLibraryRecord } from "./studio-types";
 import { isClaimStudioPack } from "./studio-types";
 
 export type StudioMapMode = "select" | "add" | "move" | "boundary" | "zone";
@@ -24,7 +24,7 @@ export type StudioTransitPin = {
 export type StudioMapEditorOptions = {
   container: HTMLElement;
   config: MapConfig;
-  record: StudioVersionRecord;
+  record: StudioLibraryRecord;
   mode: StudioMapMode;
   editable?: boolean;
   selectedTarget: { kind: "start" | "station" | "poi" | "landmark"; id: string } | null;
@@ -80,7 +80,7 @@ export type StudioMapEditorHandle = {
 };
 
 function buildRadiusFeatures(
-  record: StudioVersionRecord,
+  record: StudioLibraryRecord,
   selectedTarget: StudioMapEditorOptions["selectedTarget"],
   overrideCoord?: GeoCoordinate,
 ) {
@@ -89,20 +89,20 @@ function buildRadiusFeatures(
   if (selectedTarget) {
     if (selectedTarget.kind === "start") {
       radiusCenter = overrideCoord ?? record.snapshot.startPoint;
-      radiusMeters = isClaimStudioPack(record.pack)
+      radiusMeters = isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack)
         ? record.pack.geography.checkInRadiusMeters
         : record.pack.geography.hidingZoneRadiusMeters;
     } else if (selectedTarget.kind === "station") {
       const st = record.snapshot.stations.find((s) => s.id === selectedTarget.id);
       if (st) {
         radiusCenter = overrideCoord ?? st;
-        radiusMeters = isClaimStudioPack(record.pack) ? 100 : record.pack.geography.hidingZoneRadiusMeters;
+        radiusMeters = isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack) ? 100 : record.pack.geography.hidingZoneRadiusMeters;
       }
-    } else if (selectedTarget.kind === "landmark" && isClaimStudioPack(record.pack)) {
+    } else if (selectedTarget.kind === "landmark" && (isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack))) {
       const lm = record.pack.geography.landmarks.find((l) => l.id === selectedTarget.id);
       if (lm) {
         radiusCenter = overrideCoord ?? lm;
-        radiusMeters = record.pack.geography.checkInRadiusMeters;
+        radiusMeters = ("interactionRadiusMeters" in lm ? lm.interactionRadiusMeters : undefined) ?? record.pack.geography.checkInRadiusMeters;
       }
     }
   }
@@ -142,7 +142,7 @@ function buildBoundaryFeatures(points: readonly GeoCoordinate[], editing: boolea
 }
 
 function buildGeoJson(
-  record: StudioVersionRecord,
+  record: StudioLibraryRecord,
   selectedTarget: StudioMapEditorOptions["selectedTarget"],
   transitStations: StudioTransitPin[] = [],
   boundaryPreview?: StudioBoundaryPreview,
@@ -169,7 +169,7 @@ function buildGeoJson(
   return { boundaryFeatures, radiusFeatures, transitFeatures };
 }
 
-function zoneFeatures(record: StudioVersionRecord, selected?: string | null, preview?: StudioZonePreview): GeoJSON.Feature[] {
+function zoneFeatures(record: StudioLibraryRecord, selected?: string | null, preview?: StudioZonePreview): GeoJSON.Feature[] {
   if (!isClaimStudioPack(record.pack)) return [];
   const features: GeoJSON.Feature[] = [];
   function add(zoneId: string, points: GeoCoordinate[], draft: boolean) {
@@ -319,14 +319,19 @@ function syncStudioPinClasses(el: HTMLElement, prev: string[], next: string[]): 
   return next;
 }
 
-function computeStudioBounds(record: StudioVersionRecord): maplibregl.LngLatBounds {
+function computeStudioBounds(record: StudioLibraryRecord): maplibregl.LngLatBounds {
   const bounds = new maplibregl.LngLatBounds();
-  bounds.extend([record.snapshot.startPoint.longitude, record.snapshot.startPoint.latitude]);
-  if (isClaimStudioPack(record.pack)) {
+  const start = record.snapshot.startPoint;
+  if (start.id || !isClaimTeamRulebook(record.pack)) bounds.extend([start.longitude, start.latitude]);
+  if (isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack)) {
     for (const lm of record.pack.geography.landmarks) bounds.extend([lm.longitude, lm.latitude]);
   } else {
     for (const st of record.snapshot.stations) bounds.extend([st.longitude, st.latitude]);
   }
+  if (bounds.isEmpty()) {
+    for (const point of record.snapshot.boundaryPolygon) bounds.extend([point.longitude, point.latitude]);
+  }
+  if (bounds.isEmpty()) bounds.extend([106.827, -6.175]);
   return bounds;
 }
 
@@ -639,7 +644,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       label: string;
       classes: string[];
       target: StudioTarget;
-    }[] = [
+    }[] = current.record.snapshot.startPoint.id || !isClaimTeamRulebook(current.record.pack) ? [
       {
         key: `start:${current.record.snapshot.startPoint.id}`,
         coord: current.record.snapshot.startPoint,
@@ -647,16 +652,17 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
         classes: ["board-map-pin-start"],
         target: { kind: "start", id: current.record.snapshot.startPoint.id },
       },
-    ];
+    ] : [];
 
-    if (isClaimStudioPack(current.record.pack)) {
-      const zoneLabelById = new Map(current.record.pack.geography.zones.map((z) => [z.id, z.label]));
-      current.record.pack.geography.landmarks.forEach((lm, idx) => {
-        const zl = zoneLabelById.get(lm.zoneId) ?? lm.zoneId;
+    const pack = current.record.pack;
+    if (isClaimStudioPack(pack) || isClaimTeamRulebook(pack)) {
+      const zoneLabelById = isClaimStudioPack(pack) ? new Map(pack.geography.zones.map((z) => [z.id, z.label])) : undefined;
+      pack.geography.landmarks.forEach((lm, idx) => {
+        const zone = "zoneId" in lm ? zoneLabelById?.get(lm.zoneId) ?? lm.zoneId : undefined;
         desired.push({
           key: `landmark:${lm.id}`,
           coord: lm,
-          label: `${idx + 1} · [${zl}] ${lm.name}`,
+          label: `${idx + 1} · ${zone ? `[${zone}] ` : ""}${lm.name}`,
           classes: [],
           target: { kind: "landmark", id: lm.id },
         });
@@ -773,7 +779,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       map = new maplibregl.Map({
         container: canvasHost,
         style,
-        center: [current.record.snapshot.startPoint.longitude, current.record.snapshot.startPoint.latitude],
+        center: computeStudioBounds(current.record).getCenter(),
         zoom: 12.5,
         attributionControl: false,
         transformRequest: sameOriginMapRequest,

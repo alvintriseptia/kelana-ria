@@ -59,7 +59,13 @@ const post = (url, body, extra = {}) => request(url + "/api/rulebooks", {
 test("local/test defaults, staging-only credentials, and public launch requirements are explicit", () => {
   assert.equal(readRuntimeConfig({}).mode, "local");
   assert.equal(readRuntimeConfig({ NODE_ENV: "development" }).allowSandboxAuthOtp, true);
-  assert.equal(readRuntimeConfig({ NODE_ENV: "test", ALLOW_HIDE_SEEK_QA: "1" }).allowHideSeekQa, true);
+  assert.equal(readRuntimeConfig({ NODE_ENV: "test" }).officialEditionEmail, undefined);
+  assert.equal(
+    readRuntimeConfig({ NODE_ENV: "test", OFFICIAL_EDITION_EMAIL: "Official@Kelana.test" }).officialEditionEmail,
+    "official@kelana.test",
+  );
+  assert.throws(() => readRuntimeConfig({ NODE_ENV: "test", OFFICIAL_EDITION_EMAIL: "a@kelana.test,b@kelana.test" }), /OFFICIAL_EDITION_EMAIL/);
+  assert.throws(() => readRuntimeConfig({ NODE_ENV: "test", OFFICIAL_EDITION_EMAIL: "not-an-email" }), /OFFICIAL_EDITION_EMAIL/);
   assert.equal(readRuntimeConfig({ ...stagingEnv, ALLOW_SANDBOX_AUTH_OTP: "true" }).allowSandboxAuthOtp, true);
   assert.equal(readRuntimeConfig({
     ...stagingEnv, KELANA_STAGING_MIDTRANS_SERVER_KEY: "SB-Mid-server-synthetic",
@@ -83,7 +89,8 @@ test("local/test defaults, staging-only credentials, and public launch requireme
   for (const [name, value] of [
     ["EMAIL_API_KEY", ""], ["KELANA_DATABASE_PATH", ":memory:"], ["KELANA_PUBLIC_ORIGIN", "http://play.example.test"],
     ["KELANA_TRUSTED_PROXY_IP", "127.0.0.0/8"], ["SOLO_SECURE_COOKIE", "0"], ["PORT", "65536"],
-    ["ALLOW_SIMULATED_LOCATION", "1"], ["ALLOW_SANDBOX_AUTH_OTP", "true"], ["ALLOW_HIDE_SEEK_QA", "1"],
+    ["ALLOW_SIMULATED_LOCATION", "1"], ["ALLOW_SANDBOX_AUTH_OTP", "true"],
+    ["OFFICIAL_EDITION_EMAIL", "a@example.test,b@example.test"],
     ["ALLOW_RULEBOOK_SANDBOX_CHECKOUT", "1"], ["ALLOW_OFFICIAL_PREVIEW", "1"],
     ["MIDTRANS_SERVER_KEY", "SB-Mid-server-synthetic"], ["OSM_POI_MODE", "fixture"],
     ["CLOUDFLARE_API_TOKEN", "unpaired-synthetic-token"],
@@ -217,22 +224,12 @@ test("staging catalog offers both bundled Claim editions and can start their tea
   }
 });
 
-test("public runtime retains supported play, issues Secure cookies, and denies private fixture and checkout routes", async () => {
+test("public runtime retains supported play, issues Secure cookies, denies unauthenticated private routes, and isolates Studio playtest", async () => {
   const folder = await mkdtemp(join(tmpdir(), "kelana-public-"));
   const databasePath = join(folder, "game.sqlite");
-  let fixture;
   let server;
   try {
-    fixture = await listen({ databasePath, allowHideSeekQa: true });
-    const pack = { packId: "official-jakarta-compact-seek", version: 3, mode: "group" };
-    const qa = await post(fixture.url, { type: "create-free-room", ...pack, qa: true });
-    const qaRecord = await qa.json();
-    assert.ok(qa.ok, JSON.stringify(qaRecord));
-    const qaCookie = qa.headers.get("set-cookie").split(";")[0];
-    await fixture.close();
-    fixture = undefined;
-
-    const config = readRuntimeConfig({ ...publicEnv, KELANA_DATABASE_PATH: databasePath });
+    const config = readRuntimeConfig({ ...publicEnv, KELANA_DATABASE_PATH: databasePath, OFFICIAL_EDITION_EMAIL: "official@example.test" });
     bindRuntimeDatabase(databasePath, "public");
     assert.throws(() => createSoloServer({ runtimeMode: "public" }), /public server options/);
     let deliveredCode;
@@ -241,7 +238,14 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
         deliveredCode = JSON.parse(init.body).text.match(/\b\d{6}\b/)?.[0];
         return Response.json({ id: "fixture-receipt" });
       } });
-    server = await listen({ databasePath, runtimeMode: "public", httpsProxy: config.proxy, secureCookie: config.secureCookie, emailAdapter });
+    server = await listen({
+      databasePath,
+      runtimeMode: "public",
+      httpsProxy: config.proxy,
+      secureCookie: config.secureCookie,
+      emailAdapter,
+      officialEditionEmail: config.officialEditionEmail,
+    });
     assert.equal((await request(server.url + "/api/health")).status, 403);
     const health = await request(server.url + "/api/health", { headers });
     assert.equal(health.status, 200);
@@ -250,22 +254,19 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     assert.equal(data.allowSimulatedLocation, false);
     assert.doesNotMatch(JSON.stringify(data), /synthetic-email-token|game@example.test|game\.sqlite|proxy/);
 
-    const catalog = await request(server.url + "/api/rulebooks/catalog", { headers: { ...headers, Cookie: qaCookie } });
+    const pack = { packId: "official-jakarta-compact-seek", version: 3, mode: "group" };
+    const catalog = await request(server.url + "/api/rulebooks/catalog", { headers });
     assert.equal(catalog.status, 200);
     const listed = await catalog.json();
-    assert.ok(!listed.activeRooms.some((room) => room.roomCode === qaRecord.roomCode));
     assert.ok(!listed.editions.some(edition => edition.format === "claim-the-city"));
 
-    const room = await post(server.url, { type: "create-free-room", ...pack }, headers);
-    assert.equal(room.status, 200, await room.text());
-    assert.match(room.headers.get("set-cookie"), /; Secure/);
+    assert.equal((await post(server.url, { type: "create-free-room", ...pack }, headers)).status, 401);
     for (const path of [
-      "/api/rulebooks/rooms/" + qaRecord.roomCode,
       "/api/rulebooks/claim-team/tabletop/rediscover-blok-m/1/events",
       "/api/rulebooks/claim-team/sandbox/rediscover-blok-m/1/events",
       "/api/rulebooks/claim-team/rediscover-blok-m/1/submit",
     ]) {
-      assert.equal((await request(server.url + path, { headers: { ...headers, Cookie: qaCookie } })).status, 404);
+      assert.equal((await request(server.url + path, { headers })).status, 404);
     }
     for (const body of [
       { type: "create-claim-team-lobby", packId: "rediscover-blok-m", version: 1, roomMode: "competitive-tabletop" },
@@ -273,11 +274,9 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
       { type: "read-claim-playtest-report", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox" },
       { type: "claim-sandbox-control", packId: "rediscover-blok-m", version: 1, roomMode: "sandbox",
         actionId: "public-pause", action: { type: "pause" } },
-      { type: "join-room", roomCode: qaRecord.roomCode, name: "QA" },
     ]) assert.equal((await post(server.url, body, headers)).status, 404);
-    for (const body of [
-      { type: "create-free-room", ...pack, qa: true }, { type: "start-draft-playtest", ...pack },
-    ]) assert.equal((await post(server.url, body, headers)).status, 403);
+    assert.equal((await post(server.url, { type: "create-free-room", ...pack, qa: true }, headers)).status, 403);
+    assert.equal((await post(server.url, { type: "start-draft-playtest", ...pack }, headers)).status, 401);
     assert.equal((await request(server.url + "/api/rulebooks/midtrans-notification", { method: "POST", headers })).status, 403);
     assert.equal(deliveredCode, undefined);
 
@@ -285,7 +284,7 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
       method: "POST", headers: { ...headers, "X-Forwarded-For": "192.0.2.31", "Content-Type": "application/json", ...extra },
       body: JSON.stringify(body),
     });
-    const challenge = await auth("request-otp", { email: "public-user@example.test" });
+    const challenge = await auth("request-otp", { email: "official@example.test" });
     assert.equal(challenge.status, 200);
     const issued = await challenge.json();
     assert.equal(issued.sandboxCode, undefined);
@@ -296,13 +295,34 @@ test("public runtime retains supported play, issues Secure cookies, and denies p
     const sessionCookie = verified.headers.get("set-cookie");
     for (const property of [/Path=\/api/, /HttpOnly/, /SameSite=Lax/, /; Secure/]) assert.match(sessionCookie, property);
     const cookie = sessionCookie.split(";", 1)[0];
+
+    const room = await post(server.url, { type: "create-free-room", ...pack }, { ...headers, Cookie: cookie });
+    const { roomCode, error } = await room.json();
+    assert.equal(room.status, 200, error);
+    const invite = await request(server.url + `/api/rulebooks/rooms/${roomCode}/invite`, { headers });
+    assert.equal(invite.status, 200);
+    assert.match(invite.headers.get("set-cookie"), /; Secure/);
+
+    // Authenticated Official Edition Manager can run isolated Studio Playtest in public mode without leaking into public catalog.
+    const playtest = await post(server.url, {
+      type: "start-draft-playtest",
+      packId: pack.packId,
+      version: pack.version,
+      playtestMode: "sandbox",
+      speed: 2,
+    }, { ...headers, Cookie: cookie });
+    assert.equal(playtest.status, 200);
+    const playtestBody = await playtest.json();
+    assert.ok(playtestBody.roomCode);
+    const afterCatalog = await (await request(server.url + "/api/rulebooks/catalog", { headers: { ...headers, Cookie: cookie } })).json();
+    assert.ok(!afterCatalog.activeRooms.some((r) => r.roomCode === playtestBody.roomCode));
+
     const logout = await auth("logout", {}, { Cookie: cookie });
     assert.match(logout.headers.get("set-cookie"), /Max-Age=0; Secure/);
     const me = await request(server.url + "/api/auth/me", { headers: { ...headers, Cookie: cookie } });
     assert.equal((await me.json()).authenticated, false);
   } finally {
     await server?.close();
-    await fixture?.close();
     await rm(folder, { recursive: true, force: true });
   }
 });

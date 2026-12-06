@@ -31,6 +31,7 @@ const server = createSoloServer({
   allowRulebookSandboxCheckout: true,
   allowSandboxAuthOtp: true,
   adminEmails: [adminEmail],
+  officialEditionEmail: "official@kelana.test",
   osmPoi: { mode: "fixture" },
 });
 
@@ -663,8 +664,8 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await openInspection(seek);
     await seek.getByRole("heading", { name: "Lokasi", exact: true }).waitFor();
     await checkAdminPhoneLayout(admin, console, "Hide & Seek inspection");
-    await seek.getByRole("button", { name: "Uji Coba (Admin QA)", exact: true }).tap();
-    assert.match(await admin.getByTestId("draft-playtest-badge").innerText(), /Uji Draf/);
+    await seek.getByRole("button", { name: "Uji Coba (Peninjau)", exact: true }).tap();
+    assert.match(await admin.getByTestId("draft-playtest-badge").innerText(), /Sandbox/);
     await admin.locator("#sg-qa-location").waitFor();
     await admin.getByRole("link", { name: "← Kembali ke Panel Admin", exact: true }).tap();
     await admin.getByRole("heading", { name: "Panel Admin", exact: true }).waitFor();
@@ -683,7 +684,7 @@ async function exerciseAdminConsole(creator, creatorContext) {
     await checkAdminPhoneLayout(admin, console, "Claim inspection");
     await admin.setViewportSize({ width: 320, height: 640 });
     await assertClaimPlaytestUnavailable(admin, "start-admin-playtest", () =>
-      claim.getByRole("button", { name: "Uji Coba (Admin QA)", exact: true }).tap());
+      claim.getByRole("button", { name: "Uji Coba (Peninjau)", exact: true }).tap());
     await assertNoHorizontalOverflow(admin, "Claim admin playtest rejection at 320×640");
 
     await format("hide-and-seek").tap();
@@ -825,7 +826,7 @@ try {
   await emptyOnboarding.waitFor();
   assert.equal(await page.locator('[data-testid="studio-empty-steps"] li').count(), 4, "Studio empty state must show 4 steps");
   assert.equal(await page.locator('[data-testid="studio-empty-steps"] svg').count(), 4, "Studio empty state steps must include step icons");
-  await page.getByTestId("studio-quickstart-claim").waitFor();
+  await page.getByTestId("studio-quickstart-claim").getByText("Draf tim · Sandbox dan Uji Lapangan", { exact: true }).waitFor();
   await page.getByTestId("studio-quickstart-seek").waitFor();
   await assertNoHorizontalOverflow(page, "Studio Home empty onboarding at 390x844");
   await page.setViewportSize({ width: 320, height: 640 });
@@ -1240,7 +1241,7 @@ try {
   // #148: Run a private Hide & Seek draft playtest through the first playing phase and return to Studio.
   await page.getByTestId("studio-playtest-btn").click();
   await page.getByTestId("draft-playtest-badge").waitFor();
-  assert.match(await page.getByTestId("draft-playtest-badge").innerText(), /Uji Draf/);
+  assert.match(await page.getByTestId("draft-playtest-badge").innerText(), /Sandbox/);
   await page.locator("#sg-qa-location").waitFor();
   await assertNoHorizontalOverflow(page, "Hide & Seek draft playtest room at 390x844");
   await page.setViewportSize({ width: 320, height: 640 });
@@ -1272,13 +1273,18 @@ try {
     await tester.close();
   }
   await page.getByTestId("back-to-studio-btn").click();
-  await page.locator("#ed-meta-title").waitFor();
+  await page.locator('#st-stepper-slot [data-step="4"][aria-current="step"]').waitFor();
 
-  // 2. Claim the City empty official template guard + synthetic draft authoring, validation, and interactive previews.
+  // 2. Claim the City Blok M template (without obsolete dummy templates) + synthetic draft authoring, validation, and interactive previews.
   await page.click('button[data-studio-view="home"]');
   await startDraft(page, "claim-the-city");
   await page.getByRole("heading", { name: "Mulai Draf Tim Claim the City", exact: true }).waitFor();
-  assert.equal(await page.locator("#st-template").count(), 0, "Obsolete official Claim templates must not appear in Studio");
+  const claimTemplateValues = await page.locator("#st-template option").evaluateAll(options => options.map(opt => opt.value));
+  assert.ok(claimTemplateValues.includes("demo-blok-m-claim"), `Expected demo-blok-m-claim template, got ${JSON.stringify(claimTemplateValues)}`);
+  assert.ok(
+    !claimTemplateValues.includes("official-jakarta-compact-claim") && !claimTemplateValues.includes("official-jakarta-wide-claim"),
+    `Obsolete official Claim templates must not appear in Studio: ${JSON.stringify(claimTemplateValues)}`,
+  );
   const claimFixture = buildSyntheticLegacyClaimFixture({
     packId: claimId, title: "Studio QA Claim Pack", byline: "Kreator Studio", priceIdr: 0, withZonePolygons: true,
   });
@@ -1717,6 +1723,9 @@ try {
   await page.getByTestId("studio-map-fallback").waitFor();
   assert.ok(blockedStudioTiles > tilesBeforeFallback);
   await exercisePoiCurator(page, "seek", { fallback: true });
+  await page.unroute("**/api/map/config");
+  await page.unroute("**/qa-blocked-compact-style");
+  await page.unroute("**/qa-compact-tiles/**");
 
   const otherCreator = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
@@ -1746,6 +1755,74 @@ try {
   await exerciseAiStudio(page, adminStorageState);
   await page.goto(`${baseUrl}${studioUrl}`);
   await startDraft(page, "claim-the-city");
+  await page.getByLabel("Judul Paket").fill("Claim Starter QA");
+  await page.getByLabel("Nama Kreator").fill("Kreator QA");
+  await page.getByLabel("Kota / Wilayah").fill("Jakarta");
+  await page.getByRole("button", { name: "Buat draf Claim" }).click();
+  const teamSteps = page.getByRole("navigation", { name: "Tahap penyusunan paket" });
+  const goToTeamStep = number => teamSteps.locator(`[data-step="${number}"]`).click();
+  await teamSteps.waitFor();
+  assert.equal(await teamSteps.getByRole("button").count(), 4);
+  const starterUrl = page.url();
+  await goToTeamStep(4);
+  await page.getByRole("button", { name: "Periksa Draf" }).click();
+  await page.locator('[data-jump-path="snapshot.boundaryPolygon"]').click();
+  await page.waitForFunction(() => document.activeElement?.id === "st-team-boundary");
+  await goToTeamStep(1);
+  await page.getByLabel("Judul Paket").fill("Claim Starter QA Revisi");
+  const failure = async route => {
+    if (route.request().method() === "POST" && route.request().postDataJSON()?.intent === "studio-edit") {
+      await route.fulfill({ status: 503, json: { error: "fixture-unavailable" } });
+    } else await route.fallback();
+  };
+  await page.route("**/api/rulebooks", failure);
+  await goToTeamStep(2);
+  await page.locator('[data-save-state="failed"]').waitFor();
+  assert.equal(await page.getByLabel("Judul Paket").inputValue(), "Claim Starter QA Revisi");
+  await page.unroute("**/api/rulebooks", failure);
+  await goToTeamStep(2);
+  const teamMap = page.getByTestId("studio-claim-map").locator("canvas");
+  await teamMap.waitFor();
+  const teamCanvas = await teamMap.elementHandle();
+  for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 },
+    { width: 768, height: 1024 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await assertNoHorizontalOverflow(page, `Claim map editor ${viewport.width}×${viewport.height}`);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByLabel("Nama titik mulai").fill("Gerbang Uji");
+  async function setNumber(field, value) {
+    await field.fill(String(value));
+    await field.press("Tab");
+  }
+  await setNumber(page.getByLabel("Lintang", { exact: true }), -6.2);
+  await setNumber(page.getByLabel("Bujur", { exact: true }), 106.8);
+  await page.getByLabel("Catatan akses").fill("Pintu depan");
+  for (const [index, [lat, lng]] of [[-6.21, 106.79], [-6.19, 106.79], [-6.19, 106.81], [-6.21, 106.81]].entries()) {
+    await page.getByRole("button", { name: "Tambah sudut", exact: true }).click();
+    const vertex = page.getByRole("group", { name: `Sudut ${index + 1}`, exact: true });
+    await setNumber(vertex.getByLabel("Lintang"), lat);
+    await setNumber(vertex.getByLabel("Bujur"), lng);
+  }
+  await page.getByRole("button", { name: "Tambah landmark", exact: true }).click();
+  await page.getByLabel("Nama landmark").fill("Galeri Uji");
+  await page.getByLabel("Catatan akses").fill("Akses umum");
+  await page.getByLabel("Jam buka").fill("09.00–17.00");
+  await goToTeamStep(3);
+  assert.equal(await teamCanvas.evaluate(canvas => canvas.isConnected), true);
+  await page.getByRole("button", { name: "Tambah tantangan" }).click();
+  await page.getByLabel("Jenis langkah").selectOption("photo_proof");
+  await page.getByLabel("Instruksi").fill("Foto pintu galeri dari area publik.");
+  await goToTeamStep(4);
+  await page.getByRole("button", { name: "Periksa Draf" }).click();
+  await page.locator("[data-validation-feedback]").getByText("Draf siap diuji.", { exact: true }).waitFor();
+  await page.getByTestId("studio-claim-playtest").getByRole("button", { name: "Buka Sandbox" }).click();
+  await page.waitForURL(/play=claim-sandbox/);
+  await page.goto(starterUrl);
+  assert.equal(await page.getByLabel("Judul Paket").inputValue(), "Claim Starter QA Revisi");
+
+  await page.goto(`${baseUrl}${studioUrl}`);
+  await startDraft(page, "claim-the-city");
   await page.getByTestId("studio-more-menu").locator("summary").click();
   await page.getByRole("menuitem", { name: "Impor JSON" }).click();
   const bundle = claimTeamDraft();
@@ -1759,10 +1836,9 @@ try {
   const teamDraftPanel = page.getByTestId("studio-claim-team-draft");
   await teamDraftPanel.waitFor();
   await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
-  const teamDraftText = await teamDraftPanel.innerText();
-  assert.match(teamDraftText, /Kapten mewakili tim/);
-  assert.match(teamDraftText, /tanpa zona/i);
-  assert.match(teamDraftText, /Dek 60 kartu/);
+  assert.equal(await teamSteps.getByRole("button").count(), 4);
+  await goToTeamStep(3);
+  assert.equal(await page.getByLabel("Paket kartu").inputValue(), "standard");
   assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
   await assertCleanUiCopy(page, "Studio team draft 390x844");
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 640 }]) {
@@ -1773,7 +1849,7 @@ try {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.screenshot({ path: path.join(results, "studio-claim-team-draft-1280.png") });
 
-  // E11b: Community owner imports free team draft; community editor can inspect/export without tabletop staging controls.
+  // E11b: Community owner imports paid team draft; community editor can edit content with readonly price and no tabletop staging controls.
   const commSlug = "studio-claim-team-comm";
   const commCreate = await page.request.post(`${baseUrl}/api/rulebooks/communities`, {
     data: { type: "create", slug: commSlug, name: "Tim Komunitas QA", description: "Uji draf tim.", isPublic: false },
@@ -1785,27 +1861,24 @@ try {
   assert.equal(commInvite.status(), 200);
   const commToken = (await commInvite.json()).invite.token;
   const commBundle = claimTeamDraft("pack-comm-team-qa");
-  commBundle.pack.meta.priceIdr = 0;
+  commBundle.pack.meta.priceIdr = 30_000;
   await page.goto(`${baseUrl}${studioUrl}&studio=import&format=claim-the-city`, { waitUntil: "networkidle" });
   const importOwner = page.getByLabel("Pemilik draf");
   await importOwner.selectOption(commSlug);
-  const paidBundle = structuredClone(commBundle);
-  paidBundle.pack.meta.priceIdr = 30_000;
   await page.getByLabel("Pilih Berkas JSON").setInputFiles({
     name: "paid-team-draft.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(paidBundle)),
+    buffer: Buffer.from(JSON.stringify(commBundle)),
   });
   await page.getByRole("status").filter({ hasText: "Berkas paid-team-draft.json dimuat" }).waitFor();
   assert.equal(await importOwner.inputValue(), commSlug, "Loading a file preserves the selected community");
   await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
-  await page.getByRole("alert").filter({ hasText: "Edisi komunitas saat ini hanya tersedia gratis" }).waitFor();
-  assert.equal(await importOwner.inputValue(), commSlug, "Validation failure preserves the selected community");
-  await page.locator("#st-json-text").fill(JSON.stringify(commBundle));
-  await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
   await page.getByTestId("studio-claim-team-draft").waitFor();
-  assert.match(await page.getByTestId("studio-claim-team-draft").innerText(), /Komunitas Tim Komunitas QA/);
+  assert.match(await page.locator(".studio-context").innerText(), /Tim Komunitas QA/);
+  assert.equal(await page.locator("#ed-meta-price").inputValue(), "30000");
+  await goToTeamStep(4);
   assert.equal(await page.locator("[data-studio-tabletop]").count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Ajukan untuk Tinjauan" }).count(), 1);
 
   const editorCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
   try {
@@ -1817,15 +1890,197 @@ try {
     assert.equal(acceptRes.status(), 200);
     await editorPage.goto(`${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=pack-comm-team-qa&version=1`, { waitUntil: "networkidle" });
     await editorPage.getByTestId("studio-claim-team-draft").waitFor();
+    assert.equal(await editorPage.getByLabel("Judul Paket").isEditable(), true);
+    assert.equal(await editorPage.locator("#ed-meta-price").evaluate(el => el.readOnly), true, "Community editor must see price as readonly");
+    await editorPage.getByRole("navigation", { name: "Tahap penyusunan paket" }).locator('[data-step="4"]').click();
     await editorPage.getByTestId("studio-claim-editor-note").waitFor();
     assert.equal(await editorPage.locator("[data-studio-tabletop]").count(), 0, "Community editor must not see tabletop staging controls");
+    assert.equal(await editorPage.getByRole("button", { name: "Ajukan untuk Tinjauan" }).count(), 0, "Community editor must not see submit button");
     await assertNoHorizontalOverflow(editorPage, "Community editor team draft 390x844");
     await assertCleanUiCopy(editorPage, "Community editor team draft 390x844");
   } finally {
     await editorCtx.close();
   }
+  // Official Edition Manager end-to-end journey: Edisi Resmi section, Hide & Seek versioning + publish/pause/resume, and Claim v2 Tabletop/Sandbox workbench.
+  const officialCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    const officialPage = await officialCtx.newPage();
+    await signInQaContext(officialCtx, baseUrl, "official@kelana.test", "Pengelola Resmi");
+    await officialPage.goto(`${baseUrl}${studioUrl}`, { waitUntil: "networkidle" });
+    const officialSection = officialPage.getByTestId("studio-official-editions");
+    await officialSection.waitFor();
+    assert.match(await officialSection.innerText(), /Jakarta Selatan Starter/);
+    assert.match(await officialSection.innerText(), /Rediscover Blok M/);
+    await assertCleanUiCopy(officialPage, "Studio Official Home 390x844");
+    for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      await officialPage.setViewportSize(viewport);
+      await assertNoHorizontalOverflow(officialPage, `Studio Official Home ${viewport.width}x${viewport.height}`);
+    }
+    await officialPage.setViewportSize({ width: 390, height: 844 });
+    await officialPage.screenshot({ path: path.join(results, "studio-official-home-390.png") });
+    await officialPage.setViewportSize({ width: 1280, height: 800 });
+    await officialPage.screenshot({ path: path.join(results, "studio-official-home-1280.png") });
+    await officialPage.setViewportSize({ width: 390, height: 844 });
+
+    // Account modal displays Pengelola Edisi Resmi badge
+    await officialPage.locator('[data-auth-action="open-account"]').first().click();
+    await officialPage.getByTestId("auth-official-badge").waitFor();
+    await officialPage.keyboard.press("Escape");
+
+    // Open official Hide & Seek -> create v4 -> edit -> Step 4 direct publish, pause, resume
+    await officialSection.locator('button[data-draft^="official-jakarta-compact-seek@"]').first().click();
+    await officialPage.getByTestId("studio-official-badge").waitFor();
+    await officialPage.locator('button[data-action="clone-next-version"]').click();
+    await officialPage.locator("#ed-meta-price").waitFor();
+    assert.equal(await officialPage.locator("#ed-meta-price").inputValue(), "0");
+    assert.equal(await officialPage.locator("#ed-meta-price").getAttribute("readonly"), "");
+    await officialPage.locator('button[data-step="4"]').click();
+    await officialPage.getByTestId("studio-official-publish-card").waitFor();
+    await officialPage.getByTestId("studio-official-publish-btn").click();
+    const pubDialog = officialPage.getByTestId("official-lifecycle-dialog");
+    await pubDialog.waitFor();
+    await pubDialog.getByRole("button", { name: "Terbitkan Edisi Resmi", exact: true }).click();
+    await officialPage.getByText("Edisi Resmi diterbitkan ke katalog publik.", { exact: true }).waitFor();
+
+    await officialPage.getByTestId("studio-official-pause-btn").click();
+    await pubDialog.waitFor();
+    await pubDialog.locator("#studio-official-reason").fill("Pemeliharaan berkala QA");
+    await pubDialog.getByRole("button", { name: "Jeda Edisi Resmi", exact: true }).click();
+    await officialPage.getByText("Edisi Resmi dijeda dari katalog publik.", { exact: true }).waitFor();
+
+    await officialPage.getByTestId("studio-official-resume-btn").click();
+    await pubDialog.waitFor();
+    await pubDialog.getByRole("button", { name: "Aktifkan Kembali", exact: true }).click();
+    await officialPage.getByText("Edisi Resmi aktif kembali di katalog publik.", { exact: true }).waitFor();
+
+    // Both the official library shortcut and the draft deep link open the compact playtest.
+    const locked = claimTeamDraft("official-team-locked-qa");
+    locked.pack.meta.isOfficial = true;
+    locked.pack.geography.landmarks[0].fieldVerified = true;
+    locked.pack.geography.landmarks[0].challenge = {
+      timeLimitMs: 60_000, effortMinutes: 3, steps: [{ primitive: "photo_proof", prompt: "Foto pintu dari jalan umum." }],
+    };
+    const saveLocked = await officialPage.request.post(`${baseUrl}/api/rulebooks`, {
+      data: { type: "save-draft", ...locked, rehashSnapshot: true, isOfficial: true },
+    });
+    assert.ok(saveLocked.ok(), await saveLocked.text());
+    const lockedDraft = (await saveLocked.json()).record;
+    const publishLocked = await officialPage.request.post(`${baseUrl}/api/rulebooks`, {
+      data: { type: "publish-official-version", packId: lockedDraft.packId, version: lockedDraft.version },
+    });
+    assert.ok(publishLocked.ok(), await publishLocked.text());
+    await officialPage.goto(`${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=${lockedDraft.packId}&version=${lockedDraft.version}`);
+    await officialPage.getByLabel("Judul Paket").waitFor();
+    assert.equal(await officialPage.getByLabel("Judul Paket").isEditable(), false);
+    await officialPage.getByRole("button", { name: "Buat Versi Berikutnya (v2)" }).click();
+    await officialPage.waitForURL(/draft=official-team-locked-qa&version=2/);
+    assert.equal(await officialPage.getByLabel("Judul Paket").isEditable(), true);
+
+    const blokMStudio = `${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=official-rediscover-blok-m&version=1`;
+    const blokMPlaytest = `${blokMStudio}&step=4`;
+    await officialPage.goto(`${baseUrl}${studioUrl}`, { waitUntil: "networkidle" });
+    await officialPage.locator('[data-action="open-playtest"][data-pack="official-rediscover-blok-m"]').first().click();
+    await officialPage.getByTestId("studio-claim-team-draft").waitFor();
+    await officialPage.getByTestId("studio-official-claim-actions").waitFor();
+    const playtest = officialPage.getByTestId("studio-claim-playtest");
+    await playtest.waitFor();
+    await officialPage.waitForFunction(() => document.activeElement?.id === "st-claim-playtest-title");
+    await officialPage.goto(blokMStudio);
+    await officialPage.getByLabel("Judul Paket").waitFor();
+    await officialPage.getByLabel("Ringkasan Paket").fill("Jelajah landmark Blok M dalam uji privat.");
+    const officialSteps = officialPage.getByRole("navigation", { name: "Tahap penyusunan paket" });
+    assert.equal(await officialSteps.getByRole("button").count(), 4);
+    await officialSteps.locator('[data-step="2"]').click();
+    await officialPage.getByLabel("Nama titik mulai").waitFor();
+    await officialSteps.locator('[data-step="3"]').click();
+    await officialPage.getByLabel("Jenis langkah").first().waitFor();
+    await officialSteps.locator('[data-step="4"]').click();
+    await playtest.getByRole("button", { name: "Buka Sandbox" }).waitFor();
+    assert.equal(await playtest.getByText(/Uji Meja|Pengaturan uji|Kecepatan jam/).count(), 0);
+    assert.equal(await officialPage.getByLabel("ID akun kapten").count(), 0);
+    for (const viewport of [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+      await officialPage.setViewportSize(viewport);
+      await assertNoHorizontalOverflow(officialPage, `Official Claim playtest ${viewport.width}×${viewport.height}`);
+    }
+    await officialPage.setViewportSize({ width: 390, height: 844 });
+    await assertNoHorizontalOverflow(officialPage, "Official Claim v2 Workbench 390x844");
+    await assertCleanUiCopy(officialPage, "Official Claim v2 Workbench 390x844");
+    await officialPage.screenshot({ path: path.join(results, "studio-official-claim-workbench-390.png") });
+
+    await playtest.getByRole("button", { name: "Buka Uji Lapangan" }).press("Enter");
+    await officialPage.getByText("Ruang tunggu · Penyelenggara · Uji Lapangan").waitFor();
+    assert.equal(await officialPage.getByLabel("Kecepatan jam").count(), 0);
+    await officialPage.getByRole("link", { name: "Kembali ke Studio" }).click();
+    await officialPage.waitForURL(blokMPlaytest);
+    await playtest.getByRole("link", { name: "Lanjutkan Uji Lapangan" }).waitFor();
+    await playtest.getByRole("button", { name: "Buka Sandbox" }).click();
+    await officialPage.getByText("Ruang tunggu · Penyelenggara · Sandbox").waitFor();
+    await officialPage.getByLabel("Kecepatan jam").selectOption("4");
+    await officialPage.getByLabel("Kecepatan jam").locator('option:checked').filter({ hasText: "4×" }).waitFor({ state: "attached" });
+    const guestHref = officialPage.url();
+    assert.equal(new URL(guestHref).searchParams.get("play"), "claim-sandbox");
+    const guests = [];
+    try {
+      for (const label of ["Tim 1", "Tim 2"]) {
+        const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+        guests.push(context);
+        await context.addInitScript(() => {
+          window.claimGpsRequests = 0;
+          Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
+            value: () => { window.claimGpsRequests++; },
+          });
+        });
+        const guest = await context.newPage();
+        await guest.goto(guestHref);
+        await guest.getByLabel("Nama Pemain").fill(`Kapten ${label}`);
+        await guest.getByText(label, { exact: true }).click();
+        await guest.getByRole("button", { name: "Gabung Tim", exact: true }).click();
+        await guest.getByRole("button", { name: "Tim siap" }).click();
+        await guest.getByText("Kamu kapten", { exact: true }).waitFor();
+        await guest.reload();
+        await guest.getByText("Kamu kapten", { exact: true }).waitFor();
+      }
+      await officialPage.getByRole("button", { name: "Mulai pertandingan" }).click();
+      const firstGuest = guests[0].pages()[0];
+      await firstGuest.locator("[data-player-board]").getByText(/Sandbox · 4×/).waitFor();
+      const location = firstGuest.getByLabel("Lokasi virtual tim");
+      const changed = firstGuest.waitForResponse(response => response.request().method() === "POST" &&
+        response.request().postDataJSON()?.action?.type === "select-location");
+      await location.selectOption("bm-m-bloc");
+      assert.ok((await changed).ok());
+      await firstGuest.reload();
+      await firstGuest.locator("[data-player-board]").getByText(/Sandbox · 4×/).waitFor();
+      assert.equal(await location.inputValue(), "bm-m-bloc");
+      await firstGuest.getByRole("button", { name: /M Bloc Space/ }).first().click();
+      const virtualChallenge = firstGuest.getByRole("dialog", { name: "M Bloc Space" });
+      await virtualChallenge.getByRole("button", { name: "Mulai tantangan" }).click();
+      await virtualChallenge.getByRole("heading", { name: "Tantangan virtual" }).waitFor();
+      assert.equal(await firstGuest.evaluate(() => window.claimGpsRequests), 0);
+      assert.equal(await firstGuest.getByText("Kontrol fasilitator Sandbox", { exact: true }).count(), 0);
+      await assertNoHorizontalOverflow(firstGuest, "Sandbox challenge at 390×844");
+      await firstGuest.screenshot({ path: path.join(results, "claim-studio-sandbox-challenge-390.png") });
+
+      await officialPage.getByRole("link", { name: "Kembali ke Studio" }).click();
+      await officialPage.waitForURL(blokMPlaytest);
+      await playtest.getByText("Pertandingan berjalan", { exact: false }).waitFor();
+      await playtest.getByRole("link", { name: "Lanjutkan Sandbox" }).click();
+      await officialPage.getByText("Kontrol fasilitator Sandbox", { exact: true }).click();
+      await officialPage.getByRole("button", { name: "Jeda waktu", exact: true }).click();
+      await firstGuest.getByText("Waktu permainan dijeda", { exact: true }).waitFor({ state: "attached" });
+      await officialPage.getByLabel("Waktu maju (detik)").fill("7200");
+      await officialPage.getByRole("button", { name: "Majukan waktu" }).click();
+      await firstGuest.getByText("Hasil akhir · Sandbox", { exact: true }).waitFor();
+      await officialPage.getByRole("button", { name: "Riwayat", exact: true }).click();
+      await officialPage.getByText("Riwayat kontrol Sandbox (2)", { exact: true }).waitFor();
+    } finally {
+      for (const context of guests) await context.close();
+    }
+  } finally {
+    await officialCtx.close();
+  }
+
   await ctx.close();
-  console.log("qa:rulebook-studio passed (Studio lifecycle, OpenStreetMap curation and tile fallback, private playtests, mobile Admin moderation and access, Midtrans)");
+  console.log("qa:rulebook-studio passed (Studio lifecycle, Official Edition Manager, OpenStreetMap curation and tile fallback, private playtests, mobile Admin moderation and access, Midtrans)");
 } finally {
   await browser.close();
   await new Promise((resolve) => server.close(resolve));

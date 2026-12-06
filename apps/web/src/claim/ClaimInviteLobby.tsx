@@ -59,10 +59,11 @@ export function JoinClaimTeam({ teams, busy, act, accountName, focus, error, max
   </section>;
 }
 
-export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, pending, focusTeam, guideOpen, onCloseGuide, captainTransfer }: {
+export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, pending, focusTeam, guideOpen, onCloseGuide, captainTransfer, linkOnly }: {
   lobby: NamedLobby; info: ClaimTeamRoomInfo; busy: boolean; act: Act; accountName?: string;
   error?: { action: string; message: string }; pending?: string; focusTeam?: boolean;
   guideOpen: boolean; onCloseGuide: () => void; captainTransfer: (teamId: string) => ComponentChildren;
+  linkOnly?: boolean;
 }) {
   const { invite, teams, isOrganizer } = lobby;
   const [copiedCode, setCopiedCode] = useState(false);
@@ -156,7 +157,7 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, p
       own: team === own, status: team.ready ? "Siap" : `${team.memberCount} pemain, belum siap`,
     }))} onOpen={id => { setExpandedTeam(id); setSheet("teams"); }} />
     {isOrganizer && <LobbyInviteSheet id="claim-invite-sheet" open={sheet === "invite"} onClose={() => setSheet(undefined)}
-      roomCode={invite.code} inviteUrl={url} showInviteUrl={false} copiedCode={copiedCode} copiedLink={copiedLink}
+      roomCode={invite.code} inviteUrl={url} showRoomCode={!linkOnly} showInviteUrl={false} copiedCode={copiedCode} copiedLink={copiedLink}
         onCopyCode={() => void copy(invite.code, setCopiedCode)}
         onShareInvite={async () => {
           if (typeof navigator.share === "function") {
@@ -168,7 +169,7 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, p
       {shareError && <label>Tautan undangan<input readOnly value={url} onFocus={event => event.currentTarget.select()} /></label>}
     </LobbyInviteSheet>}
     <LobbySheet id="claim-teams-sheet" title="Tim di Ruang" open={sheet === "teams"} onClose={() => setSheet(undefined)}
-      headerAction={isOrganizer && <button type="button" class="secondary lobby-icon-btn claim-lobby-add-team"
+      headerAction={isOrganizer && !invite.fixedTeams && <button type="button" class="secondary lobby-icon-btn claim-lobby-add-team"
         aria-label="Tambah Tim" title="Tambah Tim" aria-describedby={atTeamLimit ? "claim-team-limit" : undefined}
         disabled={busy || atTeamLimit || Boolean(nameDraft)} onClick={event => beginNameEdit(event.currentTarget)}>+</button>}>
       {nameEditor && !nameEditor.draft.teamId && <AddTeamEditor {...nameEditor} />}
@@ -183,7 +184,7 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, p
           nameEditor={nameDraft?.teamId === team.teamId ? nameEditor : undefined}
           captainTransfer={captainTransfer(team.teamId)} />)}
       </ul>
-      {isOrganizer && atTeamLimit && <p id="claim-team-limit" role="status">Batas {invite.maxTeams} tim tercapai.</p>}
+      {isOrganizer && !invite.fixedTeams && atTeamLimit && <p id="claim-team-limit" role="status">Batas {invite.maxTeams} tim tercapai.</p>}
       {error && !joinError && !startError && (!nameError || (draft?.teamId && !nameTeam)) &&
         <p class="player-lobby-error" role="alert">{error.message}</p>}
     </LobbySheet>
@@ -214,14 +215,28 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, p
     </LobbyNextAction>
     {isOrganizer && <button type="button" class="player-lobby-text-button" aria-haspopup="dialog" aria-controls="claim-invite-sheet"
       onClick={() => setSheet("invite")}>Undang</button>}
+    {linkOnly && info.mode === "sandbox" && (isOrganizer ? <label class="claim-lobby-clock-speed">
+      Kecepatan jam
+      <select value={String(info.speed)} disabled={busy} onChange={event => {
+        const speed = Number(event.currentTarget.value);
+        event.currentTarget.value = String(info.speed);
+        void act("set-claim-sandbox-speed", { speed });
+      }}>
+        <option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+    </label> : <p role="status">Kecepatan jam {info.speed}×</p>)}
 
     <LobbySheet id="claim-guide-sheet" title="Panduan" open={guideOpen} onClose={onCloseGuide}>
       <p>{info.ownershipPolicy === "first-claim"
         ? "Kuasai landmark terbanyak. Klaim pertama bersifat permanen. Jika seri, tim berbagi kemenangan."
         : "Kuasai landmark terbanyak. Penemuan unik menjadi penentu jika seri."}</p>
-      {info.briefing && <p>Tim boleh berangkat dari lokasi masing-masing. Waktu berjalan selama {info.briefing.durationMs / 3_600_000} jam sejak pertandingan dimulai.</p>}
-      {info.startName && <p>Titik kumpul {info.startName}.</p>}
-      <p>Cek akses, jam buka, dan tarif perjalanan. Berhenti di tempat aman sebelum memakai ponsel. Kapten menggunakan GPS saat bermain.</p>
+      {info.mode !== "real-gps" ? <p>{info.locationMode === "selected-landmark"
+        ? "Kapten memilih lokasi virtual tim."
+        : "Kapten memilih rute dan memulai tantangan virtual."} Kecepatan jam {info.speed}×.</p> : <>
+        {info.briefing && <p>Tim boleh berangkat dari lokasi masing-masing. Waktu berjalan selama {info.briefing.durationMs / 3_600_000} jam sejak pertandingan dimulai.</p>}
+        {info.startName && <p>Titik kumpul {info.startName}.</p>}
+        <p>Cek akses, jam buka, dan tarif perjalanan. Berhenti di tempat aman sebelum memakai ponsel. Kapten menggunakan GPS saat bermain.</p>
+      </>}
     </LobbySheet>
   </>;
 }
@@ -306,7 +321,7 @@ function TeamRow({ lobby, team, name, emblem, roster, busy, act, selected, expan
         </section>}
         {own && ready && lobby.isCaptain && <button type="button" class="secondary" disabled={busy}
           onClick={() => void act("set-claim-team-ready", { ready: false })}>Batalkan kesiapan</button>}
-        {isOrganizer && team.memberCount === 0 && <button type="button" class="secondary" disabled={busy}
+        {isOrganizer && !invite.fixedTeams && team.memberCount === 0 && <button type="button" class="secondary" disabled={busy}
           onClick={() => void act("remove-claim-invite-team", { teamId: team.teamId })}>Hapus tim kosong</button>}
       </div>}
     </div>}

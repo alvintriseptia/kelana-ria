@@ -44,8 +44,13 @@ export type StudioEarningsRecord = {
   packId: string;
   version: number;
   title: string;
+  byline?: string;
+  communitySlug?: string;
+  communityName?: string;
   grossAmountIdr: number;
+  platformFeeIdr?: number;
   creatorShareIdr: number;
+  settledAt?: number;
 };
 
 export type StudioValidationState = {
@@ -54,6 +59,6 @@ export type StudioValidationState = {
   warnings?: RulebookValidationIssue[];
 };
 
-export function isClaimStudioPack(pack: StudioPack): pack is ClaimRulebookPack {
-  return pack.meta.format === "claim-the-city";
+export function isClaimStudioPack(pack: StudioLibraryRecord["pack"]): pack is ClaimRulebookPack {
+  return pack.meta.format === "claim-the-city" && !isClaimTeamRulebook(pack);
 }

@@ -527,6 +527,13 @@ export type ClaimTeamRules = {
 
 export type ClaimTabletopSpeed = 1 | 2 | 4;
 export type ClaimTeamRoomMode = "real-gps" | "competitive-tabletop" | "sandbox";
+export type ClaimPlaytestMode = Exclude<ClaimTeamRoomMode, "real-gps">;
+export type ClaimStudioPlaytestRoom = {
+  playtestRoom: string;
+  roomMode: ClaimTeamRoomMode;
+  speed: ClaimTabletopSpeed;
+  phase: "lobby" | "active" | "finished";
+};
 export type ClaimSandboxAction =
   | { type: "pause" }
   | { type: "resume" }
@@ -561,6 +568,7 @@ export type ClaimTeamRoomInfo = {
   startName?: string;
   ownershipPolicy?: ClaimTeamOwnershipPolicy;
   briefing?: { startPolicy: "dispersed"; durationMs: number };
+  locationMode?: "selected-landmark";
 } & (
   | { mode: "real-gps"; speed: 1 }
   | { mode: "competitive-tabletop"; speed: ClaimTabletopSpeed; virtualGameplayAvailable: boolean; coreOnly: true }
@@ -617,6 +625,11 @@ export type ClaimRoomInvitation = {
   maxTeamSize?: number;
 };
 
+export type ClaimPlaytestInvitation = Omit<ClaimRoomInvitation, "publicRoom"> & {
+  playtestRoom: string;
+  roomMode: ClaimTeamRoomMode;
+};
+
 export type ClaimTeamLobbyView = {
   packId: string;
   version: number;
@@ -632,6 +645,7 @@ export type ClaimTeamLobbyView = {
     minTeamSize: number;
     maxTeams?: number;
     maxTeamSize?: number;
+    fixedTeams?: true;
     playerId: string | null;
     names: Record<string, string>;
   };

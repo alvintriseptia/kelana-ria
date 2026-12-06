@@ -13,6 +13,7 @@ import type {
   ClaimTeamRoomInfo,
   ClaimTeamRoomMode,
   ClaimTeamRulebookPack,
+  ClaimStudioPlaytestRoom,
   ClaimTabletopMap,
   ClaimTabletopSpeed,
   GeoSnapshot,
@@ -21,7 +22,7 @@ import type {
 import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lobby.js";
 import { isClaimTeamCardType } from "./claim-team-tactical-deck.js";
 import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
-import { validateClaimTeamRulebook } from "./claim-team-validator.js";
+import { validateClaimStudioReadiness, validateClaimTeamRulebook } from "./claim-team-validator.js";
 import { freezeTabletopManifest, isTabletopSpeed, type FrozenTabletopManifest } from "./claim-tabletop-manifest.js";
 import { createTabletopTravel, type TabletopTravelState } from "./claim-tabletop-travel.js";
 import { claimPlaytestReport } from "./claim-playtest-report.js";
@@ -32,7 +33,7 @@ import {
 } from "./claim-invite-lobby.js";
 
 type Edition = { pack: ClaimTeamRulebookPack; snapshot: GeoSnapshot };
-type RoomKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string };
+type RoomKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string; playtestRoom?: string };
 type DraftAccess = Edition & { organizer: boolean };
 type Credential = string | { account?: string; guest?: string };
 type Tabletop = {
@@ -42,6 +43,7 @@ type Tabletop = {
   startedAt?: number;
   travel?: TabletopTravelState;
   sampleOrder?: number;
+  locationMode?: "selected-landmark";
 };
 type Sandbox = {
   clock?: { gameAt: number; wallAt: number; paused: boolean };
@@ -69,8 +71,9 @@ const accept = <T extends object>(fields: T) => ({ ok: true as const, ...fields 
 function reject(error: string, status: 400 | 401 | 403 | 409 | 503 = 400) {
   return { ok: false as const, status, error };
 }
-const roomKey = ({ packId, version, roomMode, publicRoom }: RoomKey) => JSON.stringify(
-  publicRoom ? [packId, version, "public", publicRoom]
+const roomKey = ({ packId, version, roomMode, publicRoom, playtestRoom }: RoomKey) => JSON.stringify(
+  playtestRoom ? [packId, version, "playtest", roomMode, playtestRoom]
+    : publicRoom ? [packId, version, "public", publicRoom]
     : roomMode && roomMode !== "real-gps" ? [packId, version, roomMode] : [packId, version],
 );
 const activityTypes = new Set(["match", "team", "challenge", "ownership", "movement", "tactical"]);
@@ -93,6 +96,7 @@ function roomInfo(state: Snapshot): ClaimTeamRoomInfo {
   const info: ClaimTeamRoomInfo = state.tabletop
     ? { mode: state.sandbox ? "sandbox" : "competitive-tabletop", speed: state.tabletop.speed, virtualGameplayAvailable: true, coreOnly: true }
     : { mode: "real-gps", speed: 1 };
+  if (state.tabletop?.locationMode) info.locationMode = state.tabletop.locationMode;
   if (state.organizerId !== undefined) {
     info.title = state.pack.meta.title;
     if (state.pack.session.startPolicy !== "dispersed") info.startName = state.snapshot.startPoint.name;
@@ -159,6 +163,7 @@ const tabletopActionFields: Record<string, readonly string[]> = {
   "activate-filtering-card": filteringFields,
   "resolve-reward": rewardFields,
   travel: ["landmarkId", "actionId"],
+  "select-location": ["landmarkId", "actionId"],
   "cancel-travel": ["actionId"],
   start: ["landmarkId", "actionId"],
   abandon: ["attemptId"],
@@ -168,7 +173,7 @@ const tabletopActionFields: Record<string, readonly string[]> = {
 };
 
 export function createClaimTeamRoomStore({
-  db, transact, onCommit, now, hasAccount, onRecovered, onTickFailure, onStorageError, accessDraft, publicEdition, allowBundledRooms,
+  db, transact, onCommit, now, hasAccount, onRecovered, onTickFailure, onStorageError, accessDraft, publicEdition, allowBundledRooms, allowStagingMatchFinish,
 }: {
   db: DatabaseSync;
   transact: <T>(fn: () => T) => T;
@@ -179,8 +184,9 @@ export function createClaimTeamRoomStore({
   onTickFailure?: (error: unknown) => void;
   onStorageError?: (error: unknown) => void;
   accessDraft: (key: RoomKey, credential: string) => DraftAccess | undefined;
-  publicEdition: (key: RoomKey) => (Edition & { bundledOnly?: true; invitePolicy?: "flexible" | "edition-capacity" }) | undefined;
+  publicEdition: (key: RoomKey, credential?: string) => (Edition & { bundledOnly?: true; invitePolicy?: "flexible" | "edition-capacity" }) | undefined;
   allowBundledRooms?: boolean;
+  allowStagingMatchFinish?: boolean;
 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS claim_team_rooms (
@@ -227,6 +233,9 @@ export function createClaimTeamRoomStore({
   const get = db.prepare("SELECT room_key, payload, revision, observed_at FROM claim_team_rooms WHERE room_key = ?");
   const publicRooms = db.prepare(`SELECT room_key, payload, revision, observed_at FROM claim_team_rooms
     WHERE json_extract(room_key, '$[2]') = 'public' ORDER BY observed_at DESC`);
+  const draftPlaytests = db.prepare(`SELECT room_key, payload, revision, observed_at FROM claim_team_rooms
+    WHERE json_extract(room_key, '$[2]') = 'playtest' AND json_extract(room_key, '$[0]') = ?
+      AND json_extract(room_key, '$[1]') = ? ORDER BY rowid DESC`);
   const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
   const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
   const save = db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = ?, observed_at = ?, active = ? WHERE room_key = ?");
@@ -339,7 +348,9 @@ export function createClaimTeamRoomStore({
         ...(fieldMap && { district, accessNotes, publicHours }),
       })),
     } : undefined;
-    const travel = state.tabletop && map && createTabletopTravel(state.tabletop.manifest, map, state.tabletop.travel, record);
+    const travel = state.tabletop && map && createTabletopTravel(
+      state.tabletop.manifest, map, state.tabletop.travel, record, state.tabletop.locationMode === "selected-landmark",
+    );
     const tabletop = state.tabletop;
     const virtual = travel && tabletop && {
       ...travel,
@@ -462,6 +473,66 @@ export function createClaimTeamRoomStore({
     return row && openInvite(row, JSON.parse(row.payload) as Snapshot, credential);
   }
 
+  function playtestSetup(key: RoomKey, organizerId: string) {
+    let activeRoom: ClaimStudioPlaytestRoom | undefined;
+    let latestCompletedRoom: ClaimStudioPlaytestRoom | undefined;
+    for (const row of draftPlaytests.all(key.packId, key.version) as RoomRow[]) {
+      const [, , , roomMode, playtestRoom] = JSON.parse(row.room_key) as [string, number, string, ClaimTeamRoomMode, string];
+      if (roomMode !== key.roomMode) continue;
+      const state = JSON.parse(row.payload) as Snapshot;
+      if (state.organizerId !== organizerId || roomInfo(state).mode !== roomMode) continue;
+      if (state.match && !state.match.finalResult) open(row, state).persist();
+      const phase = state.match ? state.match.finalResult ? "finished" : "active" : "lobby";
+      const summary = { playtestRoom, roomMode, speed: roomInfo(state).speed, phase } satisfies ClaimStudioPlaytestRoom;
+      if (phase === "finished") latestCompletedRoom ??= summary;
+      else activeRoom ??= summary;
+      if (activeRoom && latestCompletedRoom) break;
+    }
+    const oldRow = load(roomKey(key));
+    const oldState = oldRow ? JSON.parse(oldRow.payload) as Snapshot : undefined;
+    const legacyRoom = oldState && roomInfo(oldState).mode === key.roomMode &&
+      (key.roomMode !== "real-gps" || oldState.pack.session.startPolicy === "dispersed");
+    return { activeRoom, latestCompletedRoom, legacyRoom };
+  }
+
+  function studioPlaytest(credential: string, key: RoomKey, input: Record<string, unknown>) {
+    const { packId, version, roomMode } = key;
+    const organizerId = accountId(credential);
+    if (!organizerId || !hasAccount(organizerId)) return unavailable;
+    if (!roomMode || (input.type !== "read-claim-playtest-setup" && roomMode === "competitive-tabletop")) {
+      return reject("invalid-request");
+    }
+    return transact(() => {
+      const draft = accessDraft(key, credential);
+      if (!draft?.organizer) return unavailable;
+      const setup = playtestSetup(key, organizerId);
+      if (input.type === "read-claim-playtest-setup") return accept(setup);
+      if ("speed" in input || "teamCount" in input) return reject("invalid-request");
+      if (setup.activeRoom) return accept({ room: setup.activeRoom });
+      const validation = validateClaimStudioReadiness(draft.pack, draft.snapshot);
+      if (!validation.ok) return { ...reject("validation-failed"), validation };
+      const playtestRoom = randomBytes(16).toString("hex");
+      const sandbox = roomMode === "sandbox";
+      const rules = rosterRules(draft.pack, sandbox);
+      const invite = createClaimInviteLobby(playtestRoom, 2, {
+        maxTeams: sandbox ? Math.min(3, rules.maxTeams) : rules.maxTeams, maxTeamSize: rules.maxTeamSize,
+      });
+      const state: Snapshot = {
+        schema: 1, pack: draft.pack, snapshot: draft.snapshot, organizerId, invite,
+        lobby: [], match: null, history: [],
+        ...(sandbox && {
+          tabletop: {
+            speed: 1, seed: randomBytes(16).toString("hex"), locationMode: "selected-landmark",
+            manifest: { starts: [], routes: [], challenges: [] },
+          },
+          sandbox: { audit: [] },
+        }),
+      };
+      insert.run(roomKey({ ...key, playtestRoom }), JSON.stringify(state), now());
+      return accept({ room: { playtestRoom, roomMode, speed: 1, phase: "lobby" } satisfies ClaimStudioPlaytestRoom });
+    });
+  }
+
   type OpenRoom = ReturnType<typeof open>;
   function matchView(match: Match, actor: string, room: OpenRoom, organizer: boolean) {
     const team = match.view(actor);
@@ -484,7 +555,7 @@ export function createClaimTeamRoomStore({
     const { actionId } = input;
     const action = parseSandboxAction(input.action);
     if (!sandbox?.clock || !room.travel || !sandboxId(actionId) || !action ||
-        Object.keys(input).some(field => !["packId", "version", "roomMode", "type", "actionId", "action"].includes(field))) {
+        Object.keys(input).some(field => !["packId", "version", "roomMode", "playtestRoom", "type", "actionId", "action"].includes(field))) {
       return reject("invalid-request");
     }
     const existing = sandbox.audit.find(entry => entry.actionId === actionId);
@@ -628,12 +699,14 @@ export function createClaimTeamRoomStore({
     if (type === "activate-second-chance") return mutationReply(secondChanceActivation(match, actor, input));
     if (type === "activate-recycle") return mutationReply(recycleActivation(match, actor, input));
     if (type === "activate-filtering-card") return mutationReply(filteringActivation(match, actor, input));
-    if (type === "travel" || type === "cancel-travel") {
+    if (type === "travel" || type === "cancel-travel" || type === "select-location") {
+      const direct = room.state.tabletop?.locationMode === "selected-landmark";
+      if (direct !== (type === "select-location")) return reject("invalid-request");
       if (team.ended) return reject("game-ended");
-      if (typeof actionId !== "string" || (type === "travel" && typeof landmarkId !== "string") || !room.travel) {
+      if (typeof actionId !== "string" || (type !== "cancel-travel" && typeof landmarkId !== "string") || !room.travel) {
         return reject("invalid-request");
       }
-      const destination = type === "travel" && typeof landmarkId === "string" ? landmarkId : null;
+      const destination = typeof landmarkId === "string" ? landmarkId : null;
       const error = room.travel.move(team.teamId, destination, actionId, team.now, Boolean(team.attempt || team.claimRight));
       return error ? reject(error) : accept({});
     }
@@ -706,6 +779,11 @@ export function createClaimTeamRoomStore({
 
   function roomAccess(key: RoomKey, credential: Credential, state?: Snapshot) {
     const account = accountCredential(credential);
+    if (key.playtestRoom) {
+      if (!state?.organizerId || !state.invite || roomInfo(state).mode !== key.roomMode) return;
+      const organizer = account === `user:${state.organizerId}` && accessDraft(key, account)?.organizer === true;
+      return { pack: state.pack, snapshot: state.snapshot, organizer };
+    }
     if (!key.publicRoom) return account ? accessDraft(key, account) : undefined;
     if (!state?.organizerId || (state.bundledOnly && !allowBundledRooms)) return;
     return { pack: state.pack, snapshot: state.snapshot, organizer: account === `user:${state.organizerId}` };
@@ -755,20 +833,29 @@ export function createClaimTeamRoomStore({
     const id = roomKey(key);
     const sandboxMode = key.roomMode === "sandbox";
     const virtual = sandboxMode || key.roomMode === "competitive-tabletop";
-    if (key.publicRoom && virtual) return unavailable;
+    if ((key.publicRoom && virtual) || (key.playtestRoom && key.publicRoom)) return unavailable;
     if (input.type === "claim-sandbox-control" && !sandboxMode) return reject("invalid-request");
     const creating = input.type === "create-claim-team-lobby";
+    const settingSpeed = input.type === "set-claim-sandbox-speed";
+    if (settingSpeed && (!key.playtestRoom || !sandboxMode || !isTabletopSpeed(input.speed))) return reject("invalid-request");
     if (["seed", "now", "clock", "startedAt", "durationMs", "outcome"].some(field => field in input) ||
-        ((!virtual || !creating) && ("speed" in input || "manifest" in input))) return reject("invalid-request");
+        ((!virtual || !creating) && ("manifest" in input || ("speed" in input && !settingSpeed)))) return reject("invalid-request");
     try {
       const first = transact(() => {
         const row = load(id);
         const stored = row ? JSON.parse(row.payload) as Snapshot : undefined;
         const access = roomAccess(key, credential, stored);
-        const edition = createPublic && !row ? publicEdition(key) : undefined;
+        const callerCred = typeof credential === "string" ? credential : credential.account;
+        const edition = createPublic && !row ? publicEdition(key, callerCred) : undefined;
         const draft = access ?? (edition ? { ...edition, organizer: true } : undefined);
         if (!draft) return unavailable;
         if (row && stored && input.type === "read-claim-invite") {
+          if (key.playtestRoom && stored.invite && !stored.match) {
+            return accept({ invitation: invitation(stored.invite, {
+              packId: key.packId, version: key.version, title: stored.pack.meta.title,
+              playtestRoom: key.playtestRoom, roomMode: roomInfo(stored).mode,
+            }) });
+          }
           const invite = openInvite(row, stored);
           return invite ? accept({ invitation: invite }) : unavailable;
         }
@@ -776,6 +863,7 @@ export function createClaimTeamRoomStore({
         if (!actor) return unavailable;
         const { organizer } = draft;
         if (input.type === "create-claim-team-lobby") {
+          if (key.playtestRoom) return unavailable;
           if (!organizer) return unavailable;
           if (key.publicRoom && !createPublic) return unavailable;
           if (row && stored && createPublic) {
@@ -832,8 +920,11 @@ export function createClaimTeamRoomStore({
           return accept({ report });
         }
         if (!row || !stored) return unavailable;
+        if (settingSpeed && !organizer) return reject("organizer-only", 403);
+        if (settingSpeed && stored.match) return reject("claim-team-match-started", 409);
         if (stored.invite && !stored.match) {
           const { invite, pack } = stored;
+          const rules = rosterRules(pack, virtual);
           const member = findInviteTeam(invite, actor);
           if (!organizer && !member && input.type !== "join-claim-invite") return unavailable;
           if (input.type === "close-claim-team-lobby") {
@@ -843,10 +934,16 @@ export function createClaimTeamRoomStore({
           }
           if (input.type === "start-claim-team-match") {
             if (!organizer) return reject("organizer-only", 403);
-            const roster = inviteMatchRoster(invite, pack.session);
+            const roster = inviteMatchRoster(invite, rules);
             if (!roster) return reject("teams-not-ready", 409);
             if (!pack.geography.landmarks.length || pack.geography.landmarks.some(point => !point.challenge)) {
               return reject("claim-team-challenges-required");
+            }
+            if (stored.tabletop?.locationMode === "selected-landmark") {
+              const landmarks = pack.geography.landmarks;
+              stored.tabletop.manifest.starts = roster.map(({ teamId }, index) => ({
+                teamId, landmarkId: landmarks[index % landmarks.length].id,
+              }));
             }
             stored.lobby = roster;
             const room = open(row, stored);
@@ -855,7 +952,10 @@ export function createClaimTeamRoomStore({
           }
           let revision = row.revision;
           if (input.type !== "read-claim-team-lobby") {
-            const error = editInviteLobby(invite, actor, organizer, pack.session, input);
+            if (settingSpeed && stored.tabletop && isTabletopSpeed(input.speed)) {
+              stored.tabletop.speed = input.speed;
+            }
+            const error = settingSpeed ? undefined : editInviteLobby(invite, actor, organizer, rules, input);
             if (error) return reject(error, error === "action-conflict" ? 409
               : ["organizer-only", "captain-only", "transfer-forbidden"].includes(error) ? 403 : 400);
             const payload = JSON.stringify(stored);
@@ -865,7 +965,7 @@ export function createClaimTeamRoomStore({
             }
           }
           return accept({ lobby: inviteLobbyView(invite, { packId: key.packId, version: key.version }, pack.meta.title,
-            pack.session, actor, organizer), started: false, room: roomInfo(stored), revision });
+            rules, actor, organizer), started: false, room: roomInfo(stored), revision });
         }
         if (stored.invite && input.type === "join-claim-invite") {
           if (stored.lobby.some(team => team.memberIds.includes(actor))) return accept({ started: true });
@@ -879,8 +979,8 @@ export function createClaimTeamRoomStore({
           case "read-claim-team-lobby": {
             const view = lobbyView(lobby, key, actor, organizer);
             reply = accept({ lobby: stored.invite && view ? inviteLobbyView(stored.invite, view, stored.pack.meta.title,
-              stored.pack.session, actor, organizer, view) : view,
-              ...(key.publicRoom || virtual || stored.pack.session.startPolicy === "dispersed" ? { started: Boolean(match) } : {}) });
+              rosterRules(stored.pack, virtual), actor, organizer, view) : view,
+              ...(key.publicRoom || key.playtestRoom || virtual || stored.pack.session.startPolicy === "dispersed" ? { started: Boolean(match) } : {}) });
             break;
           }
           case "set-claim-team-ready": {
@@ -988,6 +1088,15 @@ export function createClaimTeamRoomStore({
             if (!organizer) return reject("organizer-only", 403);
             reply = match ? applySandboxControl(room, match, actor, input) : reject("claim-team-match-not-started", 409);
             break;
+          case "finish-claim-team-match":
+            if (!allowStagingMatchFinish) return reject("staging-only", 403);
+            if (!organizer) return reject("organizer-only", 403);
+            if (!match) reply = reject("claim-team-match-not-started", 409);
+            else {
+              match.endEarly();
+              reply = accept(matchView(match, actor, room, organizer));
+            }
+            break;
           case "claim-team-match-action": {
             if (!match) {
               reply = reject("claim-team-match-not-started");
@@ -995,6 +1104,7 @@ export function createClaimTeamRoomStore({
             }
             if (virtual) {
               reply = actionInTabletop(match, room, actor, input.action);
+              if (key.playtestRoom && reply.ok && isRecord(input.action)) recordReceipt(room.state, actor, input.action.actionId);
               break;
             }
             const result = actionInMatch(match, actor, input.action);
@@ -1006,7 +1116,9 @@ export function createClaimTeamRoomStore({
             const committed = "attemptId" in result && "captainRevision" in result
               ? match.commitSubmission(actor, result) : result;
             reply = "status" in committed ? committed : mutationReply(committed);
-            if (key.publicRoom && reply.ok && isRecord(input.action)) recordReceipt(room.state, actor, input.action.actionId);
+            if ((key.publicRoom || key.playtestRoom) && reply.ok && isRecord(input.action)) {
+              recordReceipt(room.state, actor, input.action.actionId);
+            }
             break;
           }
           default:
@@ -1028,7 +1140,9 @@ export function createClaimTeamRoomStore({
         const room = open(row, state);
         if (!room.match) return unavailable;
         const result = room.match.commitSubmission(actor, prepared);
-        if (key.publicRoom && result.ok && isRecord(input.action)) recordReceipt(room.state, actor, input.action.actionId);
+        if ((key.publicRoom || key.playtestRoom) && result.ok && isRecord(input.action)) {
+          recordReceipt(room.state, actor, input.action.actionId);
+        }
         return { ...mutationReply(result), room: roomInfo(room.state), revision: room.persist() };
       });
     } catch (error) {
@@ -1062,7 +1176,10 @@ export function createClaimTeamRoomStore({
       actor, close,
       write(revision: number, state?: Snapshot) {
         if (account && !hasAccount(account)) return close();
-        if (!key.publicRoom) {
+        if (key.playtestRoom && !authorization.member && (!account || !accessDraft(key, `user:${account}`)?.organizer)) {
+          return close();
+        }
+        if (!key.publicRoom && !key.playtestRoom) {
           const draft = roomAccess(key, credential);
           if (!draft || (!draft.organizer && !authorization.member)) return close();
         }
@@ -1150,14 +1267,59 @@ export function createClaimTeamRoomStore({
     return team.captainId === actor ? accept({}) : reject("captain-only", 403);
   }
 
+  function summarizePublicRoomStats() {
+    const byPack = new Map<string, {
+      roomsCreated: number;
+      activeRooms: number;
+      completedMatches: number;
+      participants: number;
+      lastActivityAt: number | null;
+    }>();
+    const currentNow = now();
+    for (const row of publicRooms.iterate() as Iterable<RoomRow>) {
+      const [packId] = JSON.parse(row.room_key) as [string, number, string, string];
+      const state = JSON.parse(row.payload) as Snapshot;
+      const entry = byPack.get(packId) ?? {
+        roomsCreated: 0, activeRooms: 0, completedMatches: 0, participants: 0, lastActivityAt: null,
+      };
+      entry.roomsCreated += 1;
+      const matchEnded = Boolean(state.match && (state.match.finalResult || Math.max(currentNow, row.observed_at) >= state.match.deadline));
+      if (matchEnded) {
+        entry.completedMatches += 1;
+      } else {
+        entry.activeRooms += 1;
+      }
+      const memberCount = state.match
+        ? state.lobby.reduce((sum, team) => sum + team.memberIds.length, 0)
+        : state.invite
+          ? state.invite.teams.reduce((sum, team) => sum + team.players.length, 0)
+          : state.lobby.reduce((sum, team) => sum + team.memberIds.length, 0);
+      entry.participants += memberCount;
+      const activityAt = state.match?.finalResult?.endedAt ?? row.observed_at;
+      if (Number.isFinite(activityAt) && (entry.lastActivityAt === null || activityAt > entry.lastActivityAt)) {
+        entry.lastActivityAt = activityAt;
+      }
+      byPack.set(packId, entry);
+    }
+    return byPack;
+  }
+
   return {
-    action, subscribe, readPhoto, findInvitation, guestPhotoAccess, listActivePublicRooms,
+    action, studioPlaytest, subscribe, readPhoto, findInvitation, guestPhotoAccess, listActivePublicRooms, summarizePublicRoomStats,
     has: (key: RoomKey) => Boolean(load(roomKey(key))),
     hasStarted(key: RoomKey) {
       const row = load(roomKey(key));
       return row ? (JSON.parse(row.payload) as Snapshot).match !== null : false;
     },
     closeLobby: (key: RoomKey) => closeRoom(roomKey(key)),
+    hasStartedPlaytests(packId: string, version: number) {
+      return (draftPlaytests.all(packId, version) as RoomRow[]).some(row => (JSON.parse(row.payload) as Snapshot).match !== null);
+    },
+    closePlaytestLobbies(packId: string, version: number) {
+      for (const row of draftPlaytests.all(packId, version) as RoomRow[]) {
+        if (!(JSON.parse(row.payload) as Snapshot).match) closeRoom(row.room_key);
+      }
+    },
     close: () => clearInterval(timer),
   };
 }

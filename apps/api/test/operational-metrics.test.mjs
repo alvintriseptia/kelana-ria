@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createSoloServer } from "../dist/index.js";
+import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const token = "synthetic-operator-credential-for-rehearsal";
 const metricsPath = "/api/ops/metrics";
@@ -50,14 +51,15 @@ test("operational snapshots are opt-in, authenticated and aggregate request and 
 });
 
 test("Seek stream counters observe resume and close without inflating HTTP errors", async t => {
-  const origin = await start(t, { opsMetricsToken: token });
-  const room = await fetch(origin + "/api/rulebooks", {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ type: "create-free-room", packId: "official-jakarta-compact-seek", version: 3, mode: "group" }),
+  const origin = await start(t, { opsMetricsToken: token, allowSandboxAuthOtp: true });
+  const host = makeClient(origin);
+  const session = await signInWithSandboxOtp(host, "metrics-host@kelana.test");
+  const room = await host.post("/api/rulebooks", {
+    type: "create-free-room", packId: "official-jakarta-compact-seek", version: 3, mode: "group",
   });
   assert.equal(room.status, 200);
-  const cookie = room.headers.getSetCookie()[0].split(";")[0];
-  const { roomCode } = await room.json();
+  const cookie = session.setCookies[0].split(";")[0];
+  const { roomCode } = room.body;
   const streamUrl = origin + `/api/rulebooks/rooms/${roomCode}/events`;
   async function open(lastEventId) {
     const controller = new AbortController();

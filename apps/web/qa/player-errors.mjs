@@ -167,6 +167,7 @@ try {
   // A lost free-room response records the original request before retry returns the same lobby.
   const freeContext = await browser.newContext(phone);
   try {
+    await signInQaContext(freeContext, baseUrl, "errors-free-host@kelana.test");
     const page = await freeContext.newPage();
     await page.goto(catalogUrl(baseUrl));
     await openEdition(page, "hide-and-seek");
@@ -201,7 +202,7 @@ try {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     await play.click();
-    await page.getByTestId("lobby-invite-card").waitFor();
+    await page.getByRole("button", { name: "Undang", exact: true }).waitFor();
     assert.equal(requestIds.length, 2);
     assert.equal(requestIds[1], requestIds[0], "Retry reuses the pending request");
     assert.equal(new URL(page.url()).searchParams.get("room"), createdRoomCode);
@@ -274,7 +275,7 @@ try {
     await page.screenshot({ path: path.join(results, "errors-pending-payment.png"), fullPage: true });
 
     await page.getByRole("button", { name: "Simulasikan pembayaran berhasil" }).click();
-    await page.getByTestId("lobby-invite-card").waitFor();
+    await page.getByRole("button", { name: "Undang", exact: true }).waitFor();
     const roomCode = new URL(page.url()).searchParams.get("room");
     const roomUrl = `${rulebooks}/rooms/${roomCode}`;
     const readRoom = async () => {
@@ -323,7 +324,7 @@ try {
     assert.equal(await seeker.getByTestId("player-toast").count(), 0);
     await seeker.fill("#rb-join-code", roomCode);
     assert.equal((await roomPost(seeker, seeker.locator('button[data-action="join-room"]'))).status(), 200);
-    await seeker.getByTestId("lobby-invite-card").waitFor();
+    await seeker.getByRole("button", { name: "Undang", exact: true }).waitFor();
 
     const fixAt = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 10, timestamp: now });
     const act = (context, action) => post(context, {

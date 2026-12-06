@@ -15,6 +15,8 @@ const excludedTables = new Set([
   "claim_team_photos", "rulebook_room_photos", "studio_guide_docs", "studio_guide_chunks",
   "user_sessions", "auth_otp_challenges", "studio_platform_revision",
 ]);
+// Reviewed non-evidence binary tables: sanitized creator community logos/banners (EXIF-stripped WebP).
+const reviewedBinaryTables = new Set(["community_media"]);
 const virtualTables = new Set(["studio_platform_fts", "studio_guide_fts"]);
 const requiredTables = ["users", "rulebook_versions", "rulebook_live_rooms", "claim_team_rooms", "rulebook_orders"];
 const revisionPattern = /^[a-f0-9]{40}$/;
@@ -87,7 +89,9 @@ function copyDatabase(sourcePath, snapshotPath) {
       if (entry.type !== "table" || types.get(entry.name) !== "table" || excludedTables.has(entry.name)) continue;
       const name = sqlName(entry.name);
       const columns = db.prepare(`PRAGMA source.table_info(${name})`).all();
-      if (columns.some((column) => /\bBLOB\b/i.test(column.type))) fail("Unreviewed binary data in backup schema");
+      if (!reviewedBinaryTables.has(entry.name) && columns.some((column) => /\bBLOB\b/i.test(column.type))) {
+        fail("Unreviewed binary data in backup schema");
+      }
       db.exec(`INSERT INTO main.${name} SELECT * FROM source.${name}`);
     }
     const sequence = db.prepare("SELECT 1 FROM source.sqlite_schema WHERE name = 'sqlite_sequence'").get();

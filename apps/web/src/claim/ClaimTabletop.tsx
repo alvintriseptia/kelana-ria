@@ -3,12 +3,13 @@ import type { ComponentChildren, RefObject } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { animate } from "motion";
 import type {
-  AuthMeReply, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
+  AuthMeReply, ClaimPlaytestInvitation, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
   ClaimTeamChallengeResponse, ClaimTeamPhotoSummary, ClaimTeamRoomMode,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
+import { isSimulatedLocationAllowed, isStagingMatchFinishAllowed } from "../runtime-config";
 import { createGameFxController, GameFxOverlay } from "../game-fx-overlay";
 import { animatePop, motionAllowed, motionEaseOut } from "../game-motion";
 import { closeLobbyDialog, openConfirmDialog } from "../lobby-ui";
@@ -22,7 +23,7 @@ import { mountPreact } from "../ui/mount";
 import { RollingClock, RollingNumber } from "../ui/RollingNumber";
 import landmarkArt from "../assets/map-tokens/landmark.svg";
 import "../ui/game-frames.css";
-import { copyTabletopText, sendTabletop, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
+import { copyTabletopText, sendTabletop, submitClaimPlaytestAnswer, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
 import { CurseStatus } from "./TabletopCurseCards";
 import { cardNames } from "./TabletopCardFace";
 import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
@@ -47,7 +48,7 @@ type Room = {
   sandbox?: ClaimSandboxView;
 };
 type Act = (type: string, fields?: Record<string, unknown>) => Promise<boolean | undefined>;
-type FieldFeedback = { landmarkId?: string; attemptId?: string; message: string };
+type FieldFeedback = { type?: string; landmarkId?: string; attemptId?: string; message: string };
 
 const duration = (ms: number) => {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -59,30 +60,39 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const params = new URLSearchParams(location.search);
   const packId = params.get("pack") ?? "";
   const version = Number(params.get("version"));
-  const publicMode = params.get("play") === "claim-field";
-  const inviteMode = publicMode && params.get("invite") === "1";
+  const play = params.get("play");
+  const publicMode = play === "claim-field";
+  const playtestRoom = params.get("playtestRoom") ?? undefined;
+  const hasInvitedLobby = publicMode || playtestRoom !== undefined;
+  const inviteMode = playtestRoom !== undefined || (publicMode && params.get("invite") === "1");
   const publicRoom = publicMode ? params.get("claimRoom") ?? "" : undefined;
   if (!/^[\w-]{1,100}$/.test(packId) || !Number.isSafeInteger(version) || version <= 0 ||
-      (publicMode && !/^C-[a-f0-9]{32}$/.test(publicRoom ?? ""))) {
-    return mountPreact(root, () => publicMode
+      (publicMode && !/^C-[a-f0-9]{32}$/.test(publicRoom ?? "")) ||
+      (playtestRoom !== undefined && (!/^[a-f0-9]{32}$/.test(playtestRoom) ||
+        (play !== "claim-sandbox" && play !== "claim-tabletop" && play !== "claim-field-preview")))) {
+    return mountPreact(root, () => hasInvitedLobby
       ? <PlayerLobby format="claim-the-city" title="Undangan Ruang" context="Undangan">
         <p class="player-lobby-error" role="alert">Tautan undangan tidak lengkap. Periksa kembali tautan atau minta undangan baru dari penyelenggara.</p>
         <button class="secondary" type="button" onClick={onExit}>Kembali ke Arena</button>
       </PlayerLobby>
       : <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
   }
-  const sandboxMode = params.get("play") === "claim-sandbox";
-  const fieldMode = publicMode || params.get("play") === "claim-field-preview";
+  const sandboxMode = play === "claim-sandbox";
+  const fieldMode = publicMode || play === "claim-field-preview";
+  const newPlaytestLayout = Boolean(playtestRoom && (fieldMode || sandboxMode));
+  const playerLayout = publicMode || newPlaytestLayout;
+  const modeLabel = newPlaytestLayout ? sandboxMode ? "Sandbox" : "Uji Lapangan" : undefined;
   const title = publicMode ? "Claim the City" : fieldMode ? "Uji lapangan privat" : sandboxMode ? "Sandbox fasilitator" : "Competitive Tabletop";
   const roomMode: ClaimTeamRoomMode = fieldMode ? "real-gps" : sandboxMode ? "sandbox" : "competitive-tabletop";
-  const key = { packId, version, roomMode, publicRoom };
+  const key = { packId, version, roomMode, publicRoom, playtestRoom };
   const eventPath = fieldMode ? "" : sandboxMode ? "sandbox/" : "tabletop/";
-  const roomQuery = publicRoom ? `?claimRoom=${publicRoom}` : "";
+  const roomQuery = publicRoom ? `?claimRoom=${publicRoom}` : playtestRoom ? `?playtestRoom=${playtestRoom}` : "";
+  const studioHref = `/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${encodeURIComponent(packId)}&version=${version}&step=4`;
   const controller = new AbortController();
   const { signal: lifetime } = controller;
   const auth = signal<AuthMeReply | null>(null);
   const room = signal<Room | null>(null);
-  const invitation = signal<ClaimRoomInvitation | null>(null);
+  const invitation = signal<ClaimRoomInvitation | ClaimPlaytestInvitation | null>(null);
   const history = signal<ClaimTeamHistoryEvent[] | null>(null);
   const audit = signal<ClaimSandboxAuditEntry[] | null>(null);
   const busy = signal(false);
@@ -97,6 +107,38 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const accountCopied = signal(false);
   const connection = signal<RoomConnectionState>(navigator.onLine ? "connected" : "offline");
   const notice = signal("");
+  const simulatedLocationAllowed = signal(false);
+  const stagingFinishAllowed = signal(false);
+  const simulatedLocationId = signal<string>("device");
+  if (fieldMode) {
+    void isSimulatedLocationAllowed(lifetime).then(allowed => {
+      if (!lifetime.aborted) simulatedLocationAllowed.value = allowed;
+    });
+    if (publicMode) {
+      void isStagingMatchFinishAllowed(lifetime).then(allowed => {
+        if (!lifetime.aborted) stagingFinishAllowed.value = allowed;
+      });
+    }
+  }
+
+  async function resolveFieldFix() {
+    const selectedId = simulatedLocationAllowed.value ? simulatedLocationId.value : "device";
+    const map = room.value?.board?.map;
+    if (selectedId !== "device" && map) {
+      const point = selectedId === "start"
+        ? map.start
+        : map.landmarks.find(landmark => landmark.id === selectedId);
+      if (point) {
+        return {
+          latitude: point.latitude,
+          longitude: point.longitude,
+          accuracy: 8,
+          timestamp: Date.now(),
+        };
+      }
+    }
+    return getLocation();
+  }
   let uncertain: {
     type: string;
     signature: string;
@@ -114,8 +156,9 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const bridge = createRoomEventBridge({
     signal: lifetime,
     revisionStream: { field: "revision", url: () => `/api/rulebooks/claim-team/${eventPath}${packId}/${version}/events${roomQuery}` },
-    getActiveRoom: () => admitted && !room.value?.board?.match.ended ? { code: publicRoom ?? packId, stateRev: revision } : null,
-    isBusy: () => busy.value || (publicMode && cardBusy.value),
+    getActiveRoom: () => admitted && !room.value?.board?.match.ended
+      ? { code: publicRoom ?? playtestRoom ?? packId, stateRev: revision } : null,
+    isBusy: () => busy.value || (hasInvitedLobby && cardBusy.value),
     onSync: () => sync(),
     onConnectionChange: state => {
       if (state !== "connected") recovering = true;
@@ -126,7 +169,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
 
   function sync() {
     if (syncFlight) return syncFlight;
-    if ((!publicMode && !auth.value?.authenticated) || lifetime.aborted) return Promise.resolve();
+    if ((!hasInvitedLobby && !auth.value?.authenticated) || lifetime.aborted) return Promise.resolve();
     const epoch = accountEpoch;
     const recoveryEpoch = bridge.beginRead();
     const current = () => !lifetime.aborted && epoch === accountEpoch && recoveryEpoch === bridge.getRecoveryEpoch();
@@ -154,7 +197,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           return;
         }
         const { lobby, room: info, started } = reply.data;
-        if (fieldMode && !publicMode && !info.briefing) {
+        if (fieldMode && !hasInvitedLobby && !info.briefing) {
           admitted = false;
           room.value = null;
           error.value = "Tautan ini belum memiliki ruang uji lapangan dengan keberangkatan terpisah.";
@@ -262,12 +305,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     let action = fields.action as { actionId?: string; type?: string; landmarkId?: string; attemptId?: string; rightId?: string } | undefined;
     const cardAction = type === "claim-team-match-action" &&
       (action?.type === "resolve-reward" || action?.type?.startsWith("activate-"));
-    const fieldAction = publicMode && action && ["start", "submit", "abandon", "permanent-lock"].includes(action.type ?? "") ? action : undefined;
-    const rightId = publicMode && (action?.type === "wait" || action?.type === "leave-queue") ? action.rightId : undefined;
-    const reconcileAction = Boolean(publicMode && (action?.actionId || type === "start-claim-team-match"));
+    const fieldAction = playerLayout && action && ["start", "submit", "abandon", "permanent-lock", "select-location"].includes(action.type ?? "") ? action : undefined;
+    const rightId = playerLayout && (action?.type === "wait" || action?.type === "leave-queue") ? action.rightId : undefined;
+    const reconcileAction = Boolean(hasInvitedLobby && (action?.actionId || type === "start-claim-team-match"));
     if (connection.peek() !== "connected" && !type.startsWith("read-")) return;
     const pending = cardAction ? cardBusy : busy;
-    if (pending.value || (publicMode && !type.startsWith("read-") && (busy.value || cardBusy.value))) return;
+    if (pending.value || (hasInvitedLobby && !type.startsWith("read-") && (busy.value || cardBusy.value))) return;
     const signature = reconcileAction ? JSON.stringify([type, action?.type,
       action?.type === "submit" ? action.attemptId
         : action && Object.entries(action).filter(([key]) => key !== "actionId" && key !== "fix")]) : "";
@@ -288,13 +331,15 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     pending.value = true;
     const report = (message: string) => {
       if (fieldAction) {
-        fieldError.value = message ? { landmarkId: fieldAction.landmarkId, attemptId: fieldAction.attemptId, message } : undefined;
+        fieldError.value = message ? {
+          type: fieldAction.type, landmarkId: fieldAction.landmarkId, attemptId: fieldAction.attemptId, message,
+        } : undefined;
       } else if (rightId) queueError.value = message ? { rightId, message } : undefined;
-      else if (publicMode && cardAction) cardError.value = message;
+      else if (playerLayout && cardAction) cardError.value = message;
       else error.value = message;
     };
     report("");
-    const inPlayerLobby = publicMode && !room.value?.board;
+    const inPlayerLobby = hasInvitedLobby && !room.value?.board;
     if (inPlayerLobby) {
       pendingLobbyAction.value = type;
       lobbyErrorAction.value = type;
@@ -302,11 +347,13 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     try {
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (fieldMode && action?.type && requiresLocation.has(action.type)) {
-        const fix = await getLocation();
+        const fix = await resolveFieldFix();
         if (lifetime.aborted || epoch !== accountEpoch) return;
         fields = { ...fields, action: { ...action, fix } };
       }
-      const result = await sendTabletop(key, type, fields, lifetime);
+      const result = fieldMode && playtestRoom && action?.type === "submit"
+        ? await submitClaimPlaytestAnswer({ ...key, playtestRoom }, fields.action, lifetime)
+        : await sendTabletop(key, type, fields, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch) return;
       if (reconcileAction && (result.status === 408 || result.status >= 500)) {
         markUncertain();
@@ -363,6 +410,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       const reply = await sendTabletop(key, "read-claim-team-history", {}, lifetime);
       if (lifetime.aborted || epoch !== accountEpoch || !reply.ok || !reply.data.events) return false;
       history.value = reply.data.events;
+      audit.value = reply.data.sandboxAudit ?? null;
       return true;
     } catch {
       return false;
@@ -397,7 +445,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     let fix;
     let deviceError: string | undefined;
     try {
-      fix = await getLocation();
+      fix = await resolveFieldFix();
     } catch (cause) {
       deviceError = cause instanceof LocationError && cause.code === "gps-denied"
         ? "Izin lokasi ditolak. Aktifkan izin lokasi di browser, lalu periksa lokasi lagi."
@@ -422,14 +470,15 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const current = room.value;
     const invite = invitation.value;
     const teamNames = new Map(current?.lobby.teams.map(team => [team.teamId, team.name]));
-    const playerLobby = publicMode && !current?.board;
-    const playerBoard = publicMode && current?.board && !current.board.match.ended;
-    const fieldResult = fieldMode && current?.board?.match.ended;
+    const playerLobby = hasInvitedLobby && !current?.board;
+    const playerBoard = playerLayout && current?.board && !current.board.match.ended;
+    const sharedResult = (fieldMode || newPlaytestLayout) && current?.board?.match.ended;
     const playerTeam = current?.board?.scope === "team" ? current.board.match : undefined;
     const isOrganizer = current?.lobby.isOrganizer;
     const lobbyTitle = current?.lobby.invite?.title ?? current?.info.title ?? invite?.title ?? title;
     const recoveryState = connection.value;
-    const actionBusy = busy.value || (publicMode && cardBusy.value) || recoveryState !== "connected";
+    const actionBusy = busy.value || (hasInvitedLobby && cardBusy.value) || recoveryState !== "connected";
+    const returnToStudio = !publicMode && isOrganizer && <a class="secondary" href={studioHref}>Kembali ke Studio</a>;
     const action = lobbyErrorAction.value;
     const joinError = action === "join-claim-invite" ? error.value : undefined;
     const scopedError = playerLobby && ((invite || current?.lobby.invite) &&
@@ -449,7 +498,8 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         danger: true,
         onConfirm: async () => {
           if (await act(isOrganizer ? "close-claim-team-lobby" : "move-claim-invite-player", isOrganizer ? {} : { teamId: null })) {
-            onExit();
+            if (playtestRoom && isOrganizer) location.assign(studioHref);
+            else onExit();
           }
         },
       });
@@ -458,36 +508,54 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     const activeHeaderCurse = playerTeam?.curse.active && playerTeam.curse.active.expiresAt > playerTeam.now
       ? playerTeam.curse.active.cardType : undefined;
     const tabletopTitle = playerBoard ? lobbyTitle : current?.lobby.invite?.title ?? invite?.title ?? title;
+    const playtestContext = modeLabel ? ` · ${modeLabel}` : "";
     const tabletopContext = playerBoard
-      ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}`
+      ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}${playtestContext}${modeLabel && sandboxMode ? ` · ${current.info.speed}×` : ""}`
       : fieldMode ? "Claim the City · GPS kapten"
       : `Claim the City · Uji privat virtual${current ? ` · ${current.info.speed}×` : ""}`;
+    const canFinishStagingMatch = Boolean(
+      publicMode && isOrganizer && stagingFinishAllowed.value && current?.board && !current.board.match.ended,
+    );
+    function confirmFinishStagingMatch() {
+      openConfirmDialog({
+        title: "Akhiri pertandingan sekarang (Staging)?",
+        body: "Skor saat ini akan langsung dikunci, tantangan aktif ditutup, dan semua tim berpindah ke layar Hasil Akhir.",
+        confirmLabel: "Akhiri pertandingan",
+        danger: true,
+        onConfirm: async () => {
+          await act("finish-claim-team-match");
+        },
+      });
+    }
     const menu = <details class="tabletop-menu">
       <summary>Lainnya</summary>
       <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
+      {canFinishStagingMatch && <button type="button" class="secondary claim-staging-finish-btn" disabled={actionBusy}
+        data-testid="claim-staging-finish-btn" onClick={confirmFinishStagingMatch}>Akhiri pertandingan (Staging)</button>}
       <button type="button" class="secondary" onClick={onExit}>Keluar</button>
     </details>;
     const body = <>
-      {!playerLobby && !fieldResult && (current?.board
+      {!playerLobby && !sharedResult && (current?.board
         ? <header class="tabletop-header" data-curse={activeHeaderCurse}>
           <div><h1>{tabletopTitle}</h1><p>{tabletopContext}</p></div>
           {playerBoard && playerTeam && <span class="claim-player-role" data-augmented-ui="tl-clip br-clip border">{playerTeam.isCaptain ? "Kapten" : "Anggota"}</span>}
+          {returnToStudio}
           {menu}
         </header>
         : <>
-          <PageHeader title={tabletopTitle} actions={menu} />
+          <PageHeader title={tabletopTitle} actions={<>{returnToStudio}{menu}</>} />
           <p>{tabletopContext}</p>
         </>)}
-      {!fieldResult && <RoomRecoveryStatus state={recoveryState} notice={notice.value}
+      {!sharedResult && <RoomRecoveryStatus state={recoveryState} notice={notice.value}
         onRetry={() => { if (admitted) bridge.retry(); else void sync(); }} />}
-      {fieldResult && notice.value && <p role="status">{notice.value}</p>}
+      {sharedResult && notice.value && <p role="status">{notice.value}</p>}
       {error.value && !scopedError && <p class="tabletop-error" role="alert">{error.value}</p>}
       {!auth.value && <p role="status">Memeriksa akun…</p>}
-      {publicMode && auth.value && !current && !invite && !error.value && recoveryState === "connected" &&
+      {hasInvitedLobby && auth.value && !current && !invite && !error.value && recoveryState === "connected" &&
         <p role="status">Memeriksa kursi dan keadaan permainan…</p>}
       {invite && !current && <JoinClaimTeam teams={invite.teams} busy={busy.value} act={act}
         accountName={auth.value?.user?.displayName} maxTeamSize={invite.maxTeamSize} error={joinError} focus />}
-      {auth.value && !auth.value.authenticated && !current && !invite && <button type="button" class="primary"
+      {auth.value && !auth.value.authenticated && !current && !invite && (!hasInvitedLobby || error.value) && <button type="button" class="primary"
         onClick={() => openAuthModal({ reason: `Masuk dengan akun yang diundang ke ${title}.` })}>Masuk dengan Email</button>}
       {auth.value?.user && !current && !inviteMode && <section>
           <p>Bagikan ID akun ini secara privat kepada {publicMode ? "penyelenggara" : "kreator"} agar dapat dimasukkan ke tim.</p>
@@ -502,16 +570,21 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       </section>}
       {current && <ClaimTeamNames.Provider value={id => teamNames.get(id) ?? teamName(id)}>
         {current.board
-          ? <Board key={accountEpoch} room={current} board={current.board} act={act} publicMode={publicMode}
+          ? <Board key={accountEpoch} room={current} board={current.board} act={act} playerLayout={playerLayout} modeLabel={modeLabel}
             title={lobbyTitle} packId={packId} loadPostGameHistory={loadPostGameHistory}
-            loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync} onExit={onExit}
+            loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync}
+            returnToStudio={modeLabel && isOrganizer ? studioHref : undefined} onExit={onExit}
             verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
             fieldError={fieldError.value} queueError={queueError.value} cardError={cardError.value}
             recoveryNotice={notice.value} retryConnection={() => bridge.retry()}
+            simulatedLocationAllowed={fieldMode && simulatedLocationAllowed.value}
+            simulatedLocationId={simulatedLocationId.value}
+            onSimulatedLocationChange={id => { simulatedLocationId.value = id; }}
             connection={recoveryState} busy={actionBusy} cardBusy={cardBusy.value || recoveryState !== "connected"} events={history.value} audit={audit.value} />
           : current.lobby.invite
             ? <ClaimInviteLobby lobby={{ ...current.lobby, invite: current.lobby.invite }} info={current.info} busy={actionBusy}
               act={act} accountName={auth.value?.user?.displayName}
+              linkOnly={Boolean(playtestRoom)}
               pending={pendingLobbyAction.value} error={error.value ? { action, message: error.value } : undefined}
               guideOpen={guideOpen} onCloseGuide={() => setGuideOpen(false)}
               focusTeam={Boolean(current.lobby.teamId && current.lobby.teamId === focusTeam.value)}
@@ -523,12 +596,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     </>;
 
     return <div class="claim-tabletop" data-testid="claim-tabletop" data-player-lobby={playerLobby || undefined}
-      data-player-board={playerBoard || undefined} data-post-game={fieldResult || undefined}>
+      data-player-board={playerBoard || undefined} data-post-game={sharedResult || undefined}>
       {playerLobby ? <PlayerLobby title={lobbyTitle} packId={packId} format="claim-the-city" compact
-        context={invite && !current ? "Undangan · Pilih tim" :
+        context={invite && !current ? `${modeLabel ?? (playtestRoom ? "Uji virtual" : "Undangan")} · Pilih tim` :
           `Ruang tunggu${isOrganizer ? " · Penyelenggara" :
-            current?.lobby.teamId ? current.lobby.isCaptain ? " · Kapten" : " · Anggota" : ""}`}
-        actions={<details class="player-lobby-menu" onBlur={event => {
+            current?.lobby.teamId ? current.lobby.isCaptain ? " · Kapten" : " · Anggota" : ""}${playtestContext}`}
+        actions={<>{returnToStudio}<details class="player-lobby-menu" onBlur={event => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) event.currentTarget.open = false;
         }} onKeyDown={event => {
           if (event.key !== "Escape") return;
@@ -550,14 +623,14 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
               {isOrganizer ? "Tutup ruang" : current?.lobby.teamId ? "Keluar" : "Tutup"}
             </button>
           </div>
-        </details>}>{body}</PlayerLobby> : body}
+        </details></>}>{body}</PlayerLobby> : body}
     </div>;
   }
   const unmount = mountPreact(root, () => <TabletopRoom />);
   return () => {
     controller.abort();
     closeAuthModal();
-    if (publicMode) closeLobbyDialog();
+    if (hasInvitedLobby) closeLobbyDialog();
     unmount();
   };
 }
@@ -686,11 +759,12 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
   return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
 }
 
-function Board({ room, board, act, connection, busy, cardBusy, events, audit, publicMode, verifyAttempt, refreshTeam,
-  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit,
-  renewQueuePresence, fieldError, queueError, cardError, recoveryNotice, retryConnection }: {
+function Board({ room, board, act, connection, busy, cardBusy, events, audit, playerLayout, modeLabel, verifyAttempt, refreshTeam,
+  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit, returnToStudio,
+  renewQueuePresence, fieldError, queueError, cardError, recoveryNotice, retryConnection,
+  simulatedLocationAllowed, simulatedLocationId, onSimulatedLocationChange }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
-  audit: ClaimSandboxAuditEntry[] | null; publicMode: boolean;
+  audit: ClaimSandboxAuditEntry[] | null; playerLayout: boolean; modeLabel?: string;
   title: string;
   packId: string;
   loadPostGameHistory: () => Promise<boolean>;
@@ -699,6 +773,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   refresh: () => void;
   connection: RoomConnectionState;
   onExit: () => void;
+  returnToStudio?: string;
   verifyAttempt: (id: string) => Promise<boolean>;
   refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
   renewQueuePresence: QueuePresenceCheck;
@@ -707,15 +782,18 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   cardError: string;
   recoveryNotice?: string;
   retryConnection: () => void;
+  simulatedLocationAllowed: boolean;
+  simulatedLocationId: string;
+  onSimulatedLocationChange: (id: string) => void;
 }) {
   const { match, movement } = board;
   const teamName = useContext(ClaimTeamNames);
   const fieldMode = room.info.mode === "real-gps";
-  const playerBoard = publicMode && !match.ended;
+  const playerBoard = playerLayout && !match.ended;
   const firstClaim = match.ownershipPolicy === "first-claim";
   const paused = room.sandbox?.paused ?? false;
   const team = board.scope === "team" ? board.match : null;
-  const playerQueue = publicMode && !firstClaim;
+  const playerQueue = playerLayout && !firstClaim;
   const [tab, setTab] = useState<"map" | "score" | "cards">("map");
   const [mapUnavailable, setMapUnavailable] = useState(false);
   const [selection, select] = useState<{ id: string; trigger: HTMLElement | null; focusPlace: boolean }>();
@@ -791,6 +869,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     }
   }, [lockId, confirmingLock]);
   const route = movement?.destinations.find(route => route.landmarkId === selected);
+  const selectableLocation = room.info.locationMode === "selected-landmark";
   const travel = movement?.travel;
   const own = team && match.standings.find(item => item.teamId === team.teamId);
   const previousOwn = useRef(own);
@@ -948,10 +1027,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     showTab("map");
   }
 
-  async function checkIn(id: string) {
+  async function openChallenge(id: string, moveFirst = false) {
     setCheckingLandmark(id);
     try {
-      await action("start", { landmarkId: id });
+      await action(moveFirst ? "select-location" : "start", { landmarkId: id });
     } finally {
       setCheckingLandmark(undefined);
     }
@@ -968,8 +1047,15 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     const expired = now >= current.deadline;
     const confirming = abandonId === current.id;
     return <>
-      <h3>{fieldMode ? "Tantangan aktif" : "Tantangan virtual"}</h3>
-      <p>{!fieldMode && "Server menghitung hasil tantangan. "}{expired ? "Waktu tantangan habis." : <>Waktu tersisa <time>{duration(current.deadline - now)}</time>.</>}</p>
+      {playerBoard ? <div class="claim-challenge-progress">
+        <h3>Tantangan virtual</h3>
+        <div class="claim-challenge-clock" role="timer" aria-label="Sisa waktu tantangan">
+          <small>Sisa waktu</small>
+          <RollingClock seconds={Math.max(0, Math.ceil((current.deadline - now) / 1000))} animated={!paused} />
+        </div>
+      </div> : <h3>{fieldMode ? "Tantangan aktif" : "Tantangan virtual"}</h3>}
+      <p>{!fieldMode && (playerBoard ? "Hasil simulasi tersedia saat waktu tantangan habis. " : "Server menghitung hasil tantangan. ")}
+        {expired ? "Waktu tantangan habis." : !playerBoard && <>Waktu tersisa <time>{duration(current.deadline - now)}</time>.</>}</p>
       {fieldMode && canPlay && <div hidden={confirming}>
         <FieldAnswers key={current.id} attempt={current} busy={busy} expired={expired} notice={team.photoEvidenceNotice}
           submit={(responses, actionId) => action("submit", { attemptId: current.id, actionId, responses })} />
@@ -989,13 +1075,17 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     </>;
   }
 
-  if (fieldMode && match.ended) {
-    const history = events && <History events={events} name={name} headingRef={historyTitle} fieldMode
-      postGame teamIds={match.standings.map(standing => standing.teamId)}
-      startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />;
-    return <ClaimPostGame title={title} packId={packId} result={match.result} firstClaim={firstClaim}
+  if ((fieldMode || playerLayout) && match.ended) {
+    const history = events && <>
+      <History events={events} name={name} headingRef={historyTitle} fieldMode={fieldMode}
+        postGame teamIds={match.standings.map(standing => standing.teamId)}
+        startedAt={events.find(event => event.kind === "started" && event.activity === "match")?.at ?? match.deadline} />
+      {audit && <SandboxAudit audit={audit} deadline={match.deadline} name={name} />}
+    </>;
+    return <ClaimPostGame title={title} packId={packId} result={match.result} firstClaim={firstClaim} modeLabel={modeLabel}
       teamId={team?.teamId} teamName={teamName} history={history} loadHistory={loadPostGameHistory}
-      refresh={refresh} connection={connection === "offline" ? "Sambungan terputus. Coba perbarui hasil." : undefined} onArena={onExit} loadPhotos={loadPostGamePhotos} photoHref={photoHref}
+      refresh={refresh} connection={connection === "offline" ? "Sambungan terputus. Coba perbarui hasil." : undefined}
+      onArena={onExit} studioHref={returnToStudio} loadPhotos={fieldMode ? loadPostGamePhotos : undefined} photoHref={photoHref}
       placeName={name} queueEnded={team?.lastClaimRightOutcome?.reason === "game-ended"} />;
   }
 
@@ -1019,6 +1109,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
       ? <p>Hadiah dasar · Tarik hingga {teamPoint.rewardPreview.draw} kartu, simpan hingga {teamPoint.rewardPreview.keep}.</p>
       : <p>Tantangan berhasil membuka hadiah kartu tim.</p>);
   const eligibility = teamPoint?.eligibility;
+  const moveFirst = selectableLocation && selected !== movement?.atLandmarkId;
+  const virtualDescription = team?.isCaptain
+    ? moveFirst ? "Pindahkan tim ke landmark ini untuk memulai tantangan." : "Tim sudah berada di lokasi virtual ini."
+    : "Kapten memulai tantangan dari lokasi virtual tim.";
   const challengeDescription = eligibility === "available"
     ? teamPoint?.narrativeHook || (team?.isCaptain
       ? "Tiba di landmark, lalu periksa posisi untuk membuka tantangan."
@@ -1124,7 +1218,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
       {cooldownText ? <p>{cooldownText}</p> : eligibility && eligibility !== "available" && <p>{eligibilityCopy[eligibility]}</p>}
       {placeError && <p class="tabletop-error" role="alert">{placeError}</p>}
       {route && travel?.landmarkId !== point.id && <p>{Math.round(route.distanceMeters)} m · {duration(route.durationMs)} waktu permainan</p>}
-      {!fieldMode && team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
+      {!selectableLocation && !fieldMode && team && !route && movement?.atLandmarkId !== point.id && travel?.landmarkId !== point.id && <p>Rute dari posisi tim belum tersedia.</p>}
       {canPlay && !confirmingLock && <div class="tabletop-actions">
         {route && travel?.landmarkId !== point.id && <button type="button" class="primary" disabled={!playing || Boolean(team.attempt || team.claimRight)}
           onClick={() => action("travel", { landmarkId: point.id })}>{travel ? "Ubah tujuan" : "Jalan ke sini"}</button>}
@@ -1145,7 +1239,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
   const challengeScreen = playerBoard && <ClaimChallengeScreen open={challengeOpen} name={point?.name ?? "Tantangan landmark"}
     view={attempt?.id ?? (discovery ? "discovery" : cooldown ? "cooldown" : "brief")}
     restoreFocus={false} onBack={closePlace}>
-    {active && <LiveChallengeAttempt key={`${active.id}-${canPlay}`} attempt={active}
+    {fieldMode && active && <LiveChallengeAttempt key={`${active.id}-${canPlay}`} attempt={active}
       hidden={!challengeOpen || !attempt} seconds={Math.max(0, Math.ceil((active.deadline - now) / 1000))}
       canAnswer={Boolean(canPlay)} busy={busy} photoNotice={team?.photoEvidenceNotice}
       error={fieldError?.attemptId === active.id ? fieldError.message : undefined}
@@ -1154,9 +1248,16 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
       abandon={() => action("abandon", { attemptId: active.id })}>
       {attempt && recoveryPanel}
     </LiveChallengeAttempt>}
+    {!fieldMode && challengeOpen && attempt && <section class="claim-challenge-view">
+      <div class="claim-challenge-body">
+        {renderAttempt(attempt)}
+        {fieldError?.attemptId === attempt.id && <p class="claim-challenge-alert" role="alert">{fieldError.message}</p>}
+        {recoveryPanel}
+      </div>
+    </section>}
     {challengeOpen && point && !attempt && (discovery || cooldownText
       ? <ClaimChallengeResult confirmed={Boolean(discovery)}
-        title={discovery ? "Penemuan terkonfirmasi" : challengeFailure(cooldown?.reason)}
+        title={discovery ? "Penemuan terkonfirmasi" : challengeFailure(cooldown?.reason, fieldMode)}
         message={discovery ? outcome ? claimQueueOutcomeLabel(outcome)
           : discovery.ownership === "acquired" ? "Klaim diperoleh." : "Penemuan dan hak hadiah tercatat."
           : cooldownText ?? ""}
@@ -1178,11 +1279,26 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
           : playerBoard && firstClaim && point.ownership.status === "claimed" ? "locked"
           : point.ownership.status) as ChallengeOwnershipState}
         detoured={Boolean(team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === point.id && team.curse.active.expiresAt > now)}
-        description={cancellation ? reasons[cancellation.reason] : challengeDescription}
+        description={cancellation ? reasons[cancellation.reason] : !fieldMode && eligibility === "available"
+          ? teamPoint?.narrativeHook || virtualDescription : challengeDescription}
         duration={teamPoint?.challengeTimeLimitMs !== undefined ? duration(teamPoint.challengeTimeLimitMs) : undefined}
-        canCheckIn={Boolean(canPlay && eligibility === "available" && !confirmingLock)}
+        canCheckIn={Boolean(canPlay && eligibility === "available" && !confirmingLock &&
+          (!moveFirst || (!team.attempt && !team.claimRight)))}
         checking={checkingLandmark === point.id} checkInDisabled={busy}
-        error={placeError} onCheckIn={() => void checkIn(point.id)}>
+        checkInLabel={fieldMode ? undefined : moveFirst ? "Pindah ke sini" : "Mulai tantangan"}
+        checkingLabel={fieldMode ? undefined : moveFirst ? "Memindahkan tim…" : "Memulai tantangan…"}
+        error={placeError} onCheckIn={() => void openChallenge(point.id, moveFirst)}>
+        {fieldMode && simulatedLocationAllowed && canPlay && (
+          <div class="claim-staging-brief-gps" data-testid="claim-staging-brief-gps">
+            <span>{simulatedLocationId === point.id ? `Posisi GPS uji sudah di ${point.name}.` : "Mode demo staging: atur GPS simulasi ke landmark ini sebelum mulai."}</span>
+            {simulatedLocationId !== point.id && (
+              <button type="button" class="secondary" data-testid="claim-staging-arrive-btn"
+                onClick={() => onSimulatedLocationChange(point.id)}>
+                Simulasikan tiba di sini
+              </button>
+            )}
+          </div>
+        )}
         {placeAccess}
         {rewardPreview}
         {lockControls}
@@ -1220,20 +1336,41 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pu
     {room.sandbox?.facilitator && <SandboxControls
       targets={room.sandbox.facilitator} paused={paused} teams={room.lobby.teams}
       landmarks={board.map.landmarks} act={act} busy={busy || cardBusy} />}
-    {match.ended && <h2>{publicMode ? "Hasil akhir" : `Hasil akhir · ${fieldMode ? "Uji lapangan privat" : room.sandbox ? "Uji Sandbox" : "Uji virtual"}`}</h2>}
+    {match.ended && <h2>Hasil akhir · {room.sandbox ? "Uji Sandbox" : "Uji virtual"}</h2>}
     {!playerBoard && navTabs}
     {team && playerQueue && <ClaimPlayerQueue team={team} now={now} busy={busy} connected={connection === "connected"} roundEnded={match.ended} headingRef={queueTitle}
       detailOpen={Boolean(queue && tab === "map" && queueDetails === queue.id)} duration={duration}
       ownershipLabel={point => ownershipLabel(point, teamName)}
       error={queueError?.rightId === team.claimRight?.id ? queueError?.message : undefined}
       decide={(type, rightId, actionId) => action(type, { rightId, actionId })}
-      refresh={refreshTeam} renew={renewQueuePresence}
+      refresh={refreshTeam} renew={fieldMode ? renewQueuePresence : undefined}
       onOpen={(id, focusQueue) => {
         if (focusQueue) setQueueDetails(team.claimRight?.id);
         openPlace(id, !focusQueue);
       }}
       onCloseDetail={() => setQueueDetails(undefined)}
       onDismiss={() => tabs.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus()} />}
+    {fieldMode && simulatedLocationAllowed && canPlay && !match.ended && tab === "map" && <label class="rb-field tabletop-virtual-location claim-staging-gps" data-testid="claim-staging-gps">
+      <span>Lokasi GPS simulasi <small>(Staging)</small></span>
+      <select value={simulatedLocationId} disabled={busy}
+        onChange={event => onSimulatedLocationChange(event.currentTarget.value)}>
+        <option value="device">GPS Perangkat (Asli)</option>
+        <option value="start">Titik Mulai</option>
+        {board.map.landmarks.map(landmark => <option key={landmark.id} value={landmark.id}>{landmark.name}</option>)}
+      </select>
+    </label>}
+    {selectableLocation && canPlay && !match.ended && tab === "map" && <label class="rb-field tabletop-virtual-location">
+      Lokasi virtual tim
+      <select value={movement?.atLandmarkId ?? ""} disabled={!playing || Boolean(team.attempt || team.claimRight)}
+        onChange={event => {
+          const landmarkId = event.currentTarget.value;
+          event.currentTarget.value = movement?.atLandmarkId ?? "";
+          void action("select-location", { landmarkId });
+        }}>
+        {board.map.landmarks.map(landmark => <option key={landmark.id} value={landmark.id}>{landmark.name}</option>)}
+      </select>
+      {!challengeOpen && fieldError?.type === "select-location" && <span class="tabletop-error" role="alert">{fieldError.message}</span>}
+    </label>}
     {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
       fieldMode={fieldMode} publicMode={playerBoard} attemptOpen={challengeOpen && Boolean(attempt)}
       playerQueue={playerQueue}
@@ -1422,8 +1559,8 @@ function FieldAnswers({ attempt, busy, expired, notice, submit }: {
   </form>;
 }
 
-function challengeFailure(reason?: string) {
-  return reason === "wrong-answer" ? "Jawaban belum tepat"
+function challengeFailure(reason: string | undefined, fieldMode: boolean) {
+  return reason === "wrong-answer" ? fieldMode ? "Jawaban belum tepat" : "Tantangan virtual gagal"
     : reason === "timeout" ? "Tantangan habis waktu"
     : reason === "departed" ? "Tim keluar dari radius landmark" : "Percobaan dihentikan";
 }
@@ -1514,8 +1651,8 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
     <div role="status">
       {shownDiscovery && <p>Penemuan terakhir · {name(shownDiscovery.landmarkId)} · {shownDiscovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
         Lihat hadiah tim di Kartu.</p>}
-      {cooldown && <p>{name(cooldown.id)} · {fieldMode ? `${challengeFailure(cooldown.cooldown?.reason)}.`
-        : cooldown.cooldown?.reason === "wrong-answer" ? "Tantangan virtual gagal." : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
+      {cooldown && <p>{name(cooldown.id)} · {fieldMode || cooldown.cooldown?.reason === "wrong-answer"
+        ? `${challengeFailure(cooldown.cooldown?.reason, fieldMode)}.` : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
@@ -1679,7 +1816,8 @@ function History({ events, name, startedAt, headingRef, fieldMode, postGame, tea
       {event.activity === "tactical" ? <>
         {cardNames[event.cardType]} {event.kind === "ended" ? effectEnd[event.outcome] : "digunakan"}
         {event.targetTeamId && ` · Target ${teamName(event.targetTeamId)}`}
-      </> : "reason" in event ? reasons[event.reason] : facts[`${event.activity}/${event.kind}`]}
+      </> : "reason" in event ? fieldMode && event.reason === "wrong-answer" ? challengeFailure(event.reason, true) : reasons[event.reason]
+        : facts[`${event.activity}/${event.kind}`]}
       {postGame && event.activity === "challenge" && event.kind === "succeeded" && event.photoCount > 0 &&
         <small>Foto diterima · {event.photoCount} bukti</small>}
     </li>)}</ol> : <>

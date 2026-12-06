@@ -313,7 +313,7 @@ export function createClaimTeamMatch({
     }
     ownership.set(item.landmarkId, { ...item });
   }
-  const deadline = saved?.deadline ?? now() + pack.session.durationMs;
+  let deadline = saved?.deadline ?? now() + pack.session.durationMs;
   if (!saved) record({ activity: "match", kind: "started", at: deadline - pack.session.durationMs });
   let finalResult = saved?.finalResult ?? null;
   function verify(teamId: string, point: Landmark, fix: LocationFix | undefined, at: number): GpsCheckOutcome {
@@ -1353,10 +1353,31 @@ export function createClaimTeamMatch({
     return Boolean(teams.get(teamId)?.attempt || queue.view(teamId, at));
   }
 
+  function endEarly() {
+    const at = reconcile();
+    if (finalResult) return at;
+    deadline = at;
+    virtual?.finish(at);
+    queue.endGame();
+    for (const team of teams.values()) {
+      expireEffects(team, at, "game-ended");
+      finishExtraDraw(team, at, "game-ended");
+      expireRewards(team, at, "game-ended");
+      if (team.attempt) cancelAttempt(team, team.attempt, "game-ended", at);
+    }
+    const finalStandings = standings();
+    finalResult = {
+      endedAt: at, standings: finalStandings,
+      winnerTeamIds: finalStandings.filter(team => team.rank === 1).map(team => team.teamId),
+    };
+    record({ activity: "match", kind: "ended", at });
+    return at;
+  }
+
   return {
     sandboxTargets, forceSandboxOutcome, sandboxTravelBlocked, grantSandboxCard: tacticalDeck.grantFromDrawPile,
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
-    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect,
+    permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect, endEarly,
     tactical: {
       reserve: captainInventoryAction(tacticalDeck.reserve),
       resolve: captainInventoryAction(tacticalDeck.resolve),

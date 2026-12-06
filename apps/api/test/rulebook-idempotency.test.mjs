@@ -12,7 +12,7 @@ async function startServer(nowRef) {
     now: () => nowRef.now,
     midtrans: api.createRecordedMidtransAdapter(),
     allowRulebookSandboxCheckout: true,
-    allowHideSeekQa: true,
+    officialEditionEmail: "official@kelana.test",
     allowSandboxAuthOtp: true,
     adminEmails: [TEST_ADMIN.email],
   });
@@ -26,6 +26,7 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
   const { server, baseUrl } = await startServer(clock);
   try {
     const client = makeClient(baseUrl);
+    await signInWithSandboxOtp(client, "idemp@kelana.test");
     const freeReq = "req-free-room-retry-0001";
     const r1 = await client.post("/api/rulebooks", {
       type: "create-free-room",
@@ -44,9 +45,6 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
     assert.equal(r1.status, 200);
     assert.equal(r2.status, 200);
     assert.equal(r1.body.roomCode, r2.body.roomCode, "Retried create-free-room must not create a second room");
-
-    // Sign in before Studio authoring and paid checkout
-    await signInWithSandboxOtp(client, "idemp@kelana.test");
 
     // Publish a paid pack and confirm create-order deduplicates by requestId
     const cloned = await client.post("/api/rulebooks", {
@@ -99,18 +97,18 @@ test("Hide & Seek deck-action and play-card deduplicate retries by actionId with
   try {
     const hider = makeClient(baseUrl);
     const seeker = makeClient(baseUrl);
+    await signInWithSandboxOtp(hider, "official@kelana.test");
 
     const seekList = await hider.get("/api/rulebooks?format=hide-and-seek");
     const compactSeek = seekList.body.listings.find((item) => item.packId === "official-jakarta-compact-seek");
     assert.ok(compactSeek);
 
     const created = await hider.post("/api/rulebooks", {
-      type: "create-free-room",
+      type: "start-draft-playtest",
       packId: compactSeek.packId,
       version: compactSeek.version,
       hostName: "Hider",
-      qa: true,
-      requestId: "req-seek-qa-room-0001",
+      playtestMode: "sandbox",
     });
     assert.equal(created.status, 200);
     const code = created.body.roomCode;
@@ -199,20 +197,13 @@ test("Hide & Seek deck-action and play-card deduplicate retries by actionId with
     const afterDraw = await hider.get(`/api/rulebooks/rooms/${code}`);
     assert.equal(afterDraw.body.deck.hand.length, keepIds.length);
 
-    // GET /api/rulebooks/catalog includes activeRooms for both hider and seeker while seeking
+    // Studio Playtest rooms stay strictly isolated from public catalog activeRooms
     const hiderCat = await hider.get("/api/rulebooks/catalog");
     assert.equal(hiderCat.status, 200);
-    assert.equal(hiderCat.body.activeRooms.length, 1);
-    assert.equal(hiderCat.body.activeRooms[0].roomCode, code);
-    assert.equal(hiderCat.body.activeRooms[0].format, "hide-and-seek");
-    assert.equal(hiderCat.body.activeRooms[0].phase, "seeking");
-    assert.equal(hiderCat.body.activeRooms[0].role, "hider");
+    assert.deepEqual(hiderCat.body.activeRooms, []);
 
     const seekerCat = await seeker.get("/api/rulebooks/catalog");
-    assert.equal(seekerCat.body.activeRooms.length, 1);
-    assert.equal(seekerCat.body.activeRooms[0].roomCode, code);
-    assert.equal(seekerCat.body.activeRooms[0].phase, "seeking");
-    assert.equal(seekerCat.body.activeRooms[0].role, "seeker");
+    assert.deepEqual(seekerCat.body.activeRooms, []);
 
     // Anonymous visitor gets empty activeRooms
     const anon = makeClient(baseUrl);
@@ -228,6 +219,7 @@ test("GET /api/rulebooks/catalog tracks a Hide & Seek room from lobby to play an
   const { server, baseUrl } = await startServer(clock);
   try {
     const player = makeClient(baseUrl);
+    await signInWithSandboxOtp(player, "active-room@kelana.test");
     const created = await player.post("/api/rulebooks/catalog", {
       type: "play",
       edition: compactSeek.packId,

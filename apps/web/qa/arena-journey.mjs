@@ -334,9 +334,30 @@ export async function exerciseArenaJourney(browser, origin, results) {
 
       if (width === 390) {
         await page.goto(`${origin}/catalog?format=hide-and-seek&selected=${seekIds[0]}%403`);
+        const create = action.getByRole("button", { name: "Buat ruang gratis" });
+        await page.waitForFunction(() => {
+          const button = document.querySelector('.arena-actions [data-cat-action="play"]');
+          return button && !button.disabled;
+        });
+        await create.hover();
+        assert.deepEqual(await create.evaluate(button => {
+          const { backgroundColor, backgroundImage } = getComputedStyle(button);
+          return [backgroundColor, backgroundImage];
+        }), ["rgb(27, 92, 80)", "none"]);
+        await create.click();
+        const hostSignIn = page.getByTestId("auth-modal");
+        await hostSignIn.getByText(/Masuk dengan email untuk membuat ruang/).waitFor();
+        assert.equal(traffic.requests.filter(request => request.method === "POST").length, 0);
+        await page.keyboard.press("Escape");
+        await hostSignIn.waitFor({ state: "hidden" });
+        assert.ok(await create.evaluate(button => button === document.activeElement));
+        await create.click();
+        await hostSignIn.locator("#auth-email-input").fill("arena-host@kelana.test");
+        await hostSignIn.getByTestId("auth-send-otp").click();
+        await hostSignIn.getByRole("button", { name: "Pakai kode" }).click();
         const [reply] = await Promise.all([
           page.waitForResponse(response => response.url().endsWith(catalog) && response.request().method() === "POST"),
-          action.getByRole("button", { name: "Buat ruang gratis" }).click(),
+          hostSignIn.getByTestId("auth-verify-otp").click(),
         ]);
         assert.equal(reply.ok(), true);
         assert.equal(reply.request().postDataJSON().edition, seekIds[0]);
@@ -345,6 +366,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
         const lobby = page.locator(".player-lobby");
         await assertPageTitle(lobby, arenaTypography, lobby.locator(".player-lobby-frame"));
         await page.screenshot({ path: join(results, "page-header-lobby-390.png") });
+        await context.request.post(`${origin}/api/auth/logout`, { data: {} });
       }
       await exerciseStandardPageHeaders(page, origin, results, width, arenaTypography);
     } catch (error) {

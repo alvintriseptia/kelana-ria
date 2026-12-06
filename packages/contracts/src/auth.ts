@@ -5,6 +5,7 @@ export type AuthUser = {
   email: string;
   displayName: string;
   role: AuthRole;
+  isOfficialManager?: boolean;
   createdAt: number;
 };
 

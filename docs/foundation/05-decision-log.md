@@ -4,18 +4,18 @@
 
 | ID | Approved direction | Consequence |
 |---|---|---|
-| D01 | Teams-only Claim, without zones | No public Claim Solo/FFA |
+| D01 | Teams-only Claim, without zones (`minTeams >= 2`, `minTeamSize >= 1`) | No public Claim Solo; editions may allow 1+ players per team while keeping team ownership and captain authority |
 | D02 | Captain-only gameplay | One captain executes, team owns resources, teammates read authorized state |
 | D03 | Captain GPS and team co-location | Team stays together on foot without continuous member tracking |
 | D04 | Strict Permanent Lock | Reject new and retry attempts, cancel ongoing rival attempts and pending rights, preserve earned discoveries and rewards |
 | D05 | Retry with 20m cooldown per team and landmark | One discovery per team and landmark, independent retries elsewhere |
 | D05a | Second Chance clears active cooldown | Once per team and landmark, never bypasses lock |
 | D06 | Hard cutoff | Freeze score at deadline, shared victory on ties in ownership and discoveries |
-| D07 | Competitive probability-based tabletop and facilitator Sandbox | Shared engine with trusted test inputs and approved [Sandbox control rules](04-playtest-lab-spec.md#facilitator-sandbox) |
+| D07 | Sandbox and Uji Lapangan in Creator Studio | Shared engine and Claim player screens. Sandbox uses simulated inputs and audited controls. Uji Lapangan uses the live GPS, challenge and timing rules. Keep existing Competitive Tabletop rooms and internal fixtures. [Playtest Lab](04-playtest-lab-spec.md#studio-playtest-rooms) |
 | D08 | Real-time tactical cards | Atomic validation and payment, no reaction window or unintended retroactive cancellation |
 | D09 | Clean pre-release transition | Replace obsolete Claim slices incrementally and preserve shared services and supported formats |
 | D10.1 | Detour and concurrent activity | Allow an otherwise eligible target distinct from the team's active attempt, pending Claim Right or FIFO landmark. Preserve that activity and end Detour on success elsewhere. |
-| D10.2 | Detour reachability | In Competitive Tabletop, both the selected landmark and another eligible alternative must be reachable via frozen routes from the team's current virtual position. Field play uses existing landmark eligibility and access information. |
+| D10.2 | Detour reachability | Both the selected landmark and another eligible alternative must be reachable. Existing walking rooms use their frozen routes. New Studio virtual rooms use the selectable landmarks. Field play uses existing landmark eligibility and access information. |
 | D10.3 | Detour and the triggering reward | Reserve the success reward first, then end Detour and release its played instance at the actual success time in the same transaction. |
 | D11 | Sacrifice Master payment | One held Master pays the entire extra cost of a legal Curse, up to two discard slots. No mixed, excess, duplicate or standalone payment. Record it as a sacrifice. Approved 1 December 2026. [Owner decision #325](https://github.com/alvintriseptia/kelana-ria/issues/325) · [Compendium](03-tactical-card-compendium.md#sacrifice-master-payment-d11) |
 | D12 | Extra Draw and the next discovery | Spend the pending modifier on the next unique success, including draw-four and empty outcomes. Keep the instance active through reservation and finish it in the same transaction. Cutoff closes the modifier. Approved 1 December 2026. [Owner decision #326](https://github.com/alvintriseptia/kelana-ria/issues/326) · [Compendium](03-tactical-card-compendium.md#extra-draw-and-the-next-discovery-d12) |
@@ -41,7 +41,7 @@ On 3 December 2026 the owner approved Jakarta's first-claim ordering, penalty-fr
 | O06 | Shared deck, team capacity, authored tiers, reward expiry and eligible reshuffle | [Deck and rewards](03-tactical-card-compendium.md#deck-and-rewards) |
 | O06a | Independent concurrent offers, each with its own reserved cards and game-clock expiry. Approved 1 December 2026 in [#312](https://github.com/alvintriseptia/kelana-ria/issues/312). | [Deck and rewards](03-tactical-card-compendium.md#deck-and-rewards) |
 | O07 | Approved effects and costs for 22 card types, Curse windows, filtering, provenance and tactical visibility | [Card compendium](03-tactical-card-compendium.md) |
-| O08 | Frozen route distances, configured outcomes, clock scaling, Sandbox isolation and repeatability | [Playtest Lab](04-playtest-lab-spec.md) |
+| O08 | Captain-selected landmark locations for new Studio rooms, frozen routes for existing walking rooms, configured outcomes, clock scaling, Sandbox isolation and repeatability | [Playtest Lab](04-playtest-lab-spec.md) |
 | O09 | Remove obsolete Claim artifacts as replaced, with meaningful replacement checks and no compatibility solely for prototypes | [Transition](07-engineering-roadmap.md#clean-transition-d09), [inventory](../qa/claim-foundation-transition.md) |
 | O10 | Build the MVP, then use it to validate community interest. Internal playtests can begin as applicable engineering gates pass. Official release requires field evidence and owner sign-off. | [Delivery gates](07-engineering-roadmap.md#delivery-gates) |
 

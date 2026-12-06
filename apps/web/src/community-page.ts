@@ -9,9 +9,16 @@ type CommunityEdition = {
   title: string;
   cityLabel: string;
   summary: string;
+  priceIdr?: number;
 };
 
 const formats = { "claim-the-city": "Claim the City", "hide-and-seek": "Hide & Seek" };
+
+function formatEditionPrice(priceIdr?: number): string {
+  return typeof priceIdr === "number" && Number.isFinite(priceIdr) && priceIdr > 0
+    ? `Rp ${Math.round(priceIdr).toLocaleString("id-ID")}`
+    : "Gratis";
+}
 
 function communityProfile(community: CommunityProfile, editions: CommunityEdition[]) {
   const profileLinks = [
@@ -38,7 +45,7 @@ function communityProfile(community: CommunityProfile, editions: CommunityEditio
       return `<li><a href="/catalog?${escapeText(query.toString())}" class="community-edition ${item.format}">
         <span class="community-edition-format">${escapeText(formats[item.format])}</span>
         <strong>${escapeText(item.title)}</strong>
-        <span>${escapeText(item.cityLabel)} · v${item.version} · Gratis</span>
+        <span>${escapeText(item.cityLabel)} · v${item.version} · ${escapeText(formatEditionPrice(item.priceIdr))}</span>
         ${item.summary ? `<p>${escapeText(item.summary)}</p>` : ""}
       </a></li>`;
     }).join("")}</ul>` : "<p>Belum ada edisi terbit.</p>"}

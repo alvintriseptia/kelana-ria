@@ -72,18 +72,29 @@ type ChallengeRow = {
   delivery_state: "pending" | "sent" | "failed";
 };
 
-function rowToUser(row: UserRow): AuthUser {
+function rowToUser(row: UserRow, officialEmail: string | null = null): AuthUser {
   return {
     userId: row.user_id,
     email: row.email_normalized,
     displayName: row.display_name,
     role: row.role,
+    ...(officialEmail && row.email_normalized === officialEmail ? { isOfficialManager: true } : {}),
     createdAt: row.created_at,
   };
 }
 
-export function authStore(databasePath: string, options: { adminEmails?: string[] } = {}) {
+export function authStore(
+  databasePath: string,
+  options: { adminEmails?: string[]; officialEditionEmail?: string } = {},
+) {
   const adminEmails = new Set((options.adminEmails ?? []).map(normalizeEmail).filter(email => email !== null));
+  const rawOfficialEmail = options.officialEditionEmail?.trim();
+  const officialEmail = rawOfficialEmail
+    ? (rawOfficialEmail.includes(",") ? null : normalizeEmail(rawOfficialEmail))
+    : null;
+  if (rawOfficialEmail && !officialEmail) {
+    throw new Error("Invalid runtime configuration: OFFICIAL_EDITION_EMAIL");
+  }
   if (databasePath !== ":memory:") mkdirSync(dirname(databasePath), { recursive: true });
   const db = new DatabaseSync(databasePath, { timeout: 5000 });
   db.exec(`
@@ -384,7 +395,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
 
       return {
         ok: true as const,
-        user: rowToUser(userRow),
+        user: rowToUser(userRow, officialEmail),
         token,
         expiresAt,
       };
@@ -408,7 +419,7 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
       rolled = true;
     }
     return {
-      user: rowToUser(row),
+      user: rowToUser(row, officialEmail),
       sessionId: row.session_id,
       rolled,
     };
@@ -427,14 +438,14 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
       updateUserDisplayNameStmt.run(cleaned, now, userId);
       return {
         ok: true as const,
-        user: rowToUser({ ...existing, display_name: cleaned, updated_at: now }),
+        user: rowToUser({ ...existing, display_name: cleaned, updated_at: now }, officialEmail),
       };
     });
   }
 
   function listAdmins(): AdminAccountSummary[] {
     return (listAdminsStmt.all() as UserRow[]).map(row => ({
-      ...rowToUser(row),
+      ...rowToUser(row, officialEmail),
       isEnvBootstrapped: adminEmails.has(row.email_normalized),
     }));
   }
@@ -465,12 +476,20 @@ export function authStore(databasePath: string, options: { adminEmails?: string[
     return Number(result.changes) > 0;
   }
 
+  function isOfficialManager(userId: string): boolean {
+    if (!officialEmail) return false;
+    const row = getUserByIdStmt.get(userId) as UserRow | undefined;
+    return Boolean(row && row.email_normalized === officialEmail);
+  }
+
   return {
     requestOtp,
     finishOtpDelivery,
     verifyOtp,
     authenticate,
     hasUser: (userId: string) => Boolean(getUserByIdStmt.get(userId)),
+    isOfficialManager,
+    officialEditionEmail: officialEmail,
     updateDisplayName,
     listAdmins,
     updateAdmin,

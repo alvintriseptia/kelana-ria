@@ -1,4 +1,4 @@
-import { MAX_CLAIM_ZONE_VERTICES } from "@kelana-ria/contracts";
+import { isClaimTeamRulebook, MAX_CLAIM_ZONE_VERTICES } from "@kelana-ria/contracts";
 import { effect, signal as preactSignal } from "@preact/signals";
 import { h, render as renderPreact } from "preact";
 import {
@@ -22,6 +22,8 @@ import type {
   ClaimCardEffect,
   ClaimChallengePrimitive,
   ClaimRulebookPack,
+  CommunityLedgerSummary,
+  CommunityPayoutRequest,
   StudioCommunity,
   CurseClearCondition,
   GeoAttribution,
@@ -38,6 +40,8 @@ import type {
   StudioPointProvenance,
   StudioAiSuggestRequest,
   StudioAiSuggestResponse,
+  StudioCreatorDashboard,
+  StudioTemplateSummary,
 } from "@kelana-ria/contracts";
 import {
   fetchAuthMe,
@@ -125,6 +129,7 @@ import {
   type StudioEarningsRecord,
   type StudioPack,
   type StudioStep,
+  type StudioTeamDraftRecord,
   type StudioVersionRecord,
 } from "./studio-types";
 import "./rulebook-seek-play.css";
@@ -142,11 +147,14 @@ import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRo
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
-import { mountClaimTabletopSetup } from "./claim/ClaimTabletopSetup";
-import { mountStudioCommunities } from "./studio-communities";
+import { ClaimStudioPlaytest } from "./claim/ClaimStudioPlaytest";
+import { ClaimTeamAuthoring } from "./studio-claim-team-authoring";
+import { mountSeekPlaytestSetup } from "./seek/SeekPlaytestSetup";
+import { mountStudioCommunities, type CommunityEntryMode } from "./studio-communities";
+import { mountStudioPayouts } from "./studio-payouts";
 
-type StudioView = "home" | "format" | "template" | "import" | "editor" | "review" | "community";
-type StudioTemplate = { packId: string; title: string; format: RulebookFormat; isOfficial: boolean };
+type StudioView = "home" | "format" | "template" | "import" | "editor" | "review" | "community" | "payouts";
+type StudioTemplate = StudioTemplateSummary;
 type CloneFields = {
   templatePackId: string; packId: string; title: string; byline: string; priceIdr: string; communitySlug?: string;
 };
@@ -213,32 +221,63 @@ const STATUS_LABELS: Record<string, string> = {
   submitted: "Menunggu Tinjauan",
   published: "Terbit",
   paused: "Dijeda",
+  archived: "Diarsipkan",
 };
 
 function statusLabel(status: string): string {
   return STATUS_LABELS[status] ?? status;
 }
 
+function extractCommunityInviteHash(): string {
+  const match = /^#invite=([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+  if (!match) return "";
+  const token = decodeURIComponent(match[1]);
+  history.replaceState(null, "", `${location.pathname}${location.search}`);
+  return token;
+}
+
 export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastSlot: HTMLElement): () => void {
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const params = new URLSearchParams(location.search);
+  let pendingCommunityInvite = extractCommunityInviteHash();
+  let communityEntryIntent: { mode: CommunityEntryMode; slug?: string; tab?: "drafts" | "profile" | "members" | "finance" } | undefined;
+  let preferredCommunitySlug = "";
+  let homeOwnerFilter = "all";
   let format: RulebookFormat = params.get("format") === "hide-and-seek" ? "hide-and-seek" : "claim-the-city";
   const requestedView = params.get("studio");
   let view: StudioView = requestedView === "format" || requestedView === "template" || requestedView === "import" ||
-      requestedView === "editor" || requestedView === "review" || requestedView === "community" ? requestedView : "home";
-  let step: StudioStep = 1;
+      requestedView === "editor" || requestedView === "review" || requestedView === "community" || requestedView === "payouts"
+    ? requestedView
+    : pendingCommunityInvite ? "community" : "home";
+  let step: StudioStep = view === "editor" && params.get("step") === "4" ? 4 : 1;
+  let teamDraftEdits: StudioTeamDraftRecord | undefined;
+  let teamFocusLandmark: string | undefined;
   let cloneFields: CloneFields | undefined;
   let packIdManual = false;
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
+  let archiveConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let jsonBuffer = "";
   let importCommunitySlug = "";
   let versions: StudioLibraryRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
   let communities: StudioCommunity[] = [];
+  let communityEarnings: StudioEarningsRecord[] = [];
+  let communityPayouts: CommunityPayoutRequest[] = [];
+  let communityLedgers: CommunityLedgerSummary[] = [];
+  let dashboard: StudioCreatorDashboard | undefined;
   let fieldPlaytests: { key: string; element: HTMLElement; unmount?: () => void } | undefined;
+  let seekPlaytest: { key: string; element: HTMLElement; unmount?: () => void } | undefined;
   let isAdmin = false;
+  let isOfficialManager = false;
+  let createAsOfficial = false;
+  let pendingOfficialLifecycle: {
+    action: "publish" | "pause" | "resume";
+    record: StudioLibraryRecord;
+    dialog: HTMLDialogElement;
+    trigger?: HTMLButtonElement;
+  } | null = null;
   let reviewVersions: AdminReviewRecord[] = [];
   const review: AdminReviewState = {
     status: "submitted", format: "all", expanded: new Set(), manageOpen: false, busy: false, adminError: "",
@@ -403,10 +442,15 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     claimStep3.editingCardDraft = null;
   }
 
-  function go(next: StudioView, draft?: StudioLibraryRecord, message = "", errors: RulebookValidationIssue[] = []) {
+  function go(next: StudioView, draft?: StudioLibraryRecord, message = "", errors: RulebookValidationIssue[] = [], firstStep: StudioStep = 1) {
     if (signal.aborted) return;
     refreshSeq++;
     if (next !== "review") closeReviewDialog();
+    closeOfficialLifecycleDialog();
+    if (next !== "format" && next !== "template" && next !== "import") {
+      createAsOfficial = false;
+      preferredCommunitySlug = "";
+    }
     if (selectedKey) {
       if (mapEdits.size) mapEditsByDraft.set(selectedKey, mapEdits);
       else mapEditsByDraft.delete(selectedKey);
@@ -420,7 +464,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     if (draft) versions = [draft, ...versions.filter(record => record.packId !== draft.packId || record.version !== draft.version)];
     selectedKey = draft ? `${draft.packId}@${draft.version}` : "";
     mapEdits = mapEditsByDraft.get(selectedKey) ?? new Map();
-    step = 1;
+    step = firstStep;
+    teamDraftEdits = undefined;
+    teamFocusLandmark = undefined;
     formDirty = false;
     savingForm = false;
     setValidationFeedback(null);
@@ -459,7 +505,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     packIdManual = false;
     closeDeleteDraftDialog();
     jsonBuffer = "";
-    importCommunitySlug = "";
+    importCommunitySlug = next === "import"
+      ? (createAsOfficial && hasOfficialAccess() ? "__official__" : preferredCommunitySlug)
+      : "";
     validationErrors = errors;
     validationWarnings = [];
     saveFailed = false;
@@ -473,6 +521,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     if (draft) {
       query.set("draft", draft.packId);
       query.set("version", String(draft.version));
+      if (firstStep === 4) query.set("step", "4");
     }
     history.pushState(null, "", `/?${query}`);
     render();
@@ -519,6 +568,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     }
     for (const saveBtn of root.querySelectorAll<HTMLButtonElement>('button[data-action="save-draft"]')) {
       saveBtn.disabled = savingForm || busy || Boolean(saveBtn.dataset.validateFrom && validationFeedback?.state === "pending");
+    }
+    for (const button of root.querySelectorAll<HTMLButtonElement>('[data-action="save-claim-editor"], [data-action="check-claim-editor"]')) {
+      button.disabled = savingForm || busy || validationFeedback?.state === "pending";
     }
   }
 
@@ -579,7 +631,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       ${errors.map(error => {
         if (view === "import") return `<li><div>${escapeText(error.path)}</div><small>${escapeText(error.message)}</small></li>`;
         const fieldVerification = /^(?:unverified-(?:osm|ai)|unedited-ai|unreviewed-challenge|osm-verification-note)/.test(error.code);
-        const target = resolveValidationJump(error.path, format, fieldVerification);
+        const selected = currentLibraryRecord();
+        const target = selected && isTeamDraft(selected) ? STEP_META[teamValidationStep(error.path) - 1]
+          : resolveValidationJump(error.path, format, fieldVerification);
         const zone = validationZoneId(error.path) || (error.code === "empty-zone" ? /"([^"]+)"/.exec(error.message)?.[1] ?? "" : "");
         return `<li><div>${escapeText(validationMessage(error, target.label))}</div>
           <button type="button" class="secondary" data-jump-path="${escapeText(error.path)}" data-jump-zone="${escapeText(zone)}"
@@ -630,13 +684,14 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   }
 
   async function persistDraft(
-    updatedPack: StudioPack,
+    updatedPack: StudioLibraryRecord["pack"],
     updatedSnapshot: GeoSnapshot,
     successMessage?: string,
     savedMapKey?: string,
     onValidation?: (result: DraftValidation | undefined) => void,
   ): Promise<boolean> {
-    const mapSave = step === 2;
+    const team = isClaimTeamRulebook(updatedPack);
+    const mapSave = step === 2 && !team;
     saveFailed = false;
     if (mapSave && savingMap) return false;
     if (mapSave) {
@@ -645,11 +700,14 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     } else {
       savingForm = true;
       updateEditorSavePill();
+      const record = team && currentLibraryRecord();
+      const slot = root.querySelector<HTMLElement>("#st-claim-team-fields");
+      if (slot && record && isTeamDraft(record)) renderTeamAuthoring(slot, record);
     }
     try {
       const res = await apiJson<{
         ok?: boolean;
-        record?: StudioVersionRecord;
+        record?: StudioLibraryRecord;
         validation?: DraftValidation;
         error?: string;
       }>("/api/rulebooks", {
@@ -657,11 +715,14 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         pack: updatedPack,
         snapshot: updatedSnapshot,
         rehashSnapshot: true,
+        ...(team && { intent: "studio-edit" }),
+        ...(updatedPack.meta.isOfficial ? { isOfficial: true } : {}),
       });
       if (res.ok) {
         const saved = res.record;
         if (saved) versions = versions.map(record => record.packId === saved.packId && record.version === saved.version ? saved : record);
         if (savedMapKey) mapEdits.delete(savedMapKey);
+        if (team) teamDraftEdits = undefined;
         step2.saved = mapEdits.size === 0;
         if (!mapSave) formDirty = false;
         errorMsg = "";
@@ -733,6 +794,28 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   async function flushDirtyFormIfNeeded(): Promise<boolean> {
     if (!formDirty || view !== "editor") return true;
     if (savingForm) return false;
+    const record = currentLibraryRecord();
+    if (record && isTeamDraft(record)) {
+      if (!canEditTeamDraft(record)) return false;
+      const staged = teamDraftEdits ?? structuredClone(record);
+      if (step === 1) {
+        const meta = staged.pack.meta;
+        const read = (key: string, previous: string) => root.querySelector<HTMLInputElement>(`#ed-meta-${key}`)?.value.trim() ?? previous;
+        meta.title = read("title", meta.title);
+        meta.byline = read("byline", meta.byline);
+        meta.cityLabel = read("city", meta.cityLabel);
+        meta.summary = read("summary", meta.summary);
+        const difficulty = read("difficulty", meta.difficulty);
+        if (difficulty === "starter" || difficulty === "standard" || difficulty === "expert") meta.difficulty = difficulty;
+        const priceEl = root.querySelector<HTMLInputElement>("#ed-meta-price");
+        if (record.isOfficial) {
+          meta.priceIdr = 0;
+        } else if (priceEl && !priceEl.readOnly) {
+          meta.priceIdr = Number(priceEl.value || 0);
+        }
+      }
+      return persistDraft(staged.pack, staged.snapshot);
+    }
     const active = currentDraft();
     if (!active || !isEditable(active)) {
       formDirty = false;
@@ -1265,12 +1348,21 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     mapEdits.clear();
     mapEditsByDraft.clear();
     step2.saved = true;
+    teamDraftEdits = undefined;
+    teamFocusLandmark = undefined;
   }
 
   function handleStudioAuthRequired() {
     closeDeleteDraftDialog();
+    closeArchiveVersionDialog();
+    closeOfficialLifecycleDialog();
+    destroySeekPlaytest();
     clearStagedMapEdits();
     importCommunitySlug = "";
+    createAsOfficial = false;
+    preferredCommunitySlug = "";
+    communityEntryIntent = undefined;
+    homeOwnerFilter = "all";
     refreshSeq++;
     authRequired = true;
     authState = {
@@ -1281,8 +1373,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     versions = [];
     earnings = [];
     communities = [];
+    communityEarnings = [];
+    communityPayouts = [];
+    communityLedgers = [];
+    dashboard = undefined;
     clearReview();
     isAdmin = false;
+    isOfficialManager = false;
     errorMsg = "";
     loading = false;
     render();
@@ -1323,7 +1420,20 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
           reviewVersions = data.versions ?? [];
         }
       } else {
-        const data = await apiJson<{ versions?: StudioLibraryRecord[]; earnings?: StudioEarningsRecord[]; communities?: StudioCommunity[]; listings?: StudioTemplate[]; isAdmin?: boolean; error?: string }>(
+        const data = await apiJson<{
+          versions?: StudioLibraryRecord[];
+          earnings?: StudioEarningsRecord[];
+          communities?: StudioCommunity[];
+          communityEarnings?: StudioEarningsRecord[];
+          communityPayouts?: CommunityPayoutRequest[];
+          communityLedgers?: CommunityLedgerSummary[];
+          listings?: StudioTemplate[];
+          templates?: StudioTemplate[];
+          dashboard?: StudioCreatorDashboard;
+          isAdmin?: boolean;
+          isOfficialManager?: boolean;
+          error?: string;
+        }>(
           "/api/rulebooks?role=writer",
         );
         if (seq !== refreshSeq || signal.aborted) return;
@@ -1335,9 +1445,18 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         versions = data.versions ?? [];
         earnings = data.earnings ?? [];
         communities = data.communities ?? [];
-        const official = (data.listings ?? []).filter(item => item.isOfficial);
-        templates = official.filter((item, i) => official.findIndex(template => template.packId === item.packId) === i);
+        communityEarnings = data.communityEarnings ?? [];
+        communityPayouts = data.communityPayouts ?? [];
+        communityLedgers = data.communityLedgers ?? [];
+        dashboard = data.dashboard;
+        if (Array.isArray(data.templates) && data.templates.length > 0) {
+          templates = data.templates;
+        } else {
+          const official = (data.listings ?? []).filter(item => item.isOfficial);
+          templates = official.filter((item, i) => official.findIndex(template => template.packId === item.packId) === i);
+        }
         isAdmin = Boolean(data.isAdmin);
+        isOfficialManager = Boolean(data.isOfficialManager);
       }
     } catch {
       if (seq !== refreshSeq || signal.aborted) return;
@@ -1364,13 +1483,44 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     return communities.find(community => community.slug === record.communitySlug);
   }
 
+  function hasOfficialAccess(): boolean {
+    return isOfficialManager && Boolean(authState?.user?.isOfficialManager);
+  }
+
+  function isVirtualOfficialBundle(record: StudioLibraryRecord): boolean {
+    return Boolean(record.isOfficial && record.reviewNote?.startsWith("official-bundle:"));
+  }
+
   function canManageDraft(record: StudioLibraryRecord): boolean {
+    if (record.isOfficial) return hasOfficialAccess();
     return !record.communitySlug || draftCommunity(record)?.role === "owner";
   }
 
-  function isStepDone(stepNum: StudioStep, rec: StudioVersionRecord | undefined): boolean {
+  function canEditTeamDraft(record: StudioTeamDraftRecord): boolean {
+    if (!isEditable(record)) return false;
+    if (record.isOfficial) return hasOfficialAccess();
+    const role = draftCommunity(record)?.role;
+    return !record.communitySlug || role === "owner" || role === "editor";
+  }
+
+  function canTestTeamDraft(record: StudioTeamDraftRecord): boolean {
+    return record.isOfficial ? hasOfficialAccess() || isEditable(record) : isEditable(record) && canManageDraft(record);
+  }
+
+  function teamValidationStep(path: string): StudioStep {
+    if (path.startsWith("meta")) return 1;
+    if (path.startsWith("session") || /\.challenge\b/.test(path)) return 3;
+    return 2;
+  }
+
+  function isStepDone(stepNum: StudioStep, rec: StudioLibraryRecord | undefined): boolean {
     if (!rec) return false;
     if (stepNum === 1) return true;
+    if (isTeamDraft(rec)) {
+      if (stepNum === 2) return Boolean(rec.snapshot.startPoint.id && rec.snapshot.boundaryPolygon.length >= 3 && rec.pack.geography.landmarks.length);
+      if (stepNum === 3) return rec.pack.geography.landmarks.length > 0 && rec.pack.geography.landmarks.every(place => place.challenge?.steps.length);
+      return validationFeedback?.state === "passed" || rec.status === "published" || rec.status === "paused" || rec.status === "archived";
+    }
     if (stepNum === 2) {
       return rec.snapshot.boundaryPolygon.length >= 3 && (isClaimStudioPack(rec.pack)
         ? rec.pack.geography.landmarks.length > 0 : rec.snapshot.stations.length > 0);
@@ -1380,11 +1530,12 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         ? Object.keys(rec.pack.challenges.landmarkChallenges).length > 0
         : rec.pack.deck.cards.length > 0;
     }
-    return validationFeedback?.state === "passed" || rec.status === "submitted" || rec.status === "published" || rec.status === "paused";
+    return validationFeedback?.state === "passed" || rec.status === "submitted" || rec.status === "published" || rec.status === "paused" || rec.status === "archived";
   }
 
-  function renderStepper(active: StudioVersionRecord): string {
-    const findings = new Set(validationErrors.map(issue => resolveValidationJump(issue.path, format).step));
+  function renderStepper(active: StudioLibraryRecord): string {
+    const findings = new Set(validationErrors.map(issue => isTeamDraft(active)
+      ? teamValidationStep(issue.path) : resolveValidationJump(issue.path, format).step));
     return `<nav class="rb-stepper studio-workspace-steps" aria-label="Tahap penyusunan paket">
       ${STEP_META.map(({ step: number, short, label }) => {
         const current = step === number;
@@ -1417,33 +1568,47 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       return `<div class="rb-card" data-testid="clone-template-card"><h3>Mulai dari Templat Resmi</h3><p role="status">Belum ada templat resmi untuk format ini.</p></div>`;
     }
     const defaultTitle =
-      format === "claim-the-city" ? "Senopati Claim" : "Senopati Seek";
+      format === "claim-the-city" ? "Blok M Demo" : "Senopati Seek";
     const defaultByline = authState?.user?.displayName?.trim() || "Kreator Kelana";
     const defaultPackId = slugifyPackTitle(defaultTitle);
+    const defaultOfficial = createAsOfficial && hasOfficialAccess();
+    const ownedCommunities = communities.filter(community => community.role === "owner");
+    const preferredCommunity = !defaultOfficial && preferredCommunitySlug
+      ? ownedCommunities.find(community => community.slug === preferredCommunitySlug)
+      : undefined;
     const fields: CloneFields = cloneFields ?? {
-      templatePackId: "",
+      templatePackId: officialTemplates[0]?.packId ?? "",
       packId: defaultPackId,
       title: defaultTitle,
-      byline: defaultByline,
-      priceIdr: "30000",
+      byline: defaultOfficial ? "Kelana Ria" : (preferredCommunity?.name ?? defaultByline),
+      priceIdr: defaultOfficial ? "0" : format === "claim-the-city" ? "35000" : preferredCommunity ? "0" : "30000",
+      communitySlug: defaultOfficial ? "__official__" : preferredCommunity?.slug,
     };
-    const ownedCommunities = communities.filter(community => community.role === "owner");
+    const activeTemplateId = officialTemplates.some(t => t.packId === fields.templatePackId)
+      ? fields.templatePackId
+      : (officialTemplates[0]?.packId ?? "");
+    const activeTemplate = officialTemplates.find(t => t.packId === activeTemplateId);
+    const showOwnerSelect = ownedCommunities.length > 0 || hasOfficialAccess();
+    const isOfficialSelection = hasOfficialAccess() && fields.communitySlug === "__official__";
+    const priceLocked = isOfficialSelection;
     return `<div class="rb-card" data-testid="clone-template-card">
-      <h3>Mulai dari Templat Resmi</h3>
-      ${ownedCommunities.length ? `<label class="rb-field"><span>Pemilik draf</span>
+      <h3>Mulai dari Templat</h3>
+      ${showOwnerSelect ? `<label class="rb-field"><span>Pemilik draf</span>
         <select id="st-community"><option value="">Pribadi</option>
+          ${hasOfficialAccess() ? `<option value="__official__" ${isOfficialSelection ? "selected" : ""}>Edisi Resmi (Gratis · Rp0)</option>` : ""}
           ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}" ${fields.communitySlug === community.slug ? "selected" : ""}>${escapeText(community.name)}</option>`).join("")}
         </select>
       </label>` : ""}
       <div class="rb-grid-2">
-        <label class="rb-field"><span>Templat Resmi</span>
+        <label class="rb-field"><span>Templat Edisi</span>
           <select id="st-template">
-            ${officialTemplates.map(t => `<option value="${escapeText(t.packId)}" ${fields.templatePackId === t.packId ? "selected" : ""}>${escapeText(t.title)}</option>`).join("")}
+            ${officialTemplates.map(t => `<option value="${escapeText(t.packId)}" ${activeTemplateId === t.packId ? "selected" : ""}>${escapeText(t.title)}</option>`).join("")}
           </select>
+          <small id="st-template-help">${escapeText(activeTemplate?.description ?? "")}</small>
         </label>
         <label class="rb-field"><span>Judul Paket</span><input id="st-title" value="${escapeText(fields.title)}"></label>
         <label class="rb-field"><span>Nama Kreator</span><input id="st-byline" value="${escapeText(fields.byline)}"></label>
-        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${fields.communitySlug ? "readonly" : ""}><small id="st-price-help">${fields.communitySlug ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
+        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${priceLocked ? "readonly" : ""}><small id="st-price-help">${isOfficialSelection ? "Edisi resmi selalu gratis (Rp0)." : fields.communitySlug ? "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
       </div>
       <details class="rb-accordion studio-slug-accordion" data-testid="pack-id-advanced">
         <summary>ID Paket (Lanjutan) · <code data-testid="slug-preview">${escapeText(fields.packId)}</code></summary>
@@ -1457,8 +1622,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     </div>`;
   }
 
-  function renderStep1(active: StudioVersionRecord): string {
-    const editable = isEditable(active);
+  function renderStep1(active: StudioLibraryRecord): string {
+    const team = isTeamDraft(active);
+    const editable = team ? canEditTeamDraft(active) : isEditable(active);
     const disabled = editable ? "" : "disabled";
     const nextVersion = Math.max(...versions.filter(record => record.packId === active.packId).map(record => record.version)) + 1;
     const shapeBadge = active.format === "claim-the-city" ? "◆ Claim the City" : "◎ Hide & Seek";
@@ -1475,15 +1641,19 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
             <label class="rb-field"><span>Judul Paket</span><input id="ed-meta-title" value="${escapeText(active.pack.meta.title)}" ${disabled}></label>
             <label class="rb-field"><span>Nama Kreator</span><input id="ed-meta-byline" value="${escapeText(active.pack.meta.byline)}" ${disabled}></label>
             <label class="rb-field"><span>Kota / Wilayah</span><input id="ed-meta-city" value="${escapeText(active.pack.meta.cityLabel)}" ${disabled}></label>
+            ${team ? `<label class="rb-field"><span>Tingkat kesulitan</span><select id="ed-meta-difficulty" ${disabled}>
+              ${[["starter", "Pemula"], ["standard", "Standar"], ["expert", "Ahli"]].map(([value, label]) =>
+                `<option value="${value}" ${active.pack.meta.difficulty === value ? "selected" : ""}>${label}</option>`).join("")}
+            </select></label>` : ""}
             <div class="rb-field studio-price-field">
               <label for="ed-meta-price"><span>Harga Paket (IDR)</span></label>
-              <input id="ed-meta-price" type="number" min="0" step="1000" value="${active.pack.meta.priceIdr}" ${disabled} ${active.communitySlug ? 'readonly aria-describedby="studio-community-price"' : ""}>
-              ${active.communitySlug ? '<small id="studio-community-price">Edisi komunitas tersedia gratis.</small>' : `<button type="button" class="studio-help-chip" popovertarget="st-price-popover">${studioUiIconSvg("info")}Panduan harga paket</button><div id="st-price-popover" popover="auto" class="studio-popover"><div class="studio-popover-head"><strong>Info harga</strong><button type="button" class="studio-tool studio-popover-close" popovertarget="st-price-popover" popovertargetaction="hide" aria-label="Tutup panduan harga">×</button></div><p>Setelah terbit, paket bisa dijual sekali beli di katalog.</p></div>`}
+              <input id="ed-meta-price" type="number" min="0" step="1000" value="${active.isOfficial ? 0 : active.pack.meta.priceIdr}" ${disabled} ${active.isOfficial ? 'readonly aria-describedby="studio-official-price"' : active.communitySlug && !canManageDraft(active) ? 'readonly aria-describedby="studio-community-price"' : ""}>
+              ${active.isOfficial ? '<small id="studio-official-price">Edisi resmi selalu gratis (Rp0).</small>' : active.communitySlug && !canManageDraft(active) ? '<small id="studio-community-price">Hanya pemilik komunitas yang dapat mengubah harga paket.</small>' : `<button type="button" class="studio-help-chip" popovertarget="st-price-popover">${studioUiIconSvg("info")}Panduan harga paket</button><div id="st-price-popover" popover="auto" class="studio-popover"><div class="studio-popover-head"><strong>Info harga</strong><button type="button" class="studio-tool studio-popover-close" popovertarget="st-price-popover" popovertargetaction="hide" aria-label="Tutup panduan harga">×</button></div><p>${active.communitySlug ? "Setelah terbit, edisi komunitas dapat gratis (Rp0) atau dijual sekali beli. Kredit 85% masuk saldo komunitas untuk dicairkan pemilik." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</p></div>`}
             </div>
           </div>
           <label class="rb-field"><span>Ringkasan Paket</span><textarea id="ed-meta-summary" rows="3" ${disabled}>
-${escapeText(active.pack.meta.summary)}</textarea></label>
-          ${editable ? `<div class="studio-form-save-row"><button type="button" class="secondary" data-action="save-draft" ${savingForm || busy ? "disabled" : ""}>Simpan</button></div>` : ""}
+${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
+          ${editable ? `<div class="studio-form-save-row"><button type="button" class="secondary" data-action="${team ? "save-claim-editor" : "save-draft"}" ${savingForm || busy ? "disabled" : ""}>Simpan</button></div>` : ""}
           </div>
           <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
             <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
@@ -1511,31 +1681,89 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   }
 
   function renderHomeEarningsCard(): string {
-    const totalGross = earnings.reduce((sum, item) => sum + item.grossAmountIdr, 0);
-    const totalShare = earnings.reduce((sum, item) => sum + item.creatorShareIdr, 0);
-    return `<section class="rb-card studio-earnings-card" data-testid="studio-home-earnings" aria-label="Pendapatan Kreator">
-      <h3>Pendapatan Kreator (${earnings.length})</h3>
-      <div class="studio-earnings-stats">
-        <div class="studio-stat-box">
-          <small>Total Bruto</small>
-          <strong>Rp ${totalGross.toLocaleString("id-ID")}</strong>
-        </div>
-        <div class="studio-stat-box">
-          <small>Bagian Kreator</small>
-          <strong>Rp ${totalShare.toLocaleString("id-ID")}</strong>
+    const ownedCommunities = communities.filter(community => community.role === "owner");
+    const summary = dashboard?.summary ?? {
+      totalEditions: versions.filter(v => !v.isOfficial).length,
+      publishedEditions: versions.filter(v => !v.isOfficial && v.status === "published").length,
+      totalSales: earnings.length + communityEarnings.length,
+      uniqueBuyers: earnings.length + communityEarnings.length,
+      totalGrossIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.grossAmountIdr, 0),
+      totalCreatorShareIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.creatorShareIdr, 0),
+      availableCommunityBalanceIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.availableBalanceIdr, 0),
+      pendingPayoutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.pendingPayoutIdr, 0),
+      paidOutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.paidOutIdr, 0),
+      roomsCreated: 0,
+      activeRooms: 0,
+      completedMatches: 0,
+      totalParticipants: 0,
+    };
+    const recentSales = dashboard?.recentSales ?? [...earnings, ...communityEarnings]
+      .sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0))
+      .slice(0, 12);
+    const editionMetrics = dashboard?.editions ?? [];
+    const primaryFinanceCommunity = ownedCommunities.find(c =>
+      (communityLedgers.find(l => l.communitySlug === c.slug)?.availableBalanceIdr ?? 0) > 0,
+    ) ?? ownedCommunities[0];
+
+    return `<section class="rb-card studio-earnings-card studio-creator-dashboard" data-testid="studio-home-earnings" aria-label="Dashboard Kreator">
+      <div class="studio-dashboard-head">
+        <div>
+          <h3>Dashboard Kreator</h3>
+          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain edisi pribadi &amp; komunitas.</p>
         </div>
       </div>
-      <ul class="rb-list">
-        ${
-          earnings.length === 0
+      <div class="studio-dashboard-kpis" data-testid="studio-dashboard-kpis">
+        <div class="studio-stat-box">
+          <small>Total Penjualan</small>
+          <strong>${summary.totalSales}</strong>
+          <small>${summary.uniqueBuyers} pembeli unik</small>
+        </div>
+        <div class="studio-stat-box">
+          <small>Bagian Kreator (85%)</small>
+          <strong>Rp ${summary.totalCreatorShareIdr.toLocaleString("id-ID")}</strong>
+          <small>Bruto Rp ${summary.totalGrossIdr.toLocaleString("id-ID")}</small>
+        </div>
+        <div class="studio-stat-box">
+          <small>Pertandingan Selesai</small>
+          <strong>${summary.completedMatches}</strong>
+          <small>${summary.activeRooms} ruang aktif · ${summary.totalParticipants} pemain</small>
+        </div>
+        ${ownedCommunities.length > 0 ? `<div class="studio-stat-box">
+          <small>Saldo Komunitas Siap Cair</small>
+          <strong>Rp ${summary.availableCommunityBalanceIdr.toLocaleString("id-ID")}</strong>
+          <small>${summary.pendingPayoutIdr > 0 ? `Menunggu Rp ${summary.pendingPayoutIdr.toLocaleString("id-ID")}` : summary.paidOutIdr > 0 ? `Dicairkan Rp ${summary.paidOutIdr.toLocaleString("id-ID")}` : "Siap diajukan"}</small>
+        </div>` : ""}
+      </div>
+      ${primaryFinanceCommunity ? `<div class="studio-dashboard-actions">
+        <button type="button" class="secondary" data-community-finance-slug="${escapeText(primaryFinanceCommunity.slug)}">Kelola Saldo &amp; Pencairan</button>
+        ${hasReviewAccess() || hasOfficialAccess() ? `<button type="button" class="secondary" data-studio-view="payouts">Antrean Pencairan Komunitas</button>` : ""}
+      </div>` : ""}
+      ${editionMetrics.length > 0 ? `<div class="studio-dashboard-section" data-testid="studio-dashboard-editions">
+        <h4>Performa Edisi (${editionMetrics.length})</h4>
+        <ul class="studio-dashboard-edition-list">
+          ${editionMetrics.map(item => `<li class="studio-dashboard-edition-row">
+            <div class="studio-dashboard-edition-head">
+              <strong>${escapeText(item.title)}</strong>
+              <span class="studio-version-badge" data-version-state="${escapeText(item.status)}">${escapeText(statusLabel(item.status))}</span>
+            </div>
+            <small>${escapeText(formatLabels[item.format])} · v${item.latestVersion} · ${escapeText(item.communityName ?? "Pribadi")} · ${item.priceIdr === 0 ? "Gratis" : `Rp ${item.priceIdr.toLocaleString("id-ID")}`}</small>
+            <div class="studio-dashboard-edition-metrics">
+              <span>${item.salesCount} terjual</span>
+              <span>${item.completedMatches} selesai${item.activeRooms ? ` · ${item.activeRooms} aktif` : ""}</span>
+              <span>${item.participants} pemain</span>
+              <span>Rp ${item.creatorShareIdr.toLocaleString("id-ID")}</span>
+            </div>
+          </li>`).join("")}
+        </ul>
+      </div>` : ""}
+      <div class="studio-dashboard-section" data-testid="studio-dashboard-sales">
+        <h4>Riwayat Penjualan (${summary.totalSales})</h4>
+        <ul class="rb-list studio-dashboard-sales-list">
+          ${recentSales.length === 0
             ? "<li>Belum ada pesanan terbayar.</li>"
-            : earnings
-                .map(
-                  (e) => `<li><strong>${escapeText(e.title)}</strong> · Order <code>${escapeText(e.orderId)}</code> · Bruto Rp ${e.grossAmountIdr.toLocaleString("id-ID")} · Bagian Kreator Rp ${e.creatorShareIdr.toLocaleString("id-ID")}</li>`,
-                )
-                .join("")
-        }
-      </ul>
+            : recentSales.map(sale => `<li class="studio-dashboard-sale-row"><div class="studio-dashboard-sale-head"><strong>${escapeText(sale.title)}</strong><span class="rb-badge">${escapeText(sale.communityName ?? "Pribadi")}</span></div><small>Order <code>${escapeText(sale.orderId)}</code></small><small>Bruto Rp ${sale.grossAmountIdr.toLocaleString("id-ID")} · Bagian Kreator Rp ${sale.creatorShareIdr.toLocaleString("id-ID")}</small></li>`).join("")}
+        </ul>
+      </div>
     </section>`;
   }
 
@@ -1587,75 +1815,442 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     dialog.showModal();
   }
 
+  function closeArchiveVersionDialog(restoreFocus = false) {
+    const target = archiveConfirm;
+    if (!target) return;
+    archiveConfirm = null;
+    target.dialog.close();
+    target.dialog.remove();
+    if (restoreFocus) {
+      root.querySelector<HTMLButtonElement>(
+        `[data-action="confirm-archive-version"][data-pack="${CSS.escape(target.packId)}"][data-version="${target.version}"]`,
+      )?.focus({ preventScroll: true });
+    }
+  }
+
+  function openArchiveVersionDialog(packId: string, version: number, title: string) {
+    const shell = root.querySelector(".studio-shell");
+    if (!shell || archiveConfirm) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "studio-modal";
+    dialog.dataset.testid = "archive-version-dialog";
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "studio-archive-title");
+    dialog.setAttribute("aria-describedby", "studio-archive-description");
+    dialog.innerHTML = `
+      <h3 id="studio-archive-title">Arsipkan Edisi Ini?</h3>
+      <p id="studio-archive-description">Edisi <strong>${escapeText(title)}</strong> (v${version}) akan disembunyikan dari katalog publik dan halaman komunitas. Pembelian baru dihentikan, tetapi pembeli lama tetap dapat memainkannya kembali. Kamu bisa mengaktifkannya kembali kapan saja.</p>
+      <div class="rb-actions">
+        <button type="button" class="secondary" data-action="cancel-archive-version" autofocus>Batal</button>
+        <button type="button" class="primary" data-action="execute-archive-version">Ya, Arsipkan</button>
+      </div>`;
+    dialog.addEventListener("cancel", event => {
+      event.preventDefault();
+      if (!busy) closeArchiveVersionDialog(true);
+    });
+    dialog.addEventListener("keydown", event => {
+      if (event.key !== "Tab") return;
+      const buttons = dialog.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      const edge = event.shiftKey ? first : last;
+      if (!edge || document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    });
+    archiveConfirm = { packId, version, title, dialog };
+    shell.append(dialog);
+    dialog.showModal();
+  }
+
+  function closeOfficialLifecycleDialog(restoreFocus = false) {
+    const target = pendingOfficialLifecycle;
+    if (!target) return;
+    pendingOfficialLifecycle = null;
+    if (target.dialog.open) target.dialog.close();
+    target.dialog.remove();
+    if (restoreFocus && target.trigger?.isConnected) {
+      target.trigger.focus({ preventScroll: true });
+    }
+  }
+
+  function openOfficialLifecycleDialog(
+    action: "publish" | "pause" | "resume",
+    record: StudioLibraryRecord,
+    trigger?: HTMLButtonElement,
+  ) {
+    const shell = root.querySelector(".studio-shell");
+    if (!shell || pendingOfficialLifecycle || !hasOfficialAccess()) return;
+    const dialog = document.createElement("dialog");
+    dialog.className = "studio-modal";
+    dialog.dataset.testid = "official-lifecycle-dialog";
+    dialog.setAttribute("aria-modal", "true");
+    dialog.setAttribute("aria-labelledby", "studio-official-dialog-title");
+    const copy = {
+      publish: {
+        title: "Terbitkan Edisi Resmi?",
+        description: `Versi ${record.pack.meta.title} (v${record.version}) akan langsung diterbitkan ke katalog publik sebagai Edisi Resmi gratis (Rp0).`,
+        submit: "Terbitkan Edisi Resmi",
+        needsReason: false,
+      },
+      pause: {
+        title: "Jeda Edisi Resmi?",
+        description: `Versi ${record.pack.meta.title} (v${record.version}) akan disembunyikan sementara dari katalog publik.`,
+        submit: "Jeda Edisi Resmi",
+        needsReason: true,
+      },
+      resume: {
+        title: "Aktifkan Kembali Edisi Resmi?",
+        description: `Versi ${record.pack.meta.title} (v${record.version}) akan kembali tampil di katalog publik.`,
+        submit: "Aktifkan Kembali",
+        needsReason: false,
+      },
+    }[action];
+    dialog.innerHTML = `
+      <form data-official-confirm novalidate>
+        <h3 id="studio-official-dialog-title">${escapeText(copy.title)}</h3>
+        <p>${escapeText(copy.description)}</p>
+        ${copy.needsReason ? `<label class="rb-field"><span>Alasan jeda</span><textarea id="studio-official-reason" name="reason" rows="3" required placeholder="Contoh: Pembaruan lokasi stasiun atau pemeliharaan jadwal"></textarea></label>` : ""}
+        <p role="alert" class="rb-errors" data-official-dialog-error hidden></p>
+        <div class="rb-actions">
+          <button type="button" class="secondary" data-action="cancel-official-lifecycle" autofocus>Batal</button>
+          <button type="submit" class="primary">${escapeText(copy.submit)}</button>
+        </div>
+      </form>`;
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      if (!busy) closeOfficialLifecycleDialog(true);
+    });
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key !== "Tab") return;
+      const focusables = dialog.querySelectorAll<HTMLElement>("button:not(:disabled), textarea:not(:disabled)");
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const edge = event.shiftKey ? first : last;
+      if (!edge || document.activeElement !== edge) return;
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    });
+    pendingOfficialLifecycle = { action, record, dialog, trigger };
+    shell.append(dialog);
+    dialog.showModal();
+  }
+
+  async function executeOfficialLifecycle(reason = "") {
+    const target = pendingOfficialLifecycle;
+    if (!target || busy || !hasOfficialAccess()) return;
+    const { action, record, dialog } = target;
+    const errorEl = dialog.querySelector<HTMLElement>("[data-official-dialog-error]");
+    const submitBtn = dialog.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (action === "pause" && !reason.trim()) {
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Isi alasan jeda terlebih dahulu.";
+      }
+      dialog.querySelector<HTMLTextAreaElement>("#studio-official-reason")?.focus();
+      return;
+    }
+    busy = true;
+    if (submitBtn) submitBtn.disabled = true;
+    if (errorEl) {
+      errorEl.hidden = true;
+      errorEl.textContent = "";
+    }
+    const type = action === "publish"
+      ? "publish-official-version"
+      : action === "pause"
+        ? "pause-official-version"
+        : "resume-official-version";
+    try {
+      const res = await apiJson<{
+        ok?: boolean;
+        record?: StudioLibraryRecord;
+        validation?: { errors: RulebookValidationIssue[] };
+        error?: string;
+      }>("/api/rulebooks", {
+        type,
+        packId: record.packId,
+        version: record.version,
+        ...(action === "pause" ? { reason: reason.trim() } : {}),
+      });
+      if (signal.aborted) return;
+      busy = false;
+      if (res.ok) {
+        closeOfficialLifecycleDialog();
+        statusMsg = action === "publish"
+          ? "Edisi Resmi diterbitkan ke katalog publik."
+          : action === "pause"
+            ? "Edisi Resmi dijeda dari katalog publik."
+            : "Edisi Resmi aktif kembali di katalog publik.";
+        errorMsg = "";
+        await refresh();
+        return;
+      }
+      if (res.error === "auth-required") {
+        closeOfficialLifecycleDialog();
+        handleStudioAuthRequired();
+        return;
+      }
+      if (res.error === "official-manager-only") {
+        isOfficialManager = false;
+        closeOfficialLifecycleDialog();
+        errorMsg = "Akses khusus Pengelola Edisi Resmi.";
+        render();
+        return;
+      }
+      if (res.error === "validation-failed" && res.validation?.errors?.length) {
+        validationErrors = res.validation.errors;
+        closeOfficialLifecycleDialog();
+        validationFeedback = {
+          state: "findings",
+          message: "Perbaiki temuan validasi sebelum menerbitkan Edisi Resmi.",
+        };
+        if (!isTeamDraft(record)) step = 4;
+        render();
+        return;
+      }
+      const message = res.error === "claim-edition-not-ready-for-free-release"
+        ? "Edisi Resmi Claim memerlukan verifikasi lapangan semua landmark dan tantangan sebelum diterbitkan."
+        : res.error === "official-pack-must-be-free"
+          ? "Edisi Resmi wajib gratis (Rp0)."
+          : res.error === "pause-reason-required"
+            ? "Isi alasan jeda terlebih dahulu."
+            : res.error === "invalid-status"
+              ? "Status edisi sudah berubah. Muat ulang Studio."
+              : "Permintaan publikasi Edisi Resmi belum bisa diproses. Coba lagi.";
+      if (errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = message;
+      }
+    } catch {
+      if (!signal.aborted && errorEl) {
+        errorEl.hidden = false;
+        errorEl.textContent = "Koneksi terganggu. Coba lagi.";
+      }
+    } finally {
+      busy = false;
+      if (submitBtn && submitBtn.isConnected) submitBtn.disabled = false;
+    }
+  }
+
+  function renderHomeDraftItem(record: StudioLibraryRecord): string {
+    const canDelete = isEditable(record) && canManageDraft(record) && !isVirtualOfficialBundle(record);
+    const canArchive = !record.isOfficial && record.status === "published" && canManageDraft(record);
+    const canUnarchive = !record.isOfficial && record.status === "archived" && canManageDraft(record);
+    const canPlaytest = record.isOfficial ? (hasOfficialAccess() || isEditable(record)) : canManageDraft(record);
+    const subtitle = `${formatLabels[record.format]} · v${record.version}${
+      record.isOfficial
+        ? " · Edisi Resmi"
+        : record.communitySlug
+          ? ` · ${draftCommunity(record)?.name ?? record.communitySlug}`
+          : ""
+    }`;
+    return `<li class="studio-draft-item" data-pack-id="${escapeText(record.packId)}" data-version="${record.version}">
+      <button type="button" class="secondary studio-draft" data-draft="${escapeText(record.packId)}@${record.version}">
+        <span class="studio-draft-art">${formatHeroCardSvg(record.format)}</span>
+        <span class="studio-draft-copy"><strong>${escapeText(record.pack.meta.title)}</strong>
+        <small>${escapeText(subtitle)}</small>
+        <span class="studio-version-badge" data-version-state="${escapeText(record.status)}">${escapeText(statusLabel(record.status))}</span></span>
+      </button>
+      ${canPlaytest || canDelete || canArchive || canUnarchive ? `<div class="studio-draft-actions">
+        ${canPlaytest ? `<button type="button" class="secondary studio-draft-playtest" data-action="open-playtest" data-pack="${escapeText(record.packId)}" data-version="${record.version}" aria-label="Uji coba ${escapeText(record.pack.meta.title)}">Uji Coba</button>` : ""}
+        ${canDelete ? `<button type="button" class="secondary studio-draft-delete" data-action="confirm-delete-draft" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Hapus draf ${escapeText(record.pack.meta.title)}">Hapus</button>` : ""}
+        ${canArchive ? `<button type="button" class="secondary studio-draft-archive" data-action="confirm-archive-version" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Arsipkan ${escapeText(record.pack.meta.title)}">Arsipkan</button>` : ""}
+        ${canUnarchive ? `<button type="button" class="secondary studio-draft-unarchive" data-action="unarchive-version" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Aktifkan kembali ${escapeText(record.pack.meta.title)}">Aktifkan Kembali</button>` : ""}
+      </div>` : ""}
+    </li>`;
+  }
+
+  function openRecordPlaytest(record: StudioLibraryRecord) {
+    go("editor", record, "", [], 4);
+    requestAnimationFrame(() => {
+      if (!signal.aborted) {
+        (root.querySelector<HTMLElement>("#st-claim-playtest-title, #seek-playtest-setup-title")
+          ?? root.querySelector<HTMLElement>('[data-testid="studio-playtest-btn"]'))?.focus();
+      }
+    });
+  }
+
+  function renderHomeCommunityCard(): string {
+    const count = communities.length;
+    const roleLabels = { owner: "Pemilik", editor: "Penyunting" } as const;
+    return `<section class="rb-card studio-home-community-card" data-testid="studio-home-community" aria-label="Profil Komunitas">
+      <div class="studio-home-community-head">
+        <h3>${count ? `Profil Komunitas (${count})` : "Profil Komunitas"}</h3>
+      </div>
+      ${loading
+        ? '<p role="status">Memuat komunitas…</p>'
+        : count
+          ? `<p class="studio-context">Identitas penerbit publik di katalog, ruang Uji Lapangan, dan pengelolaan draf komunitas secara bergantian.</p>
+             <ul class="studio-home-community-list" aria-label="Daftar komunitas saya">${communities.map(community => `<li>
+               <button type="button" class="studio-home-community-item" data-community-entry-slug="${escapeText(community.slug)}">
+                 <span class="studio-home-community-item-copy"><strong>${escapeText(community.name)}</strong><small>${roleLabels[community.role]} · ${community.isPublic ? "Publik" : "Privat"}</small></span>
+                 <span aria-hidden="true">›</span>
+               </button>
+             </li>`).join("")}</ul>
+             <div class="studio-home-community-actions">
+               <button type="button" class="secondary" data-studio-view="community">Kelola Komunitas</button>
+             </div>`
+          : `<p class="studio-context">Terbitkan edisi gratis maupun berbayar atas nama komunitas di <code>/komunitas/...</code>, kelola pencairan saldo, dan jalankan Uji Lapangan privat.</p>
+             <div class="studio-home-community-actions">
+               <button type="button" class="secondary" data-community-entry="create">Buat Komunitas</button>
+               <button type="button" class="studio-tool" data-community-entry="invite">Terima undangan</button>
+             </div>`}
+    </section>`;
+  }
+
+  function renderClaimStarter() {
+    const owners = communities.filter(community => community.role === "owner");
+    const showOwnerSelect = owners.length > 0 || hasOfficialAccess();
+    const defaultOfficial = createAsOfficial && hasOfficialAccess();
+    const preferredCommunity = !defaultOfficial && preferredCommunitySlug
+      ? owners.find(owner => owner.slug === preferredCommunitySlug)
+      : undefined;
+    const defaultByline = defaultOfficial
+      ? "Kelana Ria"
+      : (preferredCommunity?.name ?? authState?.user?.displayName ?? "");
+    return `<section class="rb-card" data-testid="studio-claim-starter">
+      <h3>Mulai Draf Tim Claim the City</h3>
+      <div class="rb-grid-2">
+        <label class="rb-field">Judul Paket<input id="st-team-title" required minlength="3"></label>
+        <label class="rb-field">Nama Kreator<input id="st-team-byline" required minlength="2"
+          value="${escapeText(defaultByline)}"></label>
+        <label class="rb-field">Kota / Wilayah<input id="st-team-city" required minlength="2"></label>
+        <label class="rb-field">Harga Paket (IDR)<input id="st-team-price" type="number" min="0" step="1000" value="0" ${defaultOfficial ? "readonly" : ""}><small id="st-team-price-help">${defaultOfficial ? "Edisi resmi selalu gratis (Rp0)." : "Isi 0 untuk gratis atau tentukan harga sekali beli di katalog."}</small></label>
+        ${showOwnerSelect ? `<label class="rb-field">Pemilik draf<select id="st-team-owner">
+          <option value="">Pribadi</option>
+          ${hasOfficialAccess() ? `<option value="__official__" ${defaultOfficial ? "selected" : ""}>Edisi Resmi</option>` : ""}
+          ${owners.map(owner => `<option value="${escapeText(owner.slug)}" ${preferredCommunity?.slug === owner.slug ? "selected" : ""}>${escapeText(owner.name)}</option>`).join("")}
+        </select></label>` : ""}
+      </div>
+      <div class="rb-actions">
+        <button type="button" class="primary" data-action="create-claim-starter">Buat draf Claim</button>
+        <button type="button" class="secondary" data-studio-view="import">Impor Bundel JSON</button>
+      </div>
+    </section>`;
+  }
+
   function renderEntry(): string {
     if (view === "community") return loading || !authState?.user
       ? '<p role="status">Memuat komunitas…</p>' : '<div data-studio-communities></div>';
+    if (view === "payouts") {
+      if (loading) return '<p role="status">Memuat pencairan…</p>';
+      if (hasReviewAccess() || hasOfficialAccess()) return '<div data-studio-payouts></div>';
+      return `<section class="rb-card st-admin-denied">
+        <h3>Akses khusus akun resmi atau admin</h3>
+        <div class="rb-actions">
+          ${authState?.authenticated ? "" : '<button type="button" class="primary" data-auth-action="open-studio-auth">Masuk dengan Email</button>'}
+          <button type="button" class="secondary" data-studio-view="home">‹ Kembali ke Studio</button>
+        </div></section>`;
+    }
     if (view === "format") return `<div class="st-format-grid" role="group" aria-label="Pilih format permainan">
       ${(Object.keys(formatLabels) as RulebookFormat[]).map(item => `<button type="button" class="st-format-card" data-format="${item}">
         ${formatHeroCardSvg(item)}<strong>${escapeText(formatLabels[item])}</strong>
       </button>`).join("")}
     </div>`;
-    if (view === "template") return renderCloneCard(templates.filter(item => item.format === format));
+    if (view === "template") {
+      const formatTemplates = templates.filter(item => item.format === format);
+      return format === "claim-the-city"
+        ? `<div class="studio-template-stack">${formatTemplates.length ? renderCloneCard(formatTemplates) : ""}${renderClaimStarter()}</div>`
+        : renderCloneCard(formatTemplates);
+    }
     if (view === "import") {
       const ownedCommunities = communities.filter(community => community.role === "owner");
+      const showImportOwner = ownedCommunities.length > 0 || hasOfficialAccess();
       return `<div class="rb-card" data-testid="json-tools-card">
-      ${ownedCommunities.length ? `<label class="rb-field"><span>Pemilik draf</span>
+      ${showImportOwner ? `<label class="rb-field"><span>Pemilik draf</span>
         <select id="st-import-community"><option value="">Pribadi</option>
+          ${hasOfficialAccess() ? `<option value="__official__"${importCommunitySlug === "__official__" ? " selected" : ""}>Edisi Resmi (Gratis · Rp0)</option>` : ""}
           ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}"${community.slug === importCommunitySlug ? " selected" : ""}>${escapeText(community.name)}</option>`).join("")}
         </select>
-        <small>Pilihan pemilik berlaku untuk ID paket baru. Edisi komunitas tersedia gratis (Rp0).</small>
+        <small>Pilihan pemilik berlaku untuk ID paket baru. Edisi Resmi selalu gratis (Rp0); edisi komunitas dapat gratis atau berbayar.</small>
       </label>` : ""}
       <label class="rb-field"><span>Pilih Berkas JSON</span><input id="st-json-file" type="file" accept="application/json,.json"></label>
       <label class="rb-field"><span>JSON Bundel</span><textarea id="st-json-text" class="rb-json-area" placeholder='{"pack": {}, "snapshot": {}}'>${escapeText(jsonBuffer)}</textarea></label>
       <button type="button" class="primary" data-action="import-json" ${busy ? "disabled" : ""}>Impor &amp; Validasi JSON</button>
     </div>`;
     }
+    const officialAccess = hasOfficialAccess();
+    const officialVersions = officialAccess ? versions.filter(v => v.isOfficial) : [];
+    const creatorVersions = officialAccess ? versions.filter(v => !v.isOfficial) : versions;
+    if (homeOwnerFilter !== "all" && homeOwnerFilter !== "personal" && !communities.some(c => c.slug === homeOwnerFilter)) {
+      homeOwnerFilter = "all";
+    }
+    const filteredCreatorVersions = homeOwnerFilter === "all"
+      ? creatorVersions
+      : homeOwnerFilter === "personal"
+        ? creatorVersions.filter(v => !v.communitySlug)
+        : creatorVersions.filter(v => v.communitySlug === homeOwnerFilter);
+    const personalDraftCount = creatorVersions.filter(v => !v.communitySlug).length;
+    const showScopeFilter = !loading && communities.length > 0 && creatorVersions.length > 0;
     return `<div class="studio-home-stack">
-      <div class="rb-card studio-home">
-        <div class="studio-library-heading">
-          <h3>Draf Saya</h3>
-          <div class="rb-actions">
-            ${loading ? "" : '<button type="button" class="secondary" data-studio-view="community">Komunitas</button>'}
-            <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+      <div class="studio-home-main">
+        ${officialAccess ? `<section class="rb-card studio-home studio-official-card" data-testid="studio-official-editions" aria-label="Edisi Resmi">
+          <div class="studio-library-heading">
+            <div>
+              <h3>Edisi Resmi</h3>
+              <p class="studio-context">Kelola, versi ulang, terbitkan, dan uji edisi resmi di ruang uji privat.</p>
+            </div>
+            <div class="rb-actions">
+              <button type="button" class="secondary" data-studio-view="payouts">Pencairan Komunitas</button>
+              <button type="button" class="primary" data-action="create-official">Buat Edisi Resmi</button>
+            </div>
           </div>
+          ${loading ? '<p role="status">Memuat edisi resmi…</p>' : officialVersions.length ? `<ul class="studio-drafts">
+            ${officialVersions.map(renderHomeDraftItem).join("")}
+          </ul>` : '<p class="studio-context">Belum ada edisi resmi yang terdaftar.</p>'}
+        </section>` : ""}
+        <div class="rb-card studio-home">
+          <div class="studio-library-heading">
+            <h3>Draf Saya</h3>
+            <div class="rb-actions">
+              <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+            </div>
+          </div>
+          ${showScopeFilter ? `<div class="studio-scope-filter" role="group" aria-label="Filter pemilik draf">
+            <button type="button" class="studio-tool" data-home-owner-filter="all" aria-pressed="${homeOwnerFilter === "all"}">Semua (${creatorVersions.length})</button>
+            <button type="button" class="studio-tool" data-home-owner-filter="personal" aria-pressed="${homeOwnerFilter === "personal"}">Pribadi (${personalDraftCount})</button>
+            ${communities.map(community => {
+              const commCount = creatorVersions.filter(v => v.communitySlug === community.slug).length;
+              return `<button type="button" class="studio-tool" data-home-owner-filter="${escapeText(community.slug)}" aria-pressed="${homeOwnerFilter === community.slug}">${escapeText(community.name)} (${commCount})</button>`;
+            }).join("")}
+          </div>` : ""}
+          ${loading ? '<p role="status">Memuat draf…</p>' : creatorVersions.length
+            ? filteredCreatorVersions.length
+              ? `<ul class="studio-drafts">
+                  ${filteredCreatorVersions.map(renderHomeDraftItem).join("")}
+                </ul>`
+              : `<p class="studio-context">Belum ada draf pada filter ini.</p>`
+            : `<section class="studio-empty-onboarding" data-testid="studio-empty-onboarding" aria-label="Cara Buat Game">
+            <div class="studio-empty-head">
+              <span class="studio-preview-eyebrow">Cara Buat Game</span>
+              <p class="studio-empty-sub">Empat tahap singkat untuk mengubah rute kotamu menjadi permainan nyata.</p>
+            </div>
+            <ol class="studio-empty-steps" data-testid="studio-empty-steps">
+              <li class="studio-empty-step">${stepIconSvg(1)}<span><strong>1. Pilih Templat</strong><small>Kloning paket resmi</small></span></li>
+              <li class="studio-empty-step">${stepIconSvg(2)}<span><strong>2. Tandai Peta</strong><small>Pin landmark &amp; stasiun</small></span></li>
+              <li class="studio-empty-step">${stepIconSvg(3)}<span><strong>3. Atur Kartu</strong><small>Timer, tantangan &amp; dek</small></span></li>
+              <li class="studio-empty-step">${stepIconSvg(4)}<span><strong>4. Uji &amp; Terbitkan</strong><small>Uji draf lalu ajukan</small></span></li>
+            </ol>
+            <div class="studio-empty-quickstarts">
+              <button type="button" class="studio-quickstart-btn" data-quickstart-format="claim-the-city" data-testid="studio-quickstart-claim">
+                <span class="studio-quickstart-art">${formatHeroCardSvg("claim-the-city")}</span>
+                <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Draf tim · Sandbox dan Uji Lapangan</small></span>
+              </button>
+              <button type="button" class="studio-quickstart-btn" data-quickstart-format="hide-and-seek" data-testid="studio-quickstart-seek">
+                <span class="studio-quickstart-art">${formatHeroCardSvg("hide-and-seek")}</span>
+                <span class="studio-quickstart-copy"><strong>Mulai Hide &amp; Seek</strong><small>Stasiun transit, radar &amp; kartu</small></span>
+              </button>
+            </div>
+            ${loading ? "" : '<p class="studio-empty-community-hint">Diundang bergabung ke komunitas? <button type="button" class="studio-inline-link" data-community-entry="invite">Masukkan kode undangan</button></p>'}
+          </section>`}
+          ${hasReviewAccess() ? `<div class="rb-actions"><button type="button" class="secondary st-admin-entry" data-studio-view="review"><span aria-hidden="true">◆</span> Panel Admin</button>${officialAccess ? "" : '<button type="button" class="secondary st-admin-entry" data-studio-view="payouts">Pencairan Komunitas</button>'}</div>` : ""}
         </div>
-        ${loading ? '<p role="status">Memuat draf…</p>' : versions.length ? `<ul class="studio-drafts">
-          ${versions.map(record => `<li class="studio-draft-item">
-            <button type="button" class="secondary studio-draft" data-draft="${escapeText(record.packId)}@${record.version}">
-              <span class="studio-draft-art">${formatHeroCardSvg(record.format)}</span>
-              <span class="studio-draft-copy"><strong>${escapeText(record.pack.meta.title)}</strong>
-              <small>${escapeText(formatLabels[record.format])} · v${record.version}${record.communitySlug ? ` · ${escapeText(draftCommunity(record)?.name ?? record.communitySlug)}` : ""}</small>
-              <span class="studio-version-badge" data-version-state="${escapeText(record.status)}">${escapeText(statusLabel(record.status))}</span></span>
-            </button>
-            ${isEditable(record) && canManageDraft(record)
-              ? `<button type="button" class="secondary studio-draft-delete" data-action="confirm-delete-draft" data-pack="${escapeText(record.packId)}" data-version="${record.version}" data-title="${escapeText(record.pack.meta.title)}" aria-label="Hapus draf ${escapeText(record.pack.meta.title)}">Hapus</button>`
-              : ""}
-          </li>`).join("")}
-        </ul>` : `<section class="studio-empty-onboarding" data-testid="studio-empty-onboarding" aria-label="Cara Buat Game">
-          <div class="studio-empty-head">
-            <span class="studio-preview-eyebrow">Cara Buat Game</span>
-            <p class="studio-empty-sub">Empat tahap singkat untuk mengubah rute kotamu menjadi permainan nyata.</p>
-          </div>
-          <ol class="studio-empty-steps" data-testid="studio-empty-steps">
-            <li class="studio-empty-step">${stepIconSvg(1)}<span><strong>1. Pilih Templat</strong><small>Kloning paket resmi</small></span></li>
-            <li class="studio-empty-step">${stepIconSvg(2)}<span><strong>2. Tandai Peta</strong><small>Pin landmark &amp; stasiun</small></span></li>
-            <li class="studio-empty-step">${stepIconSvg(3)}<span><strong>3. Atur Kartu</strong><small>Timer, tantangan &amp; dek</small></span></li>
-            <li class="studio-empty-step">${stepIconSvg(4)}<span><strong>4. Uji &amp; Terbitkan</strong><small>Uji draf lalu ajukan</small></span></li>
-          </ol>
-          <div class="studio-empty-quickstarts">
-            <button type="button" class="studio-quickstart-btn" data-quickstart-format="claim-the-city" data-testid="studio-quickstart-claim">
-              <span class="studio-quickstart-art">${formatHeroCardSvg("claim-the-city")}</span>
-              <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Draf tim tanpa zona &amp; uji meja</small></span>
-            </button>
-            <button type="button" class="studio-quickstart-btn" data-quickstart-format="hide-and-seek" data-testid="studio-quickstart-seek">
-              <span class="studio-quickstart-art">${formatHeroCardSvg("hide-and-seek")}</span>
-              <span class="studio-quickstart-copy"><strong>Mulai Hide &amp; Seek</strong><small>Stasiun transit, radar &amp; kartu</small></span>
-            </button>
-          </div>
-        </section>`}
-        ${hasReviewAccess() ? '<button type="button" class="secondary st-admin-entry" data-studio-view="review"><span aria-hidden="true">◆</span> Panel Admin</button>' : ""}
       </div>
-      ${renderHomeEarningsCard()}
+      <aside class="studio-home-aside" aria-label="Komunitas dan pendapatan">
+        ${renderHomeCommunityCard()}
+        ${renderHomeEarningsCard()}
+      </aside>
     </div>`;
   }
 
@@ -1902,45 +2497,90 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     </section>`;
   }
 
-  function renderStep4(active?: StudioVersionRecord): string {
+  function renderStep4(active?: StudioLibraryRecord): string {
     if (!active) {
       return `<div class="rb-card"><p>Pilih atau kloning draf di Tahap 1 terlebih dahulu.</p><button type="button" class="primary" data-step="1">← Kembali ke Tahap 1</button></div>`;
     }
-    const editable = isEditable(active);
+    const team = isTeamDraft(active);
+    const editable = team ? canEditTeamDraft(active) : isEditable(active);
     const pendingLocation = !step2.saved || !!step2.zoneEdit || !!step2.boundaryEdit;
     const validating = savingForm || busy || validationFeedback?.state === "pending";
+    const isSeek = active.format === "hide-and-seek";
+    const isOfficialManaged = Boolean(active.isOfficial && hasOfficialAccess());
+    const nextVersion = Math.max(...versions.filter(record => record.packId === active.packId).map(record => record.version)) + 1;
     return `<div class="studio-step-frame">
       <div class="studio-step-scroll">
         <div class="studio-release-workspace" data-studio-slot="dry-run-panel">
           <section class="rb-card studio-release-readiness" aria-labelledby="st-readiness-title">
             <div class="studio-release-heading"><div>
               <h4 id="st-readiness-title">Kesiapan draf</h4>
-              <p>Periksa lokasi, aturan, dan kartu sebelum mengirim versi ini.</p>
+              <p>Periksa lokasi, aturan, dan kartu sebelum ${isOfficialManaged ? "menerbitkan Edisi Resmi ini" : "mengirim versi ini"}.</p>
             </div>
-            ${editable ? `<button type="button" class="secondary" data-action="save-draft" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
+            ${team || editable ? `<button type="button" class="secondary" data-action="${team ? "check-claim-editor" : "save-draft"}" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
             </div>
             ${renderValidationResult()}
             <div data-studio-field-checklist></div>
           </section>
           <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
             <section class="rb-card">
-              <h4>Uji permainan</h4>
-              <p>Simulasikan alur pemain dengan lokasi dan jam uji.</p>
-              <div class="studio-release-btn-stack">
-                <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
-                <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
-              </div>
+              ${team && canTestTeamDraft(active) ? "" : "<h4>Uji permainan</h4>"}
+              ${team
+                ? canTestTeamDraft(active) ? '<div data-studio-tabletop></div>'
+                  : '<p data-testid="studio-claim-editor-note">Hanya pemilik draf yang dapat membuka uji privat.</p>'
+                : isSeek
+                ? `<div data-studio-seek-playtest></div>
+                   <div class="studio-release-btn-stack">
+                     <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
+                   </div>`
+                : `<p>Simulasikan alur pemain dengan lokasi dan jam uji.</p>
+                   <div class="studio-release-btn-stack">
+                     <button type="button" class="secondary" data-action="start-draft-playtest" data-testid="studio-playtest-btn" ${savingForm || busy ? "disabled" : ""}>Main Uji Coba (Draf)</button>
+                     <button type="button" class="studio-tool" data-action="dry-run">Uji Coba Cepat</button>
+                   </div>`}
               ${dryRunSummary ? `<p role="status" class="rb-badge">${escapeText(dryRunSummary)}</p>` : ""}
             </section>
-            <section class="rb-card">
-              <h4>Tinjauan</h4>
-              <p>${pendingLocation ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan." : editable ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan." : escapeText(statusLabel(active.status))}</p>
-              ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
-              ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
+            <section class="rb-card" ${isOfficialManaged ? 'data-testid="studio-official-publish-card"' : ""}>
+              ${isOfficialManaged
+                ? `<h4>Publikasi Edisi Resmi</h4>
+                   <p>${pendingLocation
+                     ? "Simpan atau batalkan perubahan di Peta sebelum menerbitkan."
+                     : editable
+                       ? "Edisi Resmi diterbitkan langsung ke katalog publik (Gratis · Rp0) setelah lolos validasi."
+                       : active.status === "published"
+                         ? "Edisi Resmi sedang tayang di katalog publik."
+                         : active.status === "paused"
+                           ? `Edisi Resmi sedang dijeda${active.pausedReason ? `: ${escapeText(active.pausedReason)}` : "."}`
+                           : escapeText(statusLabel(active.status))}</p>
+                   <div class="studio-release-btn-stack" ${team ? 'data-testid="studio-official-claim-actions"' : ""}>
+                     ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
+                     ${editable ? `<button type="button" class="primary" data-action="official-publish" data-testid="studio-official-publish-btn" ${pendingLocation || busy ? "disabled" : ""}>Terbitkan Edisi Resmi</button>` : ""}
+                     ${active.status === "published" ? `<button type="button" class="secondary" data-action="official-pause" data-testid="studio-official-pause-btn" ${busy ? "disabled" : ""}>Jeda Edisi Resmi</button>` : ""}
+                     ${active.status === "paused" ? `<button type="button" class="primary" data-action="official-resume" data-testid="studio-official-resume-btn" ${busy ? "disabled" : ""}>Aktifkan Kembali</button>` : ""}
+                     ${!editable ? `<button type="button" class="secondary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>` : ""}
+                   </div>`
+                : `<h4>Tinjauan</h4>
+                   <p>${pendingLocation
+                     ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan."
+                     : editable
+                       ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan."
+                       : active.status === "published"
+                         ? "Edisi ini sedang tayang di katalog publik."
+                         : active.status === "archived"
+                           ? "Edisi ini diarsipkan dari katalog publik. Pembeli lama tetap dapat memainkannya kembali."
+                           : active.status === "paused"
+                             ? `Edisi ini dijeda oleh admin${active.pausedReason ? `: ${escapeText(active.pausedReason)}` : "."}`
+                             : escapeText(statusLabel(active.status))}</p>
+                   <div class="studio-release-btn-stack">
+                     ${pendingLocation ? '<button type="button" class="secondary" data-step="2">Kembali ke Peta</button>' : ""}
+                     ${editable && canManageDraft(active) ? `<button type="button" class="primary" data-action="submit-draft" ${pendingLocation ? "disabled" : ""}>Ajukan untuk Tinjauan</button>` : editable ? "<p>Pemilik komunitas dapat mengajukan versi ini.</p>" : ""}
+                     ${active.status === "published" && canManageDraft(active) ? `<button type="button" class="secondary" data-action="confirm-archive-version" data-pack="${escapeText(active.packId)}" data-version="${active.version}" data-title="${escapeText(active.pack.meta.title)}" ${busy ? "disabled" : ""}>Arsipkan Edisi</button>` : ""}
+                     ${active.status === "archived" && canManageDraft(active) ? `<button type="button" class="primary" data-action="unarchive-version" data-pack="${escapeText(active.packId)}" data-version="${active.version}" data-title="${escapeText(active.pack.meta.title)}" ${busy ? "disabled" : ""}>Aktifkan Kembali</button>` : ""}
+                     ${!editable && canManageDraft(active) ? `<button type="button" class="secondary" data-action="clone-next-version" ${busy ? "disabled" : ""}>Buat Versi Berikutnya (v${nextVersion})</button>` : ""}
+                   </div>`}
             </section>
           </aside>
-          <div class="studio-release-dryrun">${renderInteractiveDryRunPanel(active, dryRun)}</div>
-          ${active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
+          ${team ? "" : `<div class="studio-release-dryrun">${renderInteractiveDryRunPanel(active, dryRun)}</div>`}
+          ${!team && active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         </div>
       </div>
       <div class="studio-stage-actions">
@@ -1957,23 +2597,88 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     if (signal.aborted) return;
     syncAssistant();
     syncFieldPlaytests();
+    syncSeekPlaytest();
     syncValidationFeedback();
     const mapFindings = root.querySelector<HTMLDetailsElement>("[data-map-validation]");
     if (mapFindingsOpen && mapFindings) mapFindings.open = true;
     for (const host of root.querySelectorAll<HTMLElement>("[data-studio-provenance]")) {
       const record = reviewVersions.find(item => `${item.packId}@${item.version}` === host.dataset.studioProvenance);
-      if (record) studioPanelUnmounts.push(mountPreact(host, () => renderStudioProvenance(record)));
+      if (record && !isTeamDraft(record)) studioPanelUnmounts.push(mountPreact(host, () => renderStudioProvenance(record)));
     }
     const communityHost = root.querySelector<HTMLElement>("[data-studio-communities]");
     if (communityHost && authState?.user) {
-      studioPanelUnmounts.push(mountStudioCommunities(communityHost, communities, authState.user.userId, memberships => {
-        communities = memberships;
+      const initialInviteToken = pendingCommunityInvite;
+      pendingCommunityInvite = "";
+      const intent = communityEntryIntent;
+      communityEntryIntent = undefined;
+      studioPanelUnmounts.push(mountStudioCommunities(communityHost, {
+        initial: communities,
+        userId: authState.user.userId,
+        userEmail: authState.user.email ?? "",
+        versions,
+        communityEarnings,
+        communityPayouts,
+        communityLedgers,
+        initialSlug: intent?.slug,
+        initialMode: intent?.mode,
+        initialTab: intent?.tab,
+        initialInviteToken: initialInviteToken || undefined,
+        onMemberships: memberships => {
+          communities = memberships;
+        },
+        onVersions: nextVersions => {
+          versions = nextVersions;
+        },
+        onOpenDraft: record => {
+          go("editor", record);
+        },
+        onCreateDraft: communitySlug => {
+          preferredCommunitySlug = communitySlug;
+          createAsOfficial = false;
+          go("format");
+        },
+        onRefreshLibrary: async () => {
+          const data = await apiJson<{
+            versions?: StudioLibraryRecord[];
+            communities?: StudioCommunity[];
+            communityEarnings?: StudioEarningsRecord[];
+            communityPayouts?: CommunityPayoutRequest[];
+            communityLedgers?: CommunityLedgerSummary[];
+            dashboard?: StudioCreatorDashboard;
+          }>(
+            "/api/rulebooks?role=writer",
+          );
+          if (!signal.aborted) {
+            if (data.versions) versions = data.versions;
+            if (data.communities) communities = data.communities;
+            if (data.communityEarnings) communityEarnings = data.communityEarnings;
+            if (data.communityPayouts) communityPayouts = data.communityPayouts;
+            if (data.communityLedgers) communityLedgers = data.communityLedgers;
+            if (data.dashboard) dashboard = data.dashboard;
+          }
+          return { versions, communities, communityEarnings, communityPayouts, communityLedgers };
+        },
+        onPayoutState: next => {
+          communityPayouts = next.payouts;
+          communityLedgers = next.ledgers;
+        },
       }));
+    }
+    const payoutsHost = root.querySelector<HTMLElement>("[data-studio-payouts]");
+    if (payoutsHost && (hasReviewAccess() || hasOfficialAccess())) {
+      studioPanelUnmounts.push(mountStudioPayouts(payoutsHost));
     }
     const teamSetup = root.querySelector<HTMLElement>("[data-studio-tabletop]");
     const teamDraft = currentLibraryRecord();
-    if (teamSetup && teamDraft && isTeamDraft(teamDraft) && (canManageDraft(teamDraft) || Boolean(teamDraft.isOfficial)) && authState?.user) {
-      studioPanelUnmounts.push(mountClaimTabletopSetup(teamSetup, teamDraft.pack, authState.user.userId, teamDraft.tabletopPreset));
+    if (teamSetup && teamDraft && isTeamDraft(teamDraft) && canTestTeamDraft(teamDraft) && authState?.user) {
+      studioPanelUnmounts.push(mountPreact(teamSetup, () =>
+        h(ClaimStudioPlaytest, {
+          packId: teamDraft.packId, version: teamDraft.version,
+          onValidationFailed: errors => {
+            validationErrors = errors;
+            setValidationFeedback({ state: "findings", message: "Perbaiki temuan sebelum membuka ruang uji." });
+          },
+        })));
     }
     const record = currentDraft();
     if (!record) return;
@@ -2297,6 +3002,44 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     fieldPlaytests = undefined;
   }
 
+  function destroySeekPlaytest() {
+    seekPlaytest?.unmount?.();
+    seekPlaytest?.element.remove();
+    seekPlaytest = undefined;
+  }
+
+  function syncSeekPlaytest() {
+    const record = currentDraft();
+    if (view !== "editor" || step !== 4 || authRequired || !record || isClaimStudioPack(record.pack)) {
+      destroySeekPlaytest();
+      return;
+    }
+    const hostName = authState?.user?.displayName?.trim() || record.pack.meta.byline || "Kreator";
+    const key = `${selectedKey}:${hostName}`;
+    if (seekPlaytest && seekPlaytest.key !== key) destroySeekPlaytest();
+    const slot = root.querySelector("[data-studio-seek-playtest]");
+    if (!slot) return;
+    if (seekPlaytest) {
+      slot.append(seekPlaytest.element);
+      return;
+    }
+    const element = document.createElement("div");
+    const unmount = mountSeekPlaytestSetup(element, {
+      packId: record.packId,
+      version: record.version,
+      hostName,
+      saveIfDirty: async () => step2.saved && await flushDirtyFormIfNeeded(),
+      onValidationFailed: (errors) => {
+        validationErrors = errors;
+        errorMsg = "";
+        validationFeedback = { state: "findings", message: "Perbaiki temuan berikut sebelum membuka ruang uji draf." };
+        render();
+      },
+    });
+    seekPlaytest = { key, element, unmount };
+    slot.append(element);
+  }
+
   function syncFieldPlaytests() {
     const record = currentDraft();
     if (view !== "editor" || authRequired || !record?.communitySlug) {
@@ -2560,6 +3303,20 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     return pack.challenges.landmarkChallenges[target] ??= [];
   }
 
+  function renderTeamAuthoring(slot: HTMLElement, record: StudioTeamDraftRecord) {
+    renderPreact(h(ClaimTeamAuthoring, {
+      key: selectedKey, record: teamDraftEdits ?? record, editable: canEditTeamDraft(record) && !savingForm,
+      showAnswers: !record.isOfficial || hasOfficialAccess(),
+      step, focusLandmark: teamFocusLandmark,
+      onChange(next) {
+        teamDraftEdits = next;
+        formDirty = true;
+        setValidationFeedback(null);
+        renderTeamAuthoring(slot, record);
+      },
+    }), slot);
+  }
+
   function renderShell() {
     if (signal.aborted) return;
     syncOpenAccordions();
@@ -2576,12 +3333,14 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             <div id="st-step-heading"></div>
             <div id="st-map-slot" hidden></div>
             <div id="st-editor-fields"></div>
+            <div id="st-claim-team-fields" hidden></div>
           </div>
         </div>
       </section>`;
     }
-    const editor = view === "editor" && !!active && !authRequired;
-    const editorShell = editor || Boolean(teamDraft && !authRequired);
+    const editorRecord = teamDraft ?? active;
+    const editor = view === "editor" && !!editorRecord && !authRequired;
+    const editorShell = editor;
     root.querySelector(".studio-shell")!.classList.toggle("studio-shell-editor", editorShell);
     root.querySelector(".studio-shell")!.classList.toggle("studio-shell-library", view !== "review" && !editorShell);
     renderPreact(editorShell ? null : h(AccountChip, {
@@ -2594,22 +3353,29 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const stepHeading = root.querySelector<HTMLElement>("#st-step-heading")!;
     const mapSlot = root.querySelector<HTMLElement>("#st-map-slot")!;
     const bodySlot = root.querySelector<HTMLElement>("#st-editor-fields")!;
-    mapSlot.hidden = !editor || step !== 2;
+    const teamSlot = root.querySelector<HTMLElement>("#st-claim-team-fields")!;
+    if (teamDraft && editor) root.querySelector<HTMLElement>("#st-body-slot")!.dataset.testid = "studio-claim-team-draft";
+    else delete root.querySelector<HTMLElement>("#st-body-slot")!.dataset.testid;
+    teamSlot.hidden = !editor || !teamDraft || (step !== 2 && step !== 3);
+    if (!teamDraft || !editor) renderPreact(null, teamSlot);
+    mapSlot.hidden = !editor || Boolean(teamDraft) || step !== 2;
     stepHeading.hidden = !editor;
-    bodySlot.hidden = editor && step === 2;
+    bodySlot.hidden = editor && (step === 2 || Boolean(teamDraft) && step === 3);
     const heading = {
       home: "Studio Kreator", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
-      community: "Komunitas",
+      community: "Komunitas", payouts: "Pencairan Komunitas",
       editor: selected?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
     const saveInfo = editorSaveStatusInfo();
     const backButton = view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
       : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
-    const moreMenu = !authRequired && view !== "review" ? `<details class="studio-more-menu" data-testid="studio-more-menu">
+    const moreMenu = !authRequired && view !== "review" && view !== "community" && view !== "payouts" ? `<details class="studio-more-menu" data-testid="studio-more-menu">
       <summary aria-label="Alat Lanjutan">⋯</summary>
       <div class="studio-more-popover" role="menu">
-        ${view === "editor" && selected && !selected.isOfficial ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
-        <button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>
+        ${view === "editor" && selected && (!selected.isOfficial || hasOfficialAccess()) ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
+        ${teamDraft?.isOfficial && hasOfficialAccess()
+          ? '<button type="button" role="menuitem" data-action="import-official-bundle">Impor versi baru</button>'
+          : '<button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>'}
       </div>
     </details>` : "";
     const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
@@ -2618,17 +3384,14 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       <div class="studio-titlebar">
         ${backButton}
         <div class="studio-draft-ident">
-          ${editor && active ? `<span class="studio-format-mark">${formatHeroCardSvg(active.format)}</span>`
-            : teamDraft ? `<span class="studio-format-mark">${formatHeroCardSvg(teamDraft.format)}</span>` : ""}
+          ${editorRecord ? `<span class="studio-format-mark">${formatHeroCardSvg(editorRecord.format)}</span>` : ""}
           <div class="studio-ident-copy"><h2 id="studio-page-heading" tabindex="-1">${escapeText(heading)}</h2>
-          ${editor && active ? `<p class="studio-context">${escapeText(formatLabels[active.format])} · v${active.version}${active.communitySlug ? ` · ${escapeText(draftCommunity(active)?.name ?? active.communitySlug)}` : ""}</p>`
-            : teamDraft ? `<p class="studio-context">${escapeText(formatLabels[teamDraft.format])} · v${teamDraft.version}${teamDraft.communitySlug ? ` · ${escapeText(teamDraft.communitySlug)}` : ""}</p>` : ""}</div>
+          ${editorRecord ? `<p class="studio-context">${escapeText(formatLabels[editorRecord.format])} · v${editorRecord.version}${editorRecord.isOfficial ? " · Edisi Resmi" : editorRecord.communitySlug ? ` · ${escapeText(draftCommunity(editorRecord)?.name ?? editorRecord.communitySlug)}` : ""}</p>` : ""}</div>
         </div>
       </div>
       <div class="rb-actions studio-header-bar">
-        ${editor && active ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(active.status)}">${escapeText(statusLabel(active.status))}</span>
-        ${isEditable(active) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>`
-          : teamDraft ? `<div class="studio-version-state"><span class="studio-version-badge" data-version-state="${escapeText(teamDraft.status)}">${escapeText(statusLabel(teamDraft.status))}</span></div>` : ""}
+        ${editorRecord ? `<div class="studio-version-state">${editorRecord.isOfficial ? '<span class="rb-badge" data-testid="studio-official-badge">Edisi Resmi</span>' : ""}<span class="studio-version-badge" data-version-state="${escapeText(editorRecord.status)}">${escapeText(statusLabel(editorRecord.status))}</span>
+        ${(teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
         ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
         ${renderAccountChip(authState)}
         ${moreMenu}
@@ -2664,48 +3427,27 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       return;
     }
 
-    if (teamDraft) {
-      const { minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs, tacticalDeckPreset } = teamDraft.pack.session;
-      const deckSize = tacticalDeckPreset === "no-fog-or-shields" ? 49 : 60;
-      const landmarkCount = teamDraft.pack.geography.landmarks.length;
-      const durationMinutes = Math.round(durationMs / 60_000);
-      const officialPreview = Boolean(teamDraft.isOfficial);
-      const canStageTabletop = isEditable(teamDraft) && (canManageDraft(teamDraft) || officialPreview);
-      const communityName = teamDraft.communitySlug ? (draftCommunity(teamDraft)?.name ?? teamDraft.communitySlug) : "";
-      bodySlot.innerHTML = `<section class="rb-card" data-testid="studio-claim-team-draft">
-        <h3>${officialPreview ? "Pratinjau Edisi Resmi (Privat)" : "Draf tim"}</h3>
-        <p>${minTeams}–${maxTeams} tim · ${minTeamSize}–${maxTeamSize} pemain per tim · ${durationMinutes} menit · ${landmarkCount} landmark · tanpa zona</p>
-        <p>Kapten mewakili tim · Dek ${deckSize} kartu (maks 5 di tangan)${communityName ? ` · Komunitas ${escapeText(communityName)}` : ""}.</p>
-        ${officialPreview
-          ? "<p>Bundel pratinjau resmi bersifat privat bagi koordinator; kunci jawaban tetap tersimpan di server. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>"
-          : `<p>Impor bundel JSON untuk memeriksa atau memperbarui aturan tim dan landmark. Pengajuan tinjauan dan rilis publik Claim masih tertutup menunggu verifikasi lapangan dan persetujuan pemilik.</p>
-        <div class="rb-actions">
-          <button type="button" class="secondary" data-action="export-json">Ekspor bundel</button>
-          <button type="button" class="primary" data-studio-view="import">Impor bundel</button>
-        </div>`}
-        ${canStageTabletop
-          ? '<div data-studio-tabletop></div>'
-          : isEditable(teamDraft)
-            ? '<p data-testid="studio-claim-editor-note">Hanya pemilik komunitas yang dapat menyiapkan atau memulai ruang Uji Meja.</p>'
-            : ""}
-      </section>`;
-      return;
-    }
-
-    if (!editor || !active) {
+    if (!editor || !editorRecord) {
       bodySlot.innerHTML = view === "review" ? renderReview() : view !== "editor" ? renderEntry()
         : loading ? '<p role="status">Memuat draf…</p>' : '<p role="status">Versi draf ini tidak tersedia. Buka Draf Saya untuk memilih versi lain.</p>';
       return;
     }
 
-    stepperSlot.innerHTML = renderStepper(active);
+    stepperSlot.innerHTML = renderStepper(editorRecord);
     stepHeading.innerHTML = `<div class="studio-stage-heading">
       <h3 id="st-current-step-heading" tabindex="-1">${escapeText(STEP_META[step - 1].label)}</h3>
-      ${!isEditable(active) && canManageDraft(active) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
+      ${!isEditable(editorRecord) && canManageDraft(editorRecord) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
       ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
       ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
       ${step !== 4 ? renderValidationResult() : ""}
     </div>`;
+
+    if (teamDraft) {
+      bodySlot.innerHTML = step === 1 ? renderStep1(teamDraft) : step === 4 ? renderStep4(teamDraft) : "";
+      renderTeamAuthoring(teamSlot, teamDraft);
+      return;
+    }
+    if (!active) return;
 
     if (step === 2) {
       bodySlot.replaceChildren();
@@ -2797,7 +3539,12 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const metaSummary = root.querySelector<HTMLTextAreaElement>("#ed-meta-summary")?.value;
     if (metaSummary !== undefined) updatedPack.meta.summary = metaSummary;
     const metaPriceEl = root.querySelector<HTMLInputElement>("#ed-meta-price");
-    if (metaPriceEl) updatedPack.meta.priceIdr = Number(metaPriceEl.value || 0);
+    if (active.isOfficial) {
+      updatedPack.meta.isOfficial = true;
+      updatedPack.meta.priceIdr = 0;
+    } else if (metaPriceEl) {
+      updatedPack.meta.priceIdr = Number(metaPriceEl.value || 0);
+    }
 
     if (isClaimStudioPack(updatedPack)) {
       const minpEl = root.querySelector<HTMLInputElement>("#ed-claim-minp");
@@ -2936,6 +3683,12 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
   root.addEventListener("input", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target || !target.id) return;
+    const selected = currentLibraryRecord();
+    if (view === "editor" && step === 1 && target.id.startsWith("ed-meta-") &&
+        selected && isTeamDraft(selected) && canEditTeamDraft(selected)) {
+      formDirty = true;
+      updateEditorSavePill();
+    }
     if (target instanceof HTMLInputElement && target.id === "st-title" && !packIdManual) {
       const nextSlug = slugifyPackTitle(target.value);
       const idInput = root.querySelector<HTMLInputElement>("#st-pack-id");
@@ -2979,8 +3732,8 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       return;
     }
     if (view === "editor" && AUTO_SAVE_FIELD_IDS.has(target.id)) {
-      const active = currentDraft();
-      if (active && isEditable(active)) {
+      const active = currentLibraryRecord();
+      if (active && (isTeamDraft(active) ? canEditTeamDraft(active) : isEditable(active))) {
         formDirty = true;
         updateEditorSavePill();
       }
@@ -3015,24 +3768,57 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
     const target = event.target as HTMLElement | null;
     if (target && target.id && view === "editor" && AUTO_SAVE_FIELD_IDS.has(target.id)) {
-      const active = currentDraft();
-      if (active && isEditable(active)) {
+      const active = currentLibraryRecord();
+      if (active && (isTeamDraft(active) ? canEditTeamDraft(active) : isEditable(active))) {
         formDirty = true;
         updateEditorSavePill();
       }
     }
+    if (target instanceof HTMLSelectElement && target.id === "st-template") {
+      const selected = templates.find(item => item.packId === target.value);
+      const help = root.querySelector("#st-template-help");
+      if (help) help.textContent = selected?.description ?? "";
+    }
     if (target instanceof HTMLSelectElement && target.id === "st-community") {
-      const community = communities.find(item => item.slug === target.value && item.role === "owner");
+      const isOfficialChoice = hasOfficialAccess() && target.value === "__official__";
+      const community = isOfficialChoice ? undefined : communities.find(item => item.slug === target.value && item.role === "owner");
+      const lockedFree = isOfficialChoice;
       const price = root.querySelector<HTMLInputElement>("#st-price");
       const byline = root.querySelector<HTMLInputElement>("#st-byline");
       if (price) {
-        if (community && !price.readOnly) price.dataset.individualPrice = price.value;
-        price.value = community ? "0" : price.dataset.individualPrice ?? "30000";
-        price.readOnly = Boolean(community);
+        if (lockedFree && !price.readOnly) price.dataset.individualPrice = price.value;
+        price.value = lockedFree ? "0" : (price.readOnly ? (price.dataset.individualPrice ?? "30000") : price.value);
+        price.readOnly = lockedFree;
       }
-      if (byline) byline.value = community?.name ?? authState?.user?.displayName ?? "Kreator Kelana";
+      if (byline) byline.value = isOfficialChoice ? "Kelana Ria" : community?.name ?? authState?.user?.displayName ?? "Kreator Kelana";
       const help = root.querySelector("#st-price-help");
-      if (help) help.textContent = community ? "Edisi komunitas tersedia gratis." : "Setelah terbit, paket bisa dijual sekali beli di katalog.";
+      if (help) {
+        help.textContent = isOfficialChoice
+          ? "Edisi resmi selalu gratis (Rp0)."
+          : community
+            ? "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)."
+            : "Setelah terbit, paket bisa dijual sekali beli di katalog.";
+      }
+    }
+    if (target instanceof HTMLSelectElement && target.id === "st-team-owner") {
+      const isOfficialChoice = hasOfficialAccess() && target.value === "__official__";
+      const community = isOfficialChoice ? undefined : communities.find(item => item.slug === target.value && item.role === "owner");
+      const price = root.querySelector<HTMLInputElement>("#st-team-price");
+      const byline = root.querySelector<HTMLInputElement>("#st-team-byline");
+      if (price) {
+        if (isOfficialChoice && !price.readOnly) price.dataset.individualPrice = price.value;
+        price.value = isOfficialChoice ? "0" : (price.readOnly ? (price.dataset.individualPrice ?? "0") : price.value);
+        price.readOnly = isOfficialChoice;
+      }
+      if (byline) byline.value = isOfficialChoice ? "Kelana Ria" : community?.name ?? authState?.user?.displayName ?? "";
+      const help = root.querySelector("#st-team-price-help");
+      if (help) {
+        help.textContent = isOfficialChoice
+          ? "Edisi resmi selalu gratis (Rp0)."
+          : community
+            ? "Isi 0 untuk gratis atau tentukan harga sekali beli (kredit 85% masuk saldo komunitas)."
+            : "Isi 0 untuk gratis atau tentukan harga sekali beli di katalog.";
+      }
     }
     if (target instanceof HTMLSelectElement && target.id === "st-transit-filter") {
       step2.transitFilter = target.value as Step2State["transitFilter"];
@@ -3143,6 +3929,27 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       go("template");
       return;
     }
+    if (btn.dataset.communityEntry === "create" || btn.dataset.communityEntry === "invite") {
+      communityEntryIntent = { mode: btn.dataset.communityEntry };
+      go("community");
+      return;
+    }
+    if (btn.dataset.communityFinanceSlug) {
+      communityEntryIntent = { mode: "overview", slug: btn.dataset.communityFinanceSlug, tab: "finance" };
+      go("community");
+      return;
+    }
+    if (btn.dataset.communityEntrySlug) {
+      communityEntryIntent = { mode: "overview", slug: btn.dataset.communityEntrySlug };
+      go("community");
+      return;
+    }
+    if (btn.dataset.homeOwnerFilter) {
+      homeOwnerFilter = btn.dataset.homeOwnerFilter;
+      render();
+      root.querySelector<HTMLButtonElement>(`button[data-home-owner-filter="${CSS.escape(homeOwnerFilter)}"]`)?.focus();
+      return;
+    }
     if (btn.dataset.studioView) {
       const nextView = btn.dataset.studioView as StudioView;
       if (view === "editor" && formDirty) {
@@ -3205,6 +4012,19 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
         if (formDirty) {
           const ok = await flushDirtyFormIfNeeded();
           if (!ok) return;
+        }
+        const record = currentLibraryRecord();
+        if (record && isTeamDraft(record)) {
+          const index = /geography\.landmarks\[(\d+)\]/.exec(jumpPath);
+          teamFocusLandmark = index ? record.pack.geography.landmarks[Number(index[1])]?.id : undefined;
+          step = teamValidationStep(jumpPath);
+          setValidationFeedback(null);
+          render();
+          const selector = step === 1 ? "#ed-meta-title"
+            : step === 2 ? teamFocusLandmark ? "#st-team-location-name" : "#st-team-boundary"
+            : teamFocusLandmark ? "#st-team-challenges" : "#st-team-rules";
+          focusField(selector, "#st-current-step-heading");
+          return;
         }
         const verify = btn.hasAttribute("data-field-verification");
         const target = resolveValidationJump(jumpPath, format, verify);
@@ -4271,8 +5091,114 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     }
     if (!action) return;
 
+    if (action === "create-claim-starter") {
+      const fields = ["title", "byline", "city"].map(key => root.querySelector<HTMLInputElement>(`#st-team-${key}`));
+      if (btn.disabled || fields.some(field => !field?.reportValidity())) return;
+      const [title, byline, cityLabel] = fields.map(field => field!.value.trim());
+      const owner = root.querySelector<HTMLSelectElement>("#st-team-owner")?.value;
+      const priceIdr = owner === "__official__" ? 0 : Number(root.querySelector<HTMLInputElement>("#st-team-price")?.value || 0);
+      btn.disabled = true;
+      void (async () => {
+        try {
+          const result = await apiJson<{ ok?: boolean; record?: StudioLibraryRecord; validation?: DraftValidation; error?: string }>("/api/rulebooks", {
+            type: "create-claim-studio-draft", title, byline, cityLabel, priceIdr,
+            ...(owner === "__official__" ? { isOfficial: true } : owner ? { communitySlug: owner } : {}),
+          });
+          if (signal.aborted || view !== "template") return;
+          if (result.ok && result.record) {
+            go("editor", result.record, "Draf siap disunting.");
+            return;
+          }
+          errorMsg = result.error === "invalid-metadata" ? "Isi judul, nama kreator, dan wilayah." : "Draf belum bisa dibuat. Coba lagi.";
+        } catch {
+          if (signal.aborted || view !== "template") return;
+          errorMsg = "Draf belum bisa dibuat. Periksa koneksi, lalu coba lagi.";
+        }
+        render();
+        fields.forEach((field, index) => {
+          const replacement = field && root.querySelector<HTMLInputElement>(`#${field.id}`);
+          if (replacement) replacement.value = [title, byline, cityLabel][index];
+        });
+        const selection = root.querySelector<HTMLSelectElement>("#st-team-owner");
+        if (selection && owner) selection.value = owner;
+      })();
+      return;
+    }
+    if (action === "save-claim-editor") {
+      void flushDirtyFormIfNeeded();
+      return;
+    }
+    if (action === "check-claim-editor") {
+      const record = currentLibraryRecord();
+      if (!record || !isTeamDraft(record) || validationFeedback?.state === "pending") return;
+      void (async () => {
+        if (!(await flushDirtyFormIfNeeded())) return;
+        const key = selectedKey;
+        statusMsg = "";
+        errorMsg = "";
+        setValidationFeedback({ state: "pending", message: "Memeriksa draf…" });
+        let report: DraftValidation | undefined;
+        try {
+          const result = await apiJson<{ ok?: boolean; validation?: DraftValidation }>("/api/rulebooks", {
+            type: "check-claim-studio-draft", packId: record.packId, version: record.version,
+          });
+          if (result.ok) report = result.validation;
+        } catch { /* The validation result below supplies the retry state. */ }
+        if (signal.aborted || key !== selectedKey || step !== 4) return;
+        validationErrors = report?.errors ?? [];
+        validationWarnings = report?.warnings ?? [];
+        setValidationFeedback(!report ? { state: "failed", message: "Draf belum bisa diperiksa. Coba lagi." }
+          : report.ok ? { state: "passed", message: "Draf siap diuji." }
+          : { state: "findings", message: `Validator menemukan ${report.errors.length} masalah pada draf.` });
+        const slot = root.querySelector("#st-stepper-slot");
+        if (slot) slot.innerHTML = renderStepper(record);
+      })();
+      return;
+    }
+
     const moreMenu = btn.closest<HTMLDetailsElement>("details.studio-more-menu");
     if (moreMenu) moreMenu.open = false;
+
+    if (action === "create-official") {
+      if (!hasOfficialAccess()) return;
+      createAsOfficial = true;
+      go("format");
+      return;
+    }
+    if (action === "open-playtest") {
+      const packId = btn.dataset.pack ?? "";
+      const version = Number(btn.dataset.version ?? 0);
+      const targetRecord = versions.find((record) => record.packId === packId && record.version === version);
+      if (targetRecord) openRecordPlaytest(targetRecord);
+      return;
+    }
+    if (action === "import-official-bundle") {
+      if (!hasOfficialAccess()) return;
+      const activeRecord = currentLibraryRecord();
+      if (activeRecord) format = activeRecord.format;
+      createAsOfficial = true;
+      go("import");
+      return;
+    }
+    if (action === "official-publish" || action === "official-pause" || action === "official-resume") {
+      const targetRecord = currentLibraryRecord();
+      if (!targetRecord || !targetRecord.isOfficial || !hasOfficialAccess()) return;
+      const lifecycleAction = action === "official-publish" ? "publish" : action === "official-pause" ? "pause" : "resume";
+      if (formDirty) {
+        void (async () => {
+          if (!(await flushDirtyFormIfNeeded())) return;
+          const fresh = currentLibraryRecord();
+          if (fresh && fresh.isOfficial) openOfficialLifecycleDialog(lifecycleAction, fresh, btn);
+        })();
+        return;
+      }
+      openOfficialLifecycleDialog(lifecycleAction, targetRecord, btn);
+      return;
+    }
+    if (action === "cancel-official-lifecycle") {
+      closeOfficialLifecycleDialog(true);
+      return;
+    }
 
     if (action === "confirm-delete-draft") {
       const packId = btn.dataset.pack ?? "";
@@ -4286,12 +5212,26 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       closeDeleteDraftDialog(true);
       return;
     }
+    if (action === "confirm-archive-version") {
+      const packId = btn.dataset.pack ?? "";
+      const version = Number(btn.dataset.version ?? 0);
+      const title = btn.dataset.title ?? packId;
+      if (!packId || version < 1) return;
+      openArchiveVersionDialog(packId, version, title);
+      return;
+    }
+    if (action === "cancel-archive-version") {
+      closeArchiveVersionDialog(true);
+      return;
+    }
 
     const isCreating =
       action === "clone" ||
       action === "import-json" ||
       action === "clone-next-version" ||
       action === "execute-delete-draft" ||
+      action === "execute-archive-version" ||
+      action === "unarchive-version" ||
       action === "start-draft-playtest";
     if (isCreating) {
       busy = true;
@@ -4315,19 +5255,76 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           mapEditsByDraft.delete(`${target.packId}@${target.version}`);
           const account = authState?.user?.userId;
           if (account) writeZoneEdit(zoneDraftStorageKey(account, target.packId, target.version));
-          statusMsg = `Draf ${target.title} (v${target.version}) berhasil dihapus.`;
-          await refresh();
           closeDeleteDraftDialog();
-          root.querySelector<HTMLElement>("#studio-page-heading")?.focus({ preventScroll: true });
+          if (view === "editor" && selectedKey === `${target.packId}@${target.version}`) {
+            go("home", undefined, `Draf ${target.title} (v${target.version}) berhasil dihapus.`);
+          } else {
+            statusMsg = `Draf ${target.title} (v${target.version}) berhasil dihapus.`;
+            await refresh();
+            root.querySelector<HTMLElement>("#studio-page-heading")?.focus({ preventScroll: true });
+          }
         } else {
           errorMsg =
             res.error === "invalid-status"
               ? "Hanya draf yang belum diterbitkan yang dapat dihapus."
               : res.error === "field-tests-open"
                 ? "Hentikan uji lapangan di Validasi & Ajukan sebelum menghapus draf."
-                : res.error ?? "Gagal menghapus draf.";
+                : res.error === "claim-team-match-started"
+                  ? "Draf tidak bisa dihapus karena sesi uji tim sudah dimulai."
+                  : res.error ?? "Gagal menghapus draf.";
           render();
           closeDeleteDraftDialog(true);
+        }
+        return;
+      }
+      if (action === "execute-archive-version") {
+        if (!archiveConfirm) return;
+        const target = archiveConfirm;
+        const res = await apiJson<{ ok?: boolean; error?: string; record?: StudioLibraryRecord }>("/api/rulebooks", {
+          type: "archive-version",
+          packId: target.packId,
+          version: target.version,
+        });
+        if (res.ok) {
+          closeArchiveVersionDialog();
+          statusMsg = `Edisi ${target.title} (v${target.version}) berhasil diarsipkan dari katalog publik.`;
+          await refresh();
+          root.querySelector<HTMLElement>("#studio-page-heading")?.focus({ preventScroll: true });
+        } else {
+          errorMsg = res.error === "invalid-status"
+            ? "Hanya edisi yang sedang terbit yang dapat diarsipkan."
+            : res.error === "forbidden"
+              ? "Hanya pemilik edisi atau pemilik komunitas yang dapat mengarsipkan edisi ini."
+              : "Gagal mengarsipkan edisi. Coba lagi.";
+          render();
+          closeArchiveVersionDialog(true);
+        }
+        return;
+      }
+      if (action === "unarchive-version") {
+        const packId = btn.dataset.pack ?? "";
+        const version = Number(btn.dataset.version ?? 0);
+        const title = btn.dataset.title ?? packId;
+        if (!packId || version < 1) return;
+        const res = await apiJson<{ ok?: boolean; error?: string; validation?: { errors: RulebookValidationIssue[] }; record?: StudioLibraryRecord }>("/api/rulebooks", {
+          type: "unarchive-version",
+          packId,
+          version,
+        });
+        if (res.ok) {
+          statusMsg = `Edisi ${title} (v${version}) aktif kembali di katalog publik.`;
+          await refresh();
+          root.querySelector<HTMLElement>("#studio-page-heading")?.focus({ preventScroll: true });
+        } else {
+          validationErrors = res.validation?.errors ?? [];
+          errorMsg = res.error === "invalid-status"
+            ? "Hanya edisi yang diarsipkan yang dapat diaktifkan kembali."
+            : res.error === "forbidden"
+              ? "Hanya pemilik edisi atau pemilik komunitas yang dapat mengaktifkan kembali edisi ini."
+              : res.error === "validation-failed"
+                ? "Perbaiki temuan validasi sebelum mengaktifkan edisi kembali."
+                : "Gagal mengaktifkan edisi kembali. Coba lagi.";
+          render();
         }
         return;
       }
@@ -4343,11 +5340,16 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       if (action === "import-json") {
         const raw = root.querySelector<HTMLTextAreaElement>("#st-json-text")?.value ?? jsonBuffer;
         jsonBuffer = raw;
-        const parsed = parseStudioBundleJson(raw, format);
+        const isOfficialImport = hasOfficialAccess() && importCommunitySlug === "__official__";
+        const parsed = parseStudioBundleJson(raw, format, { preserveOfficial: isOfficialImport });
         if (!parsed.ok) {
           errorMsg = parsed.error;
           render();
           return;
+        }
+        if (isOfficialImport) {
+          parsed.bundle.pack.meta.isOfficial = true;
+          parsed.bundle.pack.meta.priceIdr = 0;
         }
         // Allocate next available version if matching version is immutable.
         const matching = versions.find(
@@ -4366,7 +5368,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
           pack: parsed.bundle.pack,
           snapshot: parsed.bundle.snapshot,
           rehashSnapshot: true,
-          ...(importCommunitySlug ? { communitySlug: importCommunitySlug } : {}),
+          ...(isOfficialImport ? { isOfficial: true } : importCommunitySlug ? { communitySlug: importCommunitySlug } : {}),
         });
         if (res.ok && res.record) {
           const message = res.validation?.ok
@@ -4378,6 +5380,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             : res.error === "claim-team-lobby-exists" ? "Tutup lobi tim sebelum mengubah draf."
             : res.error === "community-paid-disabled" ? "Edisi komunitas saat ini hanya tersedia gratis (harga Rp0)."
             : res.error === "community-owner-only" ? "Hanya pemilik komunitas yang dapat membuat draf atas nama komunitas."
+            : res.error === "official-manager-only" || res.error === "cannot-author-official-pack" ? "Hanya Pengelola Edisi Resmi yang dapat mengimpor Edisi Resmi."
             : res.error ?? "Gagal mengimpor JSON.";
           if (res.validation?.errors.length) {
             validationErrors = res.validation.errors;
@@ -4390,20 +5393,25 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       if (action === "clone") {
         const title = root.querySelector<HTMLInputElement>("#st-title")?.value.trim() ?? "";
         const rawPackId = root.querySelector<HTMLInputElement>("#st-pack-id")?.value.trim() ?? "";
+        const rawOwner = root.querySelector<HTMLSelectElement>("#st-community")?.value ?? "";
+        const isOfficialClone = hasOfficialAccess() && rawOwner === "__official__";
         cloneFields = {
           templatePackId: root.querySelector<HTMLSelectElement>("#st-template")?.value ?? "",
           packId: rawPackId || slugifyPackTitle(title),
           title,
           byline: root.querySelector<HTMLInputElement>("#st-byline")?.value.trim() ?? "",
-          priceIdr: root.querySelector<HTMLInputElement>("#st-price")?.value ?? "",
-          communitySlug: root.querySelector<HTMLSelectElement>("#st-community")?.value || undefined,
+          priceIdr: isOfficialClone ? "0" : (root.querySelector<HTMLInputElement>("#st-price")?.value ?? ""),
+          communitySlug: rawOwner || undefined,
         };
-        const res = await apiJson<{ ok?: boolean; record?: StudioVersionRecord; error?: string }>("/api/rulebooks", {
+        const res = await apiJson<{ ok?: boolean; record?: StudioLibraryRecord; error?: string }>("/api/rulebooks", {
           type: "clone-official",
-          ...cloneFields,
+          templatePackId: cloneFields.templatePackId,
+          packId: cloneFields.packId,
+          title: cloneFields.title,
+          byline: cloneFields.byline,
           autoAllocatePackId: !packIdManual,
-          communitySlug: cloneFields.communitySlug,
-          priceIdr: Number(cloneFields.priceIdr),
+          ...(isOfficialClone ? { isOfficial: true } : { communitySlug: cloneFields.communitySlug }),
+          priceIdr: isOfficialClone ? 0 : Number(cloneFields.priceIdr),
         });
         if (res.ok && res.record) {
           go("editor", res.record, `Draf ${res.record.packId} v${res.record.version} siap disunting.`);
@@ -4412,22 +5420,26 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
             : res.error === "invalid-metadata" ? "Isi ID paket, judul, dan nama kreator."
             : res.error === "community-owner-only" ? "Pilih komunitas yang Anda miliki."
             : res.error === "community-paid-disabled" ? "Edisi komunitas hanya tersedia gratis."
+            : res.error === "official-manager-only" || res.error === "cannot-author-official-pack" ? "Hanya Pengelola Edisi Resmi yang dapat membuat Edisi Resmi."
             : "Draf belum bisa dibuat. Periksa templat, lalu coba lagi.";
           render();
         }
         return;
       }
       if (action === "clone-next-version") {
-        const active = currentDraft();
-        if (!active) return;
+        const active = currentLibraryRecord();
+        if (!active || !canManageDraft(active)) return;
         const nextPack = structuredClone(active.pack);
         nextPack.meta.version = 0; // Server allocates max_v + 1
-        nextPack.meta.isOfficial = false;
-        const res = await apiJson<{ ok?: boolean; record?: StudioVersionRecord; error?: string }>("/api/rulebooks", {
+        nextPack.meta.isOfficial = Boolean(active.isOfficial);
+        if (active.isOfficial) nextPack.meta.priceIdr = 0;
+        const res = await apiJson<{ ok?: boolean; record?: StudioLibraryRecord; error?: string }>("/api/rulebooks", {
           type: "save-draft",
           pack: nextPack,
           snapshot: structuredClone(active.snapshot),
           rehashSnapshot: true,
+          ...(isTeamDraft(active) && { intent: "studio-edit" }),
+          ...(active.isOfficial ? { isOfficial: true } : {}),
         });
         if (res.ok && res.record) {
           go("editor", res.record, `Versi baru ${res.record.packId} v${res.record.version} siap disunting.`);
@@ -4492,7 +5504,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       }
       if (action === "submit-draft") {
         if (formDirty && !(await flushDirtyFormIfNeeded())) return;
-        const active = currentDraft();
+        const active = currentLibraryRecord();
         if (!active) return;
         const res = await apiJson<{ ok?: boolean; validation?: { errors: RulebookValidationIssue[] }; error?: string }>(
           "/api/rulebooks",
@@ -4517,6 +5529,7 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
       errorMsg = "Perubahan belum bisa dikirim. Periksa koneksi, lalu coba lagi.";
       render();
       if (action === "execute-delete-draft") closeDeleteDraftDialog(true);
+      if (action === "execute-archive-version") closeArchiveVersionDialog(true);
     }).finally(() => {
       if (isCreating) {
         busy = false;
@@ -4551,7 +5564,14 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
 
   root.addEventListener("submit", event => {
     const form = event.target;
-    if (!(form instanceof HTMLFormElement) || view !== "review" || !hasReviewAccess()) return;
+    if (!(form instanceof HTMLFormElement)) return;
+    if (form.matches("[data-official-confirm]") && pendingOfficialLifecycle) {
+      event.preventDefault();
+      const reason = form.querySelector<HTMLTextAreaElement>("#studio-official-reason")?.value ?? "";
+      void executeOfficialLifecycle(reason);
+      return;
+    }
+    if (view !== "review" || !hasReviewAccess()) return;
     if (form.matches("[data-admin-grant]")) {
       event.preventDefault();
       const email = new FormData(form).get("email");
@@ -4664,12 +5684,20 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     const accountChanged = next.user?.userId !== authState?.user?.userId;
     if (accountChanged) {
       closeDeleteDraftDialog();
+      closeOfficialLifecycleDialog();
+      destroySeekPlaytest();
       clearStagedMapEdits();
       importCommunitySlug = "";
+      createAsOfficial = false;
     }
     if (accountChanged || next.user?.role !== "admin") {
       isAdmin = false;
       clearReview();
+    }
+    if (accountChanged || !next.user?.isOfficialManager) {
+      isOfficialManager = false;
+      createAsOfficial = false;
+      closeOfficialLifecycleDialog();
     }
     authState = next;
     if (next.authenticated) {
@@ -4697,9 +5725,14 @@ ${escapeText(active.pack.meta.summary)}</textarea></label>
     lifetime.abort();
     renderPreact(null, mastSlot);
     destroyFieldPlaytests();
+    destroySeekPlaytest();
     destroyAssistant();
+    const teamSlot = root.querySelector("#st-claim-team-fields");
+    if (teamSlot) renderPreact(null, teamSlot);
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();
     closeDeleteDraftDialog();
+    closeArchiveVersionDialog();
+    closeOfficialLifecycleDialog();
     closeReviewDialog();
     window.clearInterval(dryClock);
     destroyPoiDrawer();

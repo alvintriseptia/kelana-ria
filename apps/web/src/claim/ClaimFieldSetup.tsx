@@ -1,50 +1,30 @@
 import type { ClaimTeamRulebookPack } from "@kelana-ria/contracts";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { copyTabletopText, sendTabletop, tabletopError, tabletopLink, teamName } from "./tabletop-api";
+import { sendTabletop, tabletopError, tabletopLink, teamName } from "./tabletop-api";
 import "./claim-tabletop.css";
 
 const teamIds = ["east", "west", "central", "north", "south", "extra"];
 type FieldEdition = { packId: string; version: number; startName?: string } & Pick<ClaimTeamRulebookPack["session"],
   "minTeams" | "maxTeams" | "minTeamSize" | "maxTeamSize" | "durationMs">;
-type SetupProps = { accountId: string } & ({ pack: ClaimTeamRulebookPack } | { edition: FieldEdition });
-
-export function ClaimFieldSetup(props: SetupProps) {
-  const { accountId } = props;
-  const publicEdition = "edition" in props;
-  const { packId, version, minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs } = publicEdition ? props.edition : {
-    ...props.pack.meta, ...props.pack.session,
-  };
+export function ClaimFieldSetup({ accountId, edition }: { accountId: string; edition: FieldEdition }) {
+  const { packId, version, minTeams, maxTeams, minTeamSize, maxTeamSize, durationMs } = edition;
   const key = { packId, version, roomMode: "real-gps" as const };
-  const link = tabletopLink(key);
-  const invitation = new URL(link, location.origin).href;
   const [teamCount, setTeamCount] = useState(minTeams);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [controller] = useState(() => new AbortController());
   const [requestId] = useState(() => crypto.randomUUID());
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => () => controller.abort(), [controller]);
-  useEffect(() => { if (publicEdition) heading.current?.focus(); }, [publicEdition]);
+  useEffect(() => { heading.current?.focus(); }, []);
   const teamCounts = Array.from({ length: maxTeams - minTeams + 1 }, (_, index) => minTeams + index);
   const activeTeams = teamIds.slice(0, teamCount);
   return <section class="tabletop-setup" aria-labelledby="claim-field-setup-title">
-    <h4 id="claim-field-setup-title" ref={heading} tabIndex={publicEdition ? -1 : undefined}>
-      {publicEdition ? "Siapkan tim" : "Siapkan ruang lapangan privat"}
-    </h4>
+    <h4 id="claim-field-setup-title" ref={heading} tabIndex={-1}>Siapkan tim</h4>
     <p>{durationMs / 3_600_000} jam sejak mulai · {minTeamSize}–{maxTeamSize} pemain per tim · GPS kapten.</p>
-    {publicEdition && props.edition.startName && <p>Titik kumpul {props.edition.startName}.</p>}
-    <p>{publicEdition ? "Minta peserta mengirim ID akun secara privat. Bagikan tautan lobi setelah tim terbentuk."
-      : "Bagikan undangan dan minta peserta mengirim ID akun secara privat. Mulai setelah semua kapten siap. Tim boleh berangkat dari tempat berbeda."}</p>
-    {!publicEdition && <div class="tabletop-actions">
-      <label>Tautan undangan lapangan<input readOnly value={invitation} /></label>
-      <button type="button" class="secondary" onClick={event => {
-        const field = event.currentTarget.parentElement?.querySelector("input");
-        if (field) copyTabletopText(invitation, field, () => setCopied(true));
-      }}>{copied ? "Tautan lapangan disalin" : "Salin undangan lapangan"}</button>
-      <a href={link}>Buka lobi lapangan</a>
-    </div>}
-    <details open={publicEdition || undefined}>
+    {edition.startName && <p>Titik kumpul {edition.startName}.</p>}
+    <p>Minta peserta mengirim ID akun secara privat. Bagikan tautan lobi setelah tim terbentuk.</p>
+    <details open>
       <summary>Susun tim lapangan</summary>
       <form onSubmit={async event => {
         event.preventDefault();
@@ -64,12 +44,9 @@ export function ClaimFieldSetup(props: SetupProps) {
         setError("");
         setBusy(true);
         try {
-          const result = await sendTabletop(key, publicEdition ? "create-public-claim-lobby" : "create-claim-team-lobby",
-            publicEdition ? { roster, requestId } : { roster }, controller.signal);
+          const result = await sendTabletop(key, "create-public-claim-lobby", { roster, requestId }, controller.signal);
           if (!controller.signal.aborted) {
-            if (result.ok && (!publicEdition || result.data.publicRoom)) {
-              location.assign(publicEdition ? tabletopLink({ ...key, publicRoom: result.data.publicRoom }) : link);
-            }
+            if (result.ok && result.data.publicRoom) location.assign(tabletopLink({ ...key, publicRoom: result.data.publicRoom }));
             else setError(tabletopError(result.data.error));
           }
         } catch {
