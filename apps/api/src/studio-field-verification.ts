@@ -42,3 +42,55 @@ export function validateStudioAiDraft(
     report("unedited-ai-verification-notes", `${path}.verificationNotes`, "Replace draft notes with the actual field observations.");
   }
 }
+
+type VerifiablePoint = StudioPointProvenance & {
+  id: string;
+  name: string;
+  latitude: number;
+  longitude: number;
+};
+
+function pointIdentityChanged(prev: VerifiablePoint, next: VerifiablePoint): boolean {
+  return (
+    Math.abs(prev.latitude - next.latitude) > 1e-6 ||
+    Math.abs(prev.longitude - next.longitude) > 1e-6 ||
+    prev.name.trim() !== next.name.trim()
+  );
+}
+
+function sameProofMetadata(prev: StudioPointProvenance, next: StudioPointProvenance): boolean {
+  return (
+    (prev.fieldVerifiedAt ?? "") === (next.fieldVerifiedAt ?? "") &&
+    (prev.fieldVerificationNote ?? "").trim() === (next.fieldVerificationNote ?? "").trim()
+  );
+}
+
+export function invalidatePointProofIfStale<T extends VerifiablePoint>(
+  previousList: readonly T[] | undefined,
+  nextList: readonly T[] | undefined,
+  forceInvalidateIds?: ReadonlySet<string>,
+): T[] | undefined {
+  if (!Array.isArray(nextList)) return undefined;
+  const prevById = new Map((previousList ?? []).map((item) => [item.id, item]));
+  return nextList.map((next) => {
+    if (forceInvalidateIds?.has(next.id)) {
+      return {
+        ...next,
+        fieldVerified: false,
+        fieldVerifiedAt: "",
+        ...(next.gpsVerifiedProximityMeters !== undefined ? { gpsVerifiedProximityMeters: undefined } : {}),
+      };
+    }
+    const prev = prevById.get(next.id);
+    if (!prev || prev.fieldVerified !== true || next.fieldVerified !== true) return next;
+    if (pointIdentityChanged(prev, next) && sameProofMetadata(prev, next)) {
+      return {
+        ...next,
+        fieldVerified: false,
+        fieldVerifiedAt: "",
+        ...(next.gpsVerifiedProximityMeters !== undefined ? { gpsVerifiedProximityMeters: undefined } : {}),
+      };
+    }
+    return next;
+  });
+}

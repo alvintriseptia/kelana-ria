@@ -1,0 +1,843 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createSoloServer } from "../dist/index.js";
+import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
+
+async function startServer(opts = {}) {
+  let clock = Date.UTC(2026, 11, 7, 1, 0, 0);
+  const server = createSoloServer({
+    databasePath: ":memory:",
+    now: () => clock,
+    allowSandboxAuthOtp: true,
+    osmPoi: {
+      mode: "fixture",
+      recordedResults: {
+        "Taman Literasi Blok M": [{ osm_type: "node", osm_id: 90101, lat: "-6.2440", lon: "106.7985", display_name: "Taman Literasi Blok M, Jakarta", name: "Taman Literasi Blok M", class: "leisure", type: "park" }],
+        "M Bloc Space": [{ osm_type: "way", osm_id: 90102, lat: "-6.2412", lon: "106.7989", display_name: "M Bloc Space, Jakarta", name: "M Bloc Space", class: "amenity", type: "community_centre" }],
+        "Monas Utara": [{ osm_type: "node", osm_id: 90103, lat: "-6.2240", lon: "106.7985", display_name: "Monas Utara, Jakarta", name: "Monas Utara", class: "historic", type: "monument" }],
+        "Tempat Fiktif Rahasia": [],
+      },
+      ...(opts.osmPoi ?? {}),
+    },
+    ...opts,
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  return {
+    origin,
+    advance: (ms) => { clock += ms; },
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+async function signIn(origin, email, displayName = "Kreator Uji") {
+  const req = await fetch(`${origin}/api/auth/request-otp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  const reqText = await req.text();
+  assert.equal(req.status, 200, reqText);
+  const { challengeId, sandboxCode } = JSON.parse(reqText);
+  const ver = await fetch(`${origin}/api/auth/verify-otp`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ challengeId, code: sandboxCode, displayName }),
+  });
+  const verText = await ver.text();
+  assert.equal(ver.status, 200, verText);
+  const setCookie = ver.headers.getSetCookie?.() ?? [ver.headers.get("set-cookie") ?? ""];
+  const cookie = setCookie.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
+  const user = JSON.parse(verText).user;
+  return {
+    cookie,
+    user,
+    req: async (path, init = {}) => {
+      const headers = { cookie, ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers ?? {}) };
+      const res = await fetch(`${origin}${path}`, { ...init, headers });
+      const text = await res.text();
+      let json = null;
+      try { json = JSON.parse(text); } catch { /* non-json */ }
+      return { status: res.status, json, text, headers: res.headers };
+    },
+  };
+}
+
+async function waitForJobTerminal(client, jobId, timeoutMs = 6000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    const res = await client.req(`/api/rulebooks/studio/kelana/jobs/${jobId}`);
+    assert.equal(res.status, 200, res.text);
+    const status = res.json.job.status;
+    if (["completed", "failed", "cancelled", "partial"].includes(status)) return res.json.job;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error(`Timed out waiting for job ${jobId}`);
+}
+
+test("Kelana AI requires auth, isolates pre-draft sessions, handles short vs complete briefs, conflicts, and local-only private guides", async (t) => {
+  let providerCalls = 0;
+  const srv = await startServer({
+    studioAi: {
+      enabled: true,
+      mode: "live",
+      accountId: "test-acct",
+      apiToken: "secret-provider-token-999",
+      fetchImpl: async () => {
+        providerCalls++;
+        return new Response(JSON.stringify({ success: true, result: { response: '{"reply":"Siap membantu menyusun rencana."}' } }), { status: 200 });
+      },
+    },
+  });
+  t.after(() => srv.close());
+
+  const unauth = await fetch(`${srv.origin}/api/rulebooks/studio/kelana/sessions`);
+  assert.equal(unauth.status, 401);
+
+  const alice = await signIn(srv.origin, "alice@kelana.test", "Alice");
+  const bob = await signIn(srv.origin, "bob@kelana.test", "Bob");
+
+  // Complete prompt fast-track (no private guide -> allows live provider call)
+  const complete = await alice.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Lintas Masa di Blok M untuk mahasiswa: sejarah arsitektur, 120 menit, 4 tim, format Claim the City, tanpa pembelian wajib, tanpa berlari.",
+    }),
+  });
+  assert.equal(complete.status, 201, complete.text);
+  assert.equal(complete.json.session.brief.readyForPlan, true);
+  assert.equal(complete.json.session.brief.areaLabel.origin, "creator");
+  assert.equal(complete.json.session.brief.format.value, "claim-the-city");
+  assert.equal(providerCalls, 1);
+
+  // Short prompt with private guide -> MUST NOT call live provider (private guide stays local!)
+  const guideSecret = "RAHASIA-KUNCI-JAWABAN-42";
+  const shortRes = await alice.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Aku mau bikin game eksplorasi Blok M buat mahasiswa",
+      guideTitle: "Panduan Rahasia Blok M",
+      guideText: `# Daftar Lokasi\n- Taman Literasi Blok M: plaza terbuka\n- M Bloc Space: ruang kreatif\n- Monas Utara: di luar area\n- Tempat Fiktif Rahasia: tidak ada di peta\nkunci jawaban: ${guideSecret}\nemail: alice@kelana.test`,
+    }),
+  });
+  assert.equal(shortRes.status, 201, shortRes.text);
+  assert.equal(providerCalls, 1, "Live provider MUST NOT be invoked when private guide is attached");
+  const sid = shortRes.json.session.sessionId;
+  assert.equal(shortRes.json.session.privateGuideLocalOnly, true);
+  assert.equal(shortRes.json.session.fallbackReason, "private-guide");
+  assert.equal(shortRes.json.session.brief.readyForPlan, false);
+  assert.ok(shortRes.json.session.brief.openDecisions.length >= 1 && shortRes.json.session.brief.openDecisions.length <= 3);
+  assert.equal(shortRes.json.session.docs.length, 1);
+
+  // Confirm NO draft row was created during pre-draft briefing
+  const writer = await alice.req("/api/rulebooks?role=writer");
+  assert.equal(writer.json.versions.length, 0);
+
+  // Unsupported file type rejected cleanly
+  const badFile = await alice.req(`/api/rulebooks/studio/kelana/sessions/${sid}/guides`, {
+    method: "POST",
+    body: JSON.stringify({
+      title: "malware.exe",
+      fileName: "malware.exe",
+      mimeType: "application/octet-stream",
+      fileBase64: Buffer.from("MZ").toString("base64"),
+    }),
+  });
+  assert.equal(badFile.status, 400);
+  assert.equal(badFile.json.error, "unsupported-file-type");
+
+  // Cross-account access rejected on read, brief, plan, delete, guide delete
+  assert.equal((await bob.req(`/api/rulebooks/studio/kelana/sessions/${sid}`)).status, 403);
+  assert.equal((await bob.req(`/api/rulebooks/studio/kelana/sessions/${sid}/brief`, { method: "POST", body: JSON.stringify({ message: "intip" }) })).status, 403);
+  assert.equal((await bob.req(`/api/rulebooks/studio/kelana/sessions/${sid}`, { method: "DELETE" })).status, 403);
+  assert.equal((await bob.req("/api/rulebooks/studio/kelana/sessions")).json.sessions.length, 0);
+
+  // Conflict detection & preserving creator values
+  const conflictTurn = await alice.req(`/api/rulebooks/studio/kelana/sessions/${sid}/brief`, {
+    method: "POST",
+    body: JSON.stringify({
+      message: "Aku mau 20 landmark dalam 30 menit tanpa berjalan",
+      briefPatch: { directionId: "lintas-masa" },
+    }),
+  });
+  assert.equal(conflictTurn.status, 200, conflictTurn.text);
+  assert.ok(conflictTurn.json.session.brief.conflicts.length >= 2);
+  assert.equal(conflictTurn.json.session.brief.audience.value, "Mahasiswa");
+  assert.equal(conflictTurn.json.session.brief.audience.origin, "creator");
+  assert.equal(providerCalls, 1, "Still zero outbound provider calls while private guide attached");
+
+  // Delete complete session cleans up
+  const del = await alice.req(`/api/rulebooks/studio/kelana/sessions/${complete.json.session.sessionId}`, { method: "DELETE" });
+  assert.equal(del.status, 200);
+  assert.equal((await alice.req(`/api/rulebooks/studio/kelana/sessions/${complete.json.session.sessionId}`)).status, 404);
+});
+
+test("Kelana AI versioned plan approval, progressive generation, unresolved/outside coords, dependency apply, idempotency, and Claim v2 zone-free gate", async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.close());
+
+  const creator = await signIn(srv.origin, "designer@kelana.test", "Desainer Kota");
+  const other = await signIn(srv.origin, "intruder@kelana.test", "Penyusup");
+
+  const created = await creator.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Lintas Masa di Blok M untuk mahasiswa, 120 menit, 4 tim, format Claim the City, tanpa pembelian wajib.",
+      guideTitle: "Catatan Blok M",
+      guideText: "- Taman Literasi Blok M\n- M Bloc Space\n- Monas Utara\n- Tempat Fiktif Rahasia",
+    }),
+  });
+  assert.equal(created.status, 201);
+  const sid = created.json.session.sessionId;
+
+  // Generation blocked before plan approval
+  const blockedGen = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(blockedGen.status, 409);
+  assert.equal(blockedGen.json.error, "plan-approval-required");
+
+  // Create plan v1, revise to v2 and verify revisionDiff
+  const p1 = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({}) });
+  assert.equal(p1.status, 200, p1.text);
+  assert.equal(p1.json.plan.planVersion, 1);
+  assert.equal(p1.json.plan.ruleset, "claim-city-rulebook-v2");
+  assert.equal(p1.json.plan.narrativeThemes.length, 3);
+  assert.equal(p1.json.plan.pacingAssumptions.isGuarantee, false);
+  assert.equal(p1.json.plan.feasibilityEvidence.fieldVerified, false);
+
+  const p2 = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan`, {
+    method: "POST",
+    body: JSON.stringify({
+      planPatch: { title: "Lintas Masa Blok M v2", targetCandidateCount: 16, initialBatchTarget: 6 },
+    }),
+  });
+  assert.equal(p2.status, 200);
+  assert.equal(p2.json.plan.planVersion, 2);
+  assert.ok(p2.json.plan.revisionDiff.some((d) => d.label === "Judul rencana"));
+
+  // Stale planVersion rejected on approve
+  const staleApprove = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan/approve`, {
+    method: "POST",
+    body: JSON.stringify({ planVersion: 1 }),
+  });
+  assert.equal(staleApprove.status, 409);
+  assert.equal(staleApprove.json.error, "stale-plan");
+
+  // Approve v2, then materially edit brief -> plan marked stale -> approve/generate blocked until updated
+  const okApprove = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan/approve`, {
+    method: "POST",
+    body: JSON.stringify({ planVersion: 2 }),
+  });
+  assert.equal(okApprove.status, 200);
+  assert.equal(okApprove.json.plan.status, "approved");
+  assert.ok(okApprove.json.plan.approvalSnapshotHash);
+
+  const editBrief = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/brief`, {
+    method: "POST",
+    body: JSON.stringify({ briefPatch: { durationMinutes: 90 } }),
+  });
+  assert.equal(editBrief.json.planMarkedStale, true);
+  assert.equal(editBrief.json.session.plan.status, "stale");
+  const blockedStale = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(blockedStale.status, 409);
+
+  // Sync plan v3 and approve
+  const p3 = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({}) });
+  assert.equal(p3.json.plan.planVersion, 3);
+  assert.equal((await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan/approve`, { method: "POST", body: JSON.stringify({ planVersion: 3 }) })).status, 200);
+
+  // Start generation
+  const started = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(started.status, 202, started.text);
+  const jobId = started.json.job.jobId;
+
+  // Cross-account job read rejected
+  assert.equal((await other.req(`/api/rulebooks/studio/kelana/jobs/${jobId}`)).status, 403);
+
+  const doneJob = await waitForJobTerminal(creator, jobId);
+  assert.equal(doneJob.status, "completed");
+  assert.ok(doneJob.stages.every((s) => s.status === "done"));
+  assert.ok(doneJob.events.length >= 6);
+  assert.ok(doneJob.shortfallNote, "Expected explicit shortfall note for target 16 vs bounded batch 6");
+
+  // Unresolved candidate MUST NOT have fabricated coordinates
+  const unresolved = doneJob.candidates.find((c) => c.name === "Tempat Fiktif Rahasia");
+  assert.ok(unresolved, "Expected unresolved guide stop");
+  assert.equal(unresolved.status, "unresolved");
+  assert.equal(unresolved.latitude, undefined);
+  assert.equal(unresolved.longitude, undefined);
+
+  // Outside-boundary candidate properly classified
+  const outside = doneJob.candidates.find((c) => c.name === "Monas Utara");
+  assert.ok(outside, "Expected outside-boundary guide stop");
+  assert.equal(outside.status, "outside_boundary");
+
+  // SSE replay from afterSeq=2 works cleanly
+  const sseRes = await fetch(`${srv.origin}/api/rulebooks/studio/kelana/jobs/${jobId}/events?afterSeq=2`, {
+    headers: { cookie: creator.cookie },
+  });
+  assert.equal(sseRes.status, 200);
+  const sseBody = await sseRes.text();
+  assert.match(sseBody, /event: snapshot/);
+  assert.match(sseBody, /id: 3/);
+
+  // Selective apply with dependency enforcement: uncheck first landmark but keep its challenge selected -> challenge MUST be excluded!
+  const ops = doneJob.stagedChangeset.operations;
+  const firstLmOp = ops.find((o) => o.kind === "add_claim_v2_landmark");
+  const depChOp = ops.find((o) => o.kind === "set_claim_v2_challenge" && o.dependsOnOpIds.includes(firstLmOp.opId));
+  assert.ok(firstLmOp && depChOp);
+  const selectedIds = ops.filter((o) => o.opId !== firstLmOp.opId).map((o) => o.opId);
+
+  // Cross-account apply rejected
+  assert.equal(
+    (await other.req(`/api/rulebooks/studio/kelana/jobs/${jobId}/apply`, { method: "POST", body: JSON.stringify({ selectedOpIds: selectedIds }) })).status,
+    403,
+  );
+
+  const applied = await creator.req(`/api/rulebooks/studio/kelana/jobs/${jobId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ selectedOpIds: selectedIds, idempotencyKey: "apply-once-key" }),
+  });
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(applied.json.replayed, false);
+  assert.ok(applied.json.excludedOpIds.includes(depChOp.opId), "Dependent challenge must be excluded when landmark is unchecked");
+  assert.equal("ownerHash" in applied.json.record, false, "ownerHash must never leak over HTTP");
+
+  // Duplicate idempotencyKey replays without creating a second draft
+  const replayed = await creator.req(`/api/rulebooks/studio/kelana/jobs/${jobId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ selectedOpIds: selectedIds, idempotencyKey: "apply-once-key" }),
+  });
+  assert.equal(replayed.status, 200);
+  assert.equal(replayed.json.replayed, true);
+  assert.equal(replayed.json.packId, applied.json.packId);
+
+  // Verify zone-free Foundation v1.1 Claim v2 invariants and unverified field check gate
+  const pack = applied.json.record.pack;
+  const snap = applied.json.record.snapshot;
+  assert.equal(pack.meta.schemaVersion, "claim-city-rulebook-v2");
+  assert.equal(Object.hasOwn(pack.geography, "zones"), false);
+  assert.equal(Object.hasOwn(snap, "claimZonePolygons"), false);
+  assert.ok(pack.geography.landmarks.length >= 4);
+  for (const lm of pack.geography.landmarks) {
+    assert.equal(Object.hasOwn(lm, "zoneId"), false);
+    assert.equal(lm.source, "osm-curated");
+    assert.equal(lm.fieldVerified, false);
+    if (lm.challenge) {
+      for (const step of lm.challenge.steps) {
+        if (step.primitive === "photo_proof") {
+          assert.equal(Object.hasOwn(step, "verificationMode"), false);
+          assert.equal(Object.hasOwn(step, "autoApproveMs"), false);
+        }
+      }
+    }
+  }
+  assert.equal(applied.json.validation.ok, false, "Unverified OSM landmarks must hold private playtest/publish gate");
+  assert.ok(applied.json.validation.errors.every((e) => e.code.startsWith("unverified-osm-") || e.code === "osm-verification-note-required"));
+
+  // Private playtest stays blocked until manual field verification
+  const blockedPlaytest = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({ type: "start-claim-playtest", packId: pack.meta.packId, version: 1, roomMode: "sandbox" }),
+  });
+  assert.equal(blockedPlaytest.status, 400);
+  assert.equal(blockedPlaytest.json.ok, false);
+  assert.equal(blockedPlaytest.json.error, "validation-failed");
+});
+
+test("Kelana AI real cancel, partial failure, stage-scoped retry cap, malformed AI output fallback, and budget exhaustion", async (t) => {
+  let releaseCancelGate;
+  const cancelGateEntered = new Promise((r) => { releaseCancelGate = r; });
+  let failCurateRemaining = 5;
+  let hookMode = "cancel";
+
+  const srv = await startServer({
+    studioAi: {
+      enabled: true,
+      mode: "recorded-rehearsal",
+      accountId: "test-acct",
+      apiToken: "tok-secret-abc",
+      limits: { dailyAttempts: 1, accountDailyAttempts: 1, concurrentAttempts: 1 },
+      fetchImpl: async () => new Response("NOT VALID JSON {{{", { status: 200 }),
+    },
+    kelanaStageHook: async (stage, _job, signal) => {
+      if (hookMode === "cancel" && stage === "filter") {
+        releaseCancelGate();
+        await new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })), { once: true });
+          setTimeout(resolve, 4000);
+        });
+      }
+      if (hookMode === "fail-curate" && stage === "curate" && failCurateRemaining > 0) {
+        failCurateRemaining--;
+        throw new Error("Simulated curate stage outage");
+      }
+    },
+  });
+  t.after(() => srv.close());
+
+  const user = await signIn(srv.origin, "recovery@kelana.test", "Recovery QA");
+  const s = await user.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({ prompt: "Lintas Masa di Blok M untuk mahasiswa 120 menit 4 tim format Claim" }),
+  });
+  assert.equal(s.status, 201);
+  // First call got malformed JSON -> consumed dailyAttempt=1 -> fell back cleanly to template-fallback!
+  assert.equal(s.json.session.mode, "template-fallback");
+  assert.ok(["invalid-output", "quota"].includes(s.json.session.fallbackReason));
+
+  const sid = s.json.session.sessionId;
+  // Subsequent plan call hits daily budget exhaustion (quota) -> graceful labeled fallback
+  const planRes = await user.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({}) });
+  assert.equal(planRes.status, 200);
+  assert.equal(planRes.json.plan.mode, "template-fallback");
+  assert.equal(planRes.json.plan.fallbackReason, "quota");
+  await user.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan/approve`, { method: "POST", body: JSON.stringify({ planVersion: 1 }) });
+
+  // 1) Mid-run cancel preserves completed 'discover' checkpoint & candidates
+  const j1 = await user.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, { method: "POST", body: JSON.stringify({}) });
+  await cancelGateEntered;
+  const cancelled = await user.req(`/api/rulebooks/studio/kelana/jobs/${j1.json.job.jobId}/cancel`, { method: "POST" });
+  assert.equal(cancelled.status, 200);
+  const afterCancel = await waitForJobTerminal(user, j1.json.job.jobId);
+  assert.equal(afterCancel.status, "cancelled");
+  assert.equal(afterCancel.stages.find((st) => st.id === "discover").status, "done");
+  assert.ok(afterCancel.candidates.length > 0, "Completed discover candidates preserved after cancel");
+
+  // 2) Partial failure & retry cap (max 2 retries per stage)
+  hookMode = "fail-curate";
+  const j2 = await user.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, { method: "POST", body: JSON.stringify({}) });
+  const failed1 = await waitForJobTerminal(user, j2.json.job.jobId);
+  assert.ok(["partial", "failed"].includes(failed1.status));
+  assert.equal(failed1.stages.find((st) => st.id === "discover").status, "done");
+  assert.equal(failed1.stages.find((st) => st.id === "filter").status, "done");
+  assert.equal(failed1.stages.find((st) => st.id === "curate").status, "failed");
+
+  // Retry 1 (fails again, does not re-run discover)
+  const osmBefore = failed1.budgetUsed.osmCalls;
+  assert.equal((await user.req(`/api/rulebooks/studio/kelana/jobs/${j2.json.job.jobId}/retry`, { method: "POST" })).status, 202);
+  const failed2 = await waitForJobTerminal(user, j2.json.job.jobId);
+  assert.equal(failed2.budgetUsed.osmCalls, osmBefore, "Stage retry must skip already completed discover stage");
+
+  // Retry 2 (fails again -> reaches max 2 retries)
+  assert.equal((await user.req(`/api/rulebooks/studio/kelana/jobs/${j2.json.job.jobId}/retry`, { method: "POST" })).status, 202);
+  await waitForJobTerminal(user, j2.json.job.jobId);
+
+  // Retry 3 MUST be blocked by retry-limit-reached
+  const blockedRetry = await user.req(`/api/rulebooks/studio/kelana/jobs/${j2.json.job.jobId}/retry`, { method: "POST" });
+  assert.equal(blockedRetry.status, 409);
+  assert.equal(blockedRetry.json.error, "retry-limit-reached");
+
+  // Retry succeeds when outage clears on a fresh job
+  failCurateRemaining = 1;
+  const j3 = await user.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, { method: "POST", body: JSON.stringify({}) });
+  await waitForJobTerminal(user, j3.json.job.jobId);
+  assert.equal((await user.req(`/api/rulebooks/studio/kelana/jobs/${j3.json.job.jobId}/retry`, { method: "POST" })).status, 202);
+  const recovered = await waitForJobTerminal(user, j3.json.job.jobId);
+  assert.equal(recovered.status, "completed");
+});
+
+test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidation, surgical undo, and Flow 06 review gates", async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.close());
+
+  const creator = await signIn(srv.origin, "editor@kelana.test", "Editor Utama");
+  const stranger = await signIn(srv.origin, "stranger@kelana.test", "Orang Lain");
+
+  // Clone demo Blok M Claim v2 draft
+  const cloned = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "clone-official",
+      templatePackId: "demo-blok-m-claim",
+      packId: "uji-blok-m-kelana",
+      title: "Uji Kelana Blok M",
+      byline: "Editor Utama",
+      priceIdr: 0,
+    }),
+  });
+  assert.equal(cloned.status, 200, cloned.text);
+  let record = cloned.json.record;
+  const lmA = record.pack.geography.landmarks[0];
+  const lmB = record.pack.geography.landmarks[1];
+
+  // Inject remote-answer trivia + mark lmA fieldVerified = true
+  lmA.fieldVerified = true;
+  lmA.fieldVerifiedAt = "2026-12-06";
+  lmA.fieldVerificationNote = "Sudah dicek langsung di pintu utama taman.";
+  lmA.challenge.steps[0].prompt = "Sebutkan tahun berapa bangunan ini dibangun dan siapa arsitek utamanya?";
+  const saved = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "save-draft",
+      pack: record.pack,
+      snapshot: record.snapshot,
+      intent: "studio-edit",
+      rehashSnapshot: true,
+      expectedRevision: record.revision,
+    }),
+  });
+  assert.equal(saved.status, 200, saved.text);
+  record = saved.json.record;
+  assert.equal(record.revision, 2);
+
+  // Manual save-draft rejects wrong expectedRevision with 409
+  const badManualRev = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "save-draft",
+      pack: record.pack,
+      snapshot: record.snapshot,
+      intent: "studio-edit",
+      expectedRevision: 1,
+    }),
+  });
+  assert.equal(badManualRev.status, 409);
+  assert.equal(badManualRev.json.error, "stale-revision");
+
+  // Unknown target ID rejected with 400
+  const unknownTarget = await creator.req("/api/rulebooks/studio/kelana/edit/propose", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: record.packId,
+      version: 1,
+      expectedRevision: record.revision,
+      scope: "object",
+      targetIds: ["nonexistent-id-999"],
+      action: "improve_observation",
+      prompt: "Perbaiki",
+    }),
+  });
+  assert.equal(unknownTarget.status, 400);
+  assert.equal(unknownTarget.json.error, "unknown-target-id");
+
+  // Cross-account edit propose rejected
+  assert.equal(
+    (await stranger.req("/api/rulebooks/studio/kelana/edit/propose", {
+      method: "POST",
+      body: JSON.stringify({ packId: record.packId, version: 1, scope: "object", targetIds: [lmA.id], action: "simplify", prompt: "x" }),
+    })).status,
+    403,
+  );
+
+  // Flow 06 Experience Review detects remote-answer trivia finding
+  const rev1 = await creator.req("/api/rulebooks/studio/kelana/review", {
+    method: "POST",
+    body: JSON.stringify({ packId: record.packId, version: 1 }),
+  });
+  assert.equal(rev1.status, 200, rev1.text);
+  assert.equal(rev1.json.review.dimensions.length, 7);
+  assert.equal("overallScore" in rev1.json.review, false, "Must NOT collapse into single misleading quality score");
+  const triviaFinding = rev1.json.review.findings.find((f) => f.findingId === "adv-remote-trivia");
+  assert.ok(triviaFinding, "Expected remote-answer trivia advisory finding");
+  assert.ok(triviaFinding.affectedIds.includes(lmA.id));
+
+  // Advisory finding can be acknowledged
+  const ack = await creator.req(`/api/rulebooks/studio/kelana/review/${rev1.json.review.reviewId}/finding`, {
+    method: "POST",
+    body: JSON.stringify({ findingId: triviaFinding.findingId, state: "acknowledged" }),
+  });
+  assert.equal(ack.status, 200);
+  assert.equal(ack.json.review.findings.find((f) => f.findingId === triviaFinding.findingId).state, "acknowledged");
+
+  // Survey plan toggle persists doneInPlan while keeping fieldVerified: false
+  const surv = await creator.req(`/api/rulebooks/studio/kelana/review/${rev1.json.review.reviewId}/survey`, {
+    method: "POST",
+    body: JSON.stringify({ targetId: lmB.id, checkKey: "access", doneInPlan: true }),
+  });
+  assert.equal(surv.status, 200);
+  const survItem = surv.json.review.surveyPlan.find((s) => s.targetId === lmB.id);
+  assert.equal(survItem.fieldVerified, false);
+  assert.equal(survItem.checks.find((c) => c.key === "access").doneInPlan, true);
+
+  // Propose edit on lmA at revision 2 (notices invalidatesProof: true!)
+  const propStale = await creator.req("/api/rulebooks/studio/kelana/edit/propose", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: record.packId,
+      version: 1,
+      expectedRevision: 2,
+      scope: "object",
+      targetIds: [lmA.id],
+      action: "improve_observation",
+      prompt: "Ubah jadi pengamatan fasad nyata",
+    }),
+  });
+  assert.equal(propStale.status, 200, propStale.text);
+  assert.equal(propStale.json.changeset.operations[0].invalidatesProof, true);
+
+  // Apply edit with alt-photo option -> verify proof invalidation + no legacy photo fields
+  const applied = await creator.req(`/api/rulebooks/studio/kelana/changesets/${propStale.json.changeset.changesetId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({
+      expectedRevision: 2,
+      selectedOpIds: [propStale.json.changeset.operations[0].opId],
+      selectedAlternatives: { [propStale.json.changeset.operations[0].opId]: "alt-photo" },
+      idempotencyKey: "edit-lmA-1",
+    }),
+  });
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(applied.json.revision, 3);
+  const updatedLmA = applied.json.record.pack.geography.landmarks.find((l) => l.id === lmA.id);
+  assert.equal(updatedLmA.fieldVerified, false, "Applying AI edit MUST invalidate prior fieldVerified proof");
+  assert.equal(updatedLmA.challenge.steps[0].primitive, "photo_proof");
+  assert.equal(Object.hasOwn(updatedLmA.challenge.steps[0], "verificationMode"), false);
+
+  // Latest review is now marked STALE!
+  const staleReview = await creator.req(`/api/rulebooks/studio/kelana/review?packId=${record.packId}&version=1`);
+  assert.equal(staleReview.json.review.stale, true);
+
+  // Evidence gap findings CANNOT be dismissed (400 gate-not-dismissible)
+  const freshPack = structuredClone(applied.json.record.pack);
+  freshPack.geography.landmarks[0].source = "osm-curated";
+  freshPack.geography.landmarks[0].osmId = "node/555";
+  const saveManualB = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "save-draft",
+      pack: {
+        ...applied.json.record.pack,
+        geography: {
+          ...applied.json.record.pack.geography,
+          landmarks: applied.json.record.pack.geography.landmarks.map((l) =>
+            l.id === lmB.id ? { ...l, transitSummary: "Suntingan manual lmB harus tetap aman!" } : l,
+          ),
+        },
+      },
+      snapshot: applied.json.record.snapshot,
+      intent: "studio-edit",
+      rehashSnapshot: true,
+      expectedRevision: 3,
+    }),
+  });
+  assert.equal(saveManualB.status, 200, saveManualB.text);
+  assert.equal(saveManualB.json.record.revision, 4);
+
+  // Surgical merge-safe UNDO: reverts lmA while PRESERVING manual edit on lmB!
+  const undone = await creator.req("/api/rulebooks/studio/kelana/undo", {
+    method: "POST",
+    body: JSON.stringify({ applyId: applied.json.applyId, expectedRevision: 4 }),
+  });
+  assert.equal(undone.status, 200, undone.text);
+  assert.equal(undone.json.revision, 5);
+  const afterUndoA = undone.json.record.pack.geography.landmarks.find((l) => l.id === lmA.id);
+  const afterUndoB = undone.json.record.pack.geography.landmarks.find((l) => l.id === lmB.id);
+  assert.equal(afterUndoA.fieldVerified, true, "lmA restored cleanly");
+  assert.equal(afterUndoB.transitSummary, "Suntingan manual lmB harus tetap aman!", "Unrelated manual edit on lmB preserved!");
+
+  // Undo conflict check: AI edits lmA, then creator manually edits lmA -> undo returns 409 undo-conflict
+  const prop2 = await creator.req("/api/rulebooks/studio/kelana/edit/propose", {
+    method: "POST",
+    body: JSON.stringify({ packId: record.packId, version: 1, expectedRevision: 5, scope: "object", targetIds: [lmA.id], action: "simplify", prompt: "Ringkas" }),
+  });
+  // Stale apply rejected if we pass revision 4
+  assert.equal(
+    (await creator.req(`/api/rulebooks/studio/kelana/changesets/${prop2.json.changeset.changesetId}/apply`, {
+      method: "POST",
+      body: JSON.stringify({ expectedRevision: 4, selectedOpIds: [prop2.json.changeset.operations[0].opId] }),
+    })).status,
+    409,
+  );
+  const app2 = await creator.req(`/api/rulebooks/studio/kelana/changesets/${prop2.json.changeset.changesetId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: 5, selectedOpIds: [prop2.json.changeset.operations[0].opId] }),
+  });
+  assert.equal(app2.status, 200);
+  // Creator manually edits lmA
+  const conflictSave = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "save-draft",
+      pack: {
+        ...app2.json.record.pack,
+        geography: {
+          ...app2.json.record.pack.geography,
+          landmarks: app2.json.record.pack.geography.landmarks.map((l) =>
+            l.id === lmA.id ? { ...l, accessNotes: "Suntingan manual langsung pada lmA", source: "osm-curated", osmId: "node/888", fieldVerified: false } : l,
+          ),
+        },
+      },
+      snapshot: app2.json.record.snapshot,
+      intent: "studio-edit",
+      rehashSnapshot: true,
+      expectedRevision: app2.json.revision,
+    }),
+  });
+  assert.equal(conflictSave.status, 200);
+  const undoConflict = await creator.req("/api/rulebooks/studio/kelana/undo", {
+    method: "POST",
+    body: JSON.stringify({ applyId: app2.json.applyId, expectedRevision: conflictSave.json.record.revision }),
+  });
+  assert.equal(undoConflict.status, 409);
+  assert.equal(undoConflict.json.error, "undo-conflict");
+
+  // Re-run review -> ev-unverified-osm MUST reject dismissal with 400 gate-not-dismissible
+  const rev2 = await creator.req("/api/rulebooks/studio/kelana/review", {
+    method: "POST",
+    body: JSON.stringify({ packId: record.packId, version: 1 }),
+  });
+  const evFinding = rev2.json.review.findings.find((f) => f.findingId === "ev-unverified-osm");
+  assert.ok(evFinding);
+  const badDismiss = await creator.req(`/api/rulebooks/studio/kelana/review/${rev2.json.review.reviewId}/finding`, {
+    method: "POST",
+    body: JSON.stringify({ findingId: evFinding.findingId, state: "dismissed" }),
+  });
+  assert.equal(badDismiss.status, 400);
+  assert.equal(badDismiss.json.error, "gate-not-dismissible");
+});
+
+test("Kelana AI supports Hide & Seek end-to-end, legacy Claim v1 edits, and reconciled ai-chat on Claim v2 without zones", async (t) => {
+  const srv = await startServer();
+  t.after(() => srv.close());
+  const creator = await signIn(srv.origin, "seek@kelana.test", "Kreator Seek");
+
+  // Hide & Seek prompt-to-gamepack
+  const s = await creator.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Game Hide & Seek di koridor transit Jakarta untuk 2 tim, 90 menit, fokus pengamatan stasiun MRT.",
+      areaPresetId: "jakarta-koridor-selatan",
+      format: "hide-and-seek",
+    }),
+  });
+  assert.equal(s.status, 201);
+  const sid = s.json.session.sessionId;
+  const plan = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan`, { method: "POST", body: JSON.stringify({}) });
+  assert.equal(plan.json.plan.format, "hide-and-seek");
+  assert.equal(plan.json.plan.ruleset, "hide-seek-rulebook-v1");
+  await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/plan/approve`, { method: "POST", body: JSON.stringify({ planVersion: 1 }) });
+  const gen = await creator.req(`/api/rulebooks/studio/kelana/sessions/${sid}/generate`, { method: "POST", body: JSON.stringify({}) });
+  const done = await waitForJobTerminal(creator, gen.json.job.jobId);
+  assert.equal(done.status, "completed");
+  assert.ok(done.candidates.some((c) => c.kind === "station" && c.source === "jakarta-transit"));
+  const applied = await creator.req(`/api/rulebooks/studio/kelana/jobs/${done.jobId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ idempotencyKey: "seek-1" }),
+  });
+  assert.equal(applied.status, 200, applied.text);
+  assert.equal(applied.json.record.format, "hide-and-seek");
+
+  // Legacy Claim v1 contextual edit still works cleanly
+  const legacy = buildSyntheticLegacyClaimFixture({ packId: "legacy-kelana-qa", title: "Legacy QA", byline: "QA", priceIdr: 0, withZonePolygons: true });
+  const savedLegacy = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({ type: "save-draft", pack: legacy.pack, snapshot: legacy.snapshot, rehashSnapshot: true }),
+  });
+  assert.equal(savedLegacy.status, 200);
+  const legProp = await creator.req("/api/rulebooks/studio/kelana/edit/propose", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "legacy-kelana-qa",
+      version: 1,
+      expectedRevision: savedLegacy.json.record.revision,
+      scope: "pack",
+      targetIds: [],
+      action: "improve_observation",
+      prompt: "Perkuat observasi",
+    }),
+  });
+  assert.equal(legProp.status, 200, legProp.text);
+  assert.ok(legProp.json.changeset.operations.length >= 1);
+
+  // Reconciled /api/rulebooks/studio/ai-chat on Claim v2 never emits add_zones
+  const v2 = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({ type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "v2-chat-test", title: "V2 Chat", byline: "QA", priceIdr: 0 }),
+  });
+  assert.equal(v2.status, 200);
+  const chatRes = await creator.req("/api/rulebooks/studio/ai-chat", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "v2-chat-test",
+      version: 1,
+      format: "claim-the-city",
+      message: "Ekstrak lokasi: M Bloc Space",
+      inlineDocumentText: "- M Bloc Space\n- Taman Literasi Blok M",
+      inlineDocumentTitle: "Panduan singkat",
+    }),
+  });
+  assert.equal(chatRes.status, 200, chatRes.text);
+  assert.equal(chatRes.json.proposals.some((p) => p.kind === "add_zones"), false);
+});
+
+test("Kelana AI enforces community owner-only creation and explicit docIds:[] skips private guide lockdown in ai-chat", async (t) => {
+  let providerCalls = 0;
+  const srv = await startServer({
+    studioAi: {
+      enabled: true,
+      mode: "live",
+      accountId: "test-acct",
+      apiToken: "tok-secret-xyz",
+      fetchImpl: async () => {
+        providerCalls++;
+        return new Response(
+          JSON.stringify({ success: true, result: { response: '{"reply":"Siap membantu tanpa dokumen privat.","proposals":[]}' } }),
+          { status: 200 },
+        );
+      },
+    },
+  });
+  t.after(() => srv.close());
+
+  const owner = await signIn(srv.origin, "comm-owner@kelana.test", "Pemilik Komunitas");
+  const editor = await signIn(srv.origin, "comm-editor@kelana.test", "Editor Komunitas");
+
+  // Create community & invite editor
+  const createdComm = await owner.req("/api/rulebooks/communities", {
+    method: "POST",
+    body: JSON.stringify({ type: "create", slug: "komunitas-blokm", name: "Komunitas Blok M", description: "Jelajah kota bersama", isPublic: false }),
+  });
+  assert.equal(createdComm.status, 200, createdComm.text);
+  const inv = await owner.req("/api/rulebooks/communities", {
+    method: "POST",
+    body: JSON.stringify({ type: "invite", slug: "komunitas-blokm", email: "comm-editor@kelana.test", role: "editor" }),
+  });
+  assert.equal(inv.status, 200, inv.text);
+  const joined = await editor.req("/api/rulebooks/communities", {
+    method: "POST",
+    body: JSON.stringify({ type: "accept", token: inv.json.invite.token }),
+  });
+  assert.equal(joined.status, 200, joined.text);
+
+  // Editor CANNOT create a new community Kelana AI session; owner CAN
+  const denied = await editor.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({ prompt: "Jelajah Blok M", communitySlug: "komunitas-blokm" }),
+  });
+  assert.equal(denied.status, 403);
+  assert.equal(denied.json.error, "community-owner-only");
+
+  const allowed = await owner.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({ prompt: "Jelajah Blok M", communitySlug: "komunitas-blokm" }),
+  });
+  assert.equal(allowed.status, 201, allowed.text);
+
+  // Explicit docIds: [] in /studio/ai-chat should NOT trigger private-guide lockdown even when a doc exists on draft
+  const draft = await owner.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({ type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "doc-optout-v2", title: "Doc Optout", byline: "Owner", priceIdr: 0 }),
+  });
+  assert.equal(draft.status, 200);
+  const ingest = await owner.req("/api/rulebooks/studio/knowledge/ingest", {
+    method: "POST",
+    body: JSON.stringify({ packId: "doc-optout-v2", version: 1, title: "Catatan Privat", text: "- Taman Literasi Blok M" }),
+  });
+  assert.equal(ingest.status, 200, ingest.text);
+
+  const callsBefore = providerCalls;
+  const chatOptOut = await owner.req("/api/rulebooks/studio/ai-chat", {
+    method: "POST",
+    body: JSON.stringify({ packId: "doc-optout-v2", version: 1, format: "claim-the-city", message: "Berikan saran tema singkat", docIds: [] }),
+  });
+  assert.equal(chatOptOut.status, 200, chatOptOut.text);
+  assert.equal(providerCalls, callsBefore + 1, "Explicit docIds: [] should permit live provider without private guide content");
+});

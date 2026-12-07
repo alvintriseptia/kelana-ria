@@ -237,7 +237,7 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     assert.equal(await guest.page.getByRole("button", { name: "Tim siap" }).isDisabled(), true);
 
     const teammate = await open({ width: 1140, height: 850 });
-    await teammate.page.goto(origin + route);
+    await teammate.page.goto(`${origin}/catalog`);
     await teammate.page.getByRole("button", { name: "Gabung Ruang" }).click();
     const dialog = teammate.page.getByRole("dialog");
     await dialog.getByRole("textbox", { name: "Kode Ruang" }).fill(code.toLowerCase());
@@ -390,7 +390,7 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     const [rival, partner, rivalPartner, thirdMember, fourthMember] = await Promise.all(
       Array.from({ length: 5 }, () => open(small)),
     );
-    await rival.page.goto(blokMRoute);
+    await rival.page.goto(`${origin}/catalog`);
     await rival.page.getByRole("button", { name: "Gabung Ruang" }).click();
     await rival.page.getByRole("textbox", { name: "Kode Ruang" }).fill(blokMCode);
     await rival.page.getByRole("dialog").getByRole("button", { name: "Gabung Ruang", exact: true }).click();

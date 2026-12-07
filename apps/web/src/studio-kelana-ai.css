@@ -1,0 +1,897 @@
+/* Kelana AI — Studio Kreator editorial creation hero, Flows 01–04 workspace,
+   Flow 05 Co-create diff dock, and Flow 06 Experience Review panel.
+   Tokens strictly align with Kelana Ria palette & typography. */
+
+.kai-home-hero {
+  background: var(--rb-forest, #104a40);
+  color: #f5f2e9;
+  border: 2px solid #0b352d;
+  border-radius: 18px;
+  padding: clamp(1.1rem, 2.4vw, 1.8rem);
+  margin-bottom: 1rem;
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.75fr);
+  gap: 1rem;
+  align-items: center;
+}
+
+.kai-home-hero[data-compact="true"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 0.95rem 1.2rem;
+}
+
+.kai-home-hero[data-compact="true"] .kai-hero-art,
+.kai-home-hero[data-compact="true"] .kai-hero-steps {
+  display: none;
+}
+
+.kai-hero-copy {
+  min-width: 0;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.kai-eyebrow {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--rb-lime, #d9f181);
+}
+
+.kai-eyebrow-dark {
+  color: var(--rb-forest, #104a40);
+}
+
+.kai-home-hero h2,
+.kai-stage-hero h2 {
+  margin: 0;
+  font-family: "Barlow Condensed", "DM Sans", sans-serif;
+  font-size: clamp(1.75rem, 3.6vw, 2.55rem);
+  line-height: 1.04;
+  letter-spacing: 0.01em;
+  color: #f5f2e9;
+}
+
+.kai-home-hero[data-compact="true"] h2 {
+  font-size: clamp(1.3rem, 2.2vw, 1.6rem);
+}
+
+.kai-home-hero p {
+  margin: 0;
+  color: #e4ede6;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  max-width: 56ch;
+}
+
+.kai-hero-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.15rem;
+}
+
+.kai-hero-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(245, 242, 233, 0.12);
+  border: 1px solid rgba(217, 241, 129, 0.36);
+  color: #f5f2e9;
+}
+
+.kai-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  margin-top: 0.35rem;
+}
+
+.kai-cta-lime {
+  appearance: none;
+  background: var(--rb-lime, #d9f181);
+  color: #10372f;
+  border: 2px solid #0b2d26;
+  border-radius: 10px;
+  font-weight: 800;
+  font-size: 0.95rem;
+  padding: 0.65rem 1.15rem;
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+}
+
+.kai-cta-lime:hover:not(:disabled) {
+  background: #e3f79b;
+}
+
+.kai-cta-lime:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.kai-cta-ghost {
+  appearance: none;
+  background: transparent;
+  color: #f5f2e9;
+  border: 1.5px solid rgba(245, 242, 233, 0.45);
+  border-radius: 10px;
+  font-weight: 600;
+  font-size: 0.88rem;
+  padding: 0.55rem 0.9rem;
+  min-height: 44px;
+  min-width: 44px;
+  cursor: pointer;
+}
+
+.kai-cta-ghost:hover {
+  background: rgba(245, 242, 233, 0.12);
+}
+
+.kai-hero-art {
+  min-width: 0;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kai-hero-art svg {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  border-radius: 12px;
+  border: 1px solid rgba(217, 241, 129, 0.32);
+  display: block;
+}
+
+.kai-resume-bar {
+  margin-top: -0.45rem;
+  margin-bottom: 1rem;
+  background: var(--studio-leaf, #edf4e5);
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 14px;
+  padding: 0.7rem 0.95rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.kai-resume-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.35rem;
+  border-top: 1px solid var(--studio-rule, #c7d6c3);
+}
+
+.kai-resume-row:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.kai-resume-meta {
+  min-width: 0;
+  display: grid;
+  gap: 0.1rem;
+}
+
+.kai-resume-meta strong {
+  color: var(--studio-ink, #16392e);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+
+.kai-resume-meta small {
+  color: var(--studio-muted, #4f6457);
+  font-size: 0.8rem;
+}
+
+.kai-resume-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+/* Dedicated creation workspace (Flows 01–04) */
+.kai-workspace {
+  display: grid;
+  gap: 0.9rem;
+  max-width: 1220px;
+  width: 100%;
+  margin: 0 auto;
+  padding-bottom: 2rem;
+  min-width: 0;
+}
+
+.kai-stage-rail {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
+  background: var(--studio-paper, #fffcf3);
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 12px;
+  padding: 0.35rem;
+}
+
+.kai-stage-tab {
+  appearance: none;
+  background: transparent;
+  color: var(--studio-muted, #4f6457);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  min-height: 44px;
+  text-align: left;
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.kai-stage-tab[aria-current="step"] {
+  background: var(--rb-forest, #104a40);
+  color: #f5f2e9;
+  border-color: #0b352d;
+}
+
+.kai-stage-tab[data-done="true"]:not([aria-current="step"]) {
+  background: var(--studio-leaf, #edf4e5);
+  color: var(--studio-ink, #16392e);
+  border-color: var(--studio-rule, #c7d6c3);
+}
+
+.kai-stage-tab:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.kai-stage-num {
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1rem;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.kai-stage-hero {
+  background: #104a40;
+  color: #f5f2e9;
+  border-radius: 16px;
+  padding: clamp(1rem, 2.2vw, 1.5rem);
+  border: 2px solid #0b352d;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.kai-stage-hero p {
+  margin: 0;
+  color: #e4ede6;
+  font-size: 0.93rem;
+}
+
+.kai-card {
+  background: var(--studio-paper, #fffcf3);
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 14px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.kai-composer-textarea {
+  width: 100%;
+  min-height: 112px;
+  resize: vertical;
+  font: inherit;
+  font-size: 0.98rem;
+  padding: 0.75rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--rb-line, #87aa9b);
+  background: #ffffff;
+  color: var(--studio-ink, #16392e);
+}
+
+.kai-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.kai-chip {
+  appearance: none;
+  background: var(--studio-leaf, #edf4e5);
+  color: var(--studio-ink, #16392e);
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 999px;
+  padding: 0.4rem 0.85rem;
+  min-height: 44px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.kai-chip:hover:not(:disabled) {
+  background: var(--studio-leaf-strong, #dceccc);
+}
+
+.kai-chip[aria-pressed="true"] {
+  background: var(--rb-forest, #104a40);
+  color: #f5f2e9;
+  border-color: #0b352d;
+}
+
+.kai-privacy-note {
+  background: #f5f2e9;
+  border: 1px solid #d5ceba;
+  border-radius: 10px;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.82rem;
+  color: #192b35;
+  margin: 0;
+}
+
+.kai-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.kai-brief-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.98fr);
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.kai-thread {
+  display: grid;
+  gap: 0.55rem;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.kai-turn {
+  margin: 0;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.kai-turn[data-role="user"] {
+  background: var(--rb-forest, #104a40);
+  color: #f5f2e9;
+  justify-self: end;
+  max-width: 90%;
+}
+
+.kai-turn[data-role="assistant"] {
+  background: var(--studio-leaf, #edf4e5);
+  color: var(--studio-ink, #16392e);
+  border: 1px solid var(--studio-rule, #c7d6c3);
+  justify-self: start;
+  max-width: 95%;
+}
+
+.kai-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.kai-origin[data-origin="creator"] {
+  background: #dceccc;
+  color: #104a40;
+  border: 1px solid #7ea68e;
+}
+
+.kai-origin[data-origin="suggested"] {
+  background: #fdf3dc;
+  color: #6b4704;
+  border: 1px solid #d9b45b;
+}
+
+.kai-origin[data-origin="undecided"] {
+  background: #f1f3f1;
+  color: #46544e;
+  border: 1px dashed #8a9b92;
+}
+
+.kai-origin[data-origin="approved"] {
+  background: #104a40;
+  color: #d9f181;
+  border: 1px solid #0b352d;
+}
+
+.kai-brief-field {
+  display: grid;
+  gap: 0.25rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid #dde6d8;
+}
+
+.kai-brief-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.kai-brief-field label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--studio-ink, #16392e);
+}
+
+.kai-brief-field input,
+.kai-brief-field select,
+.kai-brief-field textarea,
+.kai-guide-paste input,
+.kai-guide-paste textarea {
+  width: 100%;
+  font: inherit;
+  font-size: 0.88rem;
+  padding: 0.48rem 0.6rem;
+  border-radius: 8px;
+  border: 1px solid var(--rb-line, #87aa9b);
+  background: #fff;
+  color: var(--studio-ink, #16392e);
+  min-height: 40px;
+  box-sizing: border-box;
+}
+
+.kai-guide-paste {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.kai-direction-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 0.55rem;
+}
+
+.kai-direction-card {
+  appearance: none;
+  text-align: left;
+  background: #ffffff;
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 10px;
+  padding: 0.7rem;
+  min-height: 44px;
+  cursor: pointer;
+  display: grid;
+  gap: 0.25rem;
+  color: var(--studio-ink, #16392e);
+}
+
+.kai-direction-card:hover {
+  border-color: var(--rb-forest, #104a40);
+  background: var(--studio-leaf, #edf4e5);
+}
+
+.kai-direction-card strong {
+  font-size: 0.92rem;
+}
+
+.kai-direction-card small {
+  font-size: 0.78rem;
+  color: var(--studio-muted, #4f6457);
+  line-height: 1.35;
+}
+
+/* Flow 03 Plan */
+.kai-plan-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.kai-plan-section {
+  background: #ffffff;
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 12px;
+  padding: 0.9rem;
+  display: grid;
+  gap: 0.45rem;
+  align-content: start;
+  min-width: 0;
+}
+
+.kai-plan-section h4 {
+  margin: 0;
+  font-family: "Barlow Condensed", sans-serif;
+  font-size: 1.18rem;
+  color: var(--rb-forest, #104a40);
+}
+
+.kai-diff-list {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.kai-diff-row {
+  background: #f5f2e9;
+  border: 1px solid #d5ceba;
+  border-radius: 8px;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.82rem;
+  display: grid;
+  gap: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+.kai-diff-before {
+  color: #7c2d12;
+  background: #feece6;
+  padding: 0.18rem 0.4rem;
+  border-radius: 4px;
+  text-decoration: line-through;
+}
+
+.kai-diff-after {
+  color: #0e4438;
+  background: #e2f5e7;
+  padding: 0.18rem 0.4rem;
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+/* Flow 04 Progressive Generation & Persistent Map */
+.kai-build-progress {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+.kai-prog-step {
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 10px;
+  padding: 0.5rem 0.6rem;
+  background: #ffffff;
+  font-size: 0.78rem;
+  display: grid;
+  gap: 0.18rem;
+  min-width: 0;
+}
+
+.kai-prog-step[data-status="running"] {
+  border-color: var(--rb-forest, #104a40);
+  background: #edf4e5;
+}
+
+.kai-prog-step[data-status="done"] {
+  border-color: #2c6e58;
+  background: #e5f2e5;
+}
+
+.kai-prog-step[data-status="failed"] {
+  border-color: #b43c2a;
+  background: #feece6;
+}
+
+.kai-prog-step[data-status="cancelled"] {
+  border-color: #b07a16;
+  background: #fdf3dc;
+}
+
+.kai-build-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.95fr);
+  gap: 0.85rem;
+  align-items: start;
+}
+
+.kai-map-canvas-wrap {
+  position: relative;
+  height: 390px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1.5px solid var(--rb-border, #30574b);
+  background: #eef3e8;
+}
+
+.kai-map-canvas-wrap .board-map-canvas {
+  width: 100%;
+  height: 100%;
+}
+
+.kai-cand-list {
+  display: grid;
+  gap: 0.45rem;
+  max-height: 410px;
+  overflow-y: auto;
+  padding-right: 0.2rem;
+}
+
+.kai-cand-card {
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 10px;
+  padding: 0.6rem 0.7rem;
+  background: #ffffff;
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.kai-cand-card[data-selected="true"] {
+  border-color: var(--rb-forest, #104a40);
+  background: #f5faef;
+}
+
+.kai-ev-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.28rem;
+}
+
+.kai-ev-pill {
+  display: inline-flex;
+  align-items: center;
+  line-height: 1.25;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.22rem 0.52rem;
+  border-radius: 999px;
+  background: #eef3ec;
+  color: #192b35;
+  border: 1px solid #c6d2c5;
+}
+
+.kai-ev-pill[data-tone="ok"] {
+  background: #e1f4e5;
+  color: #0e4438;
+  border-color: #88bd9c;
+}
+
+.kai-ev-pill[data-tone="warn"] {
+  background: #fdf3dc;
+  color: #6b4704;
+  border-color: #dfc071;
+}
+
+.kai-ev-pill[data-tone="err"] {
+  background: #feece6;
+  color: #8a2c1c;
+  border-color: #dfa094;
+}
+
+/* Flow 05 Dock Tabs & Diff Panel */
+.kai-dock-tabs {
+  display: flex;
+  gap: 0.3rem;
+  padding: 0.35rem 0.75rem;
+  background: var(--studio-leaf, #edf4e5);
+  border-bottom: 1px solid var(--studio-rule, #c7d6c3);
+}
+
+.kai-dock-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--studio-ink, #16392e);
+  font-size: 0.8rem;
+  font-weight: 700;
+  border-radius: 8px;
+  padding: 0.35rem 0.65rem;
+  min-height: 44px;
+  cursor: pointer;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.kai-dock-tab[aria-selected="true"] {
+  background: var(--rb-forest, #104a40);
+  color: #f5f2e9;
+  border-color: #0b352d;
+}
+
+.kai-edit-panel {
+  display: grid;
+  align-content: start;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.kai-inline-trigger {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  padding: 0.55rem 0.65rem;
+  border-radius: 10px;
+  background: #edf4e5;
+  border: 1px dashed #7ea68e;
+}
+
+/* Flow 06 Experience Review (Step 4) */
+.kai-review-card {
+  border: 1.5px solid var(--rb-border, #30574b);
+  background: #fffdf6;
+  border-radius: 14px;
+  padding: 1rem;
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 0.85rem;
+  min-width: 0;
+}
+
+.kai-readiness-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.kai-readiness-box {
+  border-radius: 10px;
+  padding: 0.6rem 0.75rem;
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  background: #ffffff;
+  display: grid;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.kai-readiness-box[data-ok="true"] {
+  border-color: #2c6e58;
+  background: #e9f5ec;
+}
+
+.kai-readiness-box[data-ok="false"] {
+  border-color: #c2872b;
+  background: #fdf6e6;
+}
+
+.kai-dim-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 0.55rem;
+}
+
+.kai-dim-card {
+  border: 1px solid var(--studio-rule, #c7d6c3);
+  border-radius: 10px;
+  padding: 0.6rem 0.7rem;
+  background: #ffffff;
+  display: grid;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.kai-finding-card {
+  border: 1.5px solid var(--studio-rule, #c7d6c3);
+  border-radius: 11px;
+  padding: 0.75rem;
+  background: #ffffff;
+  display: grid;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.kai-finding-card[data-kind="hard_gate"] {
+  border-left: 5px solid #b43c2a;
+}
+
+.kai-finding-card[data-kind="evidence_gap"] {
+  border-left: 5px solid #b07a16;
+}
+
+.kai-finding-card[data-kind="advisory"] {
+  border-left: 5px solid #104a40;
+}
+
+.kai-finding-card[data-state="dismissed"] {
+  opacity: 0.68;
+}
+
+.studio-stage-heading .kai-banner-applied {
+  flex-basis: 100%;
+  margin-bottom: 0.2rem;
+}
+
+.kai-banner-applied {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  background: #e5f2e5;
+  border: 1.5px solid #2c6e58;
+  color: #10372f;
+  margin-bottom: 0.6rem;
+  font-size: 0.86rem;
+}
+
+.kai-mobile-only {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .kai-home-hero,
+  .kai-home-hero[data-compact="true"],
+  .kai-brief-split,
+  .kai-plan-grid,
+  .kai-build-layout,
+  .kai-grid-2,
+  .kai-readiness-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .kai-hero-art {
+    display: none;
+  }
+
+  .kai-stage-rail {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kai-build-progress {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .kai-desktop-only {
+    display: none;
+  }
+
+  .kai-mobile-only {
+    display: block;
+  }
+
+  .kai-map-canvas-wrap {
+    height: 290px;
+  }
+}
+
+@media (max-width: 420px) {
+  .kai-card,
+  .kai-home-hero,
+  .kai-stage-hero,
+  .kai-review-card {
+    padding: 0.8rem;
+  }
+
+  .kai-dock-tab {
+    font-size: 0.75rem;
+    padding: 0.3rem 0.4rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kai-workspace *,
+  .kai-edit-panel *,
+  .kai-review-card * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

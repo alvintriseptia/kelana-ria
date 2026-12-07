@@ -34,6 +34,7 @@ import {
 import { mapHandler, type MapProxyOptions } from "./map-http.js";
 import { createMapBudget } from "./map-budget.js";
 import { createOpsMetrics, opsMetricsPath, readOpsMetricsToken } from "./operational-metrics.js";
+import type { KelanaStageHook } from "./kelana-ai-service.js";
 import { rulebookHandler } from "./rulebook-http.js";
 import { rulebookStore } from "./rulebook-store.js";
 import { staticHandler } from "./static-http.js";
@@ -326,6 +327,7 @@ export type GameServerOptions = {
   osmPoi?: OsmPoiCuratorOptions;
   studioAi?: StudioAiOptions;
   opsMetricsToken?: string;
+  kelanaStageHook?: KelanaStageHook;
 };
 
 export function createSoloServer({
@@ -349,6 +351,7 @@ export function createSoloServer({
   osmPoi,
   studioAi,
   opsMetricsToken,
+  kelanaStageHook,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
   const allowStagingMatchFinish = !publicRuntime && (runtimeMode === "staging" || Boolean(allowSimulatedLocation));
@@ -411,6 +414,7 @@ export function createSoloServer({
     studioCoCreator,
     !publicRuntime,
     ops?.trackStream,
+    publicRuntime ? undefined : kelanaStageHook,
   );
   const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
     ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)

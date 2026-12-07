@@ -141,9 +141,17 @@ import {
 import "./studio-workspace.css";
 import "./studio-field-analytics.css";
 import "./studio-field-comparison.css";
+import { signal as createSignal } from "@preact/signals";
 import "./studio-ai-chat.css";
-import { createStudioChatState, renderStudioChatPanel } from "./studio-ai-chat";
+import "./studio-kelana-ai.css";
+import { createStudioChatState, renderStudioChatPanel, type StudioAssistantTab } from "./studio-ai-chat";
 import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRows } from "./studio-chat-proposals";
+import type { StudioKelanaAiWorkspace as StudioKelanaAiWorkspaceType } from "./studio-kelana-ai";
+let loadedKelanaWorkspace: typeof StudioKelanaAiWorkspaceType | undefined;
+import { StudioKelanaEditPanel, StudioKelanaMemoryPanel, type KelanaEditTargetRequest } from "./studio-kelana-edit";
+import { StudioKelanaReviewPanel } from "./studio-kelana-review";
+import { kelanaApi } from "./studio-kelana-api";
+import type { KelanaCreationSession, KelanaCreationSessionSummary, KelanaEditAction } from "@kelana-ria/contracts";
 import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
@@ -153,7 +161,7 @@ import { mountSeekPlaytestSetup } from "./seek/SeekPlaytestSetup";
 import { mountStudioCommunities, type CommunityEntryMode } from "./studio-communities";
 import { mountStudioPayouts } from "./studio-payouts";
 
-type StudioView = "home" | "format" | "template" | "import" | "editor" | "review" | "community" | "payouts";
+type StudioView = "home" | "ai-create" | "format" | "template" | "import" | "editor" | "review" | "community" | "payouts";
 type StudioTemplate = StudioTemplateSummary;
 type CloneFields = {
   templatePackId: string; packId: string; title: string; byline: string; priceIdr: string; communitySlug?: string;
@@ -246,7 +254,15 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   let homeOwnerFilter = "all";
   let format: RulebookFormat = params.get("format") === "hide-and-seek" ? "hide-and-seek" : "claim-the-city";
   const requestedView = params.get("studio");
-  let view: StudioView = requestedView === "format" || requestedView === "template" || requestedView === "import" ||
+  let kelanaSessionId: string | null = params.get("session");
+  let kelanaSessions: KelanaCreationSessionSummary[] = [];
+  let kelanaAppliedBanner: { packId: string; version: number; applyId: string; text: string; unresolvedNames: string[] } | null = null;
+  const assistantTab = createSignal<StudioAssistantTab>("chat");
+  const assistantEditTarget = createSignal<KelanaEditTargetRequest | null>(null);
+  const assistantLinkedSession = createSignal<KelanaCreationSession | null>(null);
+  const assistantRecordSignal = createSignal<StudioLibraryRecord | null>(null);
+  let kelanaEditNonce = 0;
+  let view: StudioView = requestedView === "ai-create" || requestedView === "format" || requestedView === "template" || requestedView === "import" ||
       requestedView === "editor" || requestedView === "review" || requestedView === "community" || requestedView === "payouts"
     ? requestedView
     : pendingCommunityInvite ? "community" : "home";
@@ -516,7 +532,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     const query = new URLSearchParams({ play: "rulebook-studio" });
     if (next !== "home") {
       query.set("studio", next);
-      query.set("format", format);
+      if (next === "ai-create") {
+        if (kelanaSessionId) query.set("session", kelanaSessionId);
+      } else {
+        query.set("format", format);
+      }
     }
     if (draft) {
       query.set("draft", draft.packId);
@@ -1371,6 +1391,10 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       allowSandboxOtp: Boolean(authState?.allowSandboxOtp),
     };
     versions = [];
+    kelanaSessions = [];
+    kelanaAppliedBanner = null;
+    assistantLinkedSession.value = null;
+    assistantRecordSignal.value = null;
     earnings = [];
     communities = [];
     communityEarnings = [];
@@ -1457,6 +1481,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         }
         isAdmin = Boolean(data.isAdmin);
         isOfficialManager = Boolean(data.isOfficialManager);
+        if (view === "home") {
+          void kelanaApi.listSessions().then((res) => {
+            if (seq !== refreshSeq || signal.aborted) return;
+            kelanaSessions = res.sessions;
+            if (view === "home") render();
+          }).catch(() => {});
+        }
       }
     } catch {
       if (seq !== refreshSeq || signal.aborted) return;
@@ -2143,6 +2174,9 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           <button type="button" class="secondary" data-studio-view="home">‹ Kembali ke Studio</button>
         </div></section>`;
     }
+    if (view === "ai-create") {
+      return '<div data-studio-kelana-workspace></div>';
+    }
     if (view === "format") return `<div class="st-format-grid" role="group" aria-label="Pilih format permainan">
       ${(Object.keys(formatLabels) as RulebookFormat[]).map(item => `<button type="button" class="st-format-card" data-format="${item}">
         ${formatHeroCardSvg(item)}<strong>${escapeText(formatLabels[item])}</strong>
@@ -2183,8 +2217,47 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         : creatorVersions.filter(v => v.communitySlug === homeOwnerFilter);
     const personalDraftCount = creatorVersions.filter(v => !v.communitySlug).length;
     const showScopeFilter = !loading && communities.length > 0 && creatorVersions.length > 0;
+    const isReturningCreator = creatorVersions.length > 0 || officialVersions.length > 0;
+    const recoverableSessions = kelanaSessions.filter(s => s.stage !== "applied" || s.activeJobStatus === "running" || s.activeJobStatus === "partial" || s.activeJobStatus === "cancelled").slice(0, 3);
+    const kelanaHeroHtml = `<section class="kai-home-hero" data-testid="kelana-ai-entry-hero" data-compact="${isReturningCreator ? "true" : "false"}" aria-label="Kelana AI">
+      <div class="kai-hero-copy">
+        <p class="kai-eyebrow">STUDIO KREATOR · KELANA AI</p>
+        <h2>${isReturningCreator ? "Rancang petualangan baru dengan Kelana AI" : "Petualangan apa yang ingin kamu ciptakan?"}</h2>
+        <p>${isReturningCreator
+          ? "Mulai dari ide, kawasan, atau panduan lokal — susun brief, setujui rencana, lalu bangun peta secara bertahap."
+          : "Ubah ide tentang sebuah kota menjadi draf gamepack yang terpetakan, terstruktur, dan siap disunting — tanpa wajib memilih format atau aturan di awal."}</p>
+        <div class="kai-hero-steps">
+          <span class="kai-hero-pill">01 Ide · area · panduan</span>
+          <span class="kai-hero-pill">02 Living Brief</span>
+          <span class="kai-hero-pill">03 Rencana Desain</span>
+          <span class="kai-hero-pill">04 Peta Bertahap</span>
+        </div>
+        <div class="kai-hero-actions">
+          <button type="button" class="kai-cta-lime" data-action="open-kelana-ai" data-testid="kelana-ai-start-btn"><span aria-hidden="true">✦</span> Buat game dengan AI</button>
+          <button type="button" class="kai-cta-ghost" data-studio-view="format">Templat &amp; manual</button>
+          <button type="button" class="kai-cta-ghost" data-studio-view="import">Impor JSON</button>
+        </div>
+      </div>
+      <div class="kai-hero-art" aria-hidden="true">
+        <svg viewBox="0 0 280 176"><rect width="280" height="176" fill="#0c3a32" rx="10"/><g fill="#19594d" stroke="#246e60" stroke-width="1"><rect x="14" y="16" width="54" height="36" rx="4"/><rect x="78" y="16" width="66" height="36" rx="4"/><rect x="154" y="16" width="52" height="36" rx="4"/><rect x="216" y="16" width="50" height="36" rx="4"/><rect x="14" y="64" width="76" height="44" rx="4"/><rect x="102" y="64" width="64" height="44" rx="4" fill="#216a52"/><rect x="178" y="64" width="88" height="44" rx="4"/><rect x="14" y="120" width="96" height="40" rx="4"/><rect x="122" y="120" width="62" height="40" rx="4"/><rect x="196" y="120" width="70" height="40" rx="4"/></g><rect x="26" y="24" width="228" height="128" rx="8" fill="none" stroke="#d9f181" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.7"/><path d="M52 132 L134 86 L208 42 L228 118" fill="none" stroke="#d9f181" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="52" cy="132" r="9" fill="#d9f181" stroke="#0c3a32" stroke-width="2.5"/><circle cx="134" cy="86" r="10" fill="#efc16c" stroke="#0c3a32" stroke-width="2.5"/><circle cx="208" cy="42" r="9" fill="#d9f181" stroke="#0c3a32" stroke-width="2.5"/><circle cx="228" cy="118" r="8" fill="#f5f2e9" stroke="#0c3a32" stroke-width="2.5"/></svg>
+      </div>
+    </section>
+    ${recoverableSessions.length ? `<section class="kai-resume-bar" data-testid="kelana-ai-resume-bar" aria-label="Lanjutkan sesi Kelana AI">
+      <small><strong>Lanjutkan sesi pra-draf Kelana AI (${recoverableSessions.length})</strong></small>
+      ${recoverableSessions.map(s => `<div class="kai-resume-row">
+        <div class="kai-resume-meta">
+          <strong>${escapeText(s.title)}</strong>
+          <small>${escapeText(s.areaLabel)} · Tahap ${escapeText(s.stage)}${s.guideCount > 0 ? ` · ${s.guideCount} panduan lokal` : ""}</small>
+        </div>
+        <div class="kai-resume-actions">
+          <button type="button" class="secondary" data-action="resume-kelana-session" data-session-id="${escapeText(s.sessionId)}">Lanjutkan</button>
+          <button type="button" class="studio-tool" data-action="delete-kelana-session" data-session-id="${escapeText(s.sessionId)}">Hapus</button>
+        </div>
+      </div>`).join("")}
+    </section>` : ""}`;
     return `<div class="studio-home-stack">
       <div class="studio-home-main">
+        ${kelanaHeroHtml}
         ${officialAccess ? `<section class="rb-card studio-home studio-official-card" data-testid="studio-official-editions" aria-label="Edisi Resmi">
           <div class="studio-library-heading">
             <div>
@@ -2582,6 +2655,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           ${team ? "" : `<div class="studio-release-dryrun">${renderInteractiveDryRunPanel(active, dryRun)}</div>`}
           ${!team && active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         </div>
+        <div data-studio-kelana-review></div>
       </div>
       <div class="studio-stage-actions">
         <button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button>
@@ -2668,6 +2742,71 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     if (payoutsHost && (hasReviewAccess() || hasOfficialAccess())) {
       studioPanelUnmounts.push(mountStudioPayouts(payoutsHost));
     }
+    const kelanaHost = root.querySelector<HTMLElement>("[data-studio-kelana-workspace]");
+    if (kelanaHost && authState?.user) {
+      const ownedCommunities = communities.filter(c => c.role === "owner");
+      const userId = authState.user.userId;
+      let disposed = false;
+      let unmountInner: (() => void) | undefined;
+      const mountWorkspace = (Workspace: typeof StudioKelanaAiWorkspaceType) => {
+        if (disposed) return;
+        kelanaHost.innerHTML = "";
+        unmountInner = mountPreact(kelanaHost, () =>
+          h(Workspace, {
+            userId,
+            initialSessionId: kelanaSessionId,
+            ownedCommunities,
+            onSessionUrlChange: (sid) => {
+              kelanaSessionId = sid;
+              const query = new URLSearchParams({ play: "rulebook-studio", studio: "ai-create" });
+              if (sid) query.set("session", sid);
+              history.replaceState(null, "", `/?${query}`);
+            },
+            onExitHome: () => {
+              kelanaSessionId = null;
+              go("home");
+              void refresh();
+            },
+            onFallbackManual: () => {
+              kelanaSessionId = null;
+              go("format");
+            },
+            onFallbackImport: () => {
+              kelanaSessionId = null;
+              go("import");
+            },
+            onAppliedDraft: async ({ record: createdRecord, applyId, appliedCount, excludedCount, unresolvedNames }) => {
+              kelanaAppliedBanner = {
+                packId: createdRecord.packId,
+                version: createdRecord.version,
+                applyId,
+                text: `${appliedCount} perubahan diterapkan ke draf pribadi${excludedCount ? ` (${excludedCount} dependensi dikecualikan)` : ""}. Semua titik sumber peta tetap memerlukan cek lapangan.`,
+                unresolvedNames,
+              };
+              format = createdRecord.format;
+              selectedKey = `${createdRecord.packId}@${createdRecord.version}`;
+              await refresh();
+              const fresh = versions.find(r => r.packId === createdRecord.packId && r.version === createdRecord.version) ?? createdRecord;
+              go("editor", fresh, "", [], 3);
+            },
+          }));
+      };
+      if (loadedKelanaWorkspace) {
+        mountWorkspace(loadedKelanaWorkspace);
+      } else {
+        kelanaHost.innerHTML = '<div class="kai-card" role="status">Memuat ruang Kelana AI…</div>';
+        void import("./studio-kelana-ai").then((mod) => {
+          loadedKelanaWorkspace = mod.StudioKelanaAiWorkspace;
+          mountWorkspace(mod.StudioKelanaAiWorkspace);
+        }, () => {
+          if (!disposed) kelanaHost.innerHTML = '<p role="alert" class="rb-errors">Gagal memuat ruang Kelana AI. Muat ulang halaman.</p>';
+        });
+      }
+      studioPanelUnmounts.push(() => {
+        disposed = true;
+        unmountInner?.();
+      });
+    }
     const teamSetup = root.querySelector<HTMLElement>("[data-studio-tabletop]");
     const teamDraft = currentLibraryRecord();
     if (teamSetup && teamDraft && isTeamDraft(teamDraft) && canTestTeamDraft(teamDraft) && authState?.user) {
@@ -2677,6 +2816,37 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           onValidationFailed: errors => {
             validationErrors = errors;
             setValidationFeedback({ state: "findings", message: "Perbaiki temuan sebelum membuka ruang uji." });
+          },
+        })));
+    }
+    const kelanaReviewHost = root.querySelector<HTMLElement>("[data-studio-kelana-review]");
+    if (kelanaReviewHost && teamDraft && authState?.user) {
+      const canEdit = isTeamDraft(teamDraft) ? canEditTeamDraft(teamDraft) : isEditable(teamDraft);
+      studioPanelUnmounts.push(mountPreact(kelanaReviewHost, () =>
+        h(StudioKelanaReviewPanel, {
+          record: teamDraft,
+          editable: canEdit,
+          onJump: (target) => {
+            if (isTeamDraft(teamDraft) && target.id && (target.kind === "landmark" || target.kind === "challenge")) {
+              teamFocusLandmark = target.id;
+            } else if (!isTeamDraft(teamDraft) && target.id) {
+              if (target.kind === "landmark" || target.kind === "poi" || target.kind === "station") {
+                step2.selected = { kind: target.kind, id: target.id };
+                step2.editingChallenges = target.kind === "landmark" && target.step === 2;
+              }
+            }
+            step = target.step;
+            setValidationFeedback(null);
+            render();
+          },
+          onProposeImprovement: (req) => {
+            openKelanaEdit({
+              scope: req.targetIds.length > 1 ? "batch" : "object",
+              targetIds: req.targetIds,
+              action: req.action,
+              prompt: req.prompt,
+              fromFindingId: req.findingId,
+            });
           },
         })));
     }
@@ -3139,12 +3309,25 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   async function saveAssistantProposals(proposals: StudioChatProposal[], result: StudioChatResponse) {
     const source = assistant;
     if (!(await flushDirtyFormIfNeeded())) throw new Error("Simpan perubahan editor sebelum menerapkan usulan.");
+    const anyDraft = currentLibraryRecord();
+    if (!source || source !== assistant || !anyDraft || busy || savingMap || savingForm) {
+      throw new Error("Buka kembali draf sebelum menerapkan usulan.");
+    }
+    if (isTeamDraft(anyDraft)) {
+      if (!canEditTeamDraft(anyDraft)) throw new Error("Draf ini tidak dapat disunting.");
+      const next = applyChatProposals(anyDraft, proposals, result.attribution);
+      if (!next.changed) return 0;
+      const saved = await persistDraft(next.pack, next.snapshot, "Usulan Asisten AI tersimpan.");
+      if (!saved) throw new Error("Usulan belum tersimpan. Periksa koneksi dan coba lagi.");
+      teamDraftEdits = undefined;
+      return next.changed;
+    }
     const draft = currentDraft();
-    if (!source || source !== assistant || !draft || !isEditable(draft) || busy || savingMap || savingForm) throw new Error("Buka kembali draf sebelum menerapkan usulan.");
+    if (!draft || !isEditable(draft)) throw new Error("Buka kembali draf sebelum menerapkan usulan.");
     const next = applyChatProposals(draft, proposals, result.attribution);
     if (!next.changed) return 0;
     const undo = snapshotStep2Undo(draft, "Usulan Asisten AI");
-    const saved = await persistStep2WithUndo(next.pack, next.snapshot, undo, "Usulan Asisten AI tersimpan.");
+    const saved = await persistStep2WithUndo(next.pack as StudioPack, next.snapshot, undo, "Usulan Asisten AI tersimpan.");
     if (!saved) throw new Error("Usulan belum tersimpan. Periksa koneksi dan coba lagi.");
     const updated = currentDraft();
     if (updated?.packId === draft.packId && updated.version === draft.version) {
@@ -3153,21 +3336,93 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     return next.changed;
   }
 
+  function openKelanaEdit(input: {
+    scope?: "object" | "batch" | "pack";
+    targetIds?: string[];
+    action?: KelanaEditAction;
+    prompt?: string;
+    fromFindingId?: string;
+  }) {
+    const rec = currentLibraryRecord();
+    if (!rec) return;
+    assistantRecordSignal.value = rec;
+    assistantEditTarget.value = { ...input, nonce: ++kelanaEditNonce };
+    assistantTab.value = "edit";
+    if (!assistant) syncAssistant();
+    if (assistant) {
+      assistant.open.value = true;
+      layoutAssistant();
+      focusField("#st-ai-heading");
+    }
+  }
+
   function syncAssistant() {
-    const draft = currentDraft();
-    if (view !== "editor" || !draft || !isEditable(draft) || authRequired) {
+    const record = currentLibraryRecord();
+    const canUseAssistant = Boolean(
+      record && (isTeamDraft(record) ? canEditTeamDraft(record) : isEditable(record)),
+    );
+    if (view !== "editor" || !record || !canUseAssistant || authRequired) {
       destroyAssistant();
       return;
     }
-    const key = `${authState?.user?.userId ?? ""}:${draft.packId}@${draft.version}`;
+    assistantRecordSignal.value = record;
+    const key = `${authState?.user?.userId ?? ""}:${record.packId}@${record.version}`;
     if (key !== assistantKey) {
       destroyAssistant();
       assistantKey = key;
-      const state = createStudioChatState(draft);
+      assistantTab.value = "chat";
+      assistantLinkedSession.value = null;
+      const state = createStudioChatState(record);
       assistant = state;
+      void kelanaApi.getDraftContext(record.packId, record.version).then((res) => {
+        if (assistantKey === key) assistantLinkedSession.value = res.session ?? null;
+      }).catch(() => {});
       const unmount = mountPreact(assistantDock, () => renderStudioChatPanel({
-        state, close: () => toggleAssistant(false), apply: saveAssistantProposals, manual: manualAssistantPin,
-        showMap: openAssistantMap, onMap: assistantOnMap,
+        state,
+        close: () => toggleAssistant(false),
+        apply: saveAssistantProposals,
+        manual: manualAssistantPin,
+        showMap: openAssistantMap,
+        onMap: assistantOnMap,
+        extraTabs: {
+          activeTab: assistantTab,
+          renderEdit: () => {
+            const latest = assistantRecordSignal.value ?? record;
+            const editable = isTeamDraft(latest) ? canEditTeamDraft(latest) : isEditable(latest);
+            return h(StudioKelanaEditPanel, {
+              record: latest,
+              editable,
+              initialTarget: assistantEditTarget.value,
+              onDraftUpdated: async (updatedRecord, info) => {
+                versions = versions.map((item) =>
+                  item.packId === updatedRecord.packId && item.version === updatedRecord.version ? updatedRecord : item,
+                );
+                assistantRecordSignal.value = updatedRecord;
+                teamDraftEdits = undefined;
+                formDirty = false;
+                if (info.applyId) {
+                  kelanaAppliedBanner = {
+                    packId: updatedRecord.packId,
+                    version: updatedRecord.version,
+                    applyId: info.applyId,
+                    text: info.message,
+                    unresolvedNames: [],
+                  };
+                }
+                await refresh();
+                render();
+              },
+            });
+          },
+          renderMemory: () =>
+            h(StudioKelanaMemoryPanel, {
+              session: assistantLinkedSession.value,
+              onOpenSession: (sid) => {
+                kelanaSessionId = sid;
+                go("ai-create");
+              },
+            }),
+        },
       }));
       const stopPreview = effect(updateAssistantPins);
       stopAssistant = () => { stopPreview(); unmount(); };
@@ -3314,6 +3569,12 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         setValidationFeedback(null);
         renderTeamAuthoring(slot, record);
       },
+      onOpenKelanaEdit(req) {
+        void (async () => {
+          if (formDirty) await flushDirtyFormIfNeeded();
+          openKelanaEdit(req);
+        })();
+      },
     }), slot);
   }
 
@@ -3362,7 +3623,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     stepHeading.hidden = !editor;
     bodySlot.hidden = editor && (step === 2 || Boolean(teamDraft) && step === 3);
     const heading = {
-      home: "Studio Kreator", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
+      home: "Studio Kreator", "ai-create": "Kelana AI", format: "Pilih format permainan", template: "Pilih templat", import: "Impor game",
       community: "Komunitas", payouts: "Pencairan Komunitas",
       editor: selected?.pack.meta.title ?? "Editor draf", review: hasReviewAccess() ? "Panel Admin" : "Tinjauan Editorial",
     }[view];
@@ -3392,7 +3653,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       <div class="rb-actions studio-header-bar">
         ${editorRecord ? `<div class="studio-version-state">${editorRecord.isOfficial ? '<span class="rb-badge" data-testid="studio-official-badge">Edisi Resmi</span>' : ""}<span class="studio-version-badge" data-version-state="${escapeText(editorRecord.status)}">${escapeText(statusLabel(editorRecord.status))}</span>
         ${(teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
-        ${editor && active && isEditable(active) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
+        ${editor && editorRecord && (teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
         ${renderAccountChip(authState)}
         ${moreMenu}
       </div>
@@ -3434,12 +3695,24 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
 
     stepperSlot.innerHTML = renderStepper(editorRecord);
+    const activeBanner = kelanaAppliedBanner &&
+      kelanaAppliedBanner.packId === editorRecord.packId &&
+      kelanaAppliedBanner.version === editorRecord.version
+      ? kelanaAppliedBanner : null;
     stepHeading.innerHTML = `<div class="studio-stage-heading">
       <h3 id="st-current-step-heading" tabindex="-1">${escapeText(STEP_META[step - 1].label)}</h3>
       ${!isEditable(editorRecord) && canManageDraft(editorRecord) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
       ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
       ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
       ${step !== 4 ? renderValidationResult() : ""}
+      ${activeBanner ? `<div class="kai-banner-applied" data-testid="kelana-applied-banner" role="status">
+        <span><strong>✓ Kelana AI:</strong> ${escapeText(activeBanner.text)}${activeBanner.unresolvedNames.length ? ` Belum terpetakan (pasang pin manual di Peta): ${escapeText(activeBanner.unresolvedNames.join(", "))}.` : ""}</span>
+        <div class="kai-resume-actions">
+          <button type="button" class="studio-tool" data-action="undo-kelana-banner" data-testid="kelana-banner-undo-btn">Urungkan</button>
+          ${step !== 4 ? '<button type="button" class="studio-tool" data-step="4">Tinjauan Pengalaman →</button>' : ""}
+          <button type="button" class="studio-tool" data-action="dismiss-kelana-banner" aria-label="Tutup notifikasi">×</button>
+        </div>
+      </div>` : ""}
     </div>`;
 
     if (teamDraft) {
@@ -5159,6 +5432,61 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     const moreMenu = btn.closest<HTMLDetailsElement>("details.studio-more-menu");
     if (moreMenu) moreMenu.open = false;
 
+    if (action === "open-kelana-ai") {
+      kelanaSessionId = null;
+      createAsOfficial = false;
+      go("ai-create");
+      return;
+    }
+    if (action === "resume-kelana-session") {
+      const sid = btn.dataset.sessionId ?? "";
+      if (sid) {
+        kelanaSessionId = sid;
+        go("ai-create");
+      }
+      return;
+    }
+    if (action === "delete-kelana-session") {
+      const sid = btn.dataset.sessionId ?? "";
+      if (!sid) return;
+      void (async () => {
+        try {
+          await kelanaApi.deleteSession(sid);
+          kelanaSessions = kelanaSessions.filter((s) => s.sessionId !== sid);
+          statusMsg = "Sesi Kelana AI dan panduan pribadinya dihapus.";
+          render();
+        } catch (err) {
+          errorMsg = err instanceof Error ? err.message : "Gagal menghapus sesi.";
+          render();
+        }
+      })();
+      return;
+    }
+    if (action === "undo-kelana-banner") {
+      const banner = kelanaAppliedBanner;
+      const rec = currentLibraryRecord();
+      if (!banner || !rec) return;
+      void (async () => {
+        try {
+          const res = await kelanaApi.undoApply({ applyId: banner.applyId, expectedRevision: rec.revision ?? 1 });
+          kelanaAppliedBanner = null;
+          teamDraftEdits = undefined;
+          formDirty = false;
+          statusMsg = `Penerapan AI diurungkan (${res.restoredCount} item dipulihkan ke revisi r${res.revision}).`;
+          await refresh();
+          render();
+        } catch (err) {
+          errorMsg = err instanceof Error ? err.message : "Tidak dapat mengurungkan penerapan AI.";
+          render();
+        }
+      })();
+      return;
+    }
+    if (action === "dismiss-kelana-banner") {
+      kelanaAppliedBanner = null;
+      render();
+      return;
+    }
     if (action === "create-official") {
       if (!hasOfficialAccess()) return;
       createAsOfficial = true;

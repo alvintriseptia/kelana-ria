@@ -27,6 +27,8 @@ import { isValidCoordinate } from "./seek-engine/rulebook-validator.js";
 import type { RoomStreamEvent, rulebookStore, StoredRulebookRecord } from "./rulebook-store.js";
 import { createStudioAiCoCreator } from "./studio-ai-cocreator.js";
 import { createStudioAiChat } from "./studio-ai-chat.js";
+import { createKelanaAiService, type KelanaStageHook } from "./kelana-ai-service.js";
+import { createKelanaAiHttpHandler } from "./kelana-ai-http.js";
 import { isPayoutStatus } from "./community-payout-store.js";
 import { InvalidCommunityImageError, sanitizeCommunityImage } from "./community-media.js";
 import type { CommunityMediaUploads } from "./community-store.js";
@@ -90,17 +92,18 @@ function studioRecord(
   store?: Store,
   exposeOfficialSecrets = false,
 ) {
-  if (record.isOfficial && record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta && record.pack.meta.schemaVersion === "claim-city-rulebook-v2") {
-    const tabletopPreset = store?.getOfficialTabletopPreset(record.packId, record.version);
+  const withRevision = { ...record, revision: record.revision ?? 1 };
+  if (withRevision.isOfficial && withRevision.pack.meta.format === "claim-the-city" && "schemaVersion" in withRevision.pack.meta && withRevision.pack.meta.schemaVersion === "claim-city-rulebook-v2") {
+    const tabletopPreset = store?.getOfficialTabletopPreset(withRevision.packId, withRevision.version);
     return {
-      ...record,
+      ...withRevision,
       pack: exposeOfficialSecrets
-        ? record.pack as ClaimTeamRulebookPack
-        : sanitizeOfficialTeamPack(record.pack as ClaimTeamRulebookPack),
+        ? withRevision.pack as ClaimTeamRulebookPack
+        : sanitizeOfficialTeamPack(withRevision.pack as ClaimTeamRulebookPack),
       ...(tabletopPreset ? { tabletopPreset } : {}),
     };
   }
-  return record;
+  return withRevision;
 }
 
 function parseSeekPlaytestMode(raw: unknown): SeekPlaytestMode | undefined {
@@ -174,9 +177,13 @@ export function rulebookHandler(
   studioAi = createStudioAiCoCreator({ now }, store.studioKnowledge.retrieveStudioContext),
   allowPrivateFixtures = true,
   observeStream?: (format: "claim" | "seek", request: IncomingMessage, response: ServerResponse) => void,
+  kelanaStageHook?: KelanaStageHook,
 ): RulebookRequestHandler {
   const poiCurator = createOsmPoiCurator({ ...osmPoiOptions, now });
   const chat = createStudioAiChat(studioAi, store.studioKnowledge, { ...osmPoiOptions, now }, now);
+  const kelanaService = createKelanaAiService(store, studioAi, { ...osmPoiOptions, now }, now, {
+    onBeforeStage: kelanaStageHook,
+  });
   const hiddenPreview = (record: StoredRulebookRecord) => !allowPrivateFixtures && record.isOfficial &&
     record.pack.meta.format === "claim-the-city" && "schemaVersion" in record.pack.meta &&
     record.pack.meta.schemaVersion === "claim-city-rulebook-v2";
@@ -370,7 +377,22 @@ export function rulebookHandler(
     return json(response, result.ok ? 200 : result.status, result, privateResponse);
   }
 
+  const handleKelanaAi = createKelanaAiHttpHandler({
+    service: kelanaService,
+    requireSignedIn,
+    privateValuesFor: (request, user) => [
+      user.userId,
+      user.email,
+      credential(request, AUTH_SESSION_COOKIE) ?? "",
+      credential(request, cookieName) ?? "",
+    ],
+    projectRecord: (record, officialManager) => studioRecord(record, store, officialManager),
+    activeSseStreams,
+    now,
+  });
+
   async function handle(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
+    if (await handleKelanaAi(request, response, url)) return;
     const path = url.pathname;
     if (path === operatorPaymentsPath) return operatorPayments(request, response, url);
     if (request.method === "GET" && path === fieldTestPath + "/compare") {
@@ -1473,15 +1495,21 @@ export function rulebookHandler(
         const communitySlug = body.communitySlug;
         if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
         const officialManager = Boolean(signedIn.user.isOfficialManager);
+        const expectedRevision = body.expectedRevision === undefined
+          ? undefined
+          : (typeof body.expectedRevision === "number" && Number.isSafeInteger(body.expectedRevision) && body.expectedRevision >= 1
+              ? body.expectedRevision
+              : -1);
+        if (expectedRevision === -1) return json(response, 400, { error: "invalid-request" });
         const res = store.saveDraft(
           signedIn.cred,
           body.pack as HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack,
           body.snapshot as GeoSnapshot,
           ts,
           { rehashSnapshot: Boolean(body.rehashSnapshot), communitySlug, asOfficial: body.isOfficial === true,
-            studioEdit: body.intent === "studio-edit" },
+            studioEdit: body.intent === "studio-edit", ...(expectedRevision !== undefined ? { expectedRevision } : {}) },
         );
-        const status = res.ok ? 200 : res.error === "community-owner-only" ? 403 : 400;
+        const status = res.ok ? 200 : res.error === "community-owner-only" ? 403 : res.error === "stale-revision" ? 409 : 400;
         json(response, status, res.ok ? { ...res, record: studioRecord(res.record, store, officialManager) } : res);
         return;
       }
@@ -1705,6 +1733,7 @@ export function rulebookHandler(
 
   return Object.assign(handle, {
     closeStreams: () => {
+      kelanaService.close();
       for (const close of [...activeSseStreams]) close();
     },
   });

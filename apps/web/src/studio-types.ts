@@ -22,6 +22,7 @@ export type StudioVersionRecord = {
   status: string;
   pack: StudioPack;
   snapshot: GeoSnapshot;
+  revision?: number;
   communitySlug?: string;
   reviewNote: string | null;
   pausedReason?: string | null;
