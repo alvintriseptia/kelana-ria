@@ -1,4 +1,4 @@
-import type { ClaimTeamChallenge, ClaimTeamChallengeStep, ClaimTeamLandmarkDefinition, GeoCoordinate } from "@kelana-ria/contracts";
+import type { ClaimTeamChallenge, ClaimTeamChallengeStep, ClaimTeamLandmarkDefinition, GeoCoordinate, KelanaEditAction } from "@kelana-ria/contracts";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { fetchMapConfig } from "./map-config";
 import { MAX_BOUNDARY_VERTICES, roundCoord, validBoundaryCoord, validateBoundaryPolygon } from "./studio-boundary-editor";
@@ -12,6 +12,7 @@ type Props = {
   step: StudioStep;
   focusLandmark?: string;
   onChange: (record: StudioTeamDraftRecord) => void;
+  onOpenKelanaEdit?: (input: { scope: "object" | "batch"; targetIds: string[]; action?: KelanaEditAction; prompt?: string }) => void;
 };
 
 function TextField({ label, value, onValue, multiline = false, id }: {
@@ -348,6 +349,38 @@ function ClaimTeamRules(props: Props) {
           <label class="rb-field">Landmark<select value={landmark.id} onChange={event => select(event.currentTarget.value)}>
             {geography.landmarks.map(item => <option key={item.id} value={item.id}>{item.name || item.id}</option>)}
           </select></label>
+          {editable && props.onOpenKelanaEdit && (
+            <div class="kai-inline-trigger" data-testid="kelana-team-inline-ai">
+              <button
+                type="button"
+                class="studio-tool"
+                data-testid="kelana-refine-selected-btn"
+                onClick={() => props.onOpenKelanaEdit!({
+                  scope: "object",
+                  targetIds: [landmark.id],
+                  action: "improve_observation",
+                  prompt: `Ubah tantangan ${landmark.name} agar membutuhkan observasi fisik langsung di ruang publik aman.`,
+                })}
+              >
+                ✦ Sempurnakan dengan Kelana AI
+              </button>
+              {geography.landmarks.length > 1 && (
+                <button
+                  type="button"
+                  class="studio-tool"
+                  data-testid="kelana-batch-edit-btn"
+                  onClick={() => props.onOpenKelanaEdit!({
+                    scope: "batch",
+                    targetIds: geography.landmarks.map(item => item.id),
+                    action: "fix_trivia",
+                    prompt: "Ubah semua soal hafalan jarak jauh menjadi observasi fisik di lokasi.",
+                  })}
+                >
+                  Edit batch ({geography.landmarks.length})
+                </button>
+              )}
+            </div>
+          )}
           {challenge ? <fieldset disabled={!editable} key={landmark.id}>
             <TextField label="Pengantar tantangan" value={challenge.narrativeHook ?? ""} multiline
               onValue={narrativeHook => updateChallenge({ ...challenge, narrativeHook: narrativeHook || undefined })} />

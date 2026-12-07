@@ -1,4 +1,7 @@
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
+  ClaimTeamLandmarkDefinition,
+  ClaimTeamRulebookPack,
   GeoAttribution,
   GeoCoordinate,
   GeoSnapshot,
@@ -6,7 +9,7 @@ import type {
   StudioResolvedPinpoint,
 } from "@kelana-ria/contracts";
 import { createNewLandmark, createNewPoi, createNewStation, pointInBoundary } from "./studio-step2-view";
-import { isClaimStudioPack, type StudioPack, type StudioVersionRecord } from "./studio-types";
+import { isClaimStudioPack, type StudioLibraryRecord, type StudioPack } from "./studio-types";
 
 type Row = { key: string; label: string; proposal: StudioChatProposal; point?: StudioResolvedPinpoint };
 
@@ -50,12 +53,26 @@ export function chatProposalPins(rows: Row[]) {
   });
 }
 
-export function addAssistantPoint(pack: StudioPack, snapshot: GeoSnapshot, kind: "landmark" | "poi" | "station",
+export function addAssistantPoint(pack: StudioPack | ClaimTeamRulebookPack, snapshot: GeoSnapshot, kind: "landmark" | "poi" | "station",
   coord: GeoCoordinate, name: string, point?: StudioResolvedPinpoint) {
   const provenance = point ? {
     source: "osm-curated" as const, osmId: point.osmId,
     fieldVerified: false, fieldVerifiedAt: "", fieldVerificationNote: "",
   } : { source: "manual" as const };
+  if (kind === "landmark" && isClaimTeamRulebook(pack)) {
+    const landmark: ClaimTeamLandmarkDefinition = {
+      id: `lm-${pack.geography.landmarks.length + 1}-${Date.now().toString(36).slice(-4)}`,
+      name,
+      latitude: coord.latitude,
+      longitude: coord.longitude,
+      accessNotes: point?.accessHint || `Area publik sekitar ${name} — konfirmasi akses saat survei.`,
+      publicHours: point?.publicHoursHint || "Konfirmasi jam buka",
+      transitSummary: "",
+      ...provenance,
+    };
+    pack.geography.landmarks.push(landmark);
+    return { kind: "landmark" as const, id: landmark.id };
+  }
   if (kind === "landmark" && isClaimStudioPack(pack)) {
     const zone = pack.geography.zones.find(zone => zone.id === point?.suggestedZoneId) ?? pack.geography.zones[0];
     if (!zone) throw new Error("Buat zona untuk landmark di Peta terlebih dahulu.");
@@ -84,14 +101,14 @@ export function addAssistantPoint(pack: StudioPack, snapshot: GeoSnapshot, kind:
   return { kind: "poi" as const, id: poi.id };
 }
 
-function addPoints(pack: StudioPack, snapshot: GeoSnapshot, kind: "landmark" | "poi" | "station", points: StudioResolvedPinpoint[]) {
+function addPoints(pack: StudioPack | ClaimTeamRulebookPack, snapshot: GeoSnapshot, kind: "landmark" | "poi" | "station", points: StudioResolvedPinpoint[]) {
   let changed = 0;
   for (const point of points) {
     const coord = coordinates(point);
     if (!coord || !point.osmId || !pointInBoundary(coord, snapshot.boundaryPolygon)) {
       throw new Error(`Periksa lokasi ${point.name} di peta sebelum menambahkannya.`);
     }
-    const existing = kind === "landmark" && isClaimStudioPack(pack) ? pack.geography.landmarks :
+    const existing = kind === "landmark" && (isClaimStudioPack(pack) || isClaimTeamRulebook(pack)) ? pack.geography.landmarks :
       kind === "station" ? snapshot.stations : snapshot.pois;
     if (existing.some(item => item.osmId === point.osmId || item.name.toLocaleLowerCase("id") === point.name.toLocaleLowerCase("id"))) continue;
     addAssistantPoint(pack, snapshot, kind, coord, point.name, point);
@@ -106,10 +123,10 @@ const order = {
 };
 
 export function applyChatProposals(
-  record: Pick<StudioVersionRecord, "pack" | "snapshot">, proposals: StudioChatProposal[], attribution?: GeoAttribution,
+  record: Pick<StudioLibraryRecord, "pack" | "snapshot">, proposals: StudioChatProposal[], attribution?: GeoAttribution,
 ) {
   const pack = structuredClone(record.pack);
-  const snapshot = structuredClone(record.snapshot);
+  const snapshot = structuredClone(record.snapshot) as GeoSnapshot;
   let changed = 0;
   let pointsAdded = 0;
   for (const proposal of proposals.slice().sort((a, b) => order[a.kind] - order[b.kind])) {
@@ -138,7 +155,7 @@ export function applyChatProposals(
         }
         break;
       case "add_landmarks":
-        if (isClaimStudioPack(pack)) pointsAdded += addPoints(pack, snapshot, "landmark", proposal.landmarks);
+        if (isClaimStudioPack(pack) || isClaimTeamRulebook(pack)) pointsAdded += addPoints(pack, snapshot, "landmark", proposal.landmarks);
         break;
       case "add_pois":
         pointsAdded += addPoints(pack, snapshot, "poi", proposal.pois);
@@ -147,6 +164,31 @@ export function applyChatProposals(
         pointsAdded += addPoints(pack, snapshot, "station", proposal.stations);
         break;
       case "add_claim_challenges": {
+        if (isClaimTeamRulebook(pack)) {
+          const name = proposal.targetLandmarkNameOrId.toLocaleLowerCase("id");
+          const target = pack.geography.landmarks.find(landmark => [landmark.id, landmark.name].some(value => value.toLocaleLowerCase("id") === name));
+          if (!target) throw new Error(`Pilih juga usulan landmark ${proposal.targetLandmarkNameOrId} untuk menyimpan tantangannya.`);
+          const first = proposal.challenges[0];
+          if (first) {
+            const p = first.payload;
+            const step = p.primitive === "observation_mcq"
+              ? { primitive: "observation_mcq" as const, prompt: p.prompt, choices: structuredClone(p.choices), correctChoiceId: p.correctChoiceId }
+              : p.primitive === "observation_input"
+                ? { primitive: "observation_input" as const, prompt: p.prompt, inputMode: p.inputMode, ...(p.acceptedAnswers ? { acceptedAnswers: [...p.acceptedAnswers] } : {}), ...(p.numericRange ? { numericRange: { ...p.numericRange } } : {}) }
+                : { primitive: "photo_proof" as const, prompt: "prompt" in p ? p.prompt : first.title };
+            target.challenge = {
+              timeLimitMs: Math.min(pack.session.durationMs, 7 * 60_000),
+              effortMinutes: 5,
+              narrativeHook: first.title,
+              ...(first.learningExplanation ? { learningExplanation: first.learningExplanation } : {}),
+              steps: [step],
+            };
+            target.fieldVerified = false;
+            target.fieldVerifiedAt = "";
+            changed++;
+          }
+          break;
+        }
         if (!isClaimStudioPack(pack)) break;
         const name = proposal.targetLandmarkNameOrId.toLocaleLowerCase("id");
         const target = pack.geography.landmarks.find(landmark => [landmark.id, landmark.name].some(value => value.toLocaleLowerCase("id") === name));
@@ -160,7 +202,7 @@ export function applyChatProposals(
         break;
       }
       case "add_seek_questions": {
-        if (isClaimStudioPack(pack)) break;
+        if (isClaimStudioPack(pack) || isClaimTeamRulebook(pack)) break;
         const book = pack.investigationBook.families;
         const defaults = { enabled: true, drawCount: 2, keepCount: 1, availableInPhases: ["seeking" as const] };
         const add = <T extends { id: string }>(existing: T[], additions: T[]) => {

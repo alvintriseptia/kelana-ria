@@ -86,6 +86,8 @@ import {
 import { createPaymentReconciliation, paymentObservation } from "./payment-reconciliation.js";
 import { createFieldMetricsStore } from "./field-metrics-store.js";
 import { createStudioAiBudget } from "./studio-ai-budget.js";
+import { createKelanaAiStore } from "./kelana-ai-store.js";
+import { invalidatePointProofIfStale } from "./studio-field-verification.js";
 import { createFieldMetricsRecorder, fieldParticipantId } from "./field-metrics-events.js";
 import { createFieldFeedbackStore, fieldFeedbackRetentionMs } from "./field-feedback-store.js";
 import { createCommunityFieldStore, readFieldIterationPlan, readFieldTestReadiness } from "./community-field-store.js";
@@ -181,6 +183,7 @@ export type StoredRulebookRecord = {
   communitySlug?: string;
   pack: AnyRulebookPack;
   snapshot: GeoSnapshot;
+  revision?: number;
   updatedAt: number;
   publishedAt: number | null;
   reviewNote: string | null;
@@ -707,6 +710,7 @@ export function rulebookStore(
   `);
 
   const studioKnowledge = createStudioRagStore(db);
+  const kelanaAi = createKelanaAiStore(db);
   const communities = createCommunityStore(db, transact, (slug, userId) => {
     const credentialHash = digest(`user:${userId}`);
     closeDraftPlaytests(({ pass, match }) =>
@@ -1063,7 +1067,9 @@ export function rulebookStore(
 
   function getRecord(packId: string, version: number): StoredRulebookRecord | undefined {
     const row = getVersionStmt.get(packId, version) as { payload: string } | undefined;
-    return row ? (JSON.parse(row.payload) as StoredRulebookRecord) : undefined;
+    if (!row) return undefined;
+    const parsed = JSON.parse(row.payload) as StoredRulebookRecord;
+    return parsed.revision === undefined ? { ...parsed, revision: 1 } : parsed;
   }
 
   function getPassByRoomCode(roomCode: string): RulebookRoomPass | undefined {
@@ -1748,6 +1754,7 @@ export function rulebookStore(
         ...(!asOfficial && communitySlug ? { communitySlug } : {}),
         pack: clonedPack,
         snapshot: clonedSnapshot,
+        revision: 1,
         updatedAt: now,
         publishedAt: null,
         reviewNote: null,
@@ -1763,8 +1770,15 @@ export function rulebookStore(
     pack: AnyRulebookPack,
     snapshot: GeoSnapshot,
     now: number,
-    options?: { rehashSnapshot?: boolean; communitySlug?: string; asOfficial?: boolean; studioEdit?: boolean },
-  ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string; validation?: AnyRulebookValidationResult } {
+    options?: {
+      rehashSnapshot?: boolean;
+      communitySlug?: string;
+      asOfficial?: boolean;
+      studioEdit?: boolean;
+      expectedRevision?: number;
+      forceInvalidatePointIds?: ReadonlySet<string>;
+    },
+  ): { ok: true; record: StoredRulebookRecord; validation: AnyRulebookValidationResult } | { ok: false; error: string; currentRevision?: number; validation?: AnyRulebookValidationResult } {
     if (!pack?.meta?.packId) return { ok: false, error: "invalid-metadata" };
     const wantsOfficial = Boolean(pack.meta.isOfficial || options?.asOfficial);
     if (wantsOfficial && !isOfficialManager(creatorCredential)) {
@@ -1790,6 +1804,12 @@ export function rulebookStore(
       const existing = existingDb ?? (existingBundle ? officialClaimBundleRecord(existingBundle) : undefined);
       if (existing && (!canAuthor(existing, creatorCredential) || (existing.status !== "draft" && existing.status !== "changes-requested"))) {
         return { ok: false, error: "version-immutable" };
+      }
+      if (options?.expectedRevision !== undefined) {
+        const currentRevision = existing?.revision ?? 0;
+        if (!existing || currentRevision !== options.expectedRevision) {
+          return { ok: false, error: "stale-revision", currentRevision };
+        }
       }
       if (existing && (isClaimTeamRulebook(existing.pack) || isClaimTeamRulebook(pack)) &&
           existing.pack.meta.schemaVersion !== pack.meta.schemaVersion) return { ok: false, error: "invalid-schema-change" };
@@ -1824,21 +1844,59 @@ export function rulebookStore(
         ? "official"
         : (previous?.ownerHash ?? digest(communitySlug ? `community:${communitySlug}` : creatorCredential));
       const version = existing?.version ?? nextVersionFor(pack.meta.packId, previous);
+      const sanitizedSnapshot: GeoSnapshot = existing ? {
+        ...snapshot,
+        pois: invalidatePointProofIfStale(existing.snapshot.pois, snapshot.pois, options?.forceInvalidatePointIds) ?? snapshot.pois,
+        stations: invalidatePointProofIfStale(existing.snapshot.stations, snapshot.stations, options?.forceInvalidatePointIds) ?? snapshot.stations,
+      } : snapshot;
+      const sanitizedPack: AnyRulebookPack = (() => {
+        if (!existing || pack.meta.format !== "claim-the-city") return pack;
+        if (isClaimTeamRulebook(pack) && isClaimTeamRulebook(existing.pack)) {
+          const updatedLandmarks = invalidatePointProofIfStale(
+            existing.pack.geography.landmarks,
+            pack.geography.landmarks,
+            options?.forceInvalidatePointIds,
+          );
+          if (!updatedLandmarks) return pack;
+          const prevById = new Map(existing.pack.geography.landmarks.map((item) => [item.id, item]));
+          const withChallengeInvalidation = updatedLandmarks.map((lm) => {
+            const prev = prevById.get(lm.id);
+            if (!prev || prev.fieldVerified !== true || lm.fieldVerified !== true) return lm;
+            const sameProof = (prev.fieldVerifiedAt ?? "") === (lm.fieldVerifiedAt ?? "") &&
+              (prev.fieldVerificationNote ?? "").trim() === (lm.fieldVerificationNote ?? "").trim();
+            if (sameProof && JSON.stringify(prev.challenge?.steps ?? null) !== JSON.stringify(lm.challenge?.steps ?? null)) {
+              return { ...lm, fieldVerified: false, fieldVerifiedAt: "" };
+            }
+            return lm;
+          });
+          return { ...pack, geography: { ...pack.geography, landmarks: withChallengeInvalidation } };
+        }
+        if (!isClaimTeamRulebook(pack) && !isClaimTeamRulebook(existing.pack) && "claiming" in pack && "claiming" in existing.pack) {
+          const updatedLandmarks = invalidatePointProofIfStale(
+            existing.pack.geography.landmarks,
+            pack.geography.landmarks,
+            options?.forceInvalidatePointIds,
+          );
+          if (!updatedLandmarks) return pack;
+          return { ...pack, geography: { ...pack.geography, landmarks: updatedLandmarks } };
+        }
+        return pack;
+      })();
       const rehash = options?.rehashSnapshot || options?.studioEdit;
       const normalizedSnapshot: GeoSnapshot = rehash
-        ? { ...snapshot, hash: computeGeoSnapshotHash(snapshot) }
-        : snapshot;
+        ? { ...sanitizedSnapshot, hash: computeGeoSnapshotHash(sanitizedSnapshot) }
+        : sanitizedSnapshot;
       const normalizedPack = {
-        ...pack,
+        ...sanitizedPack,
         meta: {
-          ...pack.meta,
+          ...sanitizedPack.meta,
           version,
           isOfficial: wantsOfficial,
           ...(wantsOfficial ? { priceIdr: 0 } : {}),
         },
         geography: rehash
-          ? { ...pack.geography, geoSnapshotHash: normalizedSnapshot.hash }
-          : pack.geography,
+          ? { ...sanitizedPack.geography, geoSnapshotHash: normalizedSnapshot.hash }
+          : sanitizedPack.geography,
       } as AnyRulebookPack;
       const validation = options?.studioEdit && isClaimTeamRulebook(normalizedPack)
         ? validateClaimStudioReadiness(normalizedPack, normalizedSnapshot)
@@ -1857,6 +1915,7 @@ export function rulebookStore(
         ...(communitySlug ? { communitySlug } : {}),
         pack: normalizedPack,
         snapshot: normalizedSnapshot,
+        revision: existing ? (existing.revision ?? 1) + 1 : 1,
         updatedAt: now,
         publishedAt: null,
         reviewNote: null,
@@ -1948,6 +2007,7 @@ export function rulebookStore(
         return { ok: false, status: 400, error: "claim-team-match-started" } as const;
       }
       studioKnowledge.clearStudioDocs({ ownerHash: rec.ownerHash, packId, version });
+      kelanaAi.clearDraftArtifacts(packId, version);
       deleteVersionStmt.run(packId, version);
       claimTeamRooms.closeLobby({ packId, version });
       claimTeamRooms.closeLobby({ packId, version, roomMode: "competitive-tabletop" });
@@ -5066,6 +5126,18 @@ export function rulebookStore(
     },
     studioKnowledge,
     studioAiBudget,
+    kelanaAi,
+    ownerDigest: digest,
+    communityRole,
+    transact,
+    loadAuthorizedStudioDraft: (credential: string, packId: string, version: number) => {
+      const record = getRecord(packId, version);
+      return record && canAuthor(record, credential) ? record : undefined;
+    },
+    validateStudioPack: (pack: AnyRulebookPack, snapshot: GeoSnapshot) =>
+      isClaimTeamRulebook(pack)
+        ? validateClaimStudioReadiness(pack, snapshot)
+        : validateAnyPack(pack, snapshot, true),
     ingestStudioDoc: (credential: string, packId: string, version: number, input: Parameters<typeof studioKnowledge.ingestStudioDoc>[1]) =>
       transact(() => {
         const scope = ownedStudioDraft(credential, packId, version);

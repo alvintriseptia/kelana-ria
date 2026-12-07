@@ -1701,7 +1701,7 @@ try {
   await page.goto(`${baseUrl}/?play=rulebook-studio`, { waitUntil: "networkidle" });
   const homeEarnings = page.getByTestId("studio-home-earnings");
   await homeEarnings.waitFor();
-  await homeEarnings.getByText(seekTitle, { exact: true }).waitFor();
+  await homeEarnings.getByTestId("studio-dashboard-sales").getByText(seekTitle, { exact: true }).waitFor();
   assert.match(await homeEarnings.innerText(), /Rp\s*25\.000/);
 
   // Compact has a searchable boundary within the curator's area limit.
@@ -1755,10 +1755,11 @@ try {
   await exerciseAiStudio(page, adminStorageState);
   await page.goto(`${baseUrl}${studioUrl}`);
   await startDraft(page, "claim-the-city");
-  await page.getByLabel("Judul Paket").fill("Claim Starter QA");
-  await page.getByLabel("Nama Kreator").fill("Kreator QA");
-  await page.getByLabel("Kota / Wilayah").fill("Jakarta");
-  await page.getByRole("button", { name: "Buat draf Claim" }).click();
+  const claimStarter = page.getByTestId("studio-claim-starter");
+  await claimStarter.getByLabel("Judul Paket").fill("Claim Starter QA");
+  await claimStarter.getByLabel("Nama Kreator").fill("Kreator QA");
+  await claimStarter.getByLabel("Kota / Wilayah").fill("Jakarta");
+  await claimStarter.getByRole("button", { name: "Buat draf Claim" }).click();
   const teamSteps = page.getByRole("navigation", { name: "Tahap penyusunan paket" });
   const goToTeamStep = number => teamSteps.locator(`[data-step="${number}"]`).click();
   await teamSteps.waitFor();

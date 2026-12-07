@@ -1,4 +1,4 @@
-import { signal, type ReadonlySignal } from "@preact/signals";
+import { signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import type { JSX } from "preact";
 import { useRef } from "preact/hooks";
 import type {
@@ -166,6 +166,8 @@ export function createStudioChatState(scope: DraftScope) {
   };
 }
 
+export type StudioAssistantTab = "chat" | "edit" | "memory";
+
 type State = ReturnType<typeof createStudioChatState>;
 type Options = {
   state: State;
@@ -174,6 +176,11 @@ type Options = {
   manual: (place: StudioResolvedPinpoint) => Promise<void>;
   showMap: () => Promise<void>;
   onMap: ReadonlySignal<boolean>;
+  extraTabs?: {
+    activeTab: Signal<StudioAssistantTab>;
+    renderEdit: () => JSX.Element;
+    renderMemory: () => JSX.Element;
+  };
 };
 
 function proposalDetail(proposal: StudioChatProposal) {
@@ -186,7 +193,7 @@ function proposalDetail(proposal: StudioChatProposal) {
   if (proposal.kind === "add_seek_questions" && proposal.family === "photo") return proposal.items[0].prompt;
 }
 
-export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }: Options): JSX.Element {
+export function StudioChatPanel({ state, close, apply, manual, showMap, onMap, extraTabs }: Options): JSX.Element {
   const fileInput = useRef<HTMLInputElement>(null);
   const attachment = state.attachment.value;
   const result = state.response.value;
@@ -196,11 +203,25 @@ export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }:
   const applied = state.batchApplied.value;
   const content = state.message.value.trim();
   const tooLong = content.length > maxMessageChars;
+  const tab: StudioAssistantTab = extraTabs?.activeTab.value ?? "chat";
   return <section role="dialog" aria-modal="false" aria-labelledby="st-ai-heading" class="studio-ai-chat">
-    <div class="studio-ai-chat-head">
-      <h4 id="st-ai-heading" tabIndex={-1}>Asisten AI</h4>
-      <button type="button" class="studio-tool" onClick={close}>Minimalkan</button>
+    <div style="display:grid; gap:0.4rem;">
+      <div class="studio-ai-chat-head">
+        <h4 id="st-ai-heading" tabIndex={-1}>Asisten AI</h4>
+        <button type="button" class="studio-tool" onClick={close}>Minimalkan</button>
+      </div>
+      {extraTabs && (
+        <div class="kai-dock-tabs" role="tablist" aria-label="Mode Asisten AI">
+          <button type="button" role="tab" class="kai-dock-tab" data-ai-tab="chat" aria-selected={tab === "chat"}
+            onClick={() => { extraTabs.activeTab.value = "chat"; }}>Obrolan</button>
+          <button type="button" role="tab" class="kai-dock-tab" data-ai-tab="edit" aria-selected={tab === "edit"}
+            onClick={() => { extraTabs.activeTab.value = "edit"; }}>Sunting</button>
+          <button type="button" role="tab" class="kai-dock-tab" data-ai-tab="memory" aria-selected={tab === "memory"}
+            onClick={() => { extraTabs.activeTab.value = "memory"; }}>Brief</button>
+        </div>
+      )}
     </div>
+    {tab === "edit" && extraTabs ? extraTabs.renderEdit() : tab === "memory" && extraTabs ? extraTabs.renderMemory() : <>
     <div class="studio-ai-content">
       {state.docs.value.length > 0 && <details class="studio-ai-shelf">
         <summary>Panduan tersimpan ({state.docs.value.length})</summary>
@@ -308,6 +329,7 @@ export function StudioChatPanel({ state, close, apply, manual, showMap, onMap }:
       <div role="status" aria-live="polite" aria-atomic="true">{state.notice.value}</div>
       {state.error.value && <p role="alert" class="rb-errors">{state.error.value}</p>}
     </form>
+    </>}
   </section>;
 }
 

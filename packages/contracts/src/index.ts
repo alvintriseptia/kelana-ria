@@ -123,3 +123,4 @@ export type * from "./field-metrics.js";
 export type * from "./field-feedback.js";
 export type * from "./field-experience-analytics.js";
 export type * from "./field-comparison.js";
+export type * from "./kelana-ai.js";
