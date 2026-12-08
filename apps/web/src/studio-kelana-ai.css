@@ -882,10 +882,110 @@
   }
 }
 
+/* Loading feedback, honest progress bars & creator quota badge */
+@keyframes kai-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes kai-step-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+.kai-spinner {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 999px;
+  vertical-align: -0.1em;
+  margin-right: 0.38rem;
+  flex-shrink: 0;
+  animation: kai-spin 720ms linear infinite;
+}
+
+.kai-pending-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+  padding: 0.6rem 0.78rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--rb-forest, #104a40);
+  background: #edf4e5;
+  color: #103a32;
+  font-size: 0.84rem;
+  min-width: 0;
+}
+
+.kai-pending-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+
+.kai-pending-copy strong {
+  font-weight: 700;
+}
+
+.kai-turn-pending {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-style: italic;
+  border-style: dashed !important;
+  opacity: 0.92;
+}
+
+.kai-turn-optimistic {
+  opacity: 0.78;
+}
+
+.kai-prog-step[data-status="running"] .kai-prog-dot {
+  display: inline-block;
+  color: var(--rb-forest, #104a40);
+  animation: kai-step-pulse 900ms ease-in-out infinite;
+}
+
+.kai-load-card {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 1.15rem;
+  color: #103a32;
+  font-weight: 600;
+}
+
+.kai-quota-badge {
+  background: #edf4e5;
+  border-color: #2c6e58;
+  color: #104a40;
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.kai-quota-badge[data-exhausted="true"] {
+  background: #fdf3dc;
+  border-color: #c2872b;
+  color: #6b4704;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kai-workspace *,
   .kai-edit-panel *,
-  .kai-review-card * {
+  .kai-review-card *,
+  .kai-review-sidebar * {
     transition: none !important;
     animation: none !important;
   }

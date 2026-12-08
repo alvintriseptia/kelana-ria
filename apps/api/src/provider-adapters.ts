@@ -420,6 +420,43 @@ export function parseWorkersAiResult(payload: unknown): Record<string, unknown> 
   return parsed;
 }
 
+export type WorkersAiUsage = {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+};
+
+function nonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : undefined;
+}
+
+export function parseWorkersAiUsage(payload: unknown): WorkersAiUsage | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const envelope = payload as Record<string, unknown>;
+  if (envelope.success === false) return undefined;
+  const result = envelope.result && typeof envelope.result === "object"
+    ? (envelope.result as Record<string, unknown>)
+    : undefined;
+  const rawUsage = (result?.usage && typeof result.usage === "object"
+    ? result.usage
+    : envelope.usage && typeof envelope.usage === "object"
+      ? envelope.usage
+      : undefined) as Record<string, unknown> | undefined;
+  if (!rawUsage) return undefined;
+  const promptTokens = nonNegInt(rawUsage.prompt_tokens) ?? nonNegInt(rawUsage.input_tokens);
+  const completionTokens = nonNegInt(rawUsage.completion_tokens) ?? nonNegInt(rawUsage.output_tokens);
+  const explicitTotal = nonNegInt(rawUsage.total_tokens);
+  if (promptTokens === undefined && completionTokens === undefined && explicitTotal === undefined) {
+    return undefined;
+  }
+  const prompt = promptTokens ?? 0;
+  const completion = completionTokens ?? 0;
+  const total = explicitTotal !== undefined ? Math.max(explicitTotal, prompt + completion) : prompt + completion;
+  return { promptTokens: prompt, completionTokens: completion, totalTokens: total };
+}
+
 export function parseWorkersAiEditionResponse(
   payload: unknown,
   request: EditionGeneratorRequest,

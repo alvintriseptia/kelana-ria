@@ -22,6 +22,25 @@ import type {
 
 export type KelanaAiMode = "live" | "recorded-rehearsal" | "template-fallback";
 
+export type KelanaAiQuotaSummary = {
+  mode: KelanaAiMode;
+  accountUsed: number;
+  accountLimit: number;
+  accountRemaining: number;
+  dailyUsed: number;
+  dailyLimit: number;
+  dailyRemaining: number;
+  active: number;
+  concurrentLimit: number;
+  resetsAtUtc: string;
+  isElevatedTier?: boolean;
+  tokensToday?: {
+    prompt: number;
+    completion: number;
+    total: number;
+  };
+};
+
 export type KelanaFieldOrigin = "creator" | "suggested" | "undecided" | "approved";
 
 export type KelanaBriefField<T> = {

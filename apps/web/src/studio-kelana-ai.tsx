@@ -3,6 +3,7 @@ import type { JSX } from "preact";
 import type {
   ClaimTeamRulebookPack,
   KelanaAiMode,
+  KelanaAiQuotaSummary,
   KelanaAreaPreset,
   KelanaCandidateItem,
   KelanaCandidateStatus,
@@ -24,14 +25,35 @@ import {
   KELANA_ACCEPTED_FILE_RE,
   KELANA_MAX_FILE_BYTES,
   KELANA_MAX_GUIDE_CHARS,
+  KelanaApiError,
   fileToBase64,
   formatFriendlyLabel,
   kelanaApi,
   kelanaModeLabel,
+  kelanaQuotaLabel,
   streamKelanaJob,
 } from "./studio-kelana-api";
 
 type WorkspaceStage = "imagine" | "brief" | "plan" | "build";
+type PendingActionKind =
+  | "load-session"
+  | "start-brief"
+  | "direct-plan"
+  | "send-brief"
+  | "patch-brief"
+  | "attach-guide"
+  | "remove-guide"
+  | "build-plan"
+  | "build-plan-bottom"
+  | "sync-plan"
+  | "revise-plan"
+  | "approve-build"
+  | "cancel-job"
+  | "retry-job"
+  | "extend-batch"
+  | "apply-job"
+  | "delete-session";
+type PendingActionState = { kind: PendingActionKind; label: string; detail?: string; cancellable?: boolean };
 
 const EXAMPLE_CHIPS: Array<{ id: string; tag: string; label: string; prompt: string; presetId: string; format: KelanaFormatChoice }> = [
   {
@@ -579,12 +601,46 @@ export function StudioKelanaAiWorkspace(props: {
   const [presets, setPresets] = useState<KelanaAreaPreset[]>([]);
   const [savedSessions, setSavedSessions] = useState<KelanaCreationSessionSummary[]>([]);
   const [aiMode, setAiMode] = useState<KelanaAiMode>("template-fallback");
+  const [quota, setQuota] = useState<KelanaAiQuotaSummary | null>(null);
   const [stage, setStage] = useState<WorkspaceStage>(initialSessionId ? "brief" : "imagine");
   const [session, setSession] = useState<KelanaCreationSession | null>(null);
   const [job, setJob] = useState<KelanaGenerationJob | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pendingAction, setPendingAction] = useState<PendingActionState | null>(null);
+  const [pendingBriefText, setPendingBriefText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string>("");
+  const pendingAbortRef = useRef<AbortController | null>(null);
+  const busy = pendingAction !== null;
+
+  const beginPending = (next: PendingActionState): AbortController => {
+    pendingAbortRef.current?.abort();
+    const controller = new AbortController();
+    pendingAbortRef.current = controller;
+    setPendingAction(next);
+    setStatusMsg(next.detail ? `${next.label} ${next.detail}` : next.label);
+    return controller;
+  };
+
+  const endPending = (controller?: AbortController) => {
+    if (!controller || pendingAbortRef.current === controller) {
+      pendingAbortRef.current = null;
+      setPendingAction(null);
+    }
+  };
+
+  const handleCancelPending = () => {
+    pendingAbortRef.current?.abort();
+    pendingAbortRef.current = null;
+    setPendingAction(null);
+    setStatusMsg("Permintaan dibatalkan.");
+  };
+
+  const refreshQuota = () => {
+    void kelanaApi.getUsage().then((res) => {
+      setAiMode(res.aiMode);
+      if (res.quota) setQuota(res.quota);
+    }).catch(() => {});
+  };
 
   const readSavedComposer = () => {
     try {
@@ -656,6 +712,7 @@ export function StudioKelanaAiWorkspace(props: {
       (updatedJob, ev) => {
         setJob(updatedJob);
         if (ev) setStatusMsg(ev.text);
+        if (isTerminal(updatedJob.status)) refreshQuota();
         if (updatedJob.stagedChangeset) {
           setCheckedOps((prev) =>
             prev.size > 0
@@ -670,18 +727,24 @@ export function StudioKelanaAiWorkspace(props: {
 
   useEffect(() => {
     let alive = true;
-    void kelanaApi.listSessions().then((res) => {
+    const mountAbort = new AbortController();
+    void kelanaApi.listSessions({ signal: mountAbort.signal }).then((res) => {
       if (!alive) return;
       setPresets(res.presets);
       setSavedSessions(res.sessions);
       setAiMode(res.aiMode);
+      if (res.quota) setQuota(res.quota);
     }).catch((err) => {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       if (alive) setError(err instanceof Error ? err.message : "Gagal memuat daftar sesi Kelana AI.");
     });
 
     if (initialSessionId) {
-      setBusy(true);
-      void kelanaApi.getSession(initialSessionId).then((res) => {
+      const loadController = beginPending({
+        kind: "load-session",
+        label: "Memuat sesi Kelana AI tersimpan…",
+      });
+      void kelanaApi.getSession(initialSessionId, { signal: loadController.signal }).then((res) => {
         if (!alive) return;
         setSession(res.session);
         if (res.session.plan) syncPlanDraftInputs(res.session.plan);
@@ -695,17 +758,20 @@ export function StudioKelanaAiWorkspace(props: {
         const nextStage: WorkspaceStage = res.activeJob ? "build" : res.session.plan ? "plan" : "brief";
         setStage(nextStage);
       }).catch((err) => {
+        if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
         if (alive) {
           setError(err instanceof Error ? err.message : "Sesi tidak ditemukan.");
           setStage("imagine");
           onSessionUrlChange(null);
         }
       }).finally(() => {
-        if (alive) setBusy(false);
+        if (alive) endPending(loadController);
       });
     }
     return () => {
       alive = false;
+      mountAbort.abort();
+      pendingAbortRef.current?.abort();
       streamStopRef.current?.();
       mapHandleRef.current?.destroy();
       mapHandleRef.current = null;
@@ -803,41 +869,73 @@ export function StudioKelanaAiWorkspace(props: {
   };
 
   const handleCreateSession = async (directToPlan: boolean) => {
-    setBusy(true);
+    const kind: PendingActionKind = directToPlan ? "direct-plan" : "start-brief";
+    let filePayload: { fileName: string; mimeType: string; fileBase64: string } | undefined;
+    if (stagedFile) {
+      const invalid = validateFile(stagedFile);
+      if (invalid) {
+        setError(invalid);
+        return;
+      }
+    }
+    const controller = beginPending({
+      kind,
+      label: stagedFile
+        ? "Membaca file panduan…"
+        : directToPlan
+          ? "Langkah 1/2 · Menyusun Creative Brief…"
+          : "Menyiapkan sesi Creative Brief…",
+      detail: stagedFile
+        ? "Panduan diproses lokal di server aplikasi."
+        : "Menghubungi Kelana AI untuk merangkum ide awal.",
+      cancellable: true,
+    });
     setError(null);
     try {
-      let filePayload: { fileName: string; mimeType: string; fileBase64: string } | undefined;
       if (stagedFile) {
-        const invalid = validateFile(stagedFile);
-        if (invalid) {
-          setError(invalid);
-          setBusy(false);
-          return;
-        }
         filePayload = {
           fileName: stagedFile.name,
           mimeType: stagedFile.type || "application/octet-stream",
           fileBase64: await fileToBase64(stagedFile),
         };
+        if (controller.signal.aborted) return;
+        setPendingAction({
+          kind,
+          label: directToPlan ? "Langkah 1/2 · Menyimpan panduan & brief…" : "Menyimpan panduan & menyiapkan brief…",
+          detail: "Panduan pribadi tidak dikirim ke penyedia AI eksternal.",
+          cancellable: true,
+        });
       }
-      const created = await kelanaApi.createSession({
-        prompt,
-        ...(areaPresetId ? { areaPresetId } : {}),
-        ...(areaLabel.trim() ? { areaLabel: areaLabel.trim() } : {}),
-        format,
-        ...(communitySlug ? { communitySlug } : {}),
-        ...(guideText.trim() ? { guideTitle: guideTitle.trim() || "Panduan awal", guideText: guideText.trim() } : {}),
-        ...(filePayload ?? {}),
-      });
+      const created = await kelanaApi.createSession(
+        {
+          prompt,
+          ...(areaPresetId ? { areaPresetId } : {}),
+          ...(areaLabel.trim() ? { areaLabel: areaLabel.trim() } : {}),
+          format,
+          ...(communitySlug ? { communitySlug } : {}),
+          ...(guideText.trim() ? { guideTitle: guideTitle.trim() || "Panduan awal", guideText: guideText.trim() } : {}),
+          ...(filePayload ?? {}),
+        },
+        { signal: controller.signal },
+      );
       setSession(created.session);
+      if (created.quota) setQuota(created.quota);
       onSessionUrlChange(created.session.sessionId);
       setStagedFile(null);
       setGuideText("");
       setGuideTitle("");
       try { sessionStorage.removeItem(stageStorageKey(userId)); } catch { /* ignore */ }
       if (directToPlan && created.session.brief.readyForPlan) {
-        const planRes = await kelanaApi.upsertPlan(created.session.sessionId, {});
+        setPendingAction({
+          kind: "direct-plan",
+          label: "Langkah 2/2 · Menyusun Rencana Desain…",
+          detail: "Menyiapkan 6 bagian rencana terstruktur dari brief.",
+          cancellable: true,
+        });
+        setStatusMsg("Langkah 2/2 · Menyusun Rencana Desain…");
+        const planRes = await kelanaApi.upsertPlan(created.session.sessionId, {}, { signal: controller.signal });
         setSession(planRes.session);
+        if (planRes.quota) setQuota(planRes.quota);
         syncPlanDraftInputs(planRes.plan);
         setStage("plan");
         setStatusMsg(`Rencana desain v${planRes.plan.planVersion} siap ditinjau.`);
@@ -846,17 +944,22 @@ export function StudioKelanaAiWorkspace(props: {
         setStatusMsg("Sesi Creative Brief dibuat. Tidak ada draf yang diubah selama sesi brief.");
       }
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal memulai sesi Kelana AI.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
   const handleOpenSavedSession = async (sessionId: string) => {
-    setBusy(true);
+    const controller = beginPending({
+      kind: "load-session",
+      label: "Memuat sesi Kelana AI…",
+      cancellable: true,
+    });
     setError(null);
     try {
-      const res = await kelanaApi.getSession(sessionId);
+      const res = await kelanaApi.getSession(sessionId, { signal: controller.signal });
       setSession(res.session);
       onSessionUrlChange(res.session.sessionId);
       if (res.session.plan) syncPlanDraftInputs(res.session.plan);
@@ -873,14 +976,18 @@ export function StudioKelanaAiWorkspace(props: {
         setStage("brief");
       }
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal memuat sesi.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
   const handleDeleteSavedSession = async (sessionId: string) => {
-    setBusy(true);
+    const controller = beginPending({
+      kind: "delete-session",
+      label: "Menghapus sesi…",
+    });
     setError(null);
     try {
       await kelanaApi.deleteSession(sessionId);
@@ -895,64 +1002,96 @@ export function StudioKelanaAiWorkspace(props: {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menghapus sesi.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
-  const handleBriefUpdate = async (payload: { message?: string; briefPatch?: Record<string, unknown> }) => {
+  const handleBriefUpdate = async (
+    payload: { message?: string; briefPatch?: Record<string, unknown> },
+    restoreMessageOnFailure?: string,
+  ) => {
     if (!session) return;
-    setBusy(true);
+    const isMessage = Boolean(payload.message);
+    const controller = beginPending({
+      kind: isMessage ? "send-brief" : "patch-brief",
+      label: isMessage ? "Kelana AI sedang menyusun balasan…" : "Menyimpan perubahan Living Brief…",
+      detail: isMessage ? "Memperbarui brief & menyiapkan pertanyaan lanjutan." : undefined,
+      cancellable: isMessage,
+    });
+    if (isMessage && payload.message) setPendingBriefText(payload.message);
     setError(null);
     try {
-      const res = await kelanaApi.updateBrief(session.sessionId, payload);
+      const res = await kelanaApi.updateBrief(session.sessionId, payload, { signal: controller.signal });
       setSession(res.session);
+      if (res.quota) setQuota(res.quota);
       if (res.planMarkedStale) {
         setStatusMsg("Brief diperbarui. Rencana desain perlu ditinjau & disetujui ulang.");
       } else {
         setStatusMsg(`Living Brief diperbarui (r${res.session.brief.briefRevision}).`);
       }
     } catch (err) {
+      if (restoreMessageOnFailure) setBriefReply(restoreMessageOnFailure);
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal memperbarui brief.");
     } finally {
-      setBusy(false);
+      setPendingBriefText(null);
+      endPending(controller);
     }
   };
 
   const handleAttachBriefGuide = async (file: File | null, pasted?: { title: string; text: string }) => {
     if (!session) return;
-    setBusy(true);
+    if (file) {
+      const invalid = validateFile(file);
+      if (invalid) {
+        setError(invalid);
+        return;
+      }
+    }
+    const controller = beginPending({
+      kind: "attach-guide",
+      label: file ? `Membaca & menyimpan "${file.name}"…` : "Menyimpan panduan lokal…",
+      detail: "Panduan diproses lokal dan tidak dikirim ke penyedia AI eksternal.",
+      cancellable: true,
+    });
     setError(null);
     try {
       if (file) {
-        const invalid = validateFile(file);
-        if (invalid) {
-          setError(invalid);
-          setBusy(false);
-          return;
-        }
-        const res = await kelanaApi.attachGuide(session.sessionId, {
-          title: file.name,
-          fileName: file.name,
-          mimeType: file.type || "application/octet-stream",
-          fileBase64: await fileToBase64(file),
-        });
+        const res = await kelanaApi.attachGuide(
+          session.sessionId,
+          {
+            title: file.name,
+            fileName: file.name,
+            mimeType: file.type || "application/octet-stream",
+            fileBase64: await fileToBase64(file),
+          },
+          { signal: controller.signal },
+        );
         setSession(res.session);
         setStatusMsg(`Panduan "${res.doc.title}" disimpan lokal (${res.doc.chunkCount} bagian).`);
       } else if (pasted) {
-        const res = await kelanaApi.attachGuide(session.sessionId, { title: pasted.title, text: pasted.text });
+        const res = await kelanaApi.attachGuide(
+          session.sessionId,
+          { title: pasted.title, text: pasted.text },
+          { signal: controller.signal },
+        );
         setSession(res.session);
         setStatusMsg(`Panduan "${res.doc.title}" disimpan lokal.`);
       }
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal menyimpan panduan.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
   const handleRemoveBriefGuide = async (docId: string) => {
     if (!session) return;
-    setBusy(true);
+    const controller = beginPending({
+      kind: "remove-guide",
+      label: "Menghapus panduan pribadi…",
+    });
     setError(null);
     try {
       const res = await kelanaApi.removeGuide(session.sessionId, docId);
@@ -961,36 +1100,56 @@ export function StudioKelanaAiWorkspace(props: {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menghapus panduan.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
-  const handleBuildPlan = async (opts?: { instruction?: string; planPatch?: Record<string, unknown> }) => {
+  const handleBuildPlan = async (
+    opts?: { instruction?: string; planPatch?: Record<string, unknown> },
+    trigger: "build-plan" | "build-plan-bottom" | "sync-plan" | "revise-plan" = "build-plan",
+  ) => {
     if (!session) return;
-    setBusy(true);
+    const labelMap = {
+      "build-plan": "Menyusun Rencana Desain…",
+      "build-plan-bottom": "Menyusun Rencana Desain…",
+      "sync-plan": "Menyinkronkan rencana ke brief terbaru…",
+      "revise-plan": "Menyusun revisi rencana desain…",
+    };
+    const controller = beginPending({
+      kind: trigger,
+      label: labelMap[trigger],
+      detail: "Menyiapkan 6 bagian rencana, tema narasi, dan strategi kurasi.",
+      cancellable: true,
+    });
     setError(null);
     try {
-      const res = await kelanaApi.upsertPlan(session.sessionId, opts ?? {});
+      const res = await kelanaApi.upsertPlan(session.sessionId, opts ?? {}, { signal: controller.signal });
       setSession(res.session);
+      if (res.quota) setQuota(res.quota);
       syncPlanDraftInputs(res.plan);
       setStage("plan");
       setPlanInstruction("");
       setStatusMsg(`Rencana Desain v${res.plan.planVersion} siap ditinjau.`);
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal menyusun rencana desain.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
   const handleApproveAndBuild = async () => {
     if (!session?.plan) return;
-    setBusy(true);
+    const controller = beginPending({
+      kind: "approve-build",
+      label: "Menyetujui rencana & memulai pembuatan peta…",
+      cancellable: true,
+    });
     setError(null);
     try {
-      const approved = await kelanaApi.approvePlan(session.sessionId, session.plan.planVersion);
+      const approved = await kelanaApi.approvePlan(session.sessionId, session.plan.planVersion, { signal: controller.signal });
       setSession(approved.session);
-      const started = await kelanaApi.startGeneration(session.sessionId, {});
+      const started = await kelanaApi.startGeneration(session.sessionId, {}, { signal: controller.signal });
       setSession(started.session);
       setJob(started.job);
       setCheckedOps(new Set());
@@ -999,9 +1158,10 @@ export function StudioKelanaAiWorkspace(props: {
       setStatusMsg("Rencana disetujui. Memulai pembuatan peta bertahap...");
       subscribeToJob(started.job);
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal menyetujui atau memulai pembuatan.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
@@ -1023,7 +1183,10 @@ export function StudioKelanaAiWorkspace(props: {
 
   const handleApplyJob = async () => {
     if (!job || !session || !job.stagedChangeset || checkedOps.size === 0) return;
-    setBusy(true);
+    const controller = beginPending({
+      kind: "apply-job",
+      label: "Menyimpan pilihan ke draf pribadi…",
+    });
     setError(null);
     try {
       const res = await kelanaApi.applyJob(job.jobId, {
@@ -1045,7 +1208,7 @@ export function StudioKelanaAiWorkspace(props: {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menerapkan pilihan ke draf.");
     } finally {
-      setBusy(false);
+      endPending(controller);
     }
   };
 
@@ -1055,14 +1218,50 @@ export function StudioKelanaAiWorkspace(props: {
   const filteredCandidates = candidates.filter((c) => candFilter === "all" || c.status === candFilter);
   const inspectedCandidate = candidates.find((c) => c.id === selectedCandId) ?? filteredCandidates[0] ?? null;
 
+  const quotaInfo = kelanaQuotaLabel(quota);
+  const renderPendingBar = (kinds: readonly PendingActionKind[]) => {
+    if (!pendingAction || !kinds.includes(pendingAction.kind)) return null;
+    return (
+      <div class="kai-pending-bar" role="status" aria-live="polite" data-testid="kelana-pending-bar">
+        <span class="kai-pending-copy">
+          <span class="kai-spinner" aria-hidden="true" />
+          <span>
+            <strong>{pendingAction.label}</strong>
+            {pendingAction.detail ? ` — ${pendingAction.detail}` : ""}
+          </span>
+        </span>
+        {pendingAction.cancellable && (
+          <button
+            type="button"
+            class="studio-tool"
+            data-testid="kelana-cancel-pending-btn"
+            onClick={handleCancelPending}
+          >
+            Batalkan
+          </button>
+        )}
+      </div>
+    );
+  };
+
   return (
-    <div class="kai-workspace" data-testid="kelana-ai-workspace">
+    <div class="kai-workspace" data-testid="kelana-ai-workspace" aria-busy={busy ? "true" : undefined}>
       <div class="kai-brief-field-head">
         <button type="button" class="studio-tool" onClick={onExitHome}>← Kembali ke Studio</button>
         <div class="kai-ev-badges">
           <span class="rb-badge" data-testid="kelana-workspace-mode">
             {kelanaModeLabel(session?.mode ?? aiMode, session?.fallbackReason)}
           </span>
+          {quotaInfo && (
+            <span
+              class="rb-badge kai-quota-badge"
+              data-testid="kelana-quota-badge"
+              data-exhausted={quotaInfo.exhausted ? "true" : "false"}
+              title={quotaInfo.title}
+            >
+              {quotaInfo.text}
+            </span>
+          )}
           {session?.privateGuideLocalOnly && (
             <span class="kai-ev-pill" data-tone="warn">Panduan diproses lokal</span>
           )}
@@ -1097,8 +1296,15 @@ export function StudioKelanaAiWorkspace(props: {
       <p role="status" aria-live="polite" class="sr-only">{statusMsg}</p>
       {error && <p role="alert" class="rb-errors" data-testid="kelana-workspace-error">{error}</p>}
 
+      {pendingAction?.kind === "load-session" && !session && (
+        <section class="kai-card kai-load-card" role="status" aria-live="polite" data-testid="kelana-session-loading">
+          <span class="kai-spinner" aria-hidden="true" />
+          <span>{pendingAction.label}</span>
+        </section>
+      )}
+
       {/* FLOW 01 — IMAGINE */}
-      {stage === "imagine" && (
+      {stage === "imagine" && !(pendingAction?.kind === "load-session" && !session) && (
         <>
           <section class="kai-stage-hero">
             <p class="kai-eyebrow">KELANA AI · 01 IDE</p>
@@ -1270,6 +1476,8 @@ export function StudioKelanaAiWorkspace(props: {
               </p>
             </div>
 
+            {renderPendingBar(["start-brief", "direct-plan"])}
+
             <div class="kai-hero-actions">
               <button
                 type="button"
@@ -1278,7 +1486,11 @@ export function StudioKelanaAiWorkspace(props: {
                 disabled={busy || (!prompt.trim() && !areaPresetId && !areaLabel.trim() && !stagedFile && !guideText.trim())}
                 onClick={() => void handleCreateSession(false)}
               >
-                {busy ? "Menyiapkan…" : "Mulai Creative Brief →"}
+                {pendingAction?.kind === "start-brief" ? (
+                  <><span class="kai-spinner" aria-hidden="true" />Menyiapkan…</>
+                ) : (
+                  "Mulai Creative Brief →"
+                )}
               </button>
               <button
                 type="button"
@@ -1287,7 +1499,11 @@ export function StudioKelanaAiWorkspace(props: {
                 disabled={busy || prompt.trim().length < 24}
                 onClick={() => void handleCreateSession(true)}
               >
-                Langsung Susun Rencana
+                {pendingAction?.kind === "direct-plan" ? (
+                  <><span class="kai-spinner" aria-hidden="true" />Menyusun…</>
+                ) : (
+                  "Langsung Susun Rencana"
+                )}
               </button>
             </div>
           </section>
@@ -1359,8 +1575,12 @@ export function StudioKelanaAiWorkspace(props: {
               {session.brief.readyForPlan && (
                 <div class="kai-banner-applied" data-testid="kelana-brief-ready-banner">
                   <span>Brief sudah cukup lengkap — tidak perlu menjawab pertanyaan tambahan bila sudah sesuai.</span>
-                  <button type="button" class="kai-cta-lime" data-testid="kelana-to-plan-btn" disabled={busy} onClick={() => void handleBuildPlan()}>
-                    {busy ? "Menyusun…" : "Susun Rencana Desain →"}
+                  <button type="button" class="kai-cta-lime" data-testid="kelana-to-plan-btn" disabled={busy} onClick={() => void handleBuildPlan(undefined, "build-plan")}>
+                    {pendingAction?.kind === "build-plan" ? (
+                      <><span class="kai-spinner" aria-hidden="true" />Menyusun…</>
+                    ) : (
+                      "Susun Rencana Desain →"
+                    )}
                   </button>
                 </div>
               )}
@@ -1376,6 +1596,17 @@ export function StudioKelanaAiWorkspace(props: {
                     )}
                   </p>
                 ))}
+                {pendingBriefText && (
+                  <>
+                    <p class="kai-turn kai-turn-optimistic" data-role="user" data-testid="kelana-brief-optimistic-user">
+                      {pendingBriefText}
+                    </p>
+                    <p class="kai-turn kai-turn-pending" data-role="assistant" role="status" aria-live="polite" data-testid="kelana-brief-typing">
+                      <span class="kai-spinner" aria-hidden="true" />
+                      Kelana AI sedang menyusun balasan…
+                    </p>
+                  </>
+                )}
               </div>
 
               {session.brief.openDecisions.length > 0 && (
@@ -1432,6 +1663,8 @@ export function StudioKelanaAiWorkspace(props: {
                 </div>
               )}
 
+              {renderPendingBar(["send-brief", "patch-brief", "attach-guide", "remove-guide", "build-plan", "build-plan-bottom"])}
+
               <form
                 style="display:grid; gap:0.45rem;"
                 onSubmit={(e) => {
@@ -1439,7 +1672,7 @@ export function StudioKelanaAiWorkspace(props: {
                   if (!briefReply.trim() || busy) return;
                   const msg = briefReply.trim();
                   setBriefReply("");
-                  void handleBriefUpdate({ message: msg });
+                  void handleBriefUpdate({ message: msg }, msg);
                 }}
               >
                 <label class="rb-field">
@@ -1456,16 +1689,26 @@ export function StudioKelanaAiWorkspace(props: {
                 </label>
                 <div class="kai-hero-actions">
                   <button type="submit" class="secondary" disabled={busy || !briefReply.trim()}>
-                    {busy ? "Memproses…" : "Kirim ke Brief"}
+                    {pendingAction?.kind === "send-brief" ? (
+                      <><span class="kai-spinner" aria-hidden="true" />Mengirim…</>
+                    ) : (
+                      "Kirim ke Brief"
+                    )}
                   </button>
                   <button
                     type="button"
                     class="kai-cta-lime"
                     data-testid="kelana-generate-plan-btn"
                     disabled={busy || !session.brief.areaLabel.value.trim()}
-                    onClick={() => void handleBuildPlan()}
+                    onClick={() => void handleBuildPlan(undefined, "build-plan-bottom")}
                   >
-                    {plan ? "Perbarui Rencana Desain →" : "Susun Rencana Desain →"}
+                    {pendingAction?.kind === "build-plan-bottom" ? (
+                      <><span class="kai-spinner" aria-hidden="true" />Menyusun…</>
+                    ) : plan ? (
+                      "Perbarui Rencana Desain →"
+                    ) : (
+                      "Susun Rencana Desain →"
+                    )}
                   </button>
                 </div>
               </form>
@@ -1514,8 +1757,12 @@ export function StudioKelanaAiWorkspace(props: {
           {(plan.status === "stale" || plan.briefRevision !== session.brief.briefRevision) && (
             <div class="kai-banner-applied" style="background:#fdf3dc; border-color:#c2872b;" data-testid="kelana-plan-stale-banner">
               <span>▲ Brief telah berubah (r{session.brief.briefRevision}) setelah rencana v{plan.planVersion}. Perbarui rencana dan setujui ulang sebelum membangun peta.</span>
-              <button type="button" class="secondary" disabled={busy} onClick={() => void handleBuildPlan()}>
-                Sinkronkan ke Brief r{session.brief.briefRevision}
+              <button type="button" class="secondary" disabled={busy} onClick={() => void handleBuildPlan(undefined, "sync-plan")}>
+                {pendingAction?.kind === "sync-plan" ? (
+                  <><span class="kai-spinner" aria-hidden="true" />Menyinkronkan…</>
+                ) : (
+                  `Sinkronkan ke Brief r${session.brief.briefRevision}`
+                )}
               </button>
             </div>
           )}
@@ -1611,13 +1858,14 @@ export function StudioKelanaAiWorkspace(props: {
                 <div class="kai-grid-2">
                   <label class="rb-field">
                     <span>Judul rencana</span>
-                    <input id="kai-plan-title-input" type="text" maxLength={80} value={planTitleEdit} onInput={(e) => setPlanTitleEdit(e.currentTarget.value)} />
+                    <input id="kai-plan-title-input" type="text" maxLength={80} value={planTitleEdit} disabled={busy} onInput={(e) => setPlanTitleEdit(e.currentTarget.value)} />
                   </label>
                   <label class="rb-field">
                     <span>Format</span>
                     <select
                       value={plan.format}
-                      onChange={(e) => void handleBuildPlan({ planPatch: { format: e.currentTarget.value as RulebookFormat } })}
+                      disabled={busy}
+                      onChange={(e) => void handleBuildPlan({ planPatch: { format: e.currentTarget.value as RulebookFormat } }, "revise-plan")}
                     >
                       <option value="claim-the-city">Claim the City (Tim · tanpa zona)</option>
                       <option value="hide-and-seek">Hide &amp; Seek</option>
@@ -1626,16 +1874,16 @@ export function StudioKelanaAiWorkspace(props: {
                 </div>
                 <label class="rb-field">
                   <span>Ringkasan tujuan pengalaman</span>
-                  <textarea rows={2} maxLength={260} value={planObjectiveEdit} onInput={(e) => setPlanObjectiveEdit(e.currentTarget.value)} />
+                  <textarea rows={2} maxLength={260} value={planObjectiveEdit} disabled={busy} onInput={(e) => setPlanObjectiveEdit(e.currentTarget.value)} />
                 </label>
                 <div class="kai-grid-2">
                   <label class="rb-field">
                     <span>Target total kandidat (3–24)</span>
-                    <input type="number" min={3} max={24} value={planTargetEdit} onInput={(e) => setPlanTargetEdit(e.currentTarget.value)} />
+                    <input type="number" min={3} max={24} value={planTargetEdit} disabled={busy} onInput={(e) => setPlanTargetEdit(e.currentTarget.value)} />
                   </label>
                   <label class="rb-field">
                     <span>Batch awal (3–8)</span>
-                    <input type="number" min={3} max={8} value={planBatchEdit} onInput={(e) => setPlanBatchEdit(e.currentTarget.value)} />
+                    <input type="number" min={3} max={8} value={planBatchEdit} disabled={busy} onInput={(e) => setPlanBatchEdit(e.currentTarget.value)} />
                   </label>
                 </div>
                 <label class="rb-field">
@@ -1645,6 +1893,7 @@ export function StudioKelanaAiWorkspace(props: {
                     type="text"
                     maxLength={400}
                     value={planInstruction}
+                    disabled={busy}
                     placeholder="Contoh: Ubah jadi 90 menit untuk 3 tim dengan 10 kandidat..."
                     onInput={(e) => setPlanInstruction(e.currentTarget.value)}
                   />
@@ -1655,24 +1904,33 @@ export function StudioKelanaAiWorkspace(props: {
                   data-testid="kelana-save-plan-revision-btn"
                   disabled={busy}
                   onClick={() =>
-                    void handleBuildPlan({
-                      instruction: planInstruction.trim() || undefined,
-                      planPatch: {
-                        title: planTitleEdit.trim() || undefined,
-                        objectiveSummary: planObjectiveEdit.trim() || undefined,
-                        targetCandidateCount: Number(planTargetEdit) || undefined,
-                        initialBatchTarget: Number(planBatchEdit) || undefined,
+                    void handleBuildPlan(
+                      {
+                        instruction: planInstruction.trim() || undefined,
+                        planPatch: {
+                          title: planTitleEdit.trim() || undefined,
+                          objectiveSummary: planObjectiveEdit.trim() || undefined,
+                          targetCandidateCount: Number(planTargetEdit) || undefined,
+                          initialBatchTarget: Number(planBatchEdit) || undefined,
+                        },
                       },
-                    })
+                      "revise-plan",
+                    )
                   }
                 >
-                  Simpan Revisi Rencana (v{plan.planVersion + 1})
+                  {pendingAction?.kind === "revise-plan" ? (
+                    <><span class="kai-spinner" aria-hidden="true" />Menyimpan revisi…</>
+                  ) : (
+                    `Simpan Revisi Rencana (v${plan.planVersion + 1})`
+                  )}
                 </button>
               </div>
             </details>
 
+            {renderPendingBar(["sync-plan", "revise-plan", "approve-build"])}
+
             <div class="kai-hero-actions">
-              <button type="button" class="secondary" onClick={() => setStage("brief")}>← Kembali ke Brief</button>
+              <button type="button" class="secondary" disabled={busy} onClick={() => setStage("brief")}>← Kembali ke Brief</button>
               <button
                 type="button"
                 class="kai-cta-lime"
@@ -1680,7 +1938,11 @@ export function StudioKelanaAiWorkspace(props: {
                 disabled={busy || plan.status === "stale" || plan.briefRevision !== session.brief.briefRevision}
                 onClick={() => void handleApproveAndBuild()}
               >
-                {busy ? "Memproses…" : "Setujui Rencana & Mulai Bangun →"}
+                {pendingAction?.kind === "approve-build" ? (
+                  <><span class="kai-spinner" aria-hidden="true" />Memproses…</>
+                ) : (
+                  "Setujui Rencana & Mulai Bangun →"
+                )}
               </button>
             </div>
           </section>
@@ -1736,7 +1998,17 @@ export function StudioKelanaAiWorkspace(props: {
                 {job.stages.map((st, idx) => (
                   <div key={st.id} class="kai-prog-step" data-stage-id={st.id} data-status={st.status}>
                     <strong>
-                      {st.status === "done" ? "✓" : st.status === "running" ? "…" : st.status === "failed" ? "◆" : st.status === "cancelled" ? "▲" : `${idx + 1}.`}{" "}
+                      {st.status === "done" ? (
+                        "✓"
+                      ) : st.status === "running" ? (
+                        <span class="kai-prog-dot" aria-hidden="true">●</span>
+                      ) : st.status === "failed" ? (
+                        "◆"
+                      ) : st.status === "cancelled" ? (
+                        "▲"
+                      ) : (
+                        `${idx + 1}.`
+                      )}{" "}
                       {st.label}
                     </strong>
                     <small style="color:#4f6457;">{st.message || (st.status === "pending" ? "Menunggu" : st.status)}</small>
@@ -1745,23 +2017,39 @@ export function StudioKelanaAiWorkspace(props: {
               </div>
             )}
 
+            {renderPendingBar(["cancel-job", "retry-job", "extend-batch", "apply-job"])}
+
             <div class="kai-chip-row">
               {job?.status === "running" && (
                 <button
                   type="button"
                   class="secondary"
                   data-testid="kelana-cancel-job-btn"
+                  disabled={busy}
                   onClick={async () => {
+                    const controller = beginPending({
+                      kind: "cancel-job",
+                      label: "Membatalkan pembuatan peta…",
+                    });
                     try {
-                      const res = await kelanaApi.cancelJob(job.jobId);
+                      const res = await kelanaApi.cancelJob(job.jobId, { signal: controller.signal });
                       setJob(res.job);
                       streamStopRef.current?.();
+                      setStatusMsg("Pembuatan peta dibatalkan.");
                     } catch (err) {
-                      setError(err instanceof Error ? err.message : "Gagal membatalkan.");
+                      if (!(err instanceof KelanaApiError && err.code === "request-cancelled")) {
+                        setError(err instanceof Error ? err.message : "Gagal membatalkan.");
+                      }
+                    } finally {
+                      endPending(controller);
                     }
                   }}
                 >
-                  Batalkan pembuatan
+                  {pendingAction?.kind === "cancel-job" ? (
+                    <><span class="kai-spinner" aria-hidden="true" />Membatalkan…</>
+                  ) : (
+                    "Batalkan pembuatan"
+                  )}
                 </button>
               )}
               {(job?.status === "failed" || job?.status === "partial" || job?.status === "cancelled") && (
@@ -1769,18 +2057,31 @@ export function StudioKelanaAiWorkspace(props: {
                   type="button"
                   class="secondary"
                   data-testid="kelana-retry-job-btn"
+                  disabled={busy}
                   onClick={async () => {
+                    const controller = beginPending({
+                      kind: "retry-job",
+                      label: "Mengulang tahap yang belum selesai…",
+                    });
                     setError(null);
                     try {
-                      const res = await kelanaApi.retryJob(job.jobId);
+                      const res = await kelanaApi.retryJob(job.jobId, { signal: controller.signal });
                       setJob(res.job);
                       subscribeToJob(res.job);
                     } catch (err) {
-                      setError(err instanceof Error ? err.message : "Gagal mengulang tahap.");
+                      if (!(err instanceof KelanaApiError && err.code === "request-cancelled")) {
+                        setError(err instanceof Error ? err.message : "Gagal mengulang tahap.");
+                      }
+                    } finally {
+                      endPending(controller);
                     }
                   }}
                 >
-                  Coba ulang tahap gagal
+                  {pendingAction?.kind === "retry-job" ? (
+                    <><span class="kai-spinner" aria-hidden="true" />Mengulang…</>
+                  ) : (
+                    "Coba ulang tahap gagal"
+                  )}
                 </button>
               )}
               {job?.status === "completed" && job.canExtendBatch && (
@@ -1790,22 +2091,31 @@ export function StudioKelanaAiWorkspace(props: {
                   data-testid="kelana-extend-batch-btn"
                   disabled={busy}
                   onClick={async () => {
-                    setBusy(true);
+                    const controller = beginPending({
+                      kind: "extend-batch",
+                      label: "Memperluas batch kandidat berikutnya…",
+                    });
                     setError(null);
                     try {
-                      const started = await kelanaApi.startGeneration(session.sessionId, { extend: true });
+                      const started = await kelanaApi.startGeneration(session.sessionId, { extend: true }, { signal: controller.signal });
                       setSession(started.session);
                       setJob(started.job);
                       setCheckedOps(new Set());
                       subscribeToJob(started.job);
                     } catch (err) {
-                      setError(err instanceof Error ? err.message : "Gagal memperluas batch.");
+                      if (!(err instanceof KelanaApiError && err.code === "request-cancelled")) {
+                        setError(err instanceof Error ? err.message : "Gagal memperluas batch.");
+                      }
                     } finally {
-                      setBusy(false);
+                      endPending(controller);
                     }
                   }}
                 >
-                  Perluas batch berikutnya
+                  {pendingAction?.kind === "extend-batch" ? (
+                    <><span class="kai-spinner" aria-hidden="true" />Memperluas…</>
+                  ) : (
+                    "Perluas batch berikutnya"
+                  )}
                 </button>
               )}
               <button
@@ -2011,7 +2321,11 @@ export function StudioKelanaAiWorkspace(props: {
                   disabled={busy || !job?.stagedChangeset || checkedOps.size === 0 || job.status === "running"}
                   onClick={() => void handleApplyJob()}
                 >
-                  {busy ? "Menyimpan ke draf…" : `Terapkan ${checkedOps.size} Pilihan ke Draf Pribadi`}
+                  {pendingAction?.kind === "apply-job" ? (
+                    <><span class="kai-spinner" aria-hidden="true" />Menyimpan ke draf…</>
+                  ) : (
+                    `Terapkan ${checkedOps.size} Pilihan ke Draf Pribadi`
+                  )}
                 </button>
               </section>
             </div>

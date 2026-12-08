@@ -6,7 +6,7 @@ import { normalizeEmail } from "./auth-store.js";
 import { parseMapDailyCredits } from "./map-budget.js";
 import { readOpsMetricsToken } from "./operational-metrics.js";
 import { isPublicOsmService } from "./osm-poi-curator.js";
-import { studioAiBudgetSettings, studioAiLimitsFromEnv } from "./studio-ai-budget.js";
+import { studioAiBudgetSettings, studioAiLimitsFromEnv, studioAiOptionalBudgetSettings } from "./studio-ai-budget.js";
 import { readProductionMidtransConfig } from "./midtrans-production-config.js";
 
 type Env = Record<string, string | undefined>;
@@ -25,8 +25,8 @@ const providerEndpoints = [
 ] as const;
 const providerSettings = [
   "EMAIL_API_KEY", "EMAIL_FROM", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
-  "CLOUDFLARE_AI_MODEL", "GEOAPIFY_API_KEY", "GEOAPIFY_DAILY_CREDIT_LIMIT", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
-  "STUDIO_AI_ENABLED", ...studioAiBudgetSettings,
+  "CLOUDFLARE_AI_MODEL", "CLOUDFLARE_AI_DISABLE_THINKING", "GEOAPIFY_API_KEY", "GEOAPIFY_DAILY_CREDIT_LIMIT", "MIDTRANS_SERVER_KEY", ...providerEndpoints,
+  "STUDIO_AI_ENABLED", ...studioAiBudgetSettings, ...studioAiOptionalBudgetSettings,
 ] as const;
 
 function invalid(...keys: string[]): never {
@@ -77,6 +77,7 @@ function validateProviders(env: Env, mode: RuntimeMode) {
     if (env[name] && (/\s/.test(env[name]) || /^replace[-_ ]?me$/i.test(env[name]))) invalid(name);
   }
   if (Boolean(env.CLOUDFLARE_ACCOUNT_ID) !== Boolean(env.CLOUDFLARE_API_TOKEN)) invalid("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
+  if (env.CLOUDFLARE_AI_DISABLE_THINKING !== undefined) flag(env, "CLOUDFLARE_AI_DISABLE_THINKING");
   if (flag(env, "STUDIO_AI_ENABLED")) {
     if (!env.CLOUDFLARE_ACCOUNT_ID) invalid("STUDIO_AI_ENABLED", "CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN");
     const missing = hosted ? studioAiBudgetSettings.filter(name => !env[name]) : [];

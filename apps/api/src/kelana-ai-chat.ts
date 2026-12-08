@@ -98,6 +98,7 @@ export type KelanaChatIdeaHints = {
 
 export type KelanaChatPipelineInput = {
   actorId: string;
+  elevated?: boolean;
   privateValues: readonly string[];
   draft: StoredRulebookRecord;
   thread: KelanaChatThread;
@@ -523,6 +524,7 @@ function mapLegacyEditTargetsForClaimV1(
 export async function executeChatPipeline(input: KelanaChatPipelineInput): Promise<KelanaChatPipelineResult> {
   const {
     actorId,
+    elevated,
     privateValues,
     draft,
     thread,
@@ -807,7 +809,80 @@ export async function executeChatPipeline(input: KelanaChatPipelineInput): Promi
         onStage("draft", "done", `${operations.length} ide pertanyaan disusun`);
       }
     } else if (teamClaim) {
-      // Claim v2 single/batch challenge idea -> route through buildCollaborativeEditOperations below!
+      // Claim v2 single/batch challenge idea -> call live Workers AI when enabled before building diffs/alternatives.
+      const aiOverrides = new Map<string, { prompt?: string; narrativeHook?: string; rationale?: string }>();
+      if (ai.mode === "live") {
+        const selectedSummary = pack.geography.landmarks
+          .filter((lm) => thread.targetIds.length === 0 || thread.targetIds.includes(lm.id))
+          .slice(0, 8)
+          .map((lm) => ({
+            id: lm.id,
+            name: sanitize(lm.name),
+            theme: lm.district ? sanitize(lm.district) : undefined,
+            prompt: lm.challenge?.steps[0]?.prompt ? sanitize(lm.challenge.steps[0].prompt).slice(0, 180) : "",
+            effortMinutes: lm.challenge?.effortMinutes ?? 5,
+          }));
+        if (selectedSummary.length > 0) {
+          const gen = await ai.generate<{
+            reply?: string;
+            edits: Array<{ id: string; prompt: string; narrativeHook?: string; rationale?: string }>;
+          }>({
+            kind: "studio-ai-chat",
+            ragMetrics: { ...EMPTY_RAG_METRICS },
+            creator: actorId,
+            elevated,
+            format,
+            usesPrivateGuide: false,
+            maxTokens: 1_400,
+            disableThinking: true,
+            timeLimitMs: Math.max(1_000, Math.min(12_000, deadline - performance.now() - 1_500)),
+            systemPrompt: (retry) =>
+              [
+                "Kamu adalah Kelana AI, mitra desain game eksplorasi kota berbahasa Indonesia.",
+                'Susun ide tantangan observasi alternatif untuk landmark terpilih. Kembalikan JSON {"reply":"ringkasan singkat 1-2 kalimat","edits":[{"id":"...","prompt":"...","narrativeHook":"...","rationale":"..."}]}.',
+                "Hanya gunakan ID yang diberikan. Jangan mengarang koordinat, kunci jawaban pasti, atau mengubah status verifikasi lapangan. Hindari trivia hafalan; gunakan pengamatan fisik aman di ruang publik.",
+                retry ? "Output sebelumnya ditolak. Pastikan JSON valid, ID dikenal, dan berbahasa Indonesia." : "",
+              ].join("\n"),
+            userMessage: quoteUntrusted({
+              action: "alternate_challenge",
+              pattern,
+              instruction: sanitize(message),
+              history: recentHistory,
+              planTitle: linkedSession?.plan?.title,
+              audience: linkedSession?.brief.audience.value,
+              targets: selectedSummary,
+            }),
+            decode: (raw, secrets) => {
+              if (!isObject(raw) || !Array.isArray(raw.edits)) return undefined;
+              const allSecrets = [...privateValues, ...secrets];
+              const allowed = new Set(selectedSummary.map((s) => s.id));
+              const edits: Array<{ id: string; prompt: string; narrativeHook?: string; rationale?: string }> = [];
+              for (const item of raw.edits) {
+                if (!isObject(item) || typeof item.id !== "string" || !allowed.has(item.id)) return undefined;
+                const nextPrompt = validatePrivateText(item.prompt, allSecrets);
+                if (!nextPrompt || nextPrompt.length < 12) return undefined;
+                edits.push({
+                  id: item.id,
+                  prompt: nextPrompt,
+                  narrativeHook: validatePrivateText(item.narrativeHook, allSecrets, 140),
+                  rationale: validatePrivateText(item.rationale, allSecrets, 200),
+                });
+              }
+              if (!edits.length) return undefined;
+              const parsedReply = validatePrivateText(raw.reply, allSecrets, 260);
+              return { ...(parsedReply ? { reply: parsedReply } : {}), edits };
+            },
+          });
+          if (gen.ok) {
+            mode = ai.providerMode;
+            fallbackReason = undefined;
+            if (gen.data.reply) reply = gen.data.reply;
+            for (const item of gen.data.edits) aiOverrides.set(item.id, item);
+          } else {
+            fallbackReason = gen.reason;
+          }
+        }
+      }
       const built = buildCollaborativeEditOperations({
         pack,
         snapshot,
@@ -815,11 +890,11 @@ export async function executeChatPipeline(input: KelanaChatPipelineInput): Promi
         targetIds: thread.targetIds,
         action: "alternate_challenge",
         prompt: message,
-        aiOverrides: new Map(),
+        aiOverrides,
       });
       if (built.ok) {
         operations = built.operations.map((op) => attachJumpTarget(op, draft));
-        reply = `${built.summary}. Tinjau diff dan alternatif di bawah sebelum menerapkan.`;
+        reply = reply || `${built.summary}. Tinjau diff dan alternatif di bawah sebelum menerapkan.`;
         onStage("draft", "done", `${operations.length} ide tantangan disusun`);
       }
     }
@@ -853,9 +928,12 @@ export async function executeChatPipeline(input: KelanaChatPipelineInput): Promi
           kind: "studio-ai-chat",
           ragMetrics: { ...EMPTY_RAG_METRICS },
           creator: actorId,
+          elevated,
           format,
           usesPrivateGuide: false,
-          timeLimitMs: Math.max(1_000, Math.min(8_000, deadline - performance.now() - 2_000)),
+          maxTokens: 1_400,
+          disableThinking: true,
+          timeLimitMs: Math.max(1_000, Math.min(12_000, deadline - performance.now() - 1_500)),
           systemPrompt: (retry) =>
             [
               "Kamu adalah Kelana AI, editor kolaboratif game eksplorasi kota berbahasa Indonesia.",
@@ -1051,10 +1129,13 @@ export async function executeChatPipeline(input: KelanaChatPipelineInput): Promi
     const generation = await ai.generate({
       kind: "studio-ai-chat",
       creator: actorId,
+      elevated,
       format,
       ragMetrics: { ...EMPTY_RAG_METRICS, platformChunks: platformSnippets.length, retrievedChunks: platformSnippets.length },
       usesPrivateGuide: false,
-      timeLimitMs: Math.max(1_000, Math.min(9_000, deadline - performance.now() - 3_000)),
+      maxTokens: 1_800,
+      disableThinking: true,
+      timeLimitMs: Math.max(1_000, Math.min(12_000, deadline - performance.now() - 2_000)),
       systemPrompt: rulesFor,
       userMessage: quoteUntrusted(userPayload),
       decode: (raw, providerSecrets) =>

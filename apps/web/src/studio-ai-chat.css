@@ -175,9 +175,40 @@
   .studio-ai-dock:not([hidden]) {
     animation: none;
   }
-  .kai-stages-list li[data-status="running"] .kai-stage-ico {
+  .kai-stages-list li[data-status="running"] .kai-stage-ico,
+  .studio-ai-chat .kai-spinner {
     animation: none;
   }
+}
+
+.kai-chat-quota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.28rem 0.65rem;
+  font-size: 0.72rem;
+  color: #27483f;
+  background: #f1f5ec;
+  border-bottom: 1px solid #d5e0d0;
+  flex-wrap: wrap;
+}
+
+.kai-chat-quota-row[data-exhausted="true"] {
+  background: #fdf3dc;
+  color: #6b4704;
+}
+
+.kai-bubble-sending {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  color: #104a40;
+  padding: 0.5rem 0.65rem;
+  border-radius: 10px;
+  border: 1.5px dashed #30574b;
+  background: #edf4e5;
 }
 
 /* ==================== Live Editor Highlight ==================== */

@@ -1,18 +1,20 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type {
+  KelanaAiQuotaSummary,
   KelanaEditAction,
   KelanaExperienceReview,
   KelanaReviewFinding,
   KelanaReviewFindingKind,
 } from "@kelana-ria/contracts";
 import type { StudioLibraryRecord } from "./studio-types";
-import { kelanaApi, kelanaModeLabel } from "./studio-kelana-api";
+import { KelanaApiError, kelanaApi, kelanaModeLabel } from "./studio-kelana-api";
 
 export function StudioKelanaReviewPanel(props: {
   record: StudioLibraryRecord;
   editable: boolean;
   compact?: boolean;
+  onQuotaUpdate?: (quota: KelanaAiQuotaSummary) => void;
   onJump: (target: NonNullable<KelanaReviewFinding["jumpTarget"]>) => void;
   onProposeImprovement: (input: {
     targetIds: string[];
@@ -21,43 +23,68 @@ export function StudioKelanaReviewPanel(props: {
     findingId: string;
   }) => void;
 }): JSX.Element {
-  const { record, editable, compact = false, onJump, onProposeImprovement } = props;
+  const { record, editable, compact = false, onQuotaUpdate, onJump, onProposeImprovement } = props;
   const currentRev = record.revision ?? 1;
   const [review, setReview] = useState<KelanaExperienceReview | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [pendingRun, setPendingRun] = useState<"full" | "refresh" | string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filterKind, setFilterKind] = useState<"all" | KelanaReviewFindingKind>("all");
   const [activeTab, setActiveTab] = useState<"findings" | "dimensions" | "survey">("findings");
+  const abortRef = useRef<AbortController | null>(null);
+  const loading = pendingRun !== null;
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     setError(null);
+    setInitialLoading(true);
     void kelanaApi
-      .getReview(record.packId, record.version)
+      .getReview(record.packId, record.version, { signal: controller.signal })
       .then((res) => {
         if (alive) setReview(res.review);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setInitialLoading(false);
+      });
     return () => {
       alive = false;
+      controller.abort();
+      abortRef.current?.abort();
     };
   }, [record.packId, record.version, currentRev]);
 
-  const handleRun = async (findingIds?: string[]) => {
-    if (!editable) return;
-    setLoading(true);
+  const handleCancelRun = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setPendingRun(null);
+  };
+
+  const handleRun = async (findingIds?: string[], trigger: "full" | "refresh" = "full") => {
+    if (!editable || loading) return;
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setPendingRun(findingIds?.length === 1 ? findingIds[0] : trigger);
     setError(null);
     try {
-      const res = await kelanaApi.runReview({
-        packId: record.packId,
-        version: record.version,
-        ...(findingIds?.length ? { findingIds } : {}),
-      });
+      const res = await kelanaApi.runReview(
+        {
+          packId: record.packId,
+          version: record.version,
+          ...(findingIds?.length ? { findingIds } : {}),
+        },
+        { signal: controller.signal },
+      );
       setReview(res.review);
+      if (res.quota) onQuotaUpdate?.(res.quota);
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") return;
       setError(err instanceof Error ? err.message : "Gagal menjalankan tinjauan pengalaman.");
     } finally {
-      setLoading(false);
+      if (abortRef.current === controller) abortRef.current = null;
+      setPendingRun(null);
     }
   };
 
@@ -102,6 +129,7 @@ export function StudioKelanaReviewPanel(props: {
       data-testid="kelana-experience-review"
       data-compact={compact ? "true" : "false"}
       aria-label="Tinjauan Pengalaman Kelana AI"
+      aria-busy={loading || initialLoading ? "true" : undefined}
     >
       <div class="kai-review-top">
         <div class="kai-review-title-copy">
@@ -114,14 +142,49 @@ export function StudioKelanaReviewPanel(props: {
             class="primary kai-review-run-btn"
             data-testid="kelana-run-review-btn"
             disabled={loading}
-            onClick={() => void handleRun()}
+            onClick={() => void handleRun(undefined, "full")}
           >
-            {loading ? "Meninjau…" : review ? "Tinjau ulang" : "Jalankan tinjauan"}
+            {pendingRun === "full" ? (
+              <>
+                <span class="kai-spinner" aria-hidden="true" />
+                Meninjau…
+              </>
+            ) : review ? (
+              "Tinjau ulang"
+            ) : (
+              "Jalankan tinjauan"
+            )}
           </button>
         )}
       </div>
 
-      {!editable && !review && (
+      {loading && (
+        <div class="kai-pending-bar" role="status" aria-live="polite" data-testid="kelana-review-pending">
+          <span class="kai-pending-copy">
+            <span class="kai-spinner" aria-hidden="true" />
+            <span>
+              <strong>
+                {pendingRun !== "full" && pendingRun !== "refresh"
+                  ? "Mengecek ulang temuan…"
+                  : "Menjalankan tinjauan 7 dimensi…"}
+              </strong>{" "}
+              Memeriksa struktur draf &amp; keselarasan kreatif.
+            </span>
+          </span>
+          <button type="button" class="studio-tool kai-sm-btn" onClick={handleCancelRun}>
+            Batalkan
+          </button>
+        </div>
+      )}
+
+      {initialLoading && !review && !loading && (
+        <div class="kai-starter-box" role="status" aria-live="polite">
+          <span class="kai-spinner" aria-hidden="true" />
+          Memuat tinjauan tersimpan…
+        </div>
+      )}
+
+      {!initialLoading && !editable && !review && (
         <p class="kai-empty-note">Belum ada hasil tinjauan tersimpan untuk versi hanya-baca ini.</p>
       )}
 
@@ -137,14 +200,14 @@ export function StudioKelanaReviewPanel(props: {
             ▲ Draf berubah (r{review.draftRevision} → r{review.currentDraftRevision}).
           </span>
           {editable && (
-            <button type="button" class="studio-tool" disabled={loading} onClick={() => void handleRun()}>
-              Perbarui
+            <button type="button" class="studio-tool" disabled={loading} onClick={() => void handleRun(undefined, "refresh")}>
+              {pendingRun === "refresh" ? "Memperbarui…" : "Perbarui"}
             </button>
           )}
         </div>
       )}
 
-      {!review && editable && (
+      {!initialLoading && !review && editable && !loading && (
         <div class="kai-starter-box">
           <p>Evaluasi keselarasan tema, kualitas observasi, variasi aktivitas, ritme, dan daftar cek lapangan tanpa skor tunggal yang menyesatkan.</p>
         </div>
@@ -311,7 +374,7 @@ export function StudioKelanaReviewPanel(props: {
                             disabled={loading}
                             onClick={() => void handleRun([f.findingId])}
                           >
-                            Cek ulang
+                            {pendingRun === f.findingId ? "Mengecek…" : "Cek ulang"}
                           </button>
                         )}
                         {editable && f.kind === "advisory" && (
