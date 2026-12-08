@@ -61,6 +61,7 @@ import {
   getDefaultProviderAssets,
   parseGeoapifyWalkingResponse,
   parseWorkersAiEditionResponse,
+  parseWorkersAiUsage,
   prepareProviderEdition,
   redactUrlCredentials,
   uniqueWalkingPairs,
@@ -108,6 +109,7 @@ export {
   getDefaultProviderAssets,
   parseGeoapifyWalkingResponse,
   parseWorkersAiEditionResponse,
+  parseWorkersAiUsage,
   prepareProviderEdition,
   redactUrlCredentials,
   signMidtransNotification,
@@ -396,6 +398,7 @@ export function createSoloServer({
       } : studioAi?.onEvent },
     rulebooks.studioKnowledge.retrieveStudioContext,
     ops ? {
+      ...rulebooks.studioAiBudget,
       reserve(...args: Parameters<typeof rulebooks.studioAiBudget.reserve>) {
         const result = rulebooks.studioAiBudget.reserve(...args);
         if (!result.ok) ops.count(result.reason === "quota" ? "studioQuota" : result.reason === "busy" ? "studioBusy" : "studioBudgetFailures");
@@ -437,7 +440,7 @@ export function createSoloServer({
         response.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; frame-ancestors 'none'");
       }
       if (url.pathname === opsMetricsPath) {
-        return ops ? ops.handle(request, response, mapBudget)
+        return ops ? ops.handle(request, response, mapBudget, () => studioCoCreator.aggregateUsage(now()))
           : json(response, 404, { error: "not-found" }, { "Cache-Control": "no-store" });
       }
       ops?.trackResponse(url.pathname, response);
@@ -598,7 +601,9 @@ if (import.meta.main) {
     server.listen(runtime.port, runtime.host, () => {
       const address = server.address();
       const port = address && typeof address === "object" ? address.port : runtime.port;
-      console.log(`Kelana Ria server listening on port ${port} (mode=${mode}, ai=${providers.aiMode}, routes=${providers.routeMode}, web=${staticDir ? "enabled" : "api-only"})`);
+      const studioAiActive = (mode === "public" || mode === "staging" ? studioAi.enabled === true : studioAi.enabled !== false)
+        && Boolean(studioAi.accountId?.trim() && studioAi.apiToken?.trim());
+      console.log(`Kelana Ria server listening on port ${port} (mode=${mode}, ai=${providers.aiMode}, studioAi=${studioAiActive ? "live" : "template-fallback"}, routes=${providers.routeMode}, web=${staticDir ? "enabled" : "api-only"})`);
     });
   } catch (error) {
     const message = error instanceof Error && error.message.startsWith("Invalid runtime configuration:")

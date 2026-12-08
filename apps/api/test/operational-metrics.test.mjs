@@ -117,3 +117,70 @@ test("offline map responses do not count as provider failures", async t => {
   assert.equal(snapshot.counters.mapFailures, 0);
   assert.equal(snapshot.counters.mapQuota, 0);
 });
+
+test("operational metrics report aggregate Studio AI tokens without PII and count Kelana 429 responses", async t => {
+  const secretEmail = "ops-ai-creator@kelana.test";
+  const secretToken = "synthetic-cf-bearer-secret-42";
+  const origin = await start(t, {
+    opsMetricsToken: token,
+    allowSandboxAuthOtp: true,
+    studioAi: {
+      enabled: true,
+      mode: "recorded-rehearsal",
+      accountId: "synthetic-cf-acct",
+      apiToken: secretToken,
+      limits: {
+        dailyAttempts: 40,
+        accountDailyAttempts: 20,
+        concurrentAttempts: 2,
+      },
+      fetchImpl: async () => Response.json({
+        success: true,
+        result: {
+          response: JSON.stringify({ reply: "Siap bantu menyusun brief." }),
+          usage: { prompt_tokens: 180, completion_tokens: 65, total_tokens: 245 },
+        },
+      }),
+    },
+  });
+  const creator = makeClient(origin);
+  await signInWithSandboxOtp(creator, secretEmail);
+
+  const created = await creator.post("/api/rulebooks/studio/kelana/sessions", {
+    prompt: "Tur sejarah Blok M santai 120 menit untuk 4 tim mahasiswa tanpa belanja wajib.",
+    areaPresetId: "blok-m",
+    format: "claim-the-city",
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+
+  // Trigger per-minute rate limit on /api/rulebooks/studio/kelana/sessions/:id/brief
+  const sessionId = created.body.session.sessionId;
+  let hit429 = false;
+  for (let i = 0; i < 15; i++) {
+    const res = await creator.post(`/api/rulebooks/studio/kelana/sessions/${sessionId}/brief`, {
+      message: `Catatan brief singkat ke-${i}`,
+    });
+    if (res.status === 429) {
+      hit429 = true;
+      break;
+    }
+  }
+  assert.equal(hit429, true, "expected 429 from /api/rulebooks/studio/kelana/sessions/:id/brief");
+
+  const resp = await fetch(origin + metricsPath, { headers: authorization });
+  assert.equal(resp.status, 200);
+  const raw = await resp.text();
+  assert.doesNotMatch(raw, /ops-ai-creator@kelana\.test|synthetic-cf-bearer-secret-42|synthetic-cf-acct/);
+  const snapshot = JSON.parse(raw);
+  assert.equal(snapshot.studioAi.mode, "recorded-rehearsal");
+  assert.ok(snapshot.studioAi.dailyUsed >= 1);
+  assert.equal(snapshot.studioAi.dailyLimit, 40);
+  assert.equal(snapshot.studioAi.concurrentLimit, 2);
+  assert.ok(snapshot.studioAi.tokensToday.prompt >= 180);
+  assert.ok(snapshot.studioAi.tokensToday.completion >= 65);
+  assert.equal(
+    snapshot.studioAi.tokensToday.total,
+    snapshot.studioAi.tokensToday.prompt + snapshot.studioAi.tokensToday.completion,
+  );
+  assert.ok(snapshot.counters.studioRateLimited >= 1);
+});

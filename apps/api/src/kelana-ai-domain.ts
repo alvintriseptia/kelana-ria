@@ -1156,7 +1156,7 @@ export function buildClaimV2ChallengeDraft(input: {
   index: number;
   themeName: string;
   intensity: KelanaIntensity;
-  aiHint?: { narrativeHook?: string; prompt?: string; learningExplanation?: string };
+  aiHint?: { narrativeHook?: string; prompt?: string; learningExplanation?: string; choices?: string[] };
 }): {
   challenge: ClaimTeamChallenge;
   discoveryObjective: string;
@@ -1195,14 +1195,35 @@ export function buildClaimV2ChallengeDraft(input: {
       aiHint?.prompt && !REMOTE_TRIVIA_RE.test(aiHint.prompt) && !BANNED_UI_TOKEN_RE.test(aiHint.prompt)
         ? cleanText(aiHint.prompt, 220)
         : `Berdiri di area publik yang aman dekat ${name}. Amati ${angle.cue}, lalu pilih deskripsi yang paling sesuai dengan kondisi nyata (perbarui opsi setelah survei lapangan).`;
+    const seenChoices = new Set<string>();
+    const cleanAiChoices = Array.isArray(aiHint?.choices)
+      ? aiHint.choices
+          .filter((item): item is string => typeof item === "string")
+          .map((item) => cleanText(item, 96))
+          .filter((item) => {
+            if (item.length < 4 || BANNED_UI_TOKEN_RE.test(item) || REMOTE_TRIVIA_RE.test(item)) return false;
+            const key = item.toLowerCase();
+            if (seenChoices.has(key)) return false;
+            seenChoices.add(key);
+            return true;
+          })
+          .slice(0, 4)
+      : [];
+    const choiceIds = ["a", "b", "c", "d"] as const;
+    const choices = cleanAiChoices.length >= 2
+      ? cleanAiChoices.map((label, cIdx) => ({
+          id: choiceIds[cIdx],
+          label: /konfirmasi/i.test(label) ? label : `${label} (konfirmasi di lokasi)`,
+        }))
+      : [
+          { id: "a", label: "Penanda utama menghadap langsung jalur pejalan kaki (konfirmasi di lokasi)" },
+          { id: "b", label: "Penanda terpasang di dalam selasar/plaza terbuka (konfirmasi di lokasi)" },
+          { id: "c", label: "Tidak ada penanda di sisi depan; akses berada di sudut samping" },
+        ];
     step = {
       primitive: "observation_mcq",
       prompt: promptText,
-      choices: [
-        { id: "a", label: "Penanda utama menghadap langsung jalur pejalan kaki (konfirmasi di lokasi)" },
-        { id: "b", label: "Penanda terpasang di dalam selasar/plaza terbuka (konfirmasi di lokasi)" },
-        { id: "c", label: "Tidak ada penanda di sisi depan; akses berada di sudut samping" },
-      ],
+      choices,
       correctChoiceId: "a",
     };
   } else if (slot === 1) {
@@ -1253,7 +1274,11 @@ export function buildClaimV2ChallengeDraft(input: {
   };
 }
 
-export function buildSeekQuestionDraft(candidate: KelanaCandidateItem, index: number): {
+export function buildSeekQuestionDraft(
+  candidate: KelanaCandidateItem,
+  index: number,
+  aiHint?: { prompt?: string; narrativeHook?: string },
+): {
   family: "photo" | "measuring";
   item: Record<string, unknown>;
   label: string;
@@ -1262,13 +1287,17 @@ export function buildSeekQuestionDraft(candidate: KelanaCandidateItem, index: nu
   const slug = slugifySafe(candidate.name, `titik-${index + 1}`);
   if (index % 2 === 0) {
     const label = `Foto penanda dekat ${candidate.name}`;
+    const safePrompt =
+      aiHint?.prompt && !REMOTE_TRIVIA_RE.test(aiHint.prompt) && !BANNED_UI_TOKEN_RE.test(aiHint.prompt)
+        ? cleanText(aiHint.prompt, 220)
+        : `Kirim foto ruang publik terbuka yang memperlihatkan penunjuk jalan atau sudut ${candidate.name} dari jarak aman (tanpa wajah orang).`;
     return {
       family: "photo",
       label,
       item: {
         id: `kai-photo-${slug}-${index + 1}`,
         label,
-        prompt: `Kirim foto ruang publik terbuka yang memperlihatkan penunjuk jalan atau sudut ${candidate.name} dari jarak aman (tanpa wajah orang).`,
+        prompt: safePrompt,
         phase: "endgame",
         fieldVerified: false,
         fieldVerifiedAt: "",

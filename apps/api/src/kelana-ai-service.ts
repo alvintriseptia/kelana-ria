@@ -13,6 +13,7 @@ import type {
   GeoStation,
   HideSeekRulebookPack,
   KelanaAiMode,
+  KelanaAiQuotaSummary,
   KelanaApplyHistorySummary,
   KelanaCandidateItem,
   KelanaChangeOperation,
@@ -103,6 +104,7 @@ export type KelanaActor = {
   cred: string;
   displayName: string;
   email: string;
+  isAdmin?: boolean;
   isOfficialManager: boolean;
   privateValues: string[];
 };
@@ -368,19 +370,45 @@ export function createKelanaAiService(
     return KELANA_AREA_PRESETS;
   }
 
-  function listSessions(actor: KelanaActor): KelanaResult<{ sessions: KelanaCreationSessionSummary[]; presets: readonly typeof KELANA_AREA_PRESETS[number][]; aiMode: KelanaAiMode }> {
+  function isElevated(actor: KelanaActor): boolean {
+    return Boolean(actor.isAdmin || actor.isOfficialManager);
+  }
+
+  function quotaFor(actor: KelanaActor): KelanaAiQuotaSummary | undefined {
+    return ai.quotaSummary?.(actor.userId, now(), { elevated: isElevated(actor) });
+  }
+
+  function getQuota(actor: KelanaActor): KelanaResult<{ aiMode: KelanaAiMode; quota?: KelanaAiQuotaSummary }> {
+    const quota = quotaFor(actor);
+    return {
+      ok: true,
+      data: {
+        aiMode: ai.mode === "live" ? ai.providerMode : "template-fallback",
+        ...(quota ? { quota } : {}),
+      },
+    };
+  }
+
+  function listSessions(actor: KelanaActor): KelanaResult<{
+    sessions: KelanaCreationSessionSummary[];
+    presets: readonly typeof KELANA_AREA_PRESETS[number][];
+    aiMode: KelanaAiMode;
+    quota?: KelanaAiQuotaSummary;
+  }> {
     const ownerHash = ownerHashFor(actor);
+    const quota = quotaFor(actor);
     return {
       ok: true,
       data: {
         sessions: store.kelanaAi.listSessionSummaries(ownerHash),
         presets: KELANA_AREA_PRESETS,
         aiMode: ai.mode === "live" ? ai.providerMode : "template-fallback",
+        ...(quota ? { quota } : {}),
       },
     };
   }
 
-  async function createSession(actor: KelanaActor, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession }>> {
+  async function createSession(actor: KelanaActor, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession; quota?: KelanaAiQuotaSummary }>> {
     const ownerHash = ownerHashFor(actor);
     const existingList = store.kelanaAi.listSessionSummaries(ownerHash);
     if (existingList.length >= MAX_SESSIONS_PER_ACCOUNT) {
@@ -462,9 +490,12 @@ export function createKelanaAiService(
         kind: "studio-ai-chat",
         ragMetrics: { ...EMPTY_RAG_METRICS },
         creator: actor.userId,
+        elevated: isElevated(actor),
         format: brief.format.value === "hide-and-seek" ? "hide-and-seek" : "claim-the-city",
         usesPrivateGuide: false,
-        timeLimitMs: 6_000,
+        maxTokens: 450,
+        disableThinking: true,
+        timeLimitMs: 10_000,
         systemPrompt: (retry) =>
           [
             "Kamu adalah Kelana AI, mitra desain game eksplorasi kota berbahasa Indonesia yang ringkas dan hangat.",
@@ -529,7 +560,8 @@ export function createKelanaAiService(
     };
 
     store.kelanaAi.saveSession(ownerHash, session);
-    return { ok: true, status: 201, data: { session } };
+    const quota = quotaFor(actor);
+    return { ok: true, status: 201, data: { session, ...(quota ? { quota } : {}) } };
   }
 
   function loadOwnedSession(actor: KelanaActor, sessionId: string): { ownerHash: string; session: KelanaCreationSession } | KelanaResult<never> {
@@ -645,7 +677,7 @@ export function createKelanaAiService(
     return { ok: true, data: { docs, session: updated } };
   }
 
-  async function updateBrief(actor: KelanaActor, sessionId: string, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession; changedFields: string[]; planMarkedStale: boolean }>> {
+  async function updateBrief(actor: KelanaActor, sessionId: string, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession; changedFields: string[]; planMarkedStale: boolean; quota?: KelanaAiQuotaSummary }>> {
     const owned = loadOwnedSession(actor, sessionId);
     if ("ok" in owned) return owned;
 
@@ -723,11 +755,14 @@ export function createKelanaAiService(
       if (!usesPrivateGuide && ai.mode === "live") {
         const gen = await ai.generate<{ reply: string }>({
           kind: "studio-ai-chat",
-        ragMetrics: { ...EMPTY_RAG_METRICS },
+          ragMetrics: { ...EMPTY_RAG_METRICS },
           creator: actor.userId,
+          elevated: isElevated(actor),
           format: brief.format.value === "hide-and-seek" ? "hide-and-seek" : "claim-the-city",
           usesPrivateGuide: false,
-          timeLimitMs: 6_000,
+          maxTokens: 450,
+          disableThinking: true,
+          timeLimitMs: 10_000,
           systemPrompt: (retry) =>
             [
               "Kamu adalah Kelana AI, mitra desain game eksplorasi kota. Jawab ringkas dalam Bahasa Indonesia (JSON {\"reply\": string}).",
@@ -784,10 +819,11 @@ export function createKelanaAiService(
       updatedAt: nowIso,
     };
     store.kelanaAi.saveSession(owned.ownerHash, updated);
-    return { ok: true, data: { session: updated, changedFields, planMarkedStale } };
+    const quota = quotaFor(actor);
+    return { ok: true, data: { session: updated, changedFields, planMarkedStale, ...(quota ? { quota } : {}) } };
   }
 
-  async function upsertPlan(actor: KelanaActor, sessionId: string, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession; plan: KelanaDesignPlan }>> {
+  async function upsertPlan(actor: KelanaActor, sessionId: string, body: Record<string, unknown>): Promise<KelanaResult<{ session: KelanaCreationSession; plan: KelanaDesignPlan; quota?: KelanaAiQuotaSummary }>> {
     const owned = loadOwnedSession(actor, sessionId);
     if ("ok" in owned) return owned;
     const limited = checkRateLimit(actor);
@@ -841,9 +877,12 @@ export function createKelanaAiService(
         kind: "studio-ai-chat",
         ragMetrics: { ...EMPTY_RAG_METRICS },
         creator: actor.userId,
+        elevated: isElevated(actor),
         format: targetFormat,
         usesPrivateGuide: false,
-        timeLimitMs: 7_000,
+        maxTokens: 700,
+        disableThinking: true,
+        timeLimitMs: 11_000,
         systemPrompt: (retry) =>
           [
             "Susun judul & ringkasan rencana desain game eksplorasi kota berbahasa Indonesia.",
@@ -934,7 +973,8 @@ export function createKelanaAiService(
       updatedAt: nowIso,
     };
     store.kelanaAi.saveSession(owned.ownerHash, updated);
-    return { ok: true, data: { session: updated, plan } };
+    const quota = quotaFor(actor);
+    return { ok: true, data: { session: updated, plan, ...(quota ? { quota } : {}) } };
   }
 
   function approvePlan(actor: KelanaActor, sessionId: string, body: Record<string, unknown>): KelanaResult<{ session: KelanaCreationSession; plan: KelanaDesignPlan }> {
@@ -1441,39 +1481,82 @@ export function createKelanaAiService(
         const curatedPlaces = job.candidates.filter((c) => c.status === "curated" && c.kind !== "station");
         const curatedStations = job.candidates.filter((c) => c.status === "curated" && c.kind === "station");
 
-        let aiHints = new Map<string, { narrativeHook?: string; prompt?: string; learningExplanation?: string }>();
-        if (!usesPrivateGuide && ai.mode === "live" && curatedPlaces.length > 0 && job.budgetUsed.providerCalls < MAX_PROVIDER_CALLS_PER_JOB) {
+        let aiHints = new Map<string, { narrativeHook?: string; prompt?: string; learningExplanation?: string; choices?: string[] }>();
+        const aiTargetPlaces =
+          plan.format === "hide-and-seek"
+            ? curatedPlaces.filter((_, idx) => idx % 2 === 0)
+            : curatedPlaces;
+        if (!usesPrivateGuide && ai.mode === "live" && aiTargetPlaces.length > 0 && job.budgetUsed.providerCalls < MAX_PROVIDER_CALLS_PER_JOB) {
           job.budgetUsed.providerCalls += 1;
-          const gen = await ai.generate<Array<{ id: string; narrativeHook?: string; prompt?: string; learningExplanation?: string }>>({
+          const gen = await ai.generate<Array<{ id: string; narrativeHook?: string; prompt?: string; learningExplanation?: string; choices?: string[] }>>({
             kind: "studio-ai-chat",
-        ragMetrics: { ...EMPTY_RAG_METRICS },
+            ragMetrics: { ...EMPTY_RAG_METRICS },
             creator: actor.userId,
+            elevated: isElevated(actor),
             format: plan.format,
             usesPrivateGuide: false,
-            timeLimitMs: 8_000,
+            maxTokens: plan.format === "hide-and-seek" ? 900 : 1_800,
+            disableThinking: true,
+            timeLimitMs: 14_000,
             systemPrompt: (retry) =>
-              [
-                "Susun draf kalimat tantangan observasi nyata berbahasa Indonesia untuk setiap kandidat lokasi.",
-                "Kembalikan JSON {\"items\":[{\"id\":\"...\",\"narrativeHook\":\"...\",\"prompt\":\"...\",\"learningExplanation\":\"...\"}]}.",
-                "Hindari trivia hafalan (tahun berdiri, arsitek, definisi). Wajib merujuk pengamatan fisik aman di ruang publik. Jangan mengarang jawaban pasti atau koordinat.",
-                retry ? "Output sebelumnya tidak valid. Cek JSON, Bahasa Indonesia, dan ID kandidat." : "",
-              ].join("\n"),
+              plan.format === "hide-and-seek"
+                ? [
+                    "Susun draf instruksi petunjuk foto ruang publik aman berbahasa Indonesia untuk setiap kandidat lokasi Hide & Seek.",
+                    "Kembalikan JSON {\"items\":[{\"id\":\"...\",\"prompt\":\"...\"}]}.",
+                    "Wajib merujuk sudut/penanda luar ruangan yang aman dari trotoar tanpa memotret wajah warga atau area privat. Jangan mengarang fakta atau koordinat.",
+                    retry ? "Output sebelumnya tidak valid. Cek JSON, Bahasa Indonesia, dan ID kandidat." : "",
+                  ].join("\n")
+                : [
+                    "Susun draf kalimat tantangan observasi nyata berbahasa Indonesia untuk setiap kandidat lokasi.",
+                    "Kembalikan JSON {\"items\":[{\"id\":\"...\",\"narrativeHook\":\"...\",\"prompt\":\"...\",\"learningExplanation\":\"...\",\"choices\":[\"opsi A\",\"opsi B\",\"opsi C\"]}]}. Field choices opsional hanya untuk slot pilihan ganda (3 opsi pengamatan sementara).",
+                    "Hindari trivia hafalan (tahun berdiri, arsitek, definisi). Wajib merujuk pengamatan fisik aman di ruang publik. Jangan mengarang jawaban pasti atau koordinat.",
+                    retry ? "Output sebelumnya tidak valid. Cek JSON, Bahasa Indonesia, dan ID kandidat." : "",
+                  ].join("\n"),
             userMessage: quoteUntrusted({
               title: plan.title,
               audience: session.brief.audience.value,
-              places: curatedPlaces.map((c) => ({ id: c.id, name: c.name, category: c.category, theme: c.themeName })),
+              places: aiTargetPlaces.map((c) => ({
+                id: c.id,
+                name: c.name,
+                category: c.category,
+                theme: c.themeName,
+                ...(plan.format === "claim-the-city"
+                  ? {
+                      slotType:
+                        (job.batchOffset + curatedPlaces.indexOf(c)) % 3 === 0
+                          ? "mcq"
+                          : (job.batchOffset + curatedPlaces.indexOf(c)) % 3 === 1
+                            ? "input"
+                            : "photo",
+                    }
+                  : { slotType: "photo" }),
+              })),
             }),
             decode: (raw, secrets) => {
               if (!isObject(raw) || !Array.isArray(raw.items)) return undefined;
               const allSecrets = [...actor.privateValues, ...secrets];
-              const validIds = new Set(curatedPlaces.map((c) => c.id));
-              const items: Array<{ id: string; narrativeHook?: string; prompt?: string; learningExplanation?: string }> = [];
+              const validIds = new Set(aiTargetPlaces.map((c) => c.id));
+              const items: Array<{ id: string; narrativeHook?: string; prompt?: string; learningExplanation?: string; choices?: string[] }> = [];
               for (const entry of raw.items) {
                 if (!isObject(entry) || typeof entry.id !== "string" || !validIds.has(entry.id)) continue;
                 const prompt = validatePrivateAiText(entry.prompt, allSecrets);
                 const narrativeHook = validatePrivateAiText(entry.narrativeHook, allSecrets);
                 const learningExplanation = validatePrivateAiText(entry.learningExplanation, allSecrets);
-                if (prompt) items.push({ id: entry.id, prompt, narrativeHook, learningExplanation });
+                const choices = Array.isArray(entry.choices)
+                  ? entry.choices
+                      .map((choice) => validatePrivateAiText(choice, allSecrets))
+                      .filter((choice): choice is string => Boolean(choice && choice.length >= 4))
+                      .slice(0, 4)
+                  : undefined;
+                if (prompt) {
+                  items.push({
+                    id: entry.id,
+                    prompt,
+                    narrativeHook,
+                    learningExplanation,
+                    ...(choices && choices.length >= 2 ? { choices } : {}),
+                  });
+                }
               }
               return items.length > 0 ? items : undefined;
             },
@@ -1499,7 +1582,9 @@ export function createKelanaAiService(
             ? "private-guide"
             : job.budgetUsed.providerCalls >= MAX_PROVIDER_CALLS_PER_JOB
               ? "quota"
-              : "unconfigured";
+              : ai.mode !== "live"
+                ? "unconfigured"
+                : undefined;
         }
 
         const operations: KelanaChangeOperation[] = [];
@@ -1688,7 +1773,7 @@ export function createKelanaAiService(
               surveyTasks: cand.surveyTasks,
               payload: { kind: "add_seek_poi", tempId: poiId, poi },
             });
-            const q = buildSeekQuestionDraft(cand, idx);
+            const q = buildSeekQuestionDraft(cand, idx, aiHints.get(cand.id));
             if (q.family === "measuring") q.item.poiId = poiId;
             operations.push({
               opId: qOpId,
@@ -2585,9 +2670,12 @@ export function createKelanaAiService(
         kind: "studio-ai-chat",
         ragMetrics: { ...EMPTY_RAG_METRICS },
         creator: actor.userId,
+        elevated: isElevated(actor),
         format: existing.format,
         usesPrivateGuide: false,
-        timeLimitMs: 7_000,
+        maxTokens: 1_400,
+        disableThinking: true,
+        timeLimitMs: 11_000,
         systemPrompt: (retry) =>
           [
             "Kamu adalah Kelana AI, editor kolaboratif game eksplorasi kota berbahasa Indonesia.",
@@ -3150,7 +3238,7 @@ export function createKelanaAiService(
   async function runReview(
     actor: KelanaActor,
     body: Record<string, unknown>,
-  ): Promise<KelanaResult<{ review: KelanaExperienceReview }>> {
+  ): Promise<KelanaResult<{ review: KelanaExperienceReview; quota?: KelanaAiQuotaSummary }>> {
     const packId = body.packId;
     const version = Number(body.version);
     if (!isId(packId) || !Number.isSafeInteger(version) || version < 1) {
@@ -3180,9 +3268,12 @@ export function createKelanaAiService(
         kind: "studio-ai-chat",
         ragMetrics: { ...EMPTY_RAG_METRICS },
         creator: actor.userId,
+        elevated: isElevated(actor),
         format: draft.format,
         usesPrivateGuide: false,
-        timeLimitMs: 6_000,
+        maxTokens: 400,
+        disableThinking: true,
+        timeLimitMs: 10_000,
         systemPrompt: (retry) =>
           [
             "Berikan satu kalimat komentar tinjauan keselarasan kreatif berbahasa Indonesia yang netral dan tidak memberi skor angka.",
@@ -3229,7 +3320,8 @@ export function createKelanaAiService(
       aiNote,
     });
     store.kelanaAi.saveReview(draft.ownerHash, review);
-    return { ok: true, data: { review } };
+    const quota = quotaFor(actor);
+    return { ok: true, data: { review, ...(quota ? { quota } : {}) } };
   }
 
   function getLatestReview(actor: KelanaActor, packId: string, version: number): KelanaResult<{ review: KelanaExperienceReview | null; currentDraftRevision: number }> {
@@ -3402,6 +3494,7 @@ export function createKelanaAiService(
     pendingTotal: number;
     currentDraftRevision: number;
     aiMode: KelanaAiMode;
+    quota?: KelanaAiQuotaSummary;
   }> {
     const draft = store.loadAuthorizedStudioDraft(actor.cred, packId, version);
     if (!draft) return { ok: false, status: 403, error: "owner-only" };
@@ -3410,6 +3503,7 @@ export function createKelanaAiService(
       .filter((r) => r.ownerHash === ownerHashFor(actor) || r.ownerHash === draft.ownerHash);
     const hydrated = rows.map((r) => hydrateThread(r.thread, draft));
     const pendingTotal = hydrated.reduce((sum, t) => sum + t.pendingProposalCount, 0);
+    const quota = quotaFor(actor);
     return {
       ok: true,
       data: {
@@ -3417,7 +3511,8 @@ export function createKelanaAiService(
         activeThread: hydrated[0] ?? null,
         pendingTotal,
         currentDraftRevision: draft.revision ?? 1,
-        aiMode: ai.mode,
+        aiMode: ai.mode === "live" ? ai.providerMode : "template-fallback",
+        ...(quota ? { quota } : {}),
       },
     };
   }
@@ -3674,6 +3769,7 @@ export function createKelanaAiService(
       try {
         const result = await executeChatPipeline({
           actorId: actor.userId,
+          elevated: isElevated(actor),
           privateValues: actor.privateValues,
           draft,
           thread: historySnapshot,
@@ -3832,6 +3928,7 @@ export function createKelanaAiService(
 
   return {
     listAreaPresets,
+    getQuota,
     listSessions,
     createSession,
     getSession,

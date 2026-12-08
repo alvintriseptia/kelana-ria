@@ -23,12 +23,29 @@ ALLOW_SANDBOX_AUTH_OTP=1
 
 # Opsional: isi jika ingin demo pembayaran Midtrans Sandbox asli
 # KELANA_STAGING_MIDTRANS_SERVER_KEY=SB-Mid-server-...
+
+# Opsional: aktifkan Cloudflare Workers AI asli untuk demo Kelana AI di staging
+# (wajib memakai prefix KELANA_STAGING_ dan ketiga batas kuota harian/konkurensi)
+# KELANA_STAGING_CLOUDFLARE_ACCOUNT_ID=...
+# KELANA_STAGING_CLOUDFLARE_API_TOKEN=...
+# KELANA_STAGING_STUDIO_AI_ENABLED=1
+# KELANA_STAGING_STUDIO_AI_DAILY_ATTEMPTS=64
+# KELANA_STAGING_STUDIO_AI_ACCOUNT_DAILY_ATTEMPTS=16
+# KELANA_STAGING_STUDIO_AI_CONCURRENT_ATTEMPTS=4
+# Opsional: kuota harian lebih tinggi khusus akun admin / OFFICIAL_EDITION_EMAIL saat demo
+# KELANA_STAGING_STUDIO_AI_ADMIN_DAILY_ATTEMPTS=48
+# Opsional: endpoint Overpass/Nominatim non-publik untuk kandidat lokasi peta asli di Flow 04
+# KELANA_STAGING_OVERPASS_API_URL=https://overpass-privat.contoh.invalid/api/interpreter
+# KELANA_STAGING_NOMINATIM_API_URL=https://nominatim-privat.contoh.invalid
 ```
 
 Verifikasi cepat setelah deploy: buka `GET /api/health` dan pastikan respons memuat:
 - `"runtimeMode": "staging"`
 - `"allowSimulatedLocation": true`
 - `"allowStagingMatchFinish": true`
+- `"studioAiMode": "live"` *(bila Cloudflare Workers AI diaktifkan; jangan hanya memeriksa `"aiMode"`, karena `"studioAiMode"` tetap `"template-fallback"` bila `KELANA_STAGING_STUDIO_AI_ENABLED=1` belum disetel)*
+
+> **Catatan demo Kelana AI:** Di Beranda Studio, klik **Buat game dengan AI**. Pastikan lencana mode menampilkan **`AI Langsung`** dan lencana kuota menampilkan sisa aksi harian (`Sisa X/Y AI hari ini`). Bila terjadi batas waktu atau kuota habis, lencana menampilkan alasan fallback yang spesifik (`Templat · AI Batas Waktu`, `Templat · Kuota AI Harian Habis`, atau `Mode Lokal · Panduan Privat` saat melampirkan panduan pribadi). Tanpa `KELANA_STAGING_OVERPASS_API_URL` non-publik, penemuan lokasi Flow 04 memakai titik cadangan lokal berlabel.
 
 ## 2. Persiapan Perangkat / Browser
 

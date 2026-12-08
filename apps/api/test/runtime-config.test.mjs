@@ -142,6 +142,16 @@ test("hosted Studio AI requires explicit approval settings and staging caps stay
   assert.throws(() => readRuntimeConfig({ ...stagingEnv, STUDIO_AI_DAILY_ATTEMPTS: "5" }), /STUDIO_AI_DAILY_ATTEMPTS/);
   const scoped = Object.fromEntries(Object.entries(settings).map(([key, value]) => ["KELANA_STAGING_" + key, value]));
   assert.equal(readRuntimeConfig({ ...stagingEnv, ...scoped }).providerEnv.STUDIO_AI_DAILY_ATTEMPTS, "5");
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, ...scoped, CLOUDFLARE_AI_DISABLE_THINKING: "1" }), /CLOUDFLARE_AI_DISABLE_THINKING/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, ...scoped, STUDIO_AI_ADMIN_DAILY_ATTEMPTS: "50" }), /STUDIO_AI_ADMIN_DAILY_ATTEMPTS/);
+  assert.throws(() => readRuntimeConfig({ ...stagingEnv, ...scoped, KELANA_STAGING_CLOUDFLARE_AI_DISABLE_THINKING: "maybe" }), /CLOUDFLARE_AI_DISABLE_THINKING/);
+  const scopedOptional = readRuntimeConfig({
+    ...stagingEnv, ...scoped,
+    KELANA_STAGING_CLOUDFLARE_AI_DISABLE_THINKING: "1",
+    KELANA_STAGING_STUDIO_AI_ADMIN_DAILY_ATTEMPTS: "25",
+  }).providerEnv;
+  assert.equal(scopedOptional.CLOUDFLARE_AI_DISABLE_THINKING, "1");
+  assert.equal(scopedOptional.STUDIO_AI_ADMIN_DAILY_ATTEMPTS, "25");
 
   const app = (enabled) => listen({
     runtimeMode: "staging", databasePath: ":memory:",

@@ -6,6 +6,7 @@ import type {
   ClaimChallengePrimitive,
   HideSeekQuestionFamily,
   KelanaAiMode,
+  KelanaAiQuotaSummary,
   KelanaApplyHistorySummary,
   KelanaChangeOperation,
   KelanaChangeSet,
@@ -23,7 +24,7 @@ import type {
   StudioResolvedPinpoint,
 } from "@kelana-ria/contracts";
 import { isClaimStudioPack, type StudioLibraryRecord, type StudioStep } from "./studio-types";
-import { KelanaApiError, kelanaApi, kelanaModeLabel, streamKelanaChatRun } from "./studio-kelana-api";
+import { KelanaApiError, kelanaApi, kelanaModeLabel, kelanaQuotaLabel, streamKelanaChatRun } from "./studio-kelana-api";
 import { StudioKelanaReviewPanel } from "./studio-kelana-review";
 
 export type StudioAssistantMode = "chat" | "review";
@@ -324,9 +325,19 @@ export function createKelanaSidebarState(packId: string, version: number, defaul
   const applyHistory = signal<KelanaApplyHistorySummary[]>([]);
   const linkedSession = signal<KelanaCreationSession | null>(null);
   const aiMode = signal<KelanaAiMode>("template-fallback");
+  const quota = signal<KelanaAiQuotaSummary | null>(null);
   const loaded = signal(false);
 
   let stopStream: (() => void) | null = null;
+
+  async function refreshQuota() {
+    if (lifetime.signal.aborted) return;
+    const res = await kelanaApi.getUsage({ signal: lifetime.signal }).catch(() => null);
+    if (res && !lifetime.signal.aborted) {
+      aiMode.value = res.aiMode;
+      quota.value = res.quota ?? null;
+    }
+  }
 
   function syncDerived() {
     const thr = activeThread.value;
@@ -384,6 +395,7 @@ export function createKelanaSidebarState(packId: string, version: number, defaul
         activeThread.value = run.thread;
         updateThreadSummary(run.thread);
       }
+      void refreshQuota();
       return;
     }
     const afterSeq = run.events.length ? run.events[run.events.length - 1].seq : 0;
@@ -411,6 +423,7 @@ export function createKelanaSidebarState(packId: string, version: number, defaul
           if (!updatedRun.thread) {
             void selectThread(updatedRun.threadId);
           }
+          void refreshQuota();
         }
       },
       () => onError?.("Koneksi pembaruan sempat terputus; memulihkan status…"),
@@ -426,6 +439,7 @@ export function createKelanaSidebarState(packId: string, version: number, defaul
     if (lifetime.signal.aborted) return;
     threads.value = thrRes.threads;
     aiMode.value = thrRes.aiMode;
+    if (thrRes.quota) quota.value = thrRes.quota;
     if (ctxRes) {
       linkedSession.value = ctxRes.session ?? null;
       applyHistory.value = ctxRes.applyHistory;
@@ -497,8 +511,10 @@ export function createKelanaSidebarState(packId: string, version: number, defaul
     applyHistory,
     linkedSession,
     aiMode,
+    quota,
     loaded,
     refresh,
+    refreshQuota,
     selectThread,
     updateThreadSummary,
     patchChangesetInActive,
@@ -580,6 +596,7 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
   const [actionsOpen, setActionsOpen] = useState(false);
   const [busyOp, setBusyOp] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [staleInfo, setStaleInfo] = useState<{ current?: number; retryPrompt?: string; retryAction?: KelanaEditAction } | null>(null);
@@ -588,12 +605,18 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
   const threadLogRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const lastPrefillNonceRef = useRef<number>(0);
+  const sendAbortRef = useRef<AbortController | null>(null);
 
   const isRunning = sending || activeRun?.status === "running";
   const effectiveScope: KelanaChatScope = activeThread ? activeThread.scope : draftScope;
   const effectiveTargetIds = activeThread ? activeThread.targetIds : draftTargetIds;
   const lockedDeleted = Boolean(activeThread?.targetsMissing);
   const canSend = editable && !lockedDeleted && !isRunning;
+
+  useEffect(() => () => {
+    sendAbortRef.current?.abort();
+    sendAbortRef.current = null;
+  }, []);
 
   // Apply external prefill requests (inline triggers: Sempurnakan, Edit batch, Perbaiki temuan, Minta ide)
   useEffect(() => {
@@ -629,7 +652,7 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
     if (el && mode === "chat") {
       el.scrollTop = el.scrollHeight;
     }
-  }, [lastMsgCount, lastRunSeq, mode]);
+  }, [lastMsgCount, lastRunSeq, pendingUserText, mode]);
 
   const startFreshThread = (scope: KelanaChatScope, targetIds: string[], prefillPrompt = "", action: KelanaEditAction = "custom") => {
     state.clearActiveThreadForNewDraft();
@@ -666,29 +689,37 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
     if (!text && act === "custom" && !idea?.mode) return;
     if (text.length > MAX_MESSAGE_CHARS) return;
 
+    sendAbortRef.current?.abort();
+    const controller = new AbortController();
+    sendAbortRef.current = controller;
     setSending(true);
+    setPendingUserText(text || QUICK_EDIT_ACTIONS.find((a) => a.id === act)?.label || "Permintaan Kelana AI");
     setError("");
     setNotice("");
     setStaleInfo(null);
     try {
       const flushed = await onFlushDirty();
+      if (controller.signal.aborted) return;
       if (!flushed) {
         setError("Simpan atau perbaiki perubahan editor terlebih dahulu sebelum mengirim.");
         return;
       }
       const latestRecord = recordSignal.value ?? record;
       const rev = latestRecord.revision ?? 1;
-      const res = await kelanaApi.sendChatMessage({
-        packId: latestRecord.packId,
-        version: latestRecord.version,
-        ...(activeThread ? { threadId: activeThread.threadId } : { scope: draftScope, targetIds: draftTargetIds }),
-        ...(fromFindingId && !activeThread ? { fromFindingId } : {}),
-        message: text,
-        action: act,
-        step,
-        expectedRevision: rev,
-        ...(idea ? { idea } : {}),
-      });
+      const res = await kelanaApi.sendChatMessage(
+        {
+          packId: latestRecord.packId,
+          version: latestRecord.version,
+          ...(activeThread ? { threadId: activeThread.threadId } : { scope: draftScope, targetIds: draftTargetIds }),
+          ...(fromFindingId && !activeThread ? { fromFindingId } : {}),
+          message: text,
+          action: act,
+          step,
+          expectedRevision: rev,
+          ...(idea ? { idea } : {}),
+        },
+        { signal: controller.signal },
+      );
       state.activeThread.value = res.thread;
       state.updateThreadSummary(res.thread);
       state.subscribeRun(res.run, (msg) => setNotice(msg));
@@ -696,6 +727,10 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
       setSelectedAction("custom");
       setActionsOpen(false);
     } catch (err) {
+      if (err instanceof KelanaApiError && err.code === "request-cancelled") {
+        setNotice("Pengiriman dibatalkan.");
+        return;
+      }
       if (err instanceof KelanaApiError && err.code === "stale-revision") {
         setStaleInfo({
           current: typeof err.extra.currentRevision === "number" ? err.extra.currentRevision : undefined,
@@ -705,11 +740,19 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
       }
       setError(err instanceof Error ? err.message : "Gagal mengirim pesan ke Kelana AI.");
     } finally {
+      if (sendAbortRef.current === controller) sendAbortRef.current = null;
+      setPendingUserText(null);
       setSending(false);
     }
   };
 
   const handleCancelRun = async () => {
+    if (sendAbortRef.current) {
+      sendAbortRef.current.abort();
+      sendAbortRef.current = null;
+      setNotice("Membatalkan pengiriman…");
+      return;
+    }
     const runId = activeRun?.runId ?? activeThread?.activeRunId;
     if (!runId) return;
     try {
@@ -1277,6 +1320,22 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
         </div>
       )}
 
+      {(() => {
+        const qInfo = kelanaQuotaLabel(state.quota.value);
+        if (!qInfo) return null;
+        return (
+          <div
+            class="kai-chat-quota-row"
+            data-testid="kelana-chat-quota"
+            data-exhausted={qInfo.exhausted ? "true" : "false"}
+            title={qInfo.title}
+          >
+            <span>{qInfo.text}</span>
+            <span>{kelanaModeLabel(state.aiMode.value)}</span>
+          </div>
+        );
+      })()}
+
       {!editable && (
         <div class="kai-readonly-strip" role="note">
           Hanya-baca · riwayat chat &amp; tinjauan tetap bisa dilihat.
@@ -1301,6 +1360,9 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
             record={record}
             editable={editable}
             compact
+            onQuotaUpdate={(nextQuota) => {
+              state.quota.value = nextQuota;
+            }}
             onJump={(target) => onJump(target)}
             onProposeImprovement={(req) => {
               state.mode.value = "chat";
@@ -1317,8 +1379,8 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
         </div>
       ) : (
         <>
-          <div class="studio-ai-content" ref={threadLogRef} aria-label="Percakapan Kelana AI">
-            {!activeThread || activeThread.messages.length === 0 ? (
+          <div class="studio-ai-content" ref={threadLogRef} aria-label="Percakapan Kelana AI" aria-busy={isRunning ? "true" : undefined}>
+            {(!activeThread || activeThread.messages.length === 0) && !(sending && pendingUserText) ? (
               <div class="kai-starter-box" data-testid="kelana-chat-starter">
                 <div class="kai-starter-head">
                   <span class="kai-scope-tag" data-scope={effectiveScope}>
@@ -1384,7 +1446,7 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
               </div>
             ) : (
               <div class="studio-ai-thread">
-                {activeThread.messages.map((msg) => (
+                {(activeThread?.messages ?? []).map((msg) => (
                   <div key={msg.messageId} class="kai-msg" data-chat-turn={msg.role}>
                     {msg.role === "user" ? (
                       <div class="kai-bubble-user">
@@ -1434,7 +1496,7 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
                                 </span>
                                 {msg.mode && (
                                   <span class="kai-mode-mini">
-                                    {msg.mode === "live" ? "AI Langsung" : "Simulasi"}
+                                    {kelanaModeLabel(msg.mode, msg.fallbackReason)}
                                   </span>
                                 )}
                               </summary>
@@ -1742,6 +1804,21 @@ export function StudioKelanaSidebar(props: StudioKelanaSidebarProps): JSX.Elemen
                     )}
                   </div>
                 ))}
+                {sending && pendingUserText && (
+                  <>
+                    <div class="kai-msg" data-chat-turn="user" data-testid="kelana-chat-optimistic-user">
+                      <div class="kai-bubble-user" style="opacity:0.8;">
+                        <p>{pendingUserText}</p>
+                      </div>
+                    </div>
+                    <div class="kai-msg" data-chat-turn="assistant" role="status" aria-live="polite" data-testid="kelana-chat-sending">
+                      <div class="kai-bubble-ai kai-bubble-sending">
+                        <span class="kai-spinner" aria-hidden="true" />
+                        <span>Menyimpan draf &amp; memulai proses…</span>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </div>

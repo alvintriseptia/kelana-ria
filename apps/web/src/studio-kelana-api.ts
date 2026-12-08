@@ -3,6 +3,7 @@ import type {
   GeoCoordinate,
   HideSeekQuestionFamily,
   KelanaAiMode,
+  KelanaAiQuotaSummary,
   KelanaApplyHistorySummary,
   KelanaAreaPreset,
   KelanaChangeSet,
@@ -27,6 +28,7 @@ import type {
 import type { StudioLibraryRecord, StudioValidationState } from "./studio-types";
 
 const BASE = "/api/rulebooks/studio/kelana";
+const DEFAULT_REQUEST_TIMEOUT_MS = 28_000;
 
 export const KELANA_MAX_FILE_BYTES = 2 * 1024 * 1024;
 export const KELANA_MAX_GUIDE_CHARS = 50_000;
@@ -50,6 +52,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   "owner-only": "Kamu tidak memiliki akses ke sesi atau draf ini.",
   "community-owner-only": "Hanya pemilik komunitas yang dapat membuat draf komunitas baru.",
   "rate-limited": "Terlalu banyak permintaan dalam satu menit. Tunggu sebentar lalu coba lagi.",
+  "request-timeout": "Permintaan melebihi batas waktu. Periksa koneksi lalu coba lagi.",
+  "request-cancelled": "Permintaan dibatalkan.",
   "session-limit": "Batas sesi tersimpan tercapai. Hapus salah satu sesi lama terlebih dahulu.",
   "document-limit": "Maksimal 5 panduan per sesi. Hapus satu panduan untuk menambah baru.",
   "document-too-large": "Panduan melebihi batas 2 MiB atau 50.000 karakter.",
@@ -81,14 +85,52 @@ export function kelanaErrorText(code: string, fallback?: string): string {
   return fallback || ERROR_MESSAGES[code] || "Permintaan Kelana AI belum berhasil diproses. Coba lagi atau lanjutkan secara manual.";
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+export type KelanaRequestOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+};
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit & { timeoutMs?: number },
+): Promise<T> {
   const headers: Record<string, string> = {};
   if (init?.body) headers["Content-Type"] = "application/json";
-  const response = await fetch(`${BASE}${path}`, {
-    credentials: "same-origin",
-    ...init,
-    headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
-  });
+  const timeoutMs = init?.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const externalSignal = init?.signal;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new KelanaApiError(0, "request-cancelled", ERROR_MESSAGES["request-cancelled"]);
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, Math.max(1_000, timeoutMs));
+  let response: Response;
+  try {
+    response = await fetch(`${BASE}${path}`, {
+      credentials: "same-origin",
+      ...init,
+      signal: controller.signal,
+      headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
+    });
+  } catch (err) {
+    if (timedOut) {
+      throw new KelanaApiError(408, "request-timeout", ERROR_MESSAGES["request-timeout"]);
+    }
+    if (externalSignal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+      throw new KelanaApiError(0, "request-cancelled", ERROR_MESSAGES["request-cancelled"]);
+    }
+    throw new KelanaApiError(0, "network-error", "Koneksi ke server terputus. Coba lagi sebentar.");
+  } finally {
+    window.clearTimeout(timer);
+    externalSignal?.removeEventListener("abort", onExternalAbort);
+  }
   let payload: Record<string, unknown> = {};
   try {
     payload = (await response.json()) as Record<string, unknown>;
@@ -117,45 +159,94 @@ export function kelanaModeLabel(mode: KelanaAiMode, fallbackReason?: string): st
   if (mode === "live") return "AI Langsung";
   if (mode === "recorded-rehearsal") return "Rekaman Uji";
   if (fallbackReason === "private-guide") return "Mode Lokal · Panduan Privat";
-  if (fallbackReason === "quota" || fallbackReason === "busy") return "Templat (Batas AI Terpakai)";
+  if (fallbackReason === "quota") return "Templat · Kuota AI Harian Habis";
+  if (fallbackReason === "busy") return "Templat · AI Sedang Sibuk";
+  if (fallbackReason === "budget-unavailable") return "Templat · Batas AI Gangguan";
+  if (fallbackReason === "timeout") return "Templat · AI Batas Waktu";
+  if (fallbackReason === "http-error" || fallbackReason === "network-error") return "Templat · Penyedia Gangguan";
+  if (fallbackReason === "invalid-output") return "Templat · Output Ditolak";
+  if (fallbackReason === "context-too-large") return "Templat · Konteks Terlalu Besar";
   return "Mode Simulasi · Templat";
 }
 
-export const kelanaApi = {
-  listSessions: () =>
-    requestJson<{ ok: true; sessions: KelanaCreationSessionSummary[]; presets: KelanaAreaPreset[]; aiMode: KelanaAiMode }>("/sessions"),
+export function formatQuotaResetWib(resetsAtUtc: string): string {
+  const ms = Date.parse(resetsAtUtc);
+  if (!Number.isFinite(ms)) return "00:00 UTC";
+  const wib = new Date(ms + 7 * 60 * 60 * 1000);
+  const hh = String(wib.getUTCHours()).padStart(2, "0");
+  const mm = String(wib.getUTCMinutes()).padStart(2, "0");
+  return `${hh}:${mm} WIB`;
+}
 
-  createSession: (input: {
-    prompt: string;
-    areaLabel?: string;
-    areaPresetId?: string;
-    boundaryPolygon?: GeoCoordinate[];
-    startHint?: GeoCoordinate;
-    format?: KelanaFormatChoice;
-    communitySlug?: string;
-    guideTitle?: string;
-    guideText?: string;
-    fileName?: string;
-    mimeType?: string;
-    fileBase64?: string;
-  }) =>
-    requestJson<{ ok: true; session: KelanaCreationSession }>("/sessions", {
-      method: "POST",
-      body: JSON.stringify(input),
+export function kelanaQuotaLabel(quota?: KelanaAiQuotaSummary | null): { text: string; title: string; exhausted: boolean } | null {
+  if (!quota || quota.mode === "template-fallback") return null;
+  const reset = formatQuotaResetWib(quota.resetsAtUtc);
+  const exhausted = quota.accountRemaining <= 0;
+  const text = exhausted
+    ? `Kuota AI habis · Reset ${reset}`
+    : `Sisa ${quota.accountRemaining}/${quota.accountLimit} AI hari ini`;
+  const tierNote = quota.isElevatedTier ? " (kuota admin/demo)" : "";
+  const title = `Terpakai akun: ${quota.accountUsed}/${quota.accountLimit}${tierNote} · Global harian: ${quota.dailyUsed}/${quota.dailyLimit} · Reset ${reset} (00:00 UTC)`;
+  return { text, title, exhausted };
+}
+
+export const kelanaApi = {
+  getUsage: (opts?: KelanaRequestOptions) =>
+    requestJson<{ ok: true; aiMode: KelanaAiMode; quota?: KelanaAiQuotaSummary }>("/usage", {
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
     }),
 
-  getSession: (sessionId: string) =>
+  listSessions: (opts?: KelanaRequestOptions) =>
+    requestJson<{
+      ok: true;
+      sessions: KelanaCreationSessionSummary[];
+      presets: KelanaAreaPreset[];
+      aiMode: KelanaAiMode;
+      quota?: KelanaAiQuotaSummary;
+    }>("/sessions", { signal: opts?.signal, timeoutMs: opts?.timeoutMs }),
+
+  createSession: (
+    input: {
+      prompt: string;
+      areaLabel?: string;
+      areaPresetId?: string;
+      boundaryPolygon?: GeoCoordinate[];
+      startHint?: GeoCoordinate;
+      format?: KelanaFormatChoice;
+      communitySlug?: string;
+      guideTitle?: string;
+      guideText?: string;
+      fileName?: string;
+      mimeType?: string;
+      fileBase64?: string;
+    },
+    opts?: KelanaRequestOptions,
+  ) =>
+    requestJson<{ ok: true; session: KelanaCreationSession; quota?: KelanaAiQuotaSummary }>("/sessions", {
+      method: "POST",
+      body: JSON.stringify(input),
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
+    }),
+
+  getSession: (sessionId: string, opts?: KelanaRequestOptions) =>
     requestJson<{ ok: true; session: KelanaCreationSession; activeJob?: KelanaGenerationJob; jobs: KelanaGenerationJob[] }>(
       `/sessions/${encodeURIComponent(sessionId)}`,
+      { signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
   deleteSession: (sessionId: string) =>
     requestJson<{ ok: true; deleted: true }>(`/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" }),
 
-  attachGuide: (sessionId: string, body: { title: string; text?: string; fileName?: string; mimeType?: string; fileBase64?: string }) =>
+  attachGuide: (
+    sessionId: string,
+    body: { title: string; text?: string; fileName?: string; mimeType?: string; fileBase64?: string },
+    opts?: KelanaRequestOptions,
+  ) =>
     requestJson<{ ok: true; doc: StudioKnowledgeDocSummary; docs: StudioKnowledgeDocSummary[]; session: KelanaCreationSession }>(
       `/sessions/${encodeURIComponent(sessionId)}/guides`,
-      { method: "POST", body: JSON.stringify(body) },
+      { method: "POST", body: JSON.stringify(body), signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
   removeGuide: (sessionId: string, docId: string) =>
@@ -164,38 +255,62 @@ export const kelanaApi = {
       { method: "DELETE" },
     ),
 
-  updateBrief: (sessionId: string, body: { message?: string; briefPatch?: Record<string, unknown> }) =>
-    requestJson<{ ok: true; session: KelanaCreationSession; changedFields: string[]; planMarkedStale: boolean }>(
-      `/sessions/${encodeURIComponent(sessionId)}/brief`,
-      { method: "POST", body: JSON.stringify(body) },
-    ),
+  updateBrief: (
+    sessionId: string,
+    body: { message?: string; briefPatch?: Record<string, unknown> },
+    opts?: KelanaRequestOptions,
+  ) =>
+    requestJson<{
+      ok: true;
+      session: KelanaCreationSession;
+      changedFields: string[];
+      planMarkedStale: boolean;
+      quota?: KelanaAiQuotaSummary;
+    }>(`/sessions/${encodeURIComponent(sessionId)}/brief`, {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
+    }),
 
-  upsertPlan: (sessionId: string, body: { instruction?: string; planPatch?: Record<string, unknown> }) =>
-    requestJson<{ ok: true; session: KelanaCreationSession; plan: KelanaDesignPlan }>(
+  upsertPlan: (
+    sessionId: string,
+    body: { instruction?: string; planPatch?: Record<string, unknown> },
+    opts?: KelanaRequestOptions,
+  ) =>
+    requestJson<{ ok: true; session: KelanaCreationSession; plan: KelanaDesignPlan; quota?: KelanaAiQuotaSummary }>(
       `/sessions/${encodeURIComponent(sessionId)}/plan`,
-      { method: "POST", body: JSON.stringify(body) },
+      { method: "POST", body: JSON.stringify(body), signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
-  approvePlan: (sessionId: string, planVersion: number) =>
+  approvePlan: (sessionId: string, planVersion: number, opts?: KelanaRequestOptions) =>
     requestJson<{ ok: true; session: KelanaCreationSession; plan: KelanaDesignPlan }>(
       `/sessions/${encodeURIComponent(sessionId)}/plan/approve`,
-      { method: "POST", body: JSON.stringify({ planVersion }) },
+      { method: "POST", body: JSON.stringify({ planVersion }), signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
-  startGeneration: (sessionId: string, body: { extend?: boolean; batchLimit?: number } = {}) =>
+  startGeneration: (sessionId: string, body: { extend?: boolean; batchLimit?: number } = {}, opts?: KelanaRequestOptions) =>
     requestJson<{ ok: true; job: KelanaGenerationJob; session: KelanaCreationSession }>(
       `/sessions/${encodeURIComponent(sessionId)}/generate`,
-      { method: "POST", body: JSON.stringify(body) },
+      { method: "POST", body: JSON.stringify(body), signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
   getJob: (jobId: string) =>
     requestJson<{ ok: true; job: KelanaGenerationJob }>(`/jobs/${encodeURIComponent(jobId)}`),
 
-  cancelJob: (jobId: string) =>
-    requestJson<{ ok: true; job: KelanaGenerationJob }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" }),
+  cancelJob: (jobId: string, opts?: KelanaRequestOptions) =>
+    requestJson<{ ok: true; job: KelanaGenerationJob }>(`/jobs/${encodeURIComponent(jobId)}/cancel`, {
+      method: "POST",
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
+    }),
 
-  retryJob: (jobId: string) =>
-    requestJson<{ ok: true; job: KelanaGenerationJob }>(`/jobs/${encodeURIComponent(jobId)}/retry`, { method: "POST" }),
+  retryJob: (jobId: string, opts?: KelanaRequestOptions) =>
+    requestJson<{ ok: true; job: KelanaGenerationJob }>(`/jobs/${encodeURIComponent(jobId)}/retry`, {
+      method: "POST",
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
+    }),
 
   applyJob: (jobId: string, body: { selectedOpIds: string[]; title?: string; expectedRevision?: number; idempotencyKey: string }) =>
     requestJson<{
@@ -275,6 +390,7 @@ export const kelanaApi = {
       pendingTotal: number;
       currentDraftRevision: number;
       aiMode: KelanaAiMode;
+      quota?: KelanaAiQuotaSummary;
     }>(`/chat/threads?packId=${encodeURIComponent(packId)}&version=${version}`),
 
   getChatThread: (threadId: string) =>
@@ -285,29 +401,34 @@ export const kelanaApi = {
       method: "DELETE",
     }),
 
-  sendChatMessage: (body: {
-    packId: string;
-    version: number;
-    threadId?: string;
-    scope?: KelanaChatScope;
-    targetIds?: string[];
-    fromFindingId?: string;
-    message: string;
-    action?: KelanaEditAction;
-    step?: 1 | 2 | 3 | 4;
-    expectedRevision?: number;
-    idea?: {
-      mode?: boolean;
-      pattern?: StudioObservationPattern;
-      primitive?: ClaimChallengePrimitive["primitive"];
-      targetFamily?: Extract<HideSeekQuestionFamily, "photo" | "matching" | "measuring" | "tentacles">;
-      targetKey?: string;
-      count?: number;
-    };
-  }) =>
+  sendChatMessage: (
+    body: {
+      packId: string;
+      version: number;
+      threadId?: string;
+      scope?: KelanaChatScope;
+      targetIds?: string[];
+      fromFindingId?: string;
+      message: string;
+      action?: KelanaEditAction;
+      step?: 1 | 2 | 3 | 4;
+      expectedRevision?: number;
+      idea?: {
+        mode?: boolean;
+        pattern?: StudioObservationPattern;
+        primitive?: ClaimChallengePrimitive["primitive"];
+        targetFamily?: Extract<HideSeekQuestionFamily, "photo" | "matching" | "measuring" | "tentacles">;
+        targetKey?: string;
+        count?: number;
+      };
+    },
+    opts?: KelanaRequestOptions,
+  ) =>
     requestJson<{ ok: true; thread: KelanaChatThread; run: KelanaChatRun }>("/chat/messages", {
       method: "POST",
       body: JSON.stringify(body),
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
     }),
 
   getChatRun: (runId: string) =>
@@ -332,15 +453,18 @@ export const kelanaApi = {
       body: JSON.stringify(body),
     }),
 
-  getReview: (packId: string, version: number) =>
+  getReview: (packId: string, version: number, opts?: KelanaRequestOptions) =>
     requestJson<{ ok: true; review: KelanaExperienceReview | null; currentDraftRevision: number }>(
       `/review?packId=${encodeURIComponent(packId)}&version=${version}`,
+      { signal: opts?.signal, timeoutMs: opts?.timeoutMs },
     ),
 
-  runReview: (body: { packId: string; version: number; findingIds?: string[] }) =>
-    requestJson<{ ok: true; review: KelanaExperienceReview }>("/review", {
+  runReview: (body: { packId: string; version: number; findingIds?: string[] }, opts?: KelanaRequestOptions) =>
+    requestJson<{ ok: true; review: KelanaExperienceReview; quota?: KelanaAiQuotaSummary }>("/review", {
       method: "POST",
       body: JSON.stringify(body),
+      signal: opts?.signal,
+      timeoutMs: opts?.timeoutMs,
     }),
 
   updateFinding: (reviewId: string, findingId: string, state: KelanaReviewFindingState) =>

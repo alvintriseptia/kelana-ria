@@ -67,7 +67,7 @@ export function createOpsMetrics(token: string, databasePath: string) {
     const isStudioAi =
       path === "/api/rulebooks/studio/ai-suggest" ||
       path === "/api/rulebooks/studio/ai-chat" ||
-      path.startsWith("/api/rulebooks/studio/kelana/chat");
+      path.startsWith("/api/rulebooks/studio/kelana/");
     response.once("finish", () => {
       if (streamResponses.has(response)) return;
       const { statusCode } = response;
@@ -95,7 +95,7 @@ export function createOpsMetrics(token: string, databasePath: string) {
     response.once("close", () => { stream.active--; });
   }
 
-  function snapshot(mapBudget?: MapBudget) {
+  function snapshot(mapBudget?: MapBudget, getStudioAiUsage?: () => unknown) {
     const now = performance.now();
     if (!lastStorageSample || now - lastSampleAt >= sampleIntervalMs) {
       lastStorageSample = sampleStorage(databasePath);
@@ -107,22 +107,33 @@ export function createOpsMetrics(token: string, databasePath: string) {
     } catch (error) {
       sqliteError(error);
     }
+    let studioAi: unknown = null;
+    try {
+      if (getStudioAiUsage) studioAi = getStudioAiUsage() ?? null;
+    } catch (error) {
+      sqliteError(error);
+    }
     const { rss, heapUsed } = process.memoryUsage();
     return {
       version: 1,
       uptimeSeconds: Math.floor((now - startedAt) / 1000),
       process: { rssBytes: rss, heapUsedBytes: heapUsed },
       storage: lastStorageSample,
-      http, streams, counters, map,
+      http, streams, counters, map, studioAi,
     };
   }
 
-  function handle(request: IncomingMessage, response: ServerResponse, mapBudget?: MapBudget) {
+  function handle(
+    request: IncomingMessage,
+    response: ServerResponse,
+    mapBudget?: MapBudget,
+    getStudioAiUsage?: () => unknown,
+  ) {
     const authorized = request.method === "GET" && request.headers.authorization &&
       timingSafeEqual(expected, digest(request.headers.authorization));
     const headers = { "Cache-Control": "no-store" };
     if (!authorized) return json(response, 404, { error: "not-found" }, headers);
-    return json(response, 200, snapshot(mapBudget), headers);
+    return json(response, 200, snapshot(mapBudget, getStudioAiUsage), headers);
   }
 
   return { count, sqliteError, trackResponse, trackStream, handle };

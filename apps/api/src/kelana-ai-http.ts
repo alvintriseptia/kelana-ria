@@ -71,6 +71,7 @@ export function createKelanaAiHttpHandler(deps: KelanaHttpDeps) {
       cred: signedIn.cred,
       displayName: signedIn.user.displayName,
       email: signedIn.user.email,
+      isAdmin: signedIn.user.role === "admin",
       isOfficialManager: Boolean(signedIn.user.isOfficialManager),
       privateValues: privateValuesFor(request, signedIn.user),
     };
@@ -90,6 +91,12 @@ export function createKelanaAiHttpHandler(deps: KelanaHttpDeps) {
     // GET /presets
     if (method === "GET" && sub === "/presets") {
       json(response, 200, { ok: true, presets: service.listAreaPresets() }, PRIVATE_HEADERS);
+      return true;
+    }
+
+    // GET /usage
+    if (method === "GET" && sub === "/usage") {
+      sendResult(response, service.getQuota(actor));
       return true;
     }
 

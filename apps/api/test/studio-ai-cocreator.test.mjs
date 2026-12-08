@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { createSoloServer, createStudioAiCoCreator, studioAiOptionsFromEnv } from "../dist/index.js";
+import { createSoloServer, createStudioAiCoCreator, parseWorkersAiUsage, studioAiOptionsFromEnv } from "../dist/index.js";
 import { createStudioAiBudget } from "../dist/studio-ai-budget.js";
 import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
@@ -450,4 +450,127 @@ test("fallback health and actual Studio submission keep generated Claim and phot
     assert.ok(rejected.body.validation.errors.some(issue => issue.code === issueCode));
     assert.ok(rejected.body.validation.errors.some(issue => issue.code === "unedited-ai-verification-notes"));
   }
+});
+
+test("parseWorkersAiUsage handles Cloudflare and OpenAI envelopes and ignores malformed data", () => {
+  assert.deepEqual(
+    parseWorkersAiUsage({ result: { usage: { prompt_tokens: 120, completion_tokens: 45, total_tokens: 165 } } }),
+    { promptTokens: 120, completionTokens: 45, totalTokens: 165 },
+  );
+  assert.deepEqual(
+    parseWorkersAiUsage({ usage: { prompt_tokens: 50, completion_tokens: 25 } }),
+    { promptTokens: 50, completionTokens: 25, totalTokens: 75 },
+  );
+  assert.equal(parseWorkersAiUsage({ result: { response: "ok" } }), undefined);
+  assert.equal(parseWorkersAiUsage({ usage: { prompt_tokens: -5, completion_tokens: "bad" } }), undefined);
+  assert.equal(parseWorkersAiUsage(null), undefined);
+});
+
+test("budget migrates legacy SQLite tables additively, tracks per-account vs aggregate tokens, and enforces elevated tier", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE studio_ai_attempts (
+        id INTEGER PRIMARY KEY,
+        account_key TEXT NOT NULL,
+        started_at INTEGER NOT NULL,
+        lease_until INTEGER NOT NULL
+      );
+    `);
+    const budget = createStudioAiBudget(db);
+    const cols = new Set(db.prepare("PRAGMA table_info(studio_ai_attempts)").all().map(r => r.name));
+    assert.ok(cols.has("prompt_tokens") && cols.has("completion_tokens") && cols.has("outcome"));
+
+    const limits = { dailyAttempts: 10, accountDailyAttempts: 1, concurrentAttempts: 2, adminAccountDailyAttempts: 3 };
+    const rAlice = budget.reserve("alice", time, limits);
+    assert.equal(rAlice.ok, true);
+    rAlice.finish({ outcome: "accepted", promptTokens: 200, completionTokens: 80 });
+    assert.deepEqual(budget.reserve("alice", time + 1000, limits), { ok: false, reason: "quota" });
+
+    // Elevated admin gets adminAccountDailyAttempts = 3
+    for (let i = 0; i < 3; i++) {
+      const rAdmin = budget.reserve("admin-user", time + (i + 2) * 1000, limits, { elevated: true });
+      assert.equal(rAdmin.ok, true);
+      rAdmin.finish({ outcome: "accepted", promptTokens: 100, completionTokens: 50 });
+    }
+    assert.deepEqual(budget.reserve("admin-user", time + 10_000, limits, { elevated: true }), { ok: false, reason: "quota" });
+
+    const aliceSummary = budget.summary("alice", time + 10_000, limits);
+    assert.equal(aliceSummary.accountUsed, 1);
+    assert.equal(aliceSummary.accountLimit, 1);
+    assert.equal(aliceSummary.isElevatedTier, false);
+    assert.deepEqual(aliceSummary.tokensToday, { prompt: 200, completion: 80, total: 280 });
+
+    const adminSummary = budget.summary("admin-user", time + 10_000, limits, { elevated: true });
+    assert.equal(adminSummary.accountUsed, 3);
+    assert.equal(adminSummary.accountLimit, 3);
+    assert.equal(adminSummary.isElevatedTier, true);
+    assert.deepEqual(adminSummary.tokensToday, { prompt: 300, completion: 150, total: 450 });
+
+    const agg = budget.aggregate(time + 10_000, limits);
+    assert.equal(agg.dailyUsed, 4);
+    assert.deepEqual(agg.tokensToday, { prompt: 500, completion: 230, total: 730 });
+  } finally {
+    db.close();
+  }
+});
+
+test("generate sends chat_template_kwargs enable_thinking=false for GLM-4.7-Flash when requested and records usage", async () => {
+  const bodies = [];
+  const events = [];
+  const glmAi = createStudioAiCoCreator({
+    ...provider,
+    model: "@cf/zai-org/glm-4.7-flash",
+    onEvent: e => events.push(e),
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return Response.json({
+        success: true,
+        result: {
+          response: JSON.stringify({ ok: true }),
+          usage: { prompt_tokens: 90, completion_tokens: 30, total_tokens: 120 },
+        },
+      });
+    },
+  });
+  const ragMetrics = {
+    queryChars: 10, docCount: 0, docChunks: 0, selectedChunks: 0, injectedChars: 0,
+    platformChars: 0, totalCorpusChars: 0, estimatedTokensSaved: 0,
+  };
+  const res = await glmAi.generate({
+    kind: "studio-ai-chat",
+    creator: "owner-glm",
+    format: "claim-the-city",
+    systemPrompt: () => "Return JSON.",
+    userMessage: JSON.stringify({ a: 1 }),
+    ragMetrics,
+    maxTokens: 420,
+    disableThinking: true,
+    decode: raw => (raw && raw.ok === true ? { ok: true } : undefined),
+  });
+  assert.equal(res.ok, true);
+  assert.equal(bodies[0].max_tokens, 420);
+  assert.deepEqual(bodies[0].chat_template_kwargs, { enable_thinking: false });
+  assert.deepEqual(events[0].usage, { promptTokens: 90, completionTokens: 30, totalTokens: 120 });
+
+  const otherBodies = [];
+  const otherAi = createStudioAiCoCreator({
+    ...provider,
+    model: "@cf/meta/llama-3.1-8b-instruct",
+    fetchImpl: async (_url, init) => {
+      otherBodies.push(JSON.parse(init.body));
+      return Response.json({ success: true, result: { response: JSON.stringify({ ok: true }) } });
+    },
+  });
+  await otherAi.generate({
+    kind: "studio-ai-chat",
+    creator: "owner-other",
+    format: "claim-the-city",
+    systemPrompt: () => "Return JSON.",
+    userMessage: JSON.stringify({ a: 1 }),
+    ragMetrics,
+    disableThinking: true,
+    decode: raw => (raw && raw.ok === true ? { ok: true } : undefined),
+  });
+  assert.equal(otherBodies[0].chat_template_kwargs, undefined);
 });

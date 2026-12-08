@@ -1069,3 +1069,215 @@ test("Kelana AI live draft chat: SQLite thread isolation, SSE stages, supersede,
   const afterDel = await creator.req(`/api/rulebooks/studio/kelana/chat/threads/${packThreadId}`);
   assert.equal(afterDel.status, 404);
 });
+
+test("Kelana AI usage endpoint tracks quota + elevated admin tier, listChatThreads exposes recorded-rehearsal, Stage 4 wires Seek photo hints & Claim v2 provisional choices, and chat wantsIdeas invokes live AI", async (t) => {
+  const providerPayloads = [];
+  const srv = await startServer({
+    adminEmails: ["admin-demo@kelana.test"],
+    studioAi: {
+      enabled: true,
+      mode: "recorded-rehearsal",
+      accountId: "rehearsal-acct",
+      apiToken: "rehearsal-token-secret",
+      model: "@cf/zai-org/glm-4.7-flash",
+      limits: {
+        dailyAttempts: 30,
+        accountDailyAttempts: 3,
+        adminAccountDailyAttempts: 12,
+        concurrentAttempts: 2,
+      },
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        providerPayloads.push(body);
+        const sys = String(body.messages?.[0]?.content ?? "");
+        const usr = String(body.messages?.[1]?.content ?? "");
+        let parsedUsr = null;
+        try {
+          const jsonStart = usr.indexOf("{");
+          const jsonEnd = usr.lastIndexOf("}");
+          if (jsonStart >= 0 && jsonEnd > jsonStart) parsedUsr = JSON.parse(usr.slice(jsonStart, jsonEnd + 1));
+        } catch { /* non-json */ }
+        if (parsedUsr && Array.isArray(parsedUsr.places) && sys.includes("Hide & Seek")) {
+          assert.ok(parsedUsr.places.length > 0);
+          assert.ok(parsedUsr.places.every((p) => p.slotType === "photo"), "Seek Stage 4 should only target photo slots");
+          return Response.json({
+            success: true,
+            result: {
+              response: JSON.stringify({
+                items: parsedUsr.places.map((p) => ({
+                  id: p.id,
+                  prompt: "Potret gerbang utama dari trotoar umum tanpa wajah orang.",
+                  narrativeHook: "Catatan visual arsitektur awal.",
+                })),
+              }),
+              usage: { prompt_tokens: 110, completion_tokens: 40 },
+            },
+          });
+        }
+        if (parsedUsr && Array.isArray(parsedUsr.places) && sys.includes("tantangan observasi")) {
+          return Response.json({
+            success: true,
+            result: {
+              response: JSON.stringify({
+                items: parsedUsr.places.map((p) => ({
+                  id: p.id,
+                  narrativeHook: "Jejak arsitektur publik di sekitar kawasan.",
+                  prompt: "Amati jumlah pilar di pintu masuk publik lokasi ini.",
+                  learningExplanation: "Konfirmasi detail fasad di lapangan bersama tim.",
+                  ...(p.slotType === "mcq" ? { choices: ["Dua pilar", "Empat pilar", "Enam pilar", "Empat pilar"] } : {}),
+                })),
+              }),
+              usage: { prompt_tokens: 130, completion_tokens: 55 },
+            },
+          });
+        }
+        if (sys.includes("ide") || usr.includes("Minta ide") || usr.includes("ide tantangan")) {
+          return Response.json({
+            success: true,
+            result: {
+              response: JSON.stringify({
+                reply: "Berikut ide observasi lapangan khusus untuk titik terpilih.",
+                items: [
+                  { title: "Detail Fasad Unik", prompt: "Hitung huruf besar pada papan nama resmi di area depan.", choices: ["Kurang dari 8", "8 sampai 12", "Lebih dari 12"] },
+                ],
+              }),
+              usage: { prompt_tokens: 100, completion_tokens: 45 },
+            },
+          });
+        }
+        return Response.json({
+          success: true,
+          result: {
+            response: JSON.stringify({ reply: "Ringkasan brief siap dilanjutkan.", title: "Rencana Uji AI" }),
+            usage: { prompt_tokens: 80, completion_tokens: 20 },
+          },
+        });
+      },
+    },
+  });
+  t.after(() => srv.close());
+
+  const unauth = await fetch(`${srv.origin}/api/rulebooks/studio/kelana/usage`);
+  assert.equal(unauth.status, 401);
+
+  const regular = await signIn(srv.origin, "regular@kelana.test", "Regular");
+  const admin = await signIn(srv.origin, "admin-demo@kelana.test", "Admin Demo");
+
+  const regUsage0 = await regular.req("/api/rulebooks/studio/kelana/usage");
+  assert.equal(regUsage0.status, 200, regUsage0.text);
+  assert.equal(regUsage0.json.aiMode, "recorded-rehearsal");
+  assert.equal(regUsage0.json.quota.accountLimit, 3);
+  assert.equal(regUsage0.json.quota.isElevatedTier, undefined);
+
+  const admUsage0 = await admin.req("/api/rulebooks/studio/kelana/usage");
+  assert.equal(admUsage0.status, 200, admUsage0.text);
+  assert.equal(admUsage0.json.quota.accountLimit, 12);
+  assert.equal(admUsage0.json.quota.isElevatedTier, true);
+
+  // Admin: Hide & Seek session -> Stage 4 should only call AI with photo-index candidates and apply prompt
+  const seekSess = await admin.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Petualangan Hide & Seek di Blok M selama 90 menit untuk 3 tim mahasiswa, santai tanpa berlari, akses publik.",
+      areaPresetId: "blok-m",
+      format: "hide-and-seek",
+    }),
+  });
+  assert.equal(seekSess.status, 201, seekSess.text);
+  assert.equal(seekSess.json.quota.accountUsed, 1);
+  const seekPlan = await admin.req(`/api/rulebooks/studio/kelana/sessions/${seekSess.json.session.sessionId}/plan`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(seekPlan.status, 200, seekPlan.text);
+  const seekApprove = await admin.req(`/api/rulebooks/studio/kelana/sessions/${seekSess.json.session.sessionId}/plan/approve`, {
+    method: "POST",
+    body: JSON.stringify({ planVersion: seekPlan.json.plan.planVersion }),
+  });
+  assert.equal(seekApprove.status, 200, seekApprove.text);
+  const seekStart = await admin.req(`/api/rulebooks/studio/kelana/sessions/${seekSess.json.session.sessionId}/generate`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.ok(seekStart.status === 200 || seekStart.status === 201 || seekStart.status === 202, seekStart.text);
+  const seekJob = await waitForJobTerminal(admin, seekStart.json.job.jobId);
+  assert.equal(seekJob.status, "completed");
+  const photoOps = (seekJob.stagedChangeset?.operations ?? []).filter((o) => o.kind === "add_seek_question" && o.payload?.family === "photo");
+  assert.ok(photoOps.length > 0, "expected at least one seek photo operation");
+  assert.match(JSON.stringify(photoOps[0].payload), /Potret gerbang utama dari trotoar umum/);
+
+  // Admin: Claim v2 session -> Stage 4 attaches deduplicated provisional choices marked (konfirmasi di lokasi)
+  const claimSess = await admin.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST",
+    body: JSON.stringify({
+      prompt: "Jelajah sejarah Blok M selama 120 menit untuk 4 tim mahasiswa, fokus arsitektur publik, tanpa belanja wajib.",
+      areaPresetId: "blok-m",
+      format: "claim-the-city",
+    }),
+  });
+  assert.equal(claimSess.status, 201, claimSess.text);
+  const claimPlan = await admin.req(`/api/rulebooks/studio/kelana/sessions/${claimSess.json.session.sessionId}/plan`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.equal(claimPlan.status, 200, claimPlan.text);
+  await admin.req(`/api/rulebooks/studio/kelana/sessions/${claimSess.json.session.sessionId}/plan/approve`, {
+    method: "POST",
+    body: JSON.stringify({ planVersion: claimPlan.json.plan.planVersion }),
+  });
+  const claimStart = await admin.req(`/api/rulebooks/studio/kelana/sessions/${claimSess.json.session.sessionId}/generate`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  assert.ok(claimStart.status === 200 || claimStart.status === 201 || claimStart.status === 202, claimStart.text);
+  const claimJob = await waitForJobTerminal(admin, claimStart.json.job.jobId);
+  assert.equal(claimJob.status, "completed");
+  const mcqOp = (claimJob.stagedChangeset?.operations ?? []).find(
+    (o) => o.kind === "set_claim_v2_challenge" && Array.isArray(o.payload?.challenge?.steps?.[0]?.choices),
+  );
+  assert.ok(mcqOp, "expected Claim v2 MCQ step operation");
+  const opts = mcqOp.payload.challenge.steps[0].choices;
+  assert.ok(Array.isArray(opts) && opts.length === 3, `expected 3 deduplicated choices, got ${JSON.stringify(opts)}`);
+  assert.ok(opts.every((opt) => /konfirmasi di lokasi/i.test(typeof opt === "string" ? opt : opt.label)));
+
+  // Apply Claim v2 job to draft, check listChatThreads returns recorded-rehearsal + quota, and wantsIdeas calls AI
+  const selectedOpIds = (claimJob.stagedChangeset?.operations ?? []).map((o) => o.opId);
+  const applied = await admin.req(`/api/rulebooks/studio/kelana/jobs/${claimJob.jobId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ selectedOpIds, idempotencyKey: "apply-claim-v2-hardening" }),
+  });
+  assert.equal(applied.status, 200, applied.text);
+  const { packId, version, revision } = applied.json;
+
+  const threadsRes = await admin.req(`/api/rulebooks/studio/kelana/chat/threads?packId=${encodeURIComponent(packId)}&version=${version}`);
+  assert.equal(threadsRes.status, 200, threadsRes.text);
+  assert.equal(threadsRes.json.aiMode, "recorded-rehearsal");
+  assert.equal(threadsRes.json.quota.isElevatedTier, true);
+
+  const callsBeforeIdeas = providerPayloads.length;
+  const ideaSend = await admin.req("/api/rulebooks/studio/kelana/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      packId,
+      version,
+      scope: "pack",
+      expectedRevision: revision,
+      message: "Minta ide tantangan observasi yang segar untuk landmark di paket ini.",
+      idea: { mode: true, pattern: "see_and_explain" },
+    }),
+  });
+  assert.ok(ideaSend.status === 200 || ideaSend.status === 201 || ideaSend.status === 202, ideaSend.text);
+  // Wait for chat run terminal
+  const runId = ideaSend.json.run.runId;
+  const startWait = Date.now();
+  while (Date.now() - startWait < 5000) {
+    const r = await admin.req(`/api/rulebooks/studio/kelana/chat/runs/${runId}`);
+    if (["completed", "failed", "cancelled"].includes(r.json.run.status)) break;
+    await new Promise((res) => setTimeout(res, 25));
+  }
+  assert.ok(providerPayloads.length > callsBeforeIdeas, "expected Claim v2 chat wantsIdeas to invoke live AI provider");
+  assert.ok(
+    providerPayloads.every((p) => p.chat_template_kwargs?.enable_thinking === false),
+    "expected GLM-4.7-Flash Kelana AI calls to disable hidden thinking by default",
+  );
+});

@@ -1,8 +1,9 @@
 import { DatabaseSync } from "node:sqlite";
-import type { StudioAiSuggestRequest, StudioAiSuggestResponse, StudioRagMetrics } from "@kelana-ria/contracts";
+import type { KelanaAiQuotaSummary, StudioAiSuggestRequest, StudioAiSuggestResponse, StudioRagMetrics } from "@kelana-ria/contracts";
 import {
   DEFAULT_CLOUDFLARE_AI_BASE_URL, DEFAULT_CLOUDFLARE_AI_MODEL,
-  parseWorkersAiResult, redactUrlCredentials, type ProviderEvidenceMode,
+  parseWorkersAiResult, parseWorkersAiUsage, redactUrlCredentials,
+  type ProviderEvidenceMode, type WorkersAiUsage,
 } from "./provider-adapters.js";
 import { parseStudioAiRequest, parseStudioAiSuggestions } from "./studio-ai-suggestions.js";
 import { studioAiTemplates } from "./studio-ai-templates.js";
@@ -35,6 +36,7 @@ export type StudioAiEvidenceEvent = {
   outcome: AttemptOutcome;
   requestBytes: number;
   maxCompletionTokens: number;
+  usage?: WorkersAiUsage;
   ragMetrics: StudioRagMetrics;
   redacted: true;
 };
@@ -49,6 +51,7 @@ export type StudioAiOptions = {
   now?: () => number;
   budgetMs?: number;
   enabled?: boolean;
+  disableThinking?: boolean;
   limits?: StudioAiLimits;
   onEvent?: (event: StudioAiEvidenceEvent) => void;
 };
@@ -65,6 +68,9 @@ type GenerationInput<T> = {
   ragMetrics: StudioRagMetrics;
   startedAt?: number;
   timeLimitMs?: number;
+  maxTokens?: number;
+  disableThinking?: boolean;
+  elevated?: boolean;
   usesPrivateGuide?: boolean;
 };
 
@@ -73,6 +79,14 @@ type SuggestResult =
   | { ok: false; status: 400; error: "invalid-request" }
   | { ok: false; status: 429; error: "rate-limited"; retryAfter: number };
 
+function parseOptionalBool(value: string | undefined): boolean | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (/^(?:1|true)$/i.test(trimmed)) return true;
+  if (/^(?:0|false)$/i.test(trimmed)) return false;
+  return undefined;
+}
+
 export function studioAiOptionsFromEnv(env: NodeJS.ProcessEnv): StudioAiOptions {
   return {
     accountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -80,6 +94,7 @@ export function studioAiOptionsFromEnv(env: NodeJS.ProcessEnv): StudioAiOptions 
     model: env.CLOUDFLARE_AI_MODEL,
     baseUrl: env.CLOUDFLARE_AI_BASE_URL,
     enabled: env.STUDIO_AI_ENABLED ? /^(?:1|true)$/i.test(env.STUDIO_AI_ENABLED.trim()) : undefined,
+    disableThinking: parseOptionalBool(env.CLOUDFLARE_AI_DISABLE_THINKING),
     limits: studioAiLimitsFromEnv(env),
   };
 }
@@ -102,10 +117,13 @@ function retrievePlatformContext(input: StudioRagQuery) {
   return localKnowledge.retrieveStudioContext(input);
 }
 
+type StudioAiBudgetLike = Pick<ReturnType<typeof createStudioAiBudget>, "reserve"> &
+  Partial<Pick<ReturnType<typeof createStudioAiBudget>, "summary" | "aggregate">>;
+
 export function createStudioAiCoCreator(
   options: StudioAiOptions = {},
   retrieveStudioContext = retrievePlatformContext,
-  budget = createStudioAiBudget(),
+  budget: StudioAiBudgetLike = createStudioAiBudget(),
 ) {
   const now = options.now ?? Date.now;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -203,6 +221,14 @@ export function createStudioAiCoCreator(
       }, Math.max(0, deadline - now()));
     });
     const expired = () => controller.signal.aborted || now() >= deadline;
+    const requestedMaxTokens = typeof input.maxTokens === "number" && Number.isFinite(input.maxTokens)
+      ? Math.min(maxCompletionTokens, Math.max(64, Math.floor(input.maxTokens)))
+      : maxCompletionTokens;
+    const shouldDisableThinking = options.disableThinking === true
+      ? true
+      : options.disableThinking === false
+        ? false
+        : Boolean(input.disableThinking && /glm-4\.7/i.test(model));
     try {
       for (let attempt = 1; attempt <= 2; attempt++) {
         if (expired()) return { ok: false, reason: "timeout" };
@@ -212,16 +238,23 @@ export function createStudioAiCoCreator(
             { role: "user", content: input.userMessage },
           ],
           temperature: 0.2,
-          max_tokens: maxCompletionTokens,
+          max_tokens: requestedMaxTokens,
+          ...(shouldDisableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
         });
         const requestBytes = Buffer.byteLength(body);
         if (requestBytes > maxProviderRequestBytes) return { ok: false, reason: "context-too-large" };
         const attemptStarted = now();
-        const reservation = budget.reserve(input.creator, attemptStarted, limits);
+        const reservation = budget.reserve(
+          input.creator,
+          attemptStarted,
+          limits,
+          input.elevated ? { elevated: true } : undefined,
+        );
         if (!reservation.ok) return { ok: false, reason: reservation.reason };
         let outcome: AttemptOutcome = "invalid-output";
         let httpStatus: number | null = null;
         let accepted: T | undefined;
+        let usage: WorkersAiUsage | undefined;
         try {
           if (expired()) throw new SuggestionTimeout();
           const response = await Promise.race([fetchImpl(endpoint, {
@@ -237,6 +270,7 @@ export function createStudioAiCoCreator(
             void response.body?.cancel().catch(() => {});
           } else {
             const raw = await Promise.race([readBoundedJsonResponse(response, controller.signal, maxProviderResponseBytes), timeout]);
+            usage = parseWorkersAiUsage(raw);
             accepted = input.decode(parseWorkersAiResult(raw), providerSecrets);
             if (accepted !== undefined) outcome = "accepted";
           }
@@ -249,12 +283,18 @@ export function createStudioAiCoCreator(
         }
         if (expired()) outcome = "timeout";
         if (outcome !== "timeout" && outcome !== "network-error") {
-          try { reservation.finish(); } catch { /* The lease remains until its bounded expiry. */ }
+          try {
+            reservation.finish({
+              outcome,
+              ...(usage ? { promptTokens: usage.promptTokens, completionTokens: usage.completionTokens } : {}),
+            });
+          } catch { /* The lease remains until its bounded expiry. */ }
         }
         options.onEvent?.({
           kind: input.kind, provider: "Cloudflare Workers AI", mode, format: input.format,
           endpoint: redactedEndpoint, model: redactedModel, attempt, httpStatus, outcome,
-          requestBytes, maxCompletionTokens,
+          requestBytes, maxCompletionTokens: requestedMaxTokens,
+          ...(usage ? { usage } : {}),
           durationMs: Math.max(0, now() - attemptStarted), ragMetrics: input.ragMetrics, redacted: true,
         });
         if (outcome === "accepted" && accepted !== undefined) return { ok: true, data: accepted };
@@ -267,8 +307,36 @@ export function createStudioAiCoCreator(
     }
   }
 
+  const effectiveMode = endpoint ? mode : ("template-fallback" as const);
+
+  function quotaSummary(creator: string, at = now(), opts?: { elevated?: boolean }): KelanaAiQuotaSummary | undefined {
+    const info = budget.summary?.(creator, at, limits, opts);
+    if (!info) return undefined;
+    return {
+      mode: effectiveMode,
+      accountUsed: info.accountUsed,
+      accountLimit: info.accountLimit,
+      accountRemaining: info.accountRemaining,
+      dailyUsed: info.dailyUsed,
+      dailyLimit: info.dailyLimit,
+      dailyRemaining: info.dailyRemaining,
+      active: info.active,
+      concurrentLimit: info.concurrentLimit,
+      resetsAtUtc: info.resetsAtUtc,
+      ...(info.isElevatedTier ? { isElevatedTier: true } : {}),
+      tokensToday: info.tokensToday,
+    };
+  }
+
+  function aggregateUsage(at = now()) {
+    const info = budget.aggregate?.(at, limits);
+    if (!info) return { mode: effectiveMode };
+    return { mode: effectiveMode, ...info };
+  }
+
   return {
     mode: endpoint ? "live" as const : "template-fallback" as const,
     model: redactedModel, providerMode: mode, suggest, generate, rateLimit, sanitizeReference,
+    quotaSummary, aggregateUsage,
   };
 }
