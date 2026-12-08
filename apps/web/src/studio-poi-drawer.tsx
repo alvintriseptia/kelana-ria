@@ -1,10 +1,11 @@
 import { computed, signal } from "@preact/signals";
+import { isClaimTeamRulebook } from "@kelana-ria/contracts";
 import type {
   GeoAttribution, StudioPoiCandidate, StudioPoiCategory, StudioPoiCurateRequest, StudioPoiCurateResponse,
 } from "@kelana-ria/contracts";
 import { formatDistanceShort } from "./live-location";
 import { approxMeters } from "./studio-step2-view";
-import { isClaimStudioPack, type StudioVersionRecord } from "./studio-types";
+import { isClaimStudioPack, type StudioLibraryRecord } from "./studio-types";
 import { mountPreact } from "./ui/mount";
 
 const categories = {
@@ -20,16 +21,16 @@ const categories = {
 const allCategories = Object.keys(categories) as StudioPoiCategory[];
 const pageSize = 5;
 
-export function studioPoiDraftPoints(record: StudioVersionRecord) {
+export function studioPoiDraftPoints(record: StudioLibraryRecord) {
   return [
     record.snapshot.startPoint,
     ...record.snapshot.stations,
     ...record.snapshot.pois,
-    ...(isClaimStudioPack(record.pack) ? record.pack.geography.landmarks : []),
+    ...(isClaimStudioPack(record.pack) || isClaimTeamRulebook(record.pack) ? record.pack.geography.landmarks : []),
   ];
 }
 
-export function studioPoiAlreadyAdded(record: StudioVersionRecord, candidate: StudioPoiCandidate): boolean {
+export function studioPoiAlreadyAdded(record: StudioLibraryRecord, candidate: StudioPoiCandidate): boolean {
   return studioPoiDraftPoints(record).some(point =>
     ("osmId" in point && point.osmId === candidate.osmId) || approxMeters(point, candidate) <= 50);
 }
@@ -50,7 +51,7 @@ function curateError(error?: string) {
 
 export function mountStudioPoiDrawer(
   host: HTMLElement,
-  initialRecord: StudioVersionRecord,
+  initialRecord: StudioLibraryRecord,
   options: DrawerOptions,
 ) {
   const record = signal(initialRecord);
@@ -146,6 +147,7 @@ export function mountStudioPoiDrawer(
   function Drawer() {
     const current = record.value;
     const claim = isClaimStudioPack(current.pack);
+    const teamClaim = isClaimTeamRulebook(current.pack);
     const zones = isClaimStudioPack(current.pack) ? current.pack.geography.zones : [];
     const list = candidates.value;
     const data = result.value;
@@ -196,6 +198,9 @@ export function mountStudioPoiDrawer(
                 {candidate.publicAccessHint && <small>Akses {candidate.publicAccessHint === "permissive" ? "dengan izin pemilik" : "publik"} menurut OSM</small>}
                 {candidate.openingHours && <small>Jam di OSM · {candidate.openingHours}</small>}
                 {alreadyAdded ? <span class="rb-badge">Sudah di Draf ✓</span> : <>
+                  {teamClaim && (
+                    <button type="button" class="primary" disabled={busy} onClick={() => void add(candidate, "__team_landmark__")}>+ Jadikan Landmark</button>
+                  )}
                   {claim && zoneId && <>
                     <label class="rb-field">
                       <span>Zona</span>
@@ -208,8 +213,8 @@ export function mountStudioPoiDrawer(
                     <button type="button" class="primary" disabled={busy} onClick={() => void add(candidate, zoneId)}>+ Jadikan Landmark</button>
                   </>}
                   {claim && !zoneId && <small>Buat zona untuk menjadikan titik ini landmark.</small>}
-                  <button type="button" class={claim && zoneId ? "secondary" : "primary"} disabled={busy}
-                    onClick={() => void add(candidate)}>{claim ? "+ Tambah sebagai POI" : "+ Tambah ke POI"}</button>
+                  <button type="button" class={(claim && zoneId) || teamClaim ? "secondary" : "primary"} disabled={busy}
+                    onClick={() => void add(candidate)}>{claim || teamClaim ? "+ Tambah sebagai POI" : "+ Tambah ke POI"}</button>
                 </>}
               </li>
             );
@@ -232,7 +237,7 @@ export function mountStudioPoiDrawer(
     focusCandidate(id: string) {
       focusCard(candidates.value.findIndex(candidate => candidate.osmId === id));
     },
-    update(next: StudioVersionRecord, isSaving: boolean) {
+    update(next: StudioLibraryRecord, isSaving: boolean) {
       const snapshot = record.value.snapshot;
       if (JSON.stringify([snapshot.boundaryPolygon, snapshot.startPoint.latitude, snapshot.startPoint.longitude]) !==
           JSON.stringify([next.snapshot.boundaryPolygon, next.snapshot.startPoint.latitude, next.snapshot.startPoint.longitude])) {

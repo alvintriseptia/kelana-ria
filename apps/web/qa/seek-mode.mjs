@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const results = join(root, "qa-results");
 await mkdir(results, { recursive: true });
 const initialTime = 1_800_000_000_000;
-const catalog = "/?play=rulebook-seek";
+const catalog = "/catalog";
 const studioUrl = "/?play=rulebook-studio";
 const packId = "official-jakarta-compact-seek";
 const officialEmail = "official@kelana.test";
@@ -81,14 +81,20 @@ try {
 
   const post = (page, data) => page.request.post(`${origin}/api/rulebooks`, { data });
 
-  // 2. Public Hide & Seek catalog & player lobby have ZERO QA controls
-  await host.goto(`${origin}${catalog}`);
-  await host.getByRole("heading", { name: "Hide & Seek (2–6 Pemain)" }).waitFor();
+  // 2. Legacy /?play=rulebook-seek redirects to /catalog?format=hide-and-seek & public lobby has ZERO QA controls
+  await host.goto(`${origin}/?play=rulebook-seek`);
+  await host.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
+  assert.equal(new URL(host.url()).pathname, "/catalog");
+  assert.equal(new URL(host.url()).searchParams.get("format"), "hide-and-seek");
   assert.equal(await host.locator('[data-action="start-qa"]').count(), 0);
   assert.equal(await host.getByText(/Buat Ruang QA|Mode QA/i).count(), 0);
   await assertCleanUiCopy(host, "seek-mode public catalog");
 
-  await host.goto(`${origin}${catalog}&pack=${packId}&launch=1`);
+  await host.goto(`${origin}${catalog}?edition=${packId}`);
+  const startFree = host.locator('button[data-cat-action="play"]');
+  await startFree.waitFor();
+  await host.waitForFunction(() => !document.querySelector('button[data-cat-action="play"]')?.hasAttribute("disabled"));
+  await startFree.click();
   const gate = host.getByTestId("auth-modal");
   await gate.getByText(/Masuk dengan email untuk membuat ruang/).waitFor();
   assert.equal(new URL(host.url()).searchParams.has("room"), false);
@@ -323,9 +329,12 @@ try {
 
   await guest.locator('summary[aria-label="Menu permainan"]').click();
   await guest.getByRole("button", { name: "Kembali ke Katalog" }).click();
-  await guest.getByRole("heading", { name: "Hide & Seek (2–6 Pemain)" }).waitFor();
+  await guest.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
   await assertCleanUiCopy(guest, "seek-mode catalog");
-  assert.equal(new URL(guest.url()).searchParams.has("room"), false);
+  const guestExitUrl = new URL(guest.url());
+  assert.equal(guestExitUrl.pathname, "/catalog");
+  assert.equal(guestExitUrl.searchParams.has("play"), false);
+  assert.equal(guestExitUrl.searchParams.has("room"), false);
   console.log("Hide & Seek unified Studio Playtest QA passed (clean public lobby, Uji Meja 2x, Sandbox overrides/audit/report, Thermometer, role swap, More menu).");
 } finally {
   await browser?.close();

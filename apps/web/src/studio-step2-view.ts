@@ -18,6 +18,7 @@ import type {
   StudioTransitMode,
   StudioTransitPin,
 } from "./studio-map-editor";
+import type { StudioPointErrorBadge, StudioPointErrorMap } from "./studio-point-errors";
 import { isClaimStudioPack, type StudioPack, type StudioVersionRecord } from "./studio-types";
 
 export type JakartaTransitStation = {
@@ -355,19 +356,39 @@ export function formatStudioProximity(distance: number) {
   return distance <= 100 ? `Tercatat di lokasi · ≤ 100 m (${distance} m)` : `Jarak tercatat · ${distance} m`;
 }
 
+function renderErrorBadgeHtml(err?: StudioPointErrorBadge | number, summary?: string): string {
+  const count = typeof err === "number" ? err : (err?.count ?? 0);
+  if (count <= 0) return "";
+  const text = count > 1 ? `!${count}` : "!";
+  const title = typeof err === "number" ? (summary ?? `${count} masalah perlu diperbaiki`) : err!.summary;
+  return `<span class="studio-error-badge" title="${escapeText(title)}" aria-label="${escapeText(`${count} masalah: ${title}`)}">${text}</span>`;
+}
+
+function renderInspectorErrorsHtml(messages: readonly string[] | undefined): string {
+  if (!messages || messages.length === 0) return "";
+  return `<div class="studio-inspector-errors" role="alert" data-testid="studio-inspector-errors">
+    <strong>Perlu diperbaiki (${messages.length})</strong>
+    <ul>${messages.map((msg) => `<li>${escapeText(msg)}</li>`).join("")}</ul>
+  </div>`;
+}
+
 function renderInspector(
   record: StudioVersionRecord,
   selected: Step2Target | null,
   editable: boolean,
   locatingGps: boolean,
+  pointErrors?: StudioPointErrorMap,
 ): string {
   if (!selected) return "";
   const dis = editable ? "" : "disabled";
+  const selectedErr = pointErrors?.byKey.get(`${selected.kind}:${selected.id}`);
+  const errBox = renderInspectorErrorsHtml(selectedErr?.messages);
 
   if (selected.kind === "start") {
     const sp = record.snapshot.startPoint;
     return `<details class="rb-accordion" open data-testid="step2-inspector">
-      <summary data-studio-point-heading>${escapeText(sp.name)} (Titik Awal)</summary>
+      <summary data-studio-point-heading>${escapeText(sp.name)} (Titik Awal) ${renderErrorBadgeHtml(selectedErr)}</summary>
+      ${errBox}
       <div class="rb-grid-2">
         <label class="rb-field"><span>Nama Titik Awal</span><input id="ed-sp-name" value="${escapeText(sp.name)}" ${dis}></label>
         <label class="rb-field"><span>Catatan Akses</span><input id="ed-sp-notes" value="${escapeText(sp.accessNotes ?? "")}" ${dis}></label>
@@ -383,7 +404,8 @@ function renderInspector(
     if (!st) return "";
     const nameInputId = idx === 0 ? "ed-station-name" : "ed-point-name";
     return `<details class="rb-accordion" open data-testid="step2-inspector">
-      <summary data-studio-point-heading>${escapeText(st.name)}</summary>
+      <summary data-studio-point-heading>${escapeText(st.name)} ${renderErrorBadgeHtml(selectedErr)}</summary>
+      ${errBox}
       <div class="rb-grid-2">
         <label class="rb-field"><span>Nama Stasiun</span><input id="${nameInputId}" data-field="name" value="${escapeText(st.name)}" ${dis}></label>
         <label class="rb-field"><span>Jalur Transit (pisahkan koma)</span><input id="ed-st-lines" value="${escapeText(st.transitLines.join(", "))}" ${dis}></label>
@@ -416,7 +438,8 @@ function renderInspector(
     const poi = record.snapshot.pois.find((p) => p.id === selected.id);
     if (!poi) return "";
     return `<details class="rb-accordion" open data-testid="step2-inspector">
-      <summary data-studio-point-heading>${escapeText(poi.name)} (POI) ${fieldVerificationBadge(poi)}</summary>
+      <summary data-studio-point-heading>${escapeText(poi.name)} (POI) ${fieldVerificationBadge(poi)} ${renderErrorBadgeHtml(selectedErr)}</summary>
+      ${errBox}
       <div class="rb-grid-2">
         <label class="rb-field"><span>Nama POI</span><input id="ed-poi-name" value="${escapeText(poi.name)}" ${dis}></label>
         <label class="rb-field"><span>Kategori POI</span><input id="ed-poi-cat" value="${escapeText(poi.category)}" ${dis}></label>
@@ -441,7 +464,8 @@ function renderInspector(
     const nameInputId = idx === 0 ? "ed-claim-landmark-name" : "ed-point-name";
     const challengeCount = (record.pack.challenges.landmarkChallenges[lm.id] ?? []).length;
     return `<details class="rb-accordion" open data-testid="step2-inspector">
-      <summary data-studio-point-heading>${escapeText(lm.name)} ${fieldVerificationBadge(lm)}</summary>
+      <summary data-studio-point-heading>${escapeText(lm.name)} ${fieldVerificationBadge(lm)} ${renderErrorBadgeHtml(selectedErr)}</summary>
+      ${errBox}
       <button type="button" class="studio-challenge-cta" data-map-action="edit-challenges">
         <span>Sunting tantangan landmark</span>
         <span class="studio-count-pill">${challengeCount}</span>
@@ -523,6 +547,7 @@ export function renderStep2Top(state: Step2State, editable: boolean): string {
           <li><span class="studio-legend-swatch" data-kind="station"></span><span>Stasiun transit (Hide &amp; Seek)</span></li>
           <li><span class="studio-legend-swatch" data-kind="poi"></span><span>POI publik</span></li>
           <li><span class="studio-legend-swatch" data-kind="boundary"></span><span>Garis batas area permainan</span></li>
+          <li><span class="studio-legend-swatch" data-kind="error">!</span><span>Pin bermasalah (perlu diperbaiki)</span></li>
         </ul>
       </div>
     </div>`;
@@ -615,7 +640,7 @@ function renderListControls(page: number, count: number, panel: "point" | "trans
   </div>`;
 }
 
-function renderPointList(record: StudioVersionRecord, state: Step2State) {
+function renderPointList(record: StudioVersionRecord, state: Step2State, pointErrors?: StudioPointErrorMap) {
   const pack = isClaimStudioPack(record.pack) ? record.pack : null;
   const rows: { kind: string; id: string; name: string; detail: string; point?: StudioPointProvenance }[] = state.subTab === "boundary"
     ? record.snapshot.boundaryPolygon.map((point, index) => ({ kind: "vertex", id: String(index), name: `Sudut ${index + 1}`, detail: `${point.latitude}, ${point.longitude}` }))
@@ -632,33 +657,37 @@ function renderPointList(record: StudioVersionRecord, state: Step2State) {
   return `<section class="studio-point-list" aria-label="Daftar lokasi">
     <label class="rb-field"><span>Cari lokasi</span><input type="search" id="st-point-search" value="${escapeText(state.pointQuery)}"></label>
     <ul class="rb-list">
-      ${matches.length ? matches.slice(page * pageSize, (page + 1) * pageSize).map(row =>
-        `<li><button type="button" class="secondary studio-point-item" data-select-kind="${row.kind}" data-select-id="${escapeText(row.id)}">
-          <strong>${escapeText(row.name)}</strong><small>${escapeText(row.detail)}</small>${fieldVerificationBadge(row.point)}
-        </button></li>`).join("") : "<li>Tidak ada lokasi yang cocok.</li>"}
+      ${matches.length ? matches.slice(page * pageSize, (page + 1) * pageSize).map(row => {
+        const err = pointErrors?.byKey.get(`${row.kind}:${row.id}`);
+        return `<li><button type="button" class="secondary studio-point-item${err ? " studio-point-item-error" : ""}" data-select-kind="${row.kind}" data-select-id="${escapeText(row.id)}">
+          <strong>${escapeText(row.name)}</strong><small>${escapeText(row.detail)}</small>${fieldVerificationBadge(row.point)}${renderErrorBadgeHtml(err)}
+        </button></li>`;
+      }).join("") : "<li>Tidak ada lokasi yang cocok.</li>"}
     </ul>
     ${renderListControls(page, matches.length)}
   </section>`;
 }
 
-function renderZoneDirectory(record: StudioVersionRecord, state: Step2State) {
+function renderZoneDirectory(record: StudioVersionRecord, state: Step2State, pointErrors?: StudioPointErrorMap) {
   if (!isClaimStudioPack(record.pack)) return "";
   return `<div class="studio-zone-directory" role="group" aria-label="Daftar zona">
     ${record.pack.geography.zones.map(zone => {
       const count = openedZoneRing(studioZoneShapes(record.snapshot).find(shape => shape.zoneId === zone.id)).length;
-      return `<button type="button" class="studio-tool" data-select-kind="zone" data-select-id="${escapeText(zone.id)}"
+      const zErrs = pointErrors?.zonesById.get(zone.id);
+      return `<button type="button" class="studio-tool${zErrs?.length ? " studio-rail-item-error" : ""}" data-select-kind="zone" data-select-id="${escapeText(zone.id)}"
         aria-pressed="${zone.id === state.zoneId}"><strong>${escapeText(zone.name)}</strong>
-        <small>${zone.id === state.zoneEdit?.zoneId ? "Sedang disunting" : count >= 3 ? `${count} sudut` : "Belum ada batas"}</small></button>`;
+        <small>${zone.id === state.zoneEdit?.zoneId ? "Sedang disunting" : count >= 3 ? `${count} sudut` : "Belum ada batas"}</small>${zErrs?.length ? renderErrorBadgeHtml(zErrs.length, zErrs.join(" • ")) : ""}</button>`;
     }).join("")}
   </div>`;
 }
 
-function renderZoneEditor(record: StudioVersionRecord, state: Step2State, editable: boolean): string {
+function renderZoneEditor(record: StudioVersionRecord, state: Step2State, editable: boolean, pointErrors?: StudioPointErrorMap): string {
   if (!isClaimStudioPack(record.pack)) return "";
   const zone = record.pack.geography.zones.find(item => item.id === state.zoneId);
   const dis = editable ? "" : "disabled";
   if (zone) return `<section class="studio-point-inspector" aria-label="Editor zona">
     <h4 tabindex="-1" data-studio-point-heading>${escapeText(zone.name)}</h4>
+    ${renderInspectorErrorsHtml(pointErrors?.zonesById.get(zone.id))}
     <div class="rb-grid-2">
       <label class="rb-field"><span>Nama zona</span><input id="ed-zone-name" value="${escapeText(zone.name)}" ${dis}></label>
       <label class="rb-field"><span>Label zona</span><input id="ed-zone-label" value="${escapeText(zone.label)}" maxlength="3" ${dis}></label>
@@ -686,14 +715,14 @@ function renderBoundaryEditor(record: StudioVersionRecord, state: Step2State, ed
   return renderBoundaryEditorPanel(record, state.boundaryEdit, state.vertex, editable, state.mapFailed);
 }
 
-function renderRailItems(record: StudioVersionRecord, state: Step2State): string {
+function renderRailItems(record: StudioVersionRecord, state: Step2State, pointErrors?: StudioPointErrorMap): string {
   const claim = isClaimStudioPack(record.pack);
-  if (state.drawer === "points") return renderPointList(record, state);
+  if (state.drawer === "points") return renderPointList(record, state, pointErrors);
   if (state.drawer === "transit" || state.drawer === "osm-pois") return "";
-  if (claim && state.subTab === "secondary") return renderZoneDirectory(record, state);
+  if (claim && state.subTab === "secondary") return renderZoneDirectory(record, state, pointErrors);
 
   const selected = ensureStep2Selection(record, state);
-  type RailRow = { kind: string; id: string; name: string; meta: string; active: boolean; needsCheck?: boolean };
+  type RailRow = { kind: string; id: string; name: string; meta: string; active: boolean; needsCheck?: boolean; error?: StudioPointErrorBadge };
   let rows: RailRow[] = [];
   let label = "";
 
@@ -711,7 +740,7 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
   } else if (state.subTab === "start") {
     label = "Titik mulai";
     const sp = record.snapshot.startPoint;
-    rows = [{ kind: "start", id: sp.id, name: sp.name, meta: "Awal permainan", active: selected?.kind === "start" }];
+    rows = [{ kind: "start", id: sp.id, name: sp.name, meta: "Awal permainan", active: selected?.kind === "start", error: pointErrors?.byKey.get(`start:${sp.id}`) }];
   } else if (state.subTab === "pois" || (state.subTab === "secondary" && !claim)) {
     label = "POI dalam draf";
     rows = record.snapshot.pois.map((poi) => ({
@@ -721,6 +750,7 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
       meta: poi.category,
       active: selected?.kind === "poi" && selected.id === poi.id,
       needsCheck: poi.source === "osm-curated" && !poi.fieldVerified,
+      error: pointErrors?.byKey.get(`poi:${poi.id}`),
     }));
   } else if (claim && isClaimStudioPack(record.pack)) {
     label = "Landmark";
@@ -732,6 +762,7 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
       meta: zoneNames.get(lm.zoneId) ?? lm.zoneId,
       active: selected?.kind === "landmark" && selected.id === lm.id,
       needsCheck: lm.source === "osm-curated" && !lm.fieldVerified,
+      error: pointErrors?.byKey.get(`landmark:${lm.id}`),
     }));
   } else {
     label = "Stasiun transit";
@@ -742,6 +773,7 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
       meta: st.transitLines[0] ?? "",
       active: selected?.kind === "station" && selected.id === st.id,
       needsCheck: st.source === "osm-curated" && !st.fieldVerified,
+      error: pointErrors?.byKey.get(`station:${st.id}`),
     }));
   }
 
@@ -760,10 +792,10 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
         : `<ul class="studio-rail-list">
             ${shown
               .map(
-                (row) => `<li><button type="button" class="studio-rail-item" data-select-kind="${row.kind}" data-select-id="${escapeText(row.id)}" aria-current="${row.active ? "true" : "false"}">
+                (row) => `<li><button type="button" class="studio-rail-item${row.error ? " studio-rail-item-error" : ""}" data-select-kind="${row.kind}" data-select-id="${escapeText(row.id)}" aria-current="${row.active ? "true" : "false"}">
                   <span class="studio-rail-item-name">${escapeText(row.name)}</span>
                   ${row.meta ? `<small>${escapeText(row.meta)}</small>` : ""}
-                  ${row.needsCheck ? '<span class="studio-rail-dot" title="Perlu Cek Lapangan" aria-label="Perlu Cek Lapangan">!</span>' : ""}
+                  ${row.error ? renderErrorBadgeHtml(row.error) : row.needsCheck ? '<span class="studio-rail-dot" title="Perlu Cek Lapangan" aria-label="Perlu Cek Lapangan">!</span>' : ""}
                 </button></li>`,
               )
               .join("")}
@@ -780,22 +812,24 @@ function renderRailItems(record: StudioVersionRecord, state: Step2State): string
 export function renderStep2Layers(
   record: StudioVersionRecord,
   state: Step2State,
+  pointErrors?: StudioPointErrorMap,
 ): string {
   const claim = isClaimStudioPack(record.pack);
   const boundaryCount = (state.boundaryEdit?.points ?? record.snapshot.boundaryPolygon).length;
-  const layers: { tab: Step2Tab; label: string; count: number; icon: Parameters<typeof studioUiIconSvg>[0] }[] = claim && isClaimStudioPack(record.pack)
+  const lc = pointErrors?.layerCounts;
+  const layers: { tab: Step2Tab; label: string; count: number; errCount: number; icon: Parameters<typeof studioUiIconSvg>[0] }[] = claim && isClaimStudioPack(record.pack)
     ? [
-        { tab: "primary", label: "Landmark", count: record.pack.geography.landmarks.length, icon: "landmark" },
-        { tab: "secondary", label: "Zona", count: record.pack.geography.zones.length, icon: "zone" },
-        { tab: "pois", label: "POI", count: record.snapshot.pois.length, icon: "poi" },
-        { tab: "start", label: "Titik mulai", count: 1, icon: "start" },
-        { tab: "boundary", label: "Batas", count: boundaryCount, icon: "boundary" },
+        { tab: "primary", label: "Landmark", count: record.pack.geography.landmarks.length, errCount: lc?.primary ?? 0, icon: "landmark" },
+        { tab: "secondary", label: "Zona", count: record.pack.geography.zones.length, errCount: lc?.secondary ?? 0, icon: "zone" },
+        { tab: "pois", label: "POI", count: record.snapshot.pois.length, errCount: lc?.pois ?? 0, icon: "poi" },
+        { tab: "start", label: "Titik mulai", count: 1, errCount: lc?.start ?? 0, icon: "start" },
+        { tab: "boundary", label: "Batas", count: boundaryCount, errCount: lc?.boundary ?? 0, icon: "boundary" },
       ]
     : [
-        { tab: "primary", label: "Stasiun", count: record.snapshot.stations.length, icon: "station" },
-        { tab: "secondary", label: "POI", count: record.snapshot.pois.length, icon: "poi" },
-        { tab: "start", label: "Titik mulai", count: 1, icon: "start" },
-        { tab: "boundary", label: "Batas", count: boundaryCount, icon: "boundary" },
+        { tab: "primary", label: "Stasiun", count: record.snapshot.stations.length, errCount: lc?.primary ?? 0, icon: "station" },
+        { tab: "secondary", label: "POI", count: record.snapshot.pois.length, errCount: lc?.secondary ?? 0, icon: "poi" },
+        { tab: "start", label: "Titik mulai", count: 1, errCount: lc?.start ?? 0, icon: "start" },
+        { tab: "boundary", label: "Batas", count: boundaryCount, errCount: lc?.boundary ?? 0, icon: "boundary" },
       ];
 
   return `<div class="studio-rail-head">
@@ -808,9 +842,10 @@ export function renderStep2Layers(
     <div class="studio-section-tabs studio-map-layers" role="group" aria-label="Jenis lokasi yang disunting">
       ${layers
         .map(
-          ({ tab, label, count, icon }) => `<button type="button" data-map-tab="${tab}" aria-pressed="${state.subTab === tab}" title="${escapeText(label)}">
+          ({ tab, label, count, errCount, icon }) => `<button type="button" data-map-tab="${tab}" aria-pressed="${state.subTab === tab}" title="${escapeText(errCount > 0 ? `${label} (${errCount} bermasalah)` : label)}">
             ${studioUiIconSvg(icon)}
             <span class="studio-layer-label">${escapeText(label)}</span>
+            ${errCount > 0 ? renderErrorBadgeHtml(errCount, `${errCount} ${label.toLowerCase()} bermasalah`) : ""}
             <span class="studio-count-pill">${count}</span>
           </button>`,
         )
@@ -821,8 +856,9 @@ export function renderStep2Layers(
 export function renderStep2RailList(
   record: StudioVersionRecord,
   state: Step2State,
+  pointErrors?: StudioPointErrorMap,
 ): string {
-  return renderRailItems(record, state);
+  return renderRailItems(record, state, pointErrors);
 }
 
 export function renderStep2Bottom(
@@ -830,6 +866,7 @@ export function renderStep2Bottom(
   state: Step2State,
   editable: boolean,
   claimStep3?: ClaimStep3State,
+  pointErrors?: StudioPointErrorMap,
 ): string {
   const claim = isClaimStudioPack(record.pack);
   const selected = ensureStep2Selection(record, state);
@@ -880,8 +917,8 @@ export function renderStep2Bottom(
           ${renderClaimChallenges(record.pack, claimStep3, editable ? "" : "disabled", editable)}
         </fieldset>`
       : `<fieldset data-point-fields aria-label="Editor lokasi">
-      ${zoneView ? renderZoneEditor(record, state, editable) : boundaryView ? renderBoundaryEditor(record, state, editable)
-        : renderInspector(record, currentPoint, editable, state.locatingGps)}
+      ${zoneView ? renderZoneEditor(record, state, editable, pointErrors) : boundaryView ? `${renderInspectorErrorsHtml(!state.boundaryEdit ? pointErrors?.boundary : undefined)}${renderBoundaryEditor(record, state, editable)}`
+        : renderInspector(record, currentPoint, editable, state.locatingGps, pointErrors)}
       ${editable && currentPoint && !zoneView && !boundaryView && !state.mapFailed
         ? `<button type="button" class="studio-tool studio-inline-action" data-map-mode="move" aria-pressed="${state.mapMode === "move"}">Pindahkan titik di peta</button>` : ""}
       ${addPoint ? `<button type="button" class="studio-tool studio-inline-action" data-map-action="${poiView ? "add-poi" : claim ? "add-landmark" : "add-station"}">+ Tambah ${poiView ? "POI" : claim ? "landmark" : "stasiun"}</button>` : ""}
@@ -908,20 +945,21 @@ export function renderStep2View(
   state: Step2State,
   editable: boolean,
   claimStep3?: ClaimStep3State,
+  pointErrors?: StudioPointErrorMap,
 ): string {
   return `<div class="studio-map-editor" data-studio-slot="map-editor" data-left-collapsed="${state.leftRailCollapsed}">
     <aside class="studio-map-source" data-collapsed="${state.leftRailCollapsed}" aria-label="Sumber lokasi">
-      <div id="st-step2-layers">${renderStep2Layers(record, state)}</div>
+      <div id="st-step2-layers">${renderStep2Layers(record, state, pointErrors)}</div>
       <div id="st-source-tabs">${renderStudioSources(state, editable)}</div>
       <div class="studio-rail-body">
-        <div id="st-step2-list">${renderStep2RailList(record, state)}</div>
+        <div id="st-step2-list">${renderStep2RailList(record, state, pointErrors)}</div>
         <div id="st-transit-source" role="region" aria-label="Katalog transit" tabindex="-1" ${state.drawer === "transit" ? "" : "hidden"}>${state.drawer === "transit" ? renderBuiltInTransitPanel(record, state, editable) : ""}</div>
         <div id="st-poi-drawer" hidden></div>
       </div>
     </aside>
     <div class="studio-split-gutter" data-split-gutter="left" role="separator" aria-orientation="vertical" aria-label="Ubah lebar panel objek" tabindex="0"></div>
     <section class="studio-map-board" aria-label="Peta permainan">
-      <div id="st-step2-top">${renderStep2Top(state, editable)}</div>
+      <div id="st-step2-top" class="studio-map-top">${renderStep2Top(state, editable)}</div>
       <div id="st-map-host" class="rb-map-host" data-testid="studio-map-host" ${state.mapFailed ? "hidden" : ""}></div>
       <div id="st-map-fallback" data-testid="studio-map-fallback" ${state.mapFailed ? "" : "hidden"}>
         <p role="status">Peta belum bisa dimuat. Pilih lokasi dari daftar untuk menyuntingnya.</p>
@@ -930,7 +968,7 @@ export function renderStep2View(
     </section>
     <div class="studio-split-gutter" data-split-gutter="right" role="separator" aria-orientation="vertical" aria-label="Ubah lebar panel detail" tabindex="0"></div>
     <aside class="studio-map-side" data-inspector-collapsed="${state.inspectorCollapsed}" aria-label="Editor lokasi dan peta">
-      <div id="st-step2-bottom">${renderStep2Bottom(record, state, editable, claimStep3)}</div>
+      <div id="st-step2-bottom">${renderStep2Bottom(record, state, editable, claimStep3, pointErrors)}</div>
     </aside>
     <div class="studio-stage-actions">
       <button type="button" class="studio-tool" data-step="1">← Draf &amp; Info</button>

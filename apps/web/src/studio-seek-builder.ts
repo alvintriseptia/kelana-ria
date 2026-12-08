@@ -187,7 +187,7 @@ function renderSeekBook(
     </div>
     ${editable ? `<button type="button" class="secondary" data-s3-action="save-family-cfg">Simpan Pengaturan Kategori</button>` : ""}
 
-    ${editable && ["photo", "matching", "measuring", "tentacles"].includes(family) ? '<div data-studio-ai="seek"></div>' : ""}
+    ${editable && ["photo", "matching", "measuring", "tentacles"].includes(family) ? '<div class="kai-inline-trigger" data-testid="kelana-seek-inline-ai"><button type="button" class="studio-tool" data-action="kelana-seek-idea" data-testid="kelana-seek-idea-btn">✦ Racik ide pertanyaan di Kelana AI</button></div>' : ""}
     <div class="studio-content-workbench" data-has-editor="${editable}">
     <details class="rb-accordion studio-content-list" data-studio-accordion="seek-book">
       <summary>Daftar Pertanyaan ${escapeText(familyLabel)} (${items.length})</summary>

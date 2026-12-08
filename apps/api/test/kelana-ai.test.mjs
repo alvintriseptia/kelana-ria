@@ -340,17 +340,15 @@ test("Kelana AI versioned plan approval, progressive generation, unresolved/outs
       }
     }
   }
-  assert.equal(applied.json.validation.ok, false, "Unverified OSM landmarks must hold private playtest/publish gate");
-  assert.ok(applied.json.validation.errors.every((e) => e.code.startsWith("unverified-osm-") || e.code === "osm-verification-note-required"));
+  assert.equal(applied.json.validation.ok, true, `Claim v2 drafts should not require manual fieldVerified checkbox: ${JSON.stringify(applied.json.validation.errors)}`);
 
-  // Private playtest stays blocked until manual field verification
-  const blockedPlaytest = await creator.req("/api/rulebooks", {
+  // Private playtest (Sandbox / Uji Lapangan) is immediately eligible without manual fieldVerified checkbox
+  const playtest = await creator.req("/api/rulebooks", {
     method: "POST",
     body: JSON.stringify({ type: "start-claim-playtest", packId: pack.meta.packId, version: 1, roomMode: "sandbox" }),
   });
-  assert.equal(blockedPlaytest.status, 400);
-  assert.equal(blockedPlaytest.json.ok, false);
-  assert.equal(blockedPlaytest.json.error, "validation-failed");
+  assert.equal(playtest.status, 200, JSON.stringify(playtest.json));
+  assert.equal(playtest.json.ok, true);
 });
 
 test("Kelana AI real cancel, partial failure, stage-scoped retry cap, malformed AI output fallback, and budget exhaustion", async (t) => {
@@ -840,4 +838,234 @@ test("Kelana AI enforces community owner-only creation and explicit docIds:[] sk
   });
   assert.equal(chatOptOut.status, 200, chatOptOut.text);
   assert.equal(providerCalls, callsBefore + 1, "Explicit docIds: [] should permit live provider without private guide content");
+});
+
+test("Kelana AI live draft chat: SQLite thread isolation, SSE stages, supersede, sequential apply/skip/undo, deleted targets & read-only enforcement", async (t) => {
+  let providerCalls = 0;
+  const recordedPlaces = {
+    "Galeri Baru": [
+      { osm_type: "way", osm_id: 901, lat: "-6.2442", lon: "106.7985", name: "Galeri Baru", category: "tourism", type: "museum", address: { country_code: "id" } },
+    ],
+    "Taman Mini Uji": [
+      { osm_type: "way", osm_id: 902, lat: "-6.2435", lon: "106.7995", name: "Taman Mini Uji", category: "leisure", type: "park", address: { country_code: "id" } },
+    ],
+  };
+  const srv = await startServer({
+    osmPoi: { mode: "fixture", recordedResults: recordedPlaces },
+    studioAi: {
+      enabled: true,
+      mode: "live",
+      accountId: "test-acct",
+      apiToken: "tok-secret-live",
+      fetchImpl: async () => {
+        providerCalls++;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            result: {
+              response: JSON.stringify({
+                reply: "Saya menemukan dua titik menarik untuk ditambahkan.",
+                proposals: [],
+              }),
+            },
+          }),
+          { status: 200 },
+        );
+      },
+    },
+  });
+  t.after(() => srv.close());
+
+  const creator = await signIn(srv.origin, "live-chat-owner@kelana.test", "Pembuat Live");
+  const intruder = await signIn(srv.origin, "live-chat-other@kelana.test", "Orang Lain");
+
+  const cloned = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "clone-official",
+      templatePackId: "demo-blok-m-claim",
+      packId: "live-chat-v2",
+      title: "Live Chat Blok M",
+      byline: "QA",
+      priceIdr: 0,
+    }),
+  });
+  assert.equal(cloned.status, 200, cloned.text);
+  const draft = cloned.json.record;
+  const firstLandmark = draft.pack.geography.landmarks[0];
+  assert.ok(firstLandmark);
+
+  // Even if a legacy private guide exists in storage, draft-editor chat stays on platform-only RAG so live AI still runs!
+  const legacyDoc = await creator.req("/api/rulebooks/studio/knowledge/ingest", {
+    method: "POST",
+    body: JSON.stringify({ packId: "live-chat-v2", version: 1, title: "Lama", text: "Catatan lama rahasia" }),
+  });
+  assert.equal(legacyDoc.status, 200);
+
+  // 1. Send pack-scoped message with 2 resolvable places + 1 unresolved -> streams SSE stages
+  const send1 = await creator.req("/api/rulebooks/studio/kelana/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "live-chat-v2",
+      version: 1,
+      scope: "pack",
+      expectedRevision: draft.revision,
+      message: "Tambahkan lokasi:\n1. Galeri Baru\n2. Taman Mini Uji\n3. Tempat Gaib",
+    }),
+  });
+  assert.equal(send1.status, 200, send1.text);
+  const packThreadId = send1.json.thread.threadId;
+  const runId1 = send1.json.run.runId;
+  assert.ok(providerCalls >= 0);
+
+  // Read SSE stream to completion
+  const sseRes = await fetch(`${srv.origin}/api/rulebooks/studio/kelana/chat/runs/${runId1}/events`, {
+    headers: { Cookie: creator.cookie },
+  });
+  assert.equal(sseRes.status, 200);
+  const sseText = await sseRes.text();
+  assert.match(sseText, /event: snapshot/);
+  assert.match(sseText, /"status":"completed"/);
+
+  const after1 = await creator.req(`/api/rulebooks/studio/kelana/chat/threads/${packThreadId}`);
+  assert.equal(after1.status, 200, after1.text);
+  assert.ok(providerCalls >= 1, "Live provider should be used without private-guide lockdown");
+  const assistantMsg1 = after1.json.thread.messages.find((m) => m.role === "assistant");
+  assert.equal(assistantMsg1.runStatus, "completed");
+  assert.equal(assistantMsg1.stages.length, 4);
+  const cs1 = assistantMsg1.changeset;
+  assert.ok(cs1);
+  assert.equal(cs1.operations.some((o) => o.kind === "add_claim_v1_zone"), false, "Claim v2 never emits zones");
+  assert.equal(cs1.operations.length, 2);
+  assert.equal(cs1.unresolvedPlaces.length, 1);
+  assert.equal(cs1.unresolvedPlaces[0].name, "Tempat Gaib");
+
+  // Cross-account isolation
+  const badGet = await intruder.req(`/api/rulebooks/studio/kelana/chat/threads/${packThreadId}`);
+  assert.equal(badGet.status, 403);
+  const badDel = await intruder.req(`/api/rulebooks/studio/kelana/chat/threads/${packThreadId}`, { method: "DELETE" });
+  assert.equal(badDel.status, 403);
+
+  // 2. Sequential per-card apply (r1 -> r2) + skip + surgical undo!
+  const opA = cs1.operations[0];
+  const opB = cs1.operations[1];
+  const applyA = await creator.req(`/api/rulebooks/studio/kelana/changesets/${cs1.changesetId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: draft.revision, selectedOpIds: [opA.opId], idempotencyKey: "seq-a" }),
+  });
+  assert.equal(applyA.status, 200, applyA.text);
+  const rev2 = applyA.json.revision;
+  assert.equal(applyA.json.changeset.targetRevision, rev2, "Sibling op should re-anchor cleanly after partial apply");
+
+  const skipB = await creator.req(`/api/rulebooks/studio/kelana/changesets/${cs1.changesetId}/skip`, {
+    method: "POST",
+    body: JSON.stringify({ opId: opB.opId }),
+  });
+  assert.equal(skipB.status, 200, skipB.text);
+  assert.deepEqual(skipB.json.changeset.skippedOpIds, [opB.opId]);
+
+  const unskipB = await creator.req(`/api/rulebooks/studio/kelana/changesets/${cs1.changesetId}/skip`, {
+    method: "POST",
+    body: JSON.stringify({ opId: opB.opId, restore: true }),
+  });
+  assert.equal(unskipB.status, 200);
+  assert.deepEqual(unskipB.json.changeset.skippedOpIds, []);
+
+  // 3. Follow-up refinement in same thread supersedes remaining unapplied opB!
+  const send2 = await creator.req("/api/rulebooks/studio/kelana/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "live-chat-v2",
+      version: 1,
+      threadId: packThreadId,
+      expectedRevision: rev2,
+      message: "Rapikan ringkasan paket.",
+    }),
+  });
+  assert.equal(send2.status, 200, send2.text);
+  await fetch(`${srv.origin}/api/rulebooks/studio/kelana/chat/runs/${send2.json.run.runId}/events`, {
+    headers: { Cookie: creator.cookie },
+  }).then((r) => r.text());
+
+  const supersededApply = await creator.req(`/api/rulebooks/studio/kelana/changesets/${cs1.changesetId}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ expectedRevision: rev2, selectedOpIds: [opB.opId] }),
+  });
+  assert.equal(supersededApply.status, 409);
+  assert.equal(supersededApply.json.error, "changeset-superseded");
+
+  // Undo opA cleanly!
+  const undoA = await creator.req("/api/rulebooks/studio/kelana/undo", {
+    method: "POST",
+    body: JSON.stringify({ applyId: applyA.json.applyId, expectedRevision: rev2 }),
+  });
+  assert.equal(undoA.status, 200, undoA.text);
+  const rev3 = undoA.json.revision;
+
+  // 4. Separate object-scoped thread + deleted target locking (409 target-deleted)
+  const objSend = await creator.req("/api/rulebooks/studio/kelana/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "live-chat-v2",
+      version: 1,
+      scope: "object",
+      targetIds: [firstLandmark.id],
+      action: "simplify",
+      expectedRevision: rev3,
+      message: "Ringkas tantangan ini.",
+    }),
+  });
+  assert.equal(objSend.status, 200, objSend.text);
+  const objThreadId = objSend.json.thread.threadId;
+  await fetch(`${srv.origin}/api/rulebooks/studio/kelana/chat/runs/${objSend.json.run.runId}/events`, {
+    headers: { Cookie: creator.cookie },
+  }).then((r) => r.text());
+
+  const listBoth = await creator.req("/api/rulebooks/studio/kelana/chat/threads?packId=live-chat-v2&version=1");
+  assert.equal(listBoth.status, 200);
+  assert.equal(listBoth.json.threads.length, 2);
+
+  // Manually remove firstLandmark from draft -> object thread marks targetsMissing & rejects new message
+  const latestRec = undoA.json.record;
+  const prunedPack = structuredClone(latestRec.pack);
+  prunedPack.geography.landmarks = prunedPack.geography.landmarks.filter((l) => l.id !== firstLandmark.id);
+  const savedPruned = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "save-draft",
+      pack: prunedPack,
+      snapshot: latestRec.snapshot,
+      intent: "studio-edit",
+      rehashSnapshot: true,
+      expectedRevision: rev3,
+    }),
+  });
+  assert.equal(savedPruned.status, 200, savedPruned.text);
+  const rev4 = savedPruned.json.record.revision;
+
+  const missingCheck = await creator.req(`/api/rulebooks/studio/kelana/chat/threads/${objThreadId}`);
+  assert.equal(missingCheck.json.thread.targetsMissing, true);
+  const blockedSend = await creator.req("/api/rulebooks/studio/kelana/chat/messages", {
+    method: "POST",
+    body: JSON.stringify({
+      packId: "live-chat-v2",
+      version: 1,
+      threadId: objThreadId,
+      expectedRevision: rev4,
+      message: "Coba kirim ke objek terhapus",
+    }),
+  });
+  assert.equal(blockedSend.status, 409);
+  assert.equal(blockedSend.json.error, "target-deleted");
+
+  // 5. Delete draft thread + delete draft cleans up remaining SQLite chat rows
+  const delObj = await creator.req(`/api/rulebooks/studio/kelana/chat/threads/${objThreadId}`, { method: "DELETE" });
+  assert.equal(delObj.status, 200);
+  const delDraft = await creator.req("/api/rulebooks", {
+    method: "POST",
+    body: JSON.stringify({ type: "delete-draft", packId: "live-chat-v2", version: 1 }),
+  });
+  assert.equal(delDraft.status, 200, delDraft.text);
+  const afterDel = await creator.req(`/api/rulebooks/studio/kelana/chat/threads/${packThreadId}`);
+  assert.equal(afterDel.status, 404);
 });

@@ -114,14 +114,31 @@ async function showRoute(focusHeading = false) {
     return;
   }
   const mode = params.get("play");
-  const rulebookSeek = mode === "rulebook-seek";
-  const rulebookClaim = mode === "rulebook-claim";
+  const roomCode = params.get("room");
+  const hasRoomCode = Boolean(roomCode?.trim());
+  const rulebookSeek = mode === "rulebook-seek" && hasRoomCode;
+  const rulebookClaim = mode === "rulebook-claim" && hasRoomCode;
   const claimTabletop = mode === "claim-tabletop" || mode === "claim-sandbox" || mode === "claim-field-preview" || mode === "claim-field";
   const rulebookStudio = mode === "rulebook-studio";
   const playing = rulebookSeek || rulebookClaim || claimTabletop || rulebookStudio;
   if (!playing && params.has("play")) {
+    const legacyFormat = mode === "rulebook-seek"
+      ? "hide-and-seek"
+      : mode === "rulebook-claim"
+        ? "claim-the-city"
+        : undefined;
+    const legacyPack = legacyFormat ? params.get("pack")?.trim() : undefined;
     params.delete("play");
     params.delete("room");
+    params.delete("resume");
+    params.delete("pack");
+    params.delete("launch");
+    params.delete("adminPlaytest");
+    if (legacyPack && !params.has("edition")) {
+      params.set("edition", legacyPack);
+    } else if (legacyFormat && !params.has("format") && !params.has("edition")) {
+      params.set("format", legacyFormat);
+    }
     url.pathname = "/catalog";
     history.replaceState(history.state, "", url);
   }
@@ -133,6 +150,10 @@ async function showRoute(focusHeading = false) {
       url.pathname === "/catalog" ||
       url.pathname === "/catalog/" ||
       params.has("edition");
+    if (isCatalogPath && url.pathname !== "/catalog") {
+      url.pathname = "/catalog";
+      history.replaceState(history.state, "", url);
+    }
     try {
       if (isCatalogPath) {
         const { mountRulebookCatalog } = await import("./rulebook-catalog");
@@ -231,7 +252,6 @@ async function showRoute(focusHeading = false) {
     }
   }
 
-  const roomCode = params.get("room");
   const resume = params.get("resume") === "1" || history.state?.resumeRoom === roomCode;
   if (roomCode === null || resume || rulebookStudio || claimTabletop) {
     await mountGame(mode);

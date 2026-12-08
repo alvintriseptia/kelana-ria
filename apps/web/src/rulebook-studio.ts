@@ -144,19 +144,28 @@ import "./studio-field-comparison.css";
 import { signal as createSignal } from "@preact/signals";
 import "./studio-ai-chat.css";
 import "./studio-kelana-ai.css";
-import { createStudioChatState, renderStudioChatPanel, type StudioAssistantTab } from "./studio-ai-chat";
-import { addAssistantPoint, applyChatProposals, chatProposalPins, chatProposalRows } from "./studio-chat-proposals";
+import {
+  createKelanaSidebarState,
+  StudioKelanaSidebar,
+  type KelanaPrefillRequest,
+  type KelanaSidebarState,
+  type StudioCanvasSelection,
+} from "./studio-ai-chat";
+import { addAssistantPoint } from "./studio-chat-proposals";
 import type { StudioKelanaAiWorkspace as StudioKelanaAiWorkspaceType } from "./studio-kelana-ai";
 let loadedKelanaWorkspace: typeof StudioKelanaAiWorkspaceType | undefined;
-import { StudioKelanaEditPanel, StudioKelanaMemoryPanel, type KelanaEditTargetRequest } from "./studio-kelana-edit";
-import { StudioKelanaReviewPanel } from "./studio-kelana-review";
 import { kelanaApi } from "./studio-kelana-api";
-import type { KelanaCreationSession, KelanaCreationSessionSummary, KelanaEditAction } from "@kelana-ria/contracts";
-import { renderStudioAiPanel, studioIdeaState } from "./studio-ai-panel";
+import type {
+  KelanaCreationSessionSummary,
+  KelanaEditAction,
+  KelanaOperationJumpTarget,
+  KelanaReviewFinding,
+} from "@kelana-ria/contracts";
 import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
 import { mountPreact } from "./ui/mount";
 import { ClaimStudioPlaytest } from "./claim/ClaimStudioPlaytest";
-import { ClaimTeamAuthoring } from "./studio-claim-team-authoring";
+import { ClaimTeamAuthoring, type ClaimTeamFocusTarget } from "./studio-claim-team-authoring";
+import { collectStudioPointErrors, formatStudioValidationMessage } from "./studio-point-errors";
 import { mountSeekPlaytestSetup } from "./seek/SeekPlaytestSetup";
 import { mountStudioCommunities, type CommunityEntryMode } from "./studio-communities";
 import { mountStudioPayouts } from "./studio-payouts";
@@ -256,11 +265,32 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   const requestedView = params.get("studio");
   let kelanaSessionId: string | null = params.get("session");
   let kelanaSessions: KelanaCreationSessionSummary[] = [];
-  let kelanaAppliedBanner: { packId: string; version: number; applyId: string; text: string; unresolvedNames: string[] } | null = null;
-  const assistantTab = createSignal<StudioAssistantTab>("chat");
-  const assistantEditTarget = createSignal<KelanaEditTargetRequest | null>(null);
-  const assistantLinkedSession = createSignal<KelanaCreationSession | null>(null);
+  const DESKTOP_AI_MIN_WIDTH = 1100;
+  const AI_PREF_KEY = "kelana_ai_sidebar_pref_v1";
+  const readAiPref = (): "open" | "closed" | null => {
+    try {
+      const val = sessionStorage.getItem(AI_PREF_KEY);
+      return val === "open" || val === "closed" ? val : null;
+    } catch {
+      return null;
+    }
+  };
+  const writeAiPref = (val: "open" | "closed") => {
+    try {
+      sessionStorage.setItem(AI_PREF_KEY, val);
+    } catch {
+      // Ignore storage restrictions.
+    }
+  };
+  const assistantPrefill = createSignal<KelanaPrefillRequest | null>(null);
   const assistantRecordSignal = createSignal<StudioLibraryRecord | null>(null);
+  const assistantEditableSignal = createSignal<boolean>(false);
+  const assistantStepSignal = createSignal<StudioStep>(1);
+  const assistantSelectionSignal = createSignal<StudioCanvasSelection | null>(null);
+  let teamSelectedLandmarkId: string | null = null;
+  let desktopAssistantOpen = true;
+  let mobileAssistantExplicitOpen = false;
+  let lastViewportWasDesktop = window.innerWidth >= DESKTOP_AI_MIN_WIDTH;
   let kelanaEditNonce = 0;
   let view: StudioView = requestedView === "ai-create" || requestedView === "format" || requestedView === "template" || requestedView === "import" ||
       requestedView === "editor" || requestedView === "review" || requestedView === "community" || requestedView === "payouts"
@@ -269,6 +299,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   let step: StudioStep = view === "editor" && params.get("step") === "4" ? 4 : 1;
   let teamDraftEdits: StudioTeamDraftRecord | undefined;
   let teamFocusLandmark: string | undefined;
+  let teamFocusTarget: ClaimTeamFocusTarget | undefined;
+  let teamFocusNonce = 0;
+  let teamAssistantPinName: string | undefined;
   let cloneFields: CloneFields | undefined;
   let packIdManual = false;
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
@@ -327,24 +360,33 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   const mapEditsByDraft = new Map<string, typeof mapEdits>();
   const openAccordions = new Set<string>();
   const studioPanelUnmounts: (() => void)[] = [];
-  let ideaState = studioIdeaState();
-  let ideaKey = "";
-  const assistantDock = document.createElement("div");
+  const assistantDock = document.createElement("aside");
   assistantDock.id = "st-ai-dock";
   assistantDock.className = "studio-ai-dock";
+  assistantDock.setAttribute("aria-label", "Panel samping Kelana AI");
   assistantDock.hidden = true;
   const assistantViewport = window.visualViewport;
   function syncAssistantViewport() {
-    if (!assistantViewport) return;
-    root.style.setProperty("--studio-ai-viewport", assistantViewport.height + "px");
-    const inset = Math.max(0, window.innerHeight - assistantViewport.height - assistantViewport.offsetTop);
-    root.style.setProperty("--studio-ai-inset", inset + "px");
+    if (assistantViewport) {
+      root.style.setProperty("--studio-ai-viewport", assistantViewport.height + "px");
+      const inset = Math.max(0, window.innerHeight - assistantViewport.height - assistantViewport.offsetTop);
+      root.style.setProperty("--studio-ai-inset", inset + "px");
+    }
+    const isDesktop = window.innerWidth >= DESKTOP_AI_MIN_WIDTH;
+    if (isDesktop !== lastViewportWasDesktop) {
+      lastViewportWasDesktop = isDesktop;
+      if (assistant) {
+        if (!isDesktop) mobileAssistantExplicitOpen = false;
+        assistant.open.value = isDesktop ? desktopAssistantOpen : mobileAssistantExplicitOpen;
+        layoutAssistant();
+      }
+    }
   }
   assistantViewport?.addEventListener("resize", syncAssistantViewport, { signal });
   assistantViewport?.addEventListener("scroll", syncAssistantViewport, { signal });
+  window.addEventListener("resize", syncAssistantViewport, { signal });
   syncAssistantViewport();
-  const assistantOnMap = preactSignal(false);
-  let assistant: ReturnType<typeof createStudioChatState> | undefined;
+  let assistant: KelanaSidebarState | undefined;
   let assistantKey = "";
   let zoneStorageKey = "";
   let stopAssistant: (() => void) | undefined;
@@ -483,6 +525,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     step = firstStep;
     teamDraftEdits = undefined;
     teamFocusLandmark = undefined;
+    teamFocusTarget = undefined;
+    teamAssistantPinName = undefined;
     formDirty = false;
     savingForm = false;
     setValidationFeedback(null);
@@ -599,32 +643,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     return path.startsWith(prefix) ? path.slice(prefix.length) : "";
   }
 
-  function validationMessage(issue: RulebookValidationIssue, label: string): string {
-    if (issue.path === "geography.hidingZoneRadiusMeters") return "Atur radius zona sembunyi antara 100 dan 5.000 meter.";
-    const zoneMessages: Record<string, string> = {
-      "missing-zone-polygon": "Gambar batas untuk zona ini.",
-      "invalid-zone-polygon": "Buat batas tertutup dengan 3–48 sudut tanpa garis berpotongan.",
-      "zone-polygon-outside-boundary": "Geser sudut zona ke dalam batas permainan.",
-      "overlapping-zone-polygons": "Pisahkan area zona yang bertumpuk. Garis tepinya boleh bersentuhan.",
-      "landmark-outside-zone-polygon": `${issue.message.split(" must be inside")[0]} perlu berada di dalam batas zona ini.`,
-      "zone-boundary-invalid": "Perbaiki batas permainan sebelum menggambar zona.",
-    };
-    if (zoneMessages[issue.code]) return zoneMessages[issue.code];
-    if (issue.code === "empty-zone") {
-      const name = /"([^"]+)"/.exec(issue.message)?.[1];
-      return name ? `Tambahkan landmark ke zona ${name} atau hapus zona tersebut.` : "Tambahkan landmark ke zona yang masih kosong.";
-    }
-    if (/^unverified-osm/.test(issue.code)) return "Periksa titik ini di lokasi dan simpan catatan verifikasinya.";
-    if (/^(?:unverified-ai|unedited-ai|unreviewed-challenge|osm-verification-note)/.test(issue.code)) {
-      return "Periksa item ini di lapangan, isi catatan yang sebenarnya, lalu tandai sudah diverifikasi.";
-    }
-    if (issue.code === "invalid-answer-key") return "Periksa kunci jawaban dan pastikan jawaban yang benar dapat dipilih.";
-    if (issue.code.endsWith("outside-boundary")) return "Pindahkan titik ini ke dalam batas area permainan.";
-    if (issue.code === "invalid-boundary") return "Buat batas area dengan minimal tiga koordinat yang valid.";
-    if (issue.code === "missing-attributions") return "Tambahkan sumber data peta yang digunakan.";
-    if (issue.code === "invalid-player-range") return "Sesuaikan batas minimum dan maksimum jumlah pemain.";
-    if (issue.code === "duplicate-zone-id") return "Gunakan pengenal yang berbeda untuk setiap zona.";
-    return `Periksa pengaturan di bagian ${label}.`;
+  function validationMessage(issue: RulebookValidationIssue, label: string, rec?: StudioLibraryRecord): string {
+    return formatStudioValidationMessage(issue, label, rec);
   }
 
   function syncValidationFeedback() {
@@ -639,34 +659,35 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     }
     const result = root.querySelector<HTMLElement>("[data-validation-feedback]");
     if (!result) return;
-    const details = result.querySelector<HTMLDetailsElement>("[data-map-validation]");
     result.hidden = !state;
     result.dataset.state = state;
     result.querySelector("p")!.textContent = message;
+    const selectedRec = currentLibraryRecord();
+    const activeRecord = selectedRec && isTeamDraft(selectedRec) ? (teamDraftEdits ?? selectedRec) : selectedRec;
     const issueSlot = result.querySelector<HTMLElement>("[data-validation-issues]")!;
     issueSlot.innerHTML = errors.length ? `
-      ${step === 2 ? `<details data-map-validation ${details?.open ? "open" : ""}><summary>Temuan (${errors.length})</summary>` : ""}
       ${state === "failed" || state === "pending" ? "<p>Temuan dari pemeriksaan terakhir</p>" : ""}
       <ul id="st-validation-issues" class="studio-validation-issues" aria-label="Kesalahan validasi">
       ${errors.map(error => {
-        if (view === "import") return `<li><div>${escapeText(error.path)}</div><small>${escapeText(error.message)}</small></li>`;
+        if (view === "import") return `<li><div class="studio-validation-msg">${escapeText(error.path)}</div><small>${escapeText(error.message)}</small></li>`;
         const fieldVerification = /^(?:unverified-(?:osm|ai)|unedited-ai|unreviewed-challenge|osm-verification-note)/.test(error.code);
-        const selected = currentLibraryRecord();
-        const target = selected && isTeamDraft(selected) ? STEP_META[teamValidationStep(error.path) - 1]
+        const target = activeRecord && isTeamDraft(activeRecord) ? STEP_META[teamValidationStep(error.path) - 1]
           : resolveValidationJump(error.path, format, fieldVerification);
         const zone = validationZoneId(error.path) || (error.code === "empty-zone" ? /"([^"]+)"/.exec(error.message)?.[1] ?? "" : "");
-        return `<li><div>${escapeText(validationMessage(error, target.label))}</div>
-          <button type="button" class="secondary" data-jump-path="${escapeText(error.path)}" data-jump-zone="${escapeText(zone)}"
+        return `<li><div class="studio-validation-row">
+          <div class="studio-validation-msg">${escapeText(validationMessage(error, target.label, activeRecord))}</div>
+          <button type="button" class="secondary studio-validation-jump" data-jump-path="${escapeText(error.path)}" data-jump-zone="${escapeText(zone)}"
             ${fieldVerification ? "data-field-verification" : ""}>${escapeText(`Lompat & Perbaiki (${target.label})`)} →</button>
-          <details class="st-validation-detail"><summary>Detail teknis</summary><small>${escapeText(error.message)}</small></details></li>`;
-      }).join("")}</ul>${step === 2 ? "</details>" : ""}` : "";
+        </div>
+        <details class="st-validation-detail"><summary>Detail teknis</summary><small>${escapeText(error.message)}</small></details></li>`;
+      }).join("")}</ul>` : "";
     if (warnings.length) {
       issueSlot.insertAdjacentHTML("beforeend", `<details class="st-validation-detail studio-validation-warnings">
         <summary>Saran (${warnings.length})</summary>
         <ul class="studio-validation-issues">${warnings.map(warning => {
           const target = resolveValidationJump(warning.path, format);
-          return `<li><span>${escapeText(validationMessage(warning, target.label))}</span>
-            <button type="button" class="studio-tool" data-jump-path="${escapeText(warning.path)}">Lihat ${escapeText(target.label)} →</button>
+          return `<li><div class="studio-validation-row"><span class="studio-validation-msg">${escapeText(validationMessage(warning, target.label, activeRecord))}</span>
+            <button type="button" class="studio-tool studio-validation-jump" data-jump-path="${escapeText(warning.path)}">Lihat ${escapeText(target.label)} →</button></div>
             <details class="st-validation-detail"><summary>Detail teknis</summary><small>${escapeText(warning.message)}</small></details></li>`;
         }).join("")}</ul></details>`);
     }
@@ -918,11 +939,13 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       stopPoiPreview = effect(() => {
         const candidates = drawer.candidates.value;
         const selected = drawer.selected.value;
-        if (!host.hidden && !assistant?.open.peek()) studioMapHandle?.setPoiCandidates(candidates, selected);
+        const aiHasPins = Boolean(assistant?.open.peek() && assistant.previewPins.peek().length > 0);
+        if (!host.hidden && !aiHasPins) studioMapHandle?.setPoiCandidates(candidates, selected);
       });
     }
     poiDrawer.update(active, savingMap);
-    if (!assistant?.open.peek()) studioMapHandle?.setPoiCandidates(poiDrawer.candidates.peek(), poiDrawer.selected.peek());
+    const aiHasPins = Boolean(assistant?.open.peek() && assistant.previewPins.peek().length > 0);
+    if (!aiHasPins) studioMapHandle?.setPoiCandidates(poiDrawer.candidates.peek(), poiDrawer.selected.peek());
   }
 
   async function importStudioPoi(candidate: StudioPoiCandidate, attribution: GeoAttribution, zoneId?: string) {
@@ -1310,6 +1333,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       if (reqId !== studioMapReq || !host.isConnected) return;
       const latest = currentDraft() ?? active;
       const selected = ensureStep2Selection(latest, step2);
+      const initialErrors = collectStudioPointErrors(latest, validationErrors, step2.boundaryEdit?.points);
       const handle = mountStudioMapEditor({
         container: host,
         config: cfg,
@@ -1318,6 +1342,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         editable: isEditable(latest),
         selectedTarget: selected,
         transitStations: buildTransitOverlayPins(latest, step2),
+        errorBadges: initialErrors.byKey,
         ...zoneMapOptions(),
         ...boundaryMapOptions(),
         onToggleTransitStation: (stationId) => {
@@ -1327,8 +1352,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         onMoveTarget: handleStep2MoveTarget,
         onMapClick: handleStep2MapClick,
         onSelectPoiCandidate: id => {
-          if (assistant?.open.peek()) focusField(`[data-chat-proposal="${CSS.escape(id)}"]`);
-          else poiDrawer?.focusCandidate(id);
+          if (assistant?.open.peek() && assistant.previewPins.peek().some(pin => pin.osmId === id)) {
+            focusField(`[data-op-id="${CSS.escape(id)}"] summary`, "#st-ai-heading");
+          } else {
+            poiDrawer?.focusCandidate(id);
+          }
         },
         onError: mapFailed,
       });
@@ -1370,6 +1398,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     step2.saved = true;
     teamDraftEdits = undefined;
     teamFocusLandmark = undefined;
+    teamFocusTarget = undefined;
+    teamAssistantPinName = undefined;
   }
 
   function handleStudioAuthRequired() {
@@ -1392,9 +1422,9 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     };
     versions = [];
     kelanaSessions = [];
-    kelanaAppliedBanner = null;
-    assistantLinkedSession.value = null;
     assistantRecordSignal.value = null;
+    assistantSelectionSignal.value = null;
+    teamSelectedLandmarkId = null;
     earnings = [];
     communities = [];
     communityEarnings = [];
@@ -2041,7 +2071,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         return;
       }
       const message = res.error === "claim-edition-not-ready-for-free-release"
-        ? "Edisi Resmi Claim memerlukan verifikasi lapangan semua landmark dan tantangan sebelum diterbitkan."
+        ? "Edisi Resmi Claim memerlukan minimal satu landmark dan tantangan pada semua landmark sebelum diterbitkan."
         : res.error === "official-pack-must-be-free"
           ? "Edisi Resmi wajib gratis (Rp0)."
           : res.error === "pause-reason-required"
@@ -2634,8 +2664,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
                 : `<h4>Tinjauan</h4>
                    <p>${pendingLocation
                      ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan."
-                     : editable
-                       ? "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan."
+                      : editable
+                        ? team
+                          ? "Selesaikan temuan validasi sebelum mengajukan."
+                          : "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan."
                        : active.status === "published"
                          ? "Edisi ini sedang tayang di katalog publik."
                          : active.status === "archived"
@@ -2655,7 +2687,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           ${team ? "" : `<div class="studio-release-dryrun">${renderInteractiveDryRunPanel(active, dryRun)}</div>`}
           ${!team && active.communitySlug ? '<div data-studio-field-playtests></div>' : ""}
         </div>
-        <div data-studio-kelana-review></div>
+        <div class="kai-step4-callout" data-testid="kelana-step4-review-callout">
+          <p><strong>✦ Tinjauan Pengalaman AI</strong> · Evaluasi 7 dimensi &amp; rencana survei tersedia di sidebar Kelana AI (terpisah dari gerbang wajib di atas).</p>
+          <button type="button" class="secondary" data-action="open-kelana-review" data-testid="kelana-open-review-btn">Buka Tinjauan AI →</button>
+        </div>
       </div>
       <div class="studio-stage-actions">
         <button type="button" class="studio-tool" data-step="3">← Aturan &amp; Kartu</button>
@@ -2665,7 +2700,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
 
   function render() {
     for (const unmount of studioPanelUnmounts.splice(0)) unmount();
-    const mapFindingsOpen = root.querySelector<HTMLDetailsElement>("[data-map-validation]")?.open;
     restoreZoneEdit();
     renderShell();
     if (signal.aborted) return;
@@ -2673,8 +2707,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     syncFieldPlaytests();
     syncSeekPlaytest();
     syncValidationFeedback();
-    const mapFindings = root.querySelector<HTMLDetailsElement>("[data-map-validation]");
-    if (mapFindingsOpen && mapFindings) mapFindings.open = true;
     for (const host of root.querySelectorAll<HTMLElement>("[data-studio-provenance]")) {
       const record = reviewVersions.find(item => `${item.packId}@${item.version}` === host.dataset.studioProvenance);
       if (record && !isTeamDraft(record)) studioPanelUnmounts.push(mountPreact(host, () => renderStudioProvenance(record)));
@@ -2775,19 +2807,19 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
               kelanaSessionId = null;
               go("import");
             },
-            onAppliedDraft: async ({ record: createdRecord, applyId, appliedCount, excludedCount, unresolvedNames }) => {
-              kelanaAppliedBanner = {
-                packId: createdRecord.packId,
-                version: createdRecord.version,
-                applyId,
-                text: `${appliedCount} perubahan diterapkan ke draf pribadi${excludedCount ? ` (${excludedCount} dependensi dikecualikan)` : ""}. Semua titik sumber peta tetap memerlukan cek lapangan.`,
-                unresolvedNames,
-              };
+            onAppliedDraft: async ({ record: createdRecord, appliedCount, excludedCount, unresolvedNames }) => {
               format = createdRecord.format;
               selectedKey = `${createdRecord.packId}@${createdRecord.version}`;
               await refresh();
               const fresh = versions.find(r => r.packId === createdRecord.packId && r.version === createdRecord.version) ?? createdRecord;
-              go("editor", fresh, "", [], 3);
+              const summaryText = `${appliedCount} perubahan diterapkan ke draf pribadi${excludedCount ? ` (${excludedCount} dependensi dikecualikan)` : ""}.${unresolvedNames.length ? ` Belum terpetakan: ${unresolvedNames.join(", ")}.` : ""}`;
+              go("editor", fresh, summaryText, [], 3);
+              if (isTeamDraft(fresh)) {
+                const firstLmId = fresh.pack.geography.landmarks[0]?.id;
+                teamFocusLandmark = firstLmId;
+                teamFocusTarget = { kind: "landmark", id: firstLmId, step3Tab: "challenges", nonce: ++teamFocusNonce };
+                render();
+              }
             },
           }));
       };
@@ -2819,43 +2851,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           },
         })));
     }
-    const kelanaReviewHost = root.querySelector<HTMLElement>("[data-studio-kelana-review]");
-    if (kelanaReviewHost && teamDraft && authState?.user) {
-      const canEdit = isTeamDraft(teamDraft) ? canEditTeamDraft(teamDraft) : isEditable(teamDraft);
-      studioPanelUnmounts.push(mountPreact(kelanaReviewHost, () =>
-        h(StudioKelanaReviewPanel, {
-          record: teamDraft,
-          editable: canEdit,
-          onJump: (target) => {
-            if (isTeamDraft(teamDraft) && target.id && (target.kind === "landmark" || target.kind === "challenge")) {
-              teamFocusLandmark = target.id;
-            } else if (!isTeamDraft(teamDraft) && target.id) {
-              if (target.kind === "landmark" || target.kind === "poi" || target.kind === "station") {
-                step2.selected = { kind: target.kind, id: target.id };
-                step2.editingChallenges = target.kind === "landmark" && target.step === 2;
-              }
-            }
-            step = target.step;
-            setValidationFeedback(null);
-            render();
-          },
-          onProposeImprovement: (req) => {
-            openKelanaEdit({
-              scope: req.targetIds.length > 1 ? "batch" : "object",
-              targetIds: req.targetIds,
-              action: req.action,
-              prompt: req.prompt,
-              fromFindingId: req.findingId,
-            });
-          },
-        })));
-    }
     const record = currentDraft();
     if (!record) return;
     const checklist = root.querySelector<HTMLElement>("[data-studio-field-checklist]");
     if (checklist) studioPanelUnmounts.push(mountPreact(checklist, () => renderStudioChecklist(record)));
-    const host = root.querySelector<HTMLElement>(`#${step === 2 ? "st-map-slot" : "st-editor-fields"} [data-studio-ai]`);
-    if (host) mountIdeas(host, record);
   }
 
   function restoreZoneEdit() {
@@ -3152,17 +3151,57 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function updateAssistantPins() {
-    const open = assistant?.open.value;
-    const selected = assistant?.selected.value;
-    const proposals = assistant?.response.value?.proposals ?? [];
-    if (!studioMapHandle || step !== 2) return;
-    if (open && selected) {
-      studioMapHandle.setPoiCandidates(chatProposalPins(chatProposalRows(proposals).filter(row => selected.has(row.key))), null);
-    } else {
-      studioMapHandle.setPoiCandidates(
-        step2.drawer === "osm-pois" ? poiDrawer?.candidates.value ?? [] : [],
-        step2.drawer === "osm-pois" ? poiDrawer?.selected.value ?? null : null,
-      );
+    const open = assistant?.open.value ?? false;
+    const pins = assistant?.previewPins.value ?? [];
+    const hovered = assistant?.hoveredOpId.value ?? null;
+    if (studioMapHandle && step === 2) {
+      if (open && pins.length > 0) {
+        studioMapHandle.setPoiCandidates(pins.map(p => ({ osmId: p.osmId, latitude: p.latitude, longitude: p.longitude })), hovered);
+      } else {
+        studioMapHandle.setPoiCandidates(
+          step2.drawer === "osm-pois" ? poiDrawer?.candidates.value ?? [] : [],
+          step2.drawer === "osm-pois" ? poiDrawer?.selected.value ?? null : null,
+        );
+      }
+    }
+    // Live subtle highlight on targeted editor surfaces for pending/hovered AI proposals
+    const highlights = new Set(open ? (assistant?.highlightTargetIds.value ?? []) : []);
+    for (const el of root.querySelectorAll<HTMLElement>("[data-ai-preview]")) {
+      if (!el.closest("#st-claim-team-fields")) delete el.dataset.aiPreview;
+    }
+    if (highlights.size > 0) {
+      if (highlights.has("meta") && step === 1) {
+        const card = root.querySelector<HTMLElement>("#ed-meta-title")?.closest<HTMLElement>(".rb-card");
+        if (card) card.dataset.aiPreview = "true";
+      }
+      if (step === 2 && step2.selected && highlights.has(step2.selected.id)) {
+        const inspector = root.querySelector<HTMLElement>('[data-testid="step2-inspector"]');
+        if (inspector) inspector.dataset.aiPreview = "true";
+      }
+    }
+    // Keep header button pending count badge & aria-expanded synced live
+    const trigger = root.querySelector<HTMLButtonElement>('[data-action="studio-assistant"]');
+    if (trigger) {
+      trigger.setAttribute("aria-expanded", String(open));
+      const pending = assistant?.pendingTotal.value ?? 0;
+      let badge = trigger.querySelector<HTMLElement>(".studio-ai-trigger-badge");
+      if (pending > 0) {
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "studio-ai-trigger-badge";
+          trigger.append(badge);
+        }
+        badge.textContent = String(pending);
+        badge.setAttribute("aria-label", `${pending} usulan menunggu`);
+      } else {
+        badge?.remove();
+      }
+    }
+    // Keep Claim v2 live map/inspector props refreshed when preview pins or highlight IDs change
+    const rec = currentLibraryRecord();
+    const teamSlot = root.querySelector<HTMLElement>("#st-claim-team-fields");
+    if (view === "editor" && rec && isTeamDraft(rec) && teamSlot && !teamSlot.hidden) {
+      renderTeamAuthoring(teamSlot, rec);
     }
   }
 
@@ -3248,35 +3287,101 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     });
   }
 
+  function computeCanvasSelection(record: StudioLibraryRecord): StudioCanvasSelection | null {
+    if (isTeamDraft(record)) {
+      const id = teamSelectedLandmarkId ?? teamFocusLandmark;
+      const lm = id ? record.pack.geography.landmarks.find(l => l.id === id) : undefined;
+      return lm ? { id: lm.id, label: lm.name || lm.id, kind: "landmark" } : null;
+    }
+    if (step === 2 && step2.selected) {
+      const sel = step2.selected;
+      if (sel.kind === "landmark" && isClaimStudioPack(record.pack)) {
+        const lm = record.pack.geography.landmarks.find(l => l.id === sel.id);
+        return lm ? { id: lm.id, label: lm.name || lm.id, kind: "landmark" } : null;
+      }
+      if (sel.kind === "station") {
+        const st = record.snapshot.stations.find(s => s.id === sel.id);
+        return st ? { id: st.id, label: st.name || st.id, kind: "station" } : null;
+      }
+      if (sel.kind === "poi") {
+        const poi = record.snapshot.pois.find(p => p.id === sel.id);
+        return poi ? { id: poi.id, label: poi.name || poi.id, kind: "poi" } : null;
+      }
+    }
+    if (step === 3 && isClaimStudioPack(record.pack)) {
+      const target = claimStep3.challengeTarget;
+      const lm = record.pack.geography.landmarks.find(l => l.id === target);
+      if (lm) return { id: lm.id, label: lm.name || lm.id, kind: "landmark" };
+    }
+    if (step === 3 && !isClaimStudioPack(record.pack) && seekStep3.subTab === "book" && seekStep3.editingQuestionIndex !== null) {
+      const fam = seekStep3.family;
+      if (fam === "photo" || fam === "matching" || fam === "measuring" || fam === "tentacles") {
+        const item = record.pack.investigationBook.families[fam]?.items[seekStep3.editingQuestionIndex];
+        if (item) return { id: item.id, label: item.label, kind: "question", family: fam };
+      }
+    }
+    return null;
+  }
+
   function destroyAssistant() {
-    assistant?.lifetime.abort();
+    assistant?.dispose();
     stopAssistant?.();
     stopAssistant = undefined;
     assistant = undefined;
     assistantKey = "";
     assistantDock.hidden = true;
     assistantDock.remove();
+    const workspace = root.querySelector<HTMLElement>(".studio-workspace");
+    if (workspace) {
+      delete workspace.dataset.aiOpen;
+      delete workspace.dataset.aiDesktopOpen;
+      delete workspace.dataset.aiMobileOpen;
+    }
   }
 
   function layoutAssistant() {
-    const open = assistant?.open.peek() ?? false;
-    const onMap = step === 2;
-    assistantOnMap.value = onMap;
-    const shell = root.querySelector(".studio-shell");
-    if (assistant && shell && assistantDock.parentElement !== shell) shell.append(assistantDock);
-    assistantDock.hidden = !open;
+    const isDesktop = window.innerWidth >= DESKTOP_AI_MIN_WIDTH;
+    const open = assistant ? (isDesktop ? desktopAssistantOpen : mobileAssistantExplicitOpen) : false;
+    if (assistant && assistant.open.peek() !== open) assistant.open.value = open;
+    const workspace = root.querySelector<HTMLElement>(".studio-workspace");
+    if (assistant && workspace && assistantDock.parentElement !== workspace) {
+      workspace.append(assistantDock);
+    }
+    const prevDesktopOpen = workspace?.dataset.aiDesktopOpen === "true";
+    if (workspace) {
+      if (assistant && desktopAssistantOpen) workspace.dataset.aiDesktopOpen = "true";
+      else delete workspace.dataset.aiDesktopOpen;
+      if (assistant && mobileAssistantExplicitOpen) workspace.dataset.aiMobileOpen = "true";
+      else delete workspace.dataset.aiMobileOpen;
+      if (assistant && open && isDesktop) workspace.dataset.aiOpen = "true";
+      else delete workspace.dataset.aiOpen;
+    }
+    // CSS media queries control desktop vs tablet/phone visibility with zero resize-frame lag!
+    assistantDock.hidden = !assistant || (!desktopAssistantOpen && !mobileAssistantExplicitOpen);
     root.querySelector('[data-action="studio-assistant"]')?.setAttribute("aria-expanded", String(open));
     updateAssistantPins();
+    if (prevDesktopOpen !== Boolean(assistant && desktopAssistantOpen)) {
+      requestAnimationFrame(() => studioMapHandle?.resize());
+    }
   }
 
-  function toggleAssistant(open: boolean) {
+  function toggleAssistant(open: boolean, remember = true) {
     if (!assistant) return;
+    const isDesktop = window.innerWidth >= DESKTOP_AI_MIN_WIDTH;
+    if (isDesktop) {
+      desktopAssistantOpen = open;
+      if (remember) writeAiPref(open ? "open" : "closed");
+    } else {
+      mobileAssistantExplicitOpen = open;
+    }
     assistant.open.value = open;
     layoutAssistant();
     if (open) {
       focusField("#st-ai-heading");
-      void assistant.loadDocs();
-    } else focusField('[data-action="studio-assistant"]');
+      if (!assistant.loaded.peek()) void assistant.refresh(true).catch(() => {});
+    } else {
+      focusField('[data-action="studio-assistant"]');
+    }
   }
 
   async function openAssistantMap() {
@@ -3293,10 +3398,23 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
 
   async function manualAssistantPin(place: StudioResolvedPinpoint) {
     await openAssistantMap();
+    const anyRec = currentLibraryRecord();
+    if (!anyRec) throw new Error("Buka kembali draf untuk menandai lokasi.");
+    if (window.innerWidth < DESKTOP_AI_MIN_WIDTH && assistant) {
+      mobileAssistantExplicitOpen = false;
+      assistant.open.value = false;
+    }
+    if (isTeamDraft(anyRec)) {
+      if (!canEditTeamDraft(anyRec)) throw new Error("Draf ini tidak dapat disunting.");
+      teamAssistantPinName = place.name;
+      statusMsg = `Ketuk peta untuk menandai posisi ${place.name}.`;
+      render();
+      focusField('[data-map-mode="add"]');
+      return;
+    }
     const current = currentDraft();
     if (!current || !isEditable(current) || step2.mapFailed) throw new Error("Muat kembali peta untuk menandai lokasi.");
     if (isClaimStudioPack(current.pack) && !current.pack.geography.zones.length) throw new Error("Tambahkan zona di peta terlebih dahulu.");
-    if (assistant) assistant.open.value = false;
     step2.mapMode = "add";
     step2.assistantPinName = place.name;
     step2.subTab = isClaimStudioPack(current.pack) ? "primary" : "secondary";
@@ -3306,246 +3424,143 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     focusField('[data-map-mode="add"]');
   }
 
-  async function saveAssistantProposals(proposals: StudioChatProposal[], result: StudioChatResponse) {
-    const source = assistant;
-    if (!(await flushDirtyFormIfNeeded())) throw new Error("Simpan perubahan editor sebelum menerapkan usulan.");
-    const anyDraft = currentLibraryRecord();
-    if (!source || source !== assistant || !anyDraft || busy || savingMap || savingForm) {
-      throw new Error("Buka kembali draf sebelum menerapkan usulan.");
+  function handleAssistantJump(target: KelanaOperationJumpTarget | NonNullable<KelanaReviewFinding["jumpTarget"]>) {
+    const rec = currentLibraryRecord();
+    if (!rec) return;
+    if (window.innerWidth < DESKTOP_AI_MIN_WIDTH && assistant?.open.peek()) {
+      mobileAssistantExplicitOpen = false;
+      assistant.open.value = false;
     }
-    if (isTeamDraft(anyDraft)) {
-      if (!canEditTeamDraft(anyDraft)) throw new Error("Draf ini tidak dapat disunting.");
-      const next = applyChatProposals(anyDraft, proposals, result.attribution);
-      if (!next.changed) return 0;
-      const saved = await persistDraft(next.pack, next.snapshot, "Usulan Asisten AI tersimpan.");
-      if (!saved) throw new Error("Usulan belum tersimpan. Periksa koneksi dan coba lagi.");
-      teamDraftEdits = undefined;
-      return next.changed;
+    if (isTeamDraft(rec)) {
+      if (target.id && (target.kind === "landmark" || target.kind === "challenge")) {
+        teamFocusLandmark = target.id;
+        teamSelectedLandmarkId = target.id;
+        teamFocusTarget = {
+          kind: "landmark",
+          id: target.id,
+          step3Tab: target.step === 3 ? "challenges" : undefined,
+          nonce: ++teamFocusNonce,
+        };
+      } else if (target.kind === "boundary") {
+        teamFocusTarget = { kind: "boundary", nonce: ++teamFocusNonce };
+      }
+    } else if (target.kind === "landmark" || target.kind === "poi" || target.kind === "station") {
+      if (target.id) {
+        step2.selected = { kind: target.kind, id: target.id };
+        step2.editingChallenges = false;
+      }
+    } else if (target.kind === "challenge" && isClaimStudioPack(rec.pack)) {
+      const targetKey = "targetKey" in target && target.targetKey ? target.targetKey : undefined;
+      if (targetKey && targetKey !== "backup" && targetKey !== "hand") {
+        step2.selected = { kind: "landmark", id: targetKey };
+        step2.editingChallenges = target.step === 2;
+        claimStep3.challengeTarget = targetKey;
+      } else if (targetKey) {
+        claimStep3.challengeTarget = targetKey;
+      }
+      if (target.id) {
+        const list = claimChallengeItems(rec.pack, claimStep3.challengeTarget);
+        const idx = list.findIndex(item => item.id === target.id);
+        if (idx >= 0) claimStep3.editingChallengeIndex = idx;
+      }
+    } else if (target.kind === "question" && !isClaimStudioPack(rec.pack)) {
+      seekStep3.subTab = "book";
+      if ("family" in target && target.family) {
+        seekStep3.family = target.family;
+        if (target.id) {
+          const items = rec.pack.investigationBook.families[target.family]?.items ?? [];
+          const idx = items.findIndex(item => item.id === target.id);
+          if (idx >= 0) seekStep3.editingQuestionIndex = idx;
+        }
+      }
     }
-    const draft = currentDraft();
-    if (!draft || !isEditable(draft)) throw new Error("Buka kembali draf sebelum menerapkan usulan.");
-    const next = applyChatProposals(draft, proposals, result.attribution);
-    if (!next.changed) return 0;
-    const undo = snapshotStep2Undo(draft, "Usulan Asisten AI");
-    const saved = await persistStep2WithUndo(next.pack as StudioPack, next.snapshot, undo, "Usulan Asisten AI tersimpan.");
-    if (!saved) throw new Error("Usulan belum tersimpan. Periksa koneksi dan coba lagi.");
-    const updated = currentDraft();
-    if (updated?.packId === draft.packId && updated.version === draft.version) {
-      undo.assistantRevision = { pack: JSON.stringify(updated.pack), snapshotHash: updated.snapshot.hash };
-    }
-    return next.changed;
+    step = target.step;
+    setValidationFeedback(null);
+    render();
+    if (target.step === 1 && target.kind === "meta") focusField("#ed-meta-title");
   }
 
-  function openKelanaEdit(input: {
-    scope?: "object" | "batch" | "pack";
-    targetIds?: string[];
-    action?: KelanaEditAction;
-    prompt?: string;
-    fromFindingId?: string;
-  }) {
+  function openKelanaEdit(input: Omit<KelanaPrefillRequest, "nonce">) {
     const rec = currentLibraryRecord();
     if (!rec) return;
     assistantRecordSignal.value = rec;
-    assistantEditTarget.value = { ...input, nonce: ++kelanaEditNonce };
-    assistantTab.value = "edit";
+    assistantPrefill.value = { ...input, nonce: ++kelanaEditNonce };
     if (!assistant) syncAssistant();
     if (assistant) {
+      if (window.innerWidth >= DESKTOP_AI_MIN_WIDTH) desktopAssistantOpen = true;
+      else mobileAssistantExplicitOpen = true;
       assistant.open.value = true;
       layoutAssistant();
-      focusField("#st-ai-heading");
+      if (input.mode === "review") focusField("#st-ai-heading");
+      else focusField("#st-ai-composer", "#st-ai-heading");
     }
   }
 
   function syncAssistant() {
     const record = currentLibraryRecord();
-    const canUseAssistant = Boolean(
-      record && (isTeamDraft(record) ? canEditTeamDraft(record) : isEditable(record)),
-    );
-    if (view !== "editor" || !record || !canUseAssistant || authRequired) {
+    if (view !== "editor" || !record || authRequired || !authState?.user) {
       destroyAssistant();
       return;
     }
+    const editable = isTeamDraft(record) ? canEditTeamDraft(record) : isEditable(record);
+    const prevEditable = assistantEditableSignal.peek();
     assistantRecordSignal.value = record;
-    const key = `${authState?.user?.userId ?? ""}:${record.packId}@${record.version}`;
+    assistantEditableSignal.value = editable;
+    assistantStepSignal.value = step;
+    assistantSelectionSignal.value = computeCanvasSelection(record);
+    const key = `${authState.user.userId}:${record.packId}@${record.version}`;
     if (key !== assistantKey) {
       destroyAssistant();
       assistantKey = key;
-      assistantTab.value = "chat";
-      assistantLinkedSession.value = null;
-      const state = createStudioChatState(record);
+      mobileAssistantExplicitOpen = false;
+      desktopAssistantOpen = Boolean(editable && readAiPref() !== "closed");
+      const isDesktop = window.innerWidth >= DESKTOP_AI_MIN_WIDTH;
+      lastViewportWasDesktop = isDesktop;
+      const defaultOpen = isDesktop ? desktopAssistantOpen : false;
+      const state = createKelanaSidebarState(record.packId, record.version, defaultOpen);
       assistant = state;
-      void kelanaApi.getDraftContext(record.packId, record.version).then((res) => {
-        if (assistantKey === key) assistantLinkedSession.value = res.session ?? null;
-      }).catch(() => {});
-      const unmount = mountPreact(assistantDock, () => renderStudioChatPanel({
-        state,
-        close: () => toggleAssistant(false),
-        apply: saveAssistantProposals,
-        manual: manualAssistantPin,
-        showMap: openAssistantMap,
-        onMap: assistantOnMap,
-        extraTabs: {
-          activeTab: assistantTab,
-          renderEdit: () => {
-            const latest = assistantRecordSignal.value ?? record;
-            const editable = isTeamDraft(latest) ? canEditTeamDraft(latest) : isEditable(latest);
-            return h(StudioKelanaEditPanel, {
-              record: latest,
-              editable,
-              initialTarget: assistantEditTarget.value,
-              onDraftUpdated: async (updatedRecord, info) => {
-                versions = versions.map((item) =>
-                  item.packId === updatedRecord.packId && item.version === updatedRecord.version ? updatedRecord : item,
-                );
-                assistantRecordSignal.value = updatedRecord;
-                teamDraftEdits = undefined;
-                formDirty = false;
-                if (info.applyId) {
-                  kelanaAppliedBanner = {
-                    packId: updatedRecord.packId,
-                    version: updatedRecord.version,
-                    applyId: info.applyId,
-                    text: info.message,
-                    unresolvedNames: [],
-                  };
-                }
-                await refresh();
-                render();
-              },
-            });
+      void state.refresh(false).catch(() => {});
+      const unmount = mountPreact(assistantDock, () =>
+        h(StudioKelanaSidebar, {
+          state,
+          recordSignal: assistantRecordSignal,
+          editableSignal: assistantEditableSignal,
+          stepSignal: assistantStepSignal,
+          selectionSignal: assistantSelectionSignal,
+          prefillSignal: assistantPrefill,
+          onClose: () => toggleAssistant(false),
+          onFlushDirty: async () => flushDirtyFormIfNeeded(),
+          onDraftUpdated: async (updatedRecord, info) => {
+            versions = versions.map(item =>
+              item.packId === updatedRecord.packId && item.version === updatedRecord.version ? updatedRecord : item,
+            );
+            assistantRecordSignal.value = updatedRecord;
+            teamDraftEdits = undefined;
+            formDirty = false;
+            mapEdits.clear();
+            step2.saved = true;
+            if (info.message) statusMsg = info.message;
+            await refresh();
+            render();
           },
-          renderMemory: () =>
-            h(StudioKelanaMemoryPanel, {
-              session: assistantLinkedSession.value,
-              onOpenSession: (sid) => {
-                kelanaSessionId = sid;
-                go("ai-create");
-              },
-            }),
-        },
-      }));
+          onJump: handleAssistantJump,
+          onManualPin: manualAssistantPin,
+          onShowMap: openAssistantMap,
+          onOpenSession: (sid) => {
+            kelanaSessionId = sid;
+            go("ai-create");
+          },
+        }),
+      );
       const stopPreview = effect(updateAssistantPins);
       stopAssistant = () => { stopPreview(); unmount(); };
+    } else if (prevEditable && !editable) {
+      // Transitioned into read-only (e.g. submitted/archived): collapse by default while keeping read-only toggle available.
+      desktopAssistantOpen = false;
+      mobileAssistantExplicitOpen = false;
+      if (assistant) assistant.open.value = false;
     }
     layoutAssistant();
-  }
-
-  function mountIdeas(host: HTMLElement, record: StudioVersionRecord) {
-    const claim = isClaimStudioPack(record.pack);
-    const target = claim ? claimStep3.challengeTarget : seekStep3.family;
-    const scopedKey = `${record.packId}@${record.version}:${target}:${claim ? claimStep3.challengePrimitive : ""}`;
-    if (ideaKey !== scopedKey) {
-      ideaKey = scopedKey;
-      const pattern = ideaState.pattern.value;
-      ideaState = studioIdeaState();
-      ideaState.pattern.value = pattern;
-    }
-    const targetFamily = seekStep3.family;
-    const available = new Map<string, number>();
-    for (const poi of record.snapshot.pois) available.set(poi.category, (available.get(poi.category) ?? 0) + 1);
-    const availablePoiCategories = [...available].filter(([, count]) => count >= 2).map(([category]) => category).slice(0, 24);
-    const landmarks = isClaimStudioPack(record.pack) ? record.pack.geography.landmarks : [];
-    const useSource = claim && ["backup", "hand"].includes(target);
-    const mountedStep = step;
-    const ideasSlot = mountedStep === 2 ? "#st-map-slot" : "#st-editor-fields";
-    const stillHere = () => !signal.aborted && step === mountedStep && currentDraft()?.packId === record.packId &&
-      currentDraft()?.version === record.version && ideaKey === scopedKey && Boolean(root.querySelector(`${ideasSlot} [data-studio-ai]`));
-    const names = (previous: StudioAiSuggestResponse["suggestions"][number][]) => previous.map(idea => "payload" in idea ? idea.title : idea.item.label);
-    studioPanelUnmounts.push(mountPreact(host, () => renderStudioAiPanel({
-      state: ideaState,
-      format: record.format,
-      landmarks: useSource ? landmarks : undefined,
-      explainUnavailable: claim && !landmarks.length ? "Tambahkan landmark untuk dijadikan lokasi acuan."
-        : !claim && targetFamily !== "photo" && !availablePoiCategories.length
-          ? "Tambahkan minimal dua POI dalam kategori yang sama di Peta." : undefined,
-      generate: async (pattern, theme, previous, landmarkId) => {
-        const draft = currentDraft();
-        if (!draft || !stillHere()) throw new Error("Buka kembali editor ide untuk draf ini.");
-        const pack = draft.pack;
-        let request: StudioAiSuggestRequest;
-        if (isClaimStudioPack(pack)) {
-          const landmark = pack.geography.landmarks.find(point => point.id === (useSource ? landmarkId : target));
-          if (!landmark) throw new Error("Pilih landmark untuk dijadikan lokasi acuan.");
-          const { id, name, zoneId, transitSummary, accessNotes, publicHours, osmCategory, osmTags } = landmark;
-          request = {
-            format: "claim-the-city", cityLabel: pack.meta.cityLabel, theme, pattern, primitive: claimStep3.challengePrimitive,
-            packId: draft.packId, version: draft.version,
-            landmark: {
-              id, name, transitSummary, accessNotes, publicHours, osmCategory, osmTags,
-              zoneName: pack.geography.zones.find(zone => zone.id === zoneId)?.name ?? zoneId,
-            },
-            existingTitles: [...names(previous), ...claimChallengeItems(pack, target).map(item => item.title)].slice(0, 40),
-          };
-        } else {
-          if (targetFamily !== "photo" && targetFamily !== "matching" && targetFamily !== "measuring" && targetFamily !== "tentacles") {
-            throw new Error("Pilih kategori pertanyaan untuk membuat ide.");
-          }
-          request = {
-            format: "hide-and-seek", cityLabel: pack.meta.cityLabel, targetFamily, theme, availablePoiCategories,
-            packId: draft.packId, version: draft.version,
-            stationNames: draft.snapshot.stations.slice(0, 20).map(point => point.name),
-            poiSamples: draft.snapshot.pois.filter(point => availablePoiCategories.includes(point.category)).slice(0, 24)
-              .map(({ id, name, category }) => ({ id, name, category })),
-            existingLabels: [...names(previous), ...(pack.investigationBook.families[targetFamily]?.items.map(item => item.label) ?? [])].slice(0, 40),
-          };
-        }
-        let result: StudioAiSuggestResponse & { error?: string };
-        try { result = await apiJson("/api/rulebooks/studio/ai-suggest", request); }
-        catch { throw new Error("Koneksi terganggu. Coba lagi."); }
-        if (result.error === "rate-limited") throw new Error("Batas permintaan tercapai. Coba lagi dalam satu menit.");
-        if (result.error === "auth-required") throw new Error("Masuk lagi untuk membuat ide.");
-        if (result.format !== request.format || !Array.isArray(result.suggestions)) {
-          throw new Error("Ide belum bisa dibuat. Periksa data lokasi atau tema, lalu coba lagi.");
-        }
-        return result;
-      },
-      useIdea: async (idea, edit) => {
-        if (!stillHere() || savingMap || savingForm || busy) throw new Error();
-        const draft = currentDraft();
-        if (!draft || !isEditable(draft)) throw new Error();
-        const pack = structuredClone(draft.pack);
-        if ("payload" in idea && isClaimStudioPack(pack)) {
-          if (edit) {
-            claimStep3.editingChallengeIndex = null;
-            claimStep3.editingChallengeDraft = structuredClone(idea);
-            claimStep3.challengePrimitive = idea.payload.primitive;
-            render();
-            focusField("[data-ai-answer], #ed-ai-leaf-answers, #ed-ai-leaf-min, #ed-ai-first-answers, #ed-ai-second-answers", "#ed-chal-notes");
-            return false;
-          }
-          const items = writableClaimItems(pack, target);
-          if (items.some(item => item.id === idea.id)) return true;
-          items.push(idea);
-        } else if ("family" in idea && !isClaimStudioPack(pack) && idea.family === targetFamily) {
-          if (edit && idea.family === "photo") {
-            seekStep3.editingQuestionIndex = null;
-            seekStep3.editingQuestionDraft = structuredClone(idea.item);
-            render();
-            focusField("#ed-item-extra");
-            return false;
-          }
-          const settings = { enabled: true, drawCount: 2, keepCount: 1, availableInPhases: ["seeking" as const] };
-          const { family, item } = idea;
-          switch (family) {
-            case "photo":
-              (pack.investigationBook.families.photo ??= { ...settings, items: [] }).items.push(item);
-              break;
-            case "matching":
-              (pack.investigationBook.families.matching ??= { ...settings, items: [] }).items.push(item);
-              break;
-            case "measuring":
-              (pack.investigationBook.families.measuring ??= { ...settings, items: [] }).items.push(item);
-              break;
-            case "tentacles":
-              (pack.investigationBook.families.tentacles ??= { ...settings, items: [] }).items.push(item);
-              break;
-          }
-        } else return false;
-        const saved = await persistDraft(pack, structuredClone(draft.snapshot), "Ide disimpan di draf.");
-        if (!saved) throw new Error();
-        return true;
-      },
-    })));
   }
 
   function focusField(selector: string, fallback?: string) {
@@ -3559,10 +3574,57 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function renderTeamAuthoring(slot: HTMLElement, record: StudioTeamDraftRecord) {
+    const aiOpen = Boolean(assistant?.open.peek());
+    const previewPins = aiOpen ? (assistant?.previewPins.peek() ?? []) : [];
+    const hoveredPreviewId = aiOpen ? (assistant?.hoveredOpId.peek() ?? null) : null;
+    const highlightIds = aiOpen ? (assistant?.highlightTargetIds.peek() ?? []) : [];
     renderPreact(h(ClaimTeamAuthoring, {
-      key: selectedKey, record: teamDraftEdits ?? record, editable: canEditTeamDraft(record) && !savingForm,
+      key: selectedKey,
+      record: teamDraftEdits ?? record,
+      editable: canEditTeamDraft(record) && !savingForm,
       showAnswers: !record.isOfficial || hasOfficialAccess(),
-      step, focusLandmark: teamFocusLandmark,
+      step,
+      focusLandmark: teamFocusLandmark,
+      focusTarget: teamFocusTarget,
+      aiOpen,
+      previewPins,
+      hoveredPreviewId,
+      highlightIds,
+      validationErrors,
+      assistantPinName: teamAssistantPinName,
+      onAssistantPinPlaced() {
+        teamAssistantPinName = undefined;
+        renderTeamAuthoring(slot, record);
+      },
+      transitCatalog: step2.transitCatalog,
+      transitStatus: step2.transitStatus,
+      onEnsureTransitCatalog: ensureTransitCatalog,
+      onRetryTransitCatalog() {
+        step2.transitStatus = "idle";
+        ensureTransitCatalog();
+      },
+      onCuratePois: (request) => apiJson("/api/rulebooks/studio/curate-pois", request),
+      statusMsg,
+      saving: savingForm || busy,
+      onOpenStep(nextStep, focus) {
+        if (focus) {
+          teamFocusTarget = { ...focus, nonce: ++teamFocusNonce };
+          if (focus.kind === "landmark" && focus.id) {
+            teamFocusLandmark = focus.id;
+            teamSelectedLandmarkId = focus.id;
+          }
+        }
+        step = nextStep;
+        render();
+      },
+      onSelectLandmark(id) {
+        if (teamSelectedLandmarkId === id) return;
+        teamSelectedLandmarkId = id;
+        const latest = currentLibraryRecord();
+        if (latest && isTeamDraft(latest)) {
+          assistantSelectionSignal.value = computeCanvasSelection(latest);
+        }
+      },
       onChange(next) {
         teamDraftEdits = next;
         formDirty = true;
@@ -3570,12 +3632,17 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         renderTeamAuthoring(slot, record);
       },
       onOpenKelanaEdit(req) {
+        if (!formDirty) {
+          openKelanaEdit(req);
+          return;
+        }
         void (async () => {
-          if (formDirty) await flushDirtyFormIfNeeded();
+          await flushDirtyFormIfNeeded();
           openKelanaEdit(req);
         })();
       },
     }), slot);
+    syncSplitWidths(slot.querySelector<HTMLElement>(".studio-map-editor"));
   }
 
   function renderShell() {
@@ -3589,12 +3656,14 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         <p id="st-validation-announcement" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></p>
         <div id="st-header-slot"></div>
         <div class="studio-workspace">
-          <div id="st-stepper-slot"></div>
-          <div id="st-body-slot">
-            <div id="st-step-heading"></div>
-            <div id="st-map-slot" hidden></div>
-            <div id="st-editor-fields"></div>
-            <div id="st-claim-team-fields" hidden></div>
+          <div class="studio-editor-main">
+            <div id="st-stepper-slot"></div>
+            <div id="st-body-slot">
+              <div id="st-step-heading"></div>
+              <div id="st-map-slot" hidden></div>
+              <div id="st-editor-fields"></div>
+              <div id="st-claim-team-fields" hidden></div>
+            </div>
           </div>
         </div>
       </section>`;
@@ -3630,15 +3699,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     const saveInfo = editorSaveStatusInfo();
     const backButton = view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
       : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
-    const moreMenu = !authRequired && view !== "review" && view !== "community" && view !== "payouts" ? `<details class="studio-more-menu" data-testid="studio-more-menu">
-      <summary aria-label="Alat Lanjutan">⋯</summary>
-      <div class="studio-more-popover" role="menu">
-        ${view === "editor" && selected && (!selected.isOfficial || hasOfficialAccess()) ? '<button type="button" role="menuitem" data-action="export-json">Ekspor JSON</button>' : ""}
-        ${teamDraft?.isOfficial && hasOfficialAccess()
-          ? '<button type="button" role="menuitem" data-action="import-official-bundle">Impor versi baru</button>'
-          : '<button type="button" role="menuitem" data-studio-view="import">Impor JSON</button>'}
-      </div>
-    </details>` : "";
     const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
 
     headerSlot.innerHTML = editorShell ? `<header class="studio-heading">
@@ -3653,9 +3713,8 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       <div class="rb-actions studio-header-bar">
         ${editorRecord ? `<div class="studio-version-state">${editorRecord.isOfficial ? '<span class="rb-badge" data-testid="studio-official-badge">Edisi Resmi</span>' : ""}<span class="studio-version-badge" data-version-state="${escapeText(editorRecord.status)}">${escapeText(statusLabel(editorRecord.status))}</span>
         ${(teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
-        ${editor && editorRecord && (teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Asisten AI</button>' : ""}
+        ${editor && editorRecord && authState?.user ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Kelana AI</button>' : ""}
         ${renderAccountChip(authState)}
-        ${moreMenu}
       </div>
       ${feedback}
     </header>` : `<header class="page-header">
@@ -3663,7 +3722,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       <div class="page-header-actions">
         ${backButton}
         ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
-        ${moreMenu}
       </div>
     </header>
     ${view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}
@@ -3695,24 +3753,12 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
 
     stepperSlot.innerHTML = renderStepper(editorRecord);
-    const activeBanner = kelanaAppliedBanner &&
-      kelanaAppliedBanner.packId === editorRecord.packId &&
-      kelanaAppliedBanner.version === editorRecord.version
-      ? kelanaAppliedBanner : null;
     stepHeading.innerHTML = `<div class="studio-stage-heading">
       <h3 id="st-current-step-heading" tabindex="-1">${escapeText(STEP_META[step - 1].label)}</h3>
       ${!isEditable(editorRecord) && canManageDraft(editorRecord) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
       ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
       ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
-      ${step !== 4 ? renderValidationResult() : ""}
-      ${activeBanner ? `<div class="kai-banner-applied" data-testid="kelana-applied-banner" role="status">
-        <span><strong>✓ Kelana AI:</strong> ${escapeText(activeBanner.text)}${activeBanner.unresolvedNames.length ? ` Belum terpetakan (pasang pin manual di Peta): ${escapeText(activeBanner.unresolvedNames.join(", "))}.` : ""}</span>
-        <div class="kai-resume-actions">
-          <button type="button" class="studio-tool" data-action="undo-kelana-banner" data-testid="kelana-banner-undo-btn">Urungkan</button>
-          ${step !== 4 ? '<button type="button" class="studio-tool" data-step="4">Tinjauan Pengalaman →</button>' : ""}
-          <button type="button" class="studio-tool" data-action="dismiss-kelana-banner" aria-label="Tutup notifikasi">×</button>
-        </div>
-      </div>` : ""}
+      ${step !== 2 && step !== 4 ? renderValidationResult() : ""}
     </div>`;
 
     if (teamDraft) {
@@ -3734,6 +3780,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       const fallbackEl = mapSlot.querySelector<HTMLElement>("#st-map-fallback");
       const bottomSlot = mapSlot.querySelector<HTMLElement>("#st-step2-bottom");
 
+      const pointErrors = collectStudioPointErrors(active, validationErrors, step2.boundaryEdit?.points);
       if (layersSlot && listSlot && topSlot && mapHost && fallbackEl && bottomSlot && studioMapKey === draftKey) {
         const editorEl = mapSlot.querySelector<HTMLElement>(".studio-map-editor");
         const sourceEl = mapSlot.querySelector<HTMLElement>(".studio-map-source");
@@ -3744,10 +3791,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         }
         if (sourceEl) sourceEl.dataset.collapsed = String(step2.leftRailCollapsed);
         if (sideEl) sideEl.dataset.inspectorCollapsed = String(step2.inspectorCollapsed);
-        layersSlot.innerHTML = renderStep2Layers(active, step2);
-        listSlot.innerHTML = renderStep2RailList(active, step2);
+        layersSlot.innerHTML = renderStep2Layers(active, step2, pointErrors);
+        listSlot.innerHTML = renderStep2RailList(active, step2, pointErrors);
         topSlot.innerHTML = renderStep2Top(step2, editable);
-        bottomSlot.innerHTML = renderStep2Bottom(active, step2, editable, claimStep3);
+        bottomSlot.innerHTML = renderStep2Bottom(active, step2, editable, claimStep3, pointErrors);
         const sourceTabs = mapSlot.querySelector<HTMLElement>("#st-source-tabs")!;
         sourceTabs.innerHTML = renderStudioSources(step2, editable);
         const transit = mapSlot.querySelector<HTMLElement>("#st-transit-source")!;
@@ -3765,6 +3812,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
             editable,
             selectedTarget: ensureStep2Selection(active, step2),
             transitStations: buildTransitOverlayPins(active, step2),
+            errorBadges: pointErrors.byKey,
             ...zoneMapOptions(),
             ...boundaryMapOptions(),
             onToggleTransitStation: (stationId) => {
@@ -3782,7 +3830,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       destroyPoiDrawer();
       destroyStep2Map();
       studioMapKey = draftKey;
-      mapSlot.innerHTML = renderStep2View(active, step2, editable, claimStep3);
+      mapSlot.innerHTML = renderStep2View(active, step2, editable, claimStep3, pointErrors);
       syncSplitWidths(mapSlot.querySelector<HTMLElement>(".studio-map-editor"));
       restoreOpenAccordions(mapSlot);
       restoreMapFields();
@@ -4288,15 +4336,33 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         }
         const record = currentLibraryRecord();
         if (record && isTeamDraft(record)) {
-          const index = /geography\.landmarks\[(\d+)\]/.exec(jumpPath);
-          teamFocusLandmark = index ? record.pack.geography.landmarks[Number(index[1])]?.id : undefined;
+          const lmIndex = /geography\.landmarks\[(\d+)\]/.exec(jumpPath);
+          const poiIndex = /snapshot\.pois\[(\d+)\]/.exec(jumpPath);
+          const lmId = lmIndex ? record.pack.geography.landmarks[Number(lmIndex[1])]?.id : undefined;
+          const poiId = poiIndex ? record.snapshot.pois[Number(poiIndex[1])]?.id : undefined;
+          teamFocusLandmark = lmId;
           step = teamValidationStep(jumpPath);
+          if (step === 2) {
+            if (lmId) teamFocusTarget = { kind: "landmark", id: lmId, nonce: ++teamFocusNonce };
+            else if (poiId) teamFocusTarget = { kind: "poi", id: poiId, nonce: ++teamFocusNonce };
+            else if (jumpPath.startsWith("snapshot.startPoint")) teamFocusTarget = { kind: "start", nonce: ++teamFocusNonce };
+            else teamFocusTarget = { kind: "boundary", nonce: ++teamFocusNonce };
+          } else if (step === 3) {
+            if (lmId || /\.challenge\b/.test(jumpPath)) {
+              teamFocusTarget = { kind: "landmark", id: lmId, step3Tab: "challenges", nonce: ++teamFocusNonce };
+            } else if (jumpPath === "session.tacticalDeckPreset") {
+              teamFocusTarget = { kind: "deck", step3Tab: "deck", nonce: ++teamFocusNonce };
+            } else {
+              teamFocusTarget = { kind: "session", step3Tab: "session", nonce: ++teamFocusNonce };
+            }
+          }
           setValidationFeedback(null);
           render();
           const selector = step === 1 ? "#ed-meta-title"
-            : step === 2 ? teamFocusLandmark ? "#st-team-location-name" : "#st-team-boundary"
-            : teamFocusLandmark ? "#st-team-challenges" : "#st-team-rules";
-          focusField(selector, "#st-current-step-heading");
+            : step === 2
+              ? (lmId || poiId || jumpPath.startsWith("snapshot.startPoint")) ? "#st-team-location-name" : "#st-team-boundary"
+              : (lmId || /\.challenge\b/.test(jumpPath)) ? "#st-team-challenges" : "#st-team-rules";
+          requestAnimationFrame(() => focusField(selector, "#st-current-step-heading"));
           return;
         }
         const verify = btn.hasAttribute("data-field-verification");
@@ -5078,7 +5144,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           mapEdits.clear();
           step2.saved = true;
           const ok = await persistDraft(prev.pack, prev.snapshot, "Perubahan terakhir diurungkan.");
-          if (ok && prev.assistantRevision && assistant) assistant.batchApplied.value = false;
           if (!ok) {
             step2.undoStack.push(prev);
             step2.selected = backupSelected;
@@ -5462,29 +5527,47 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       })();
       return;
     }
-    if (action === "undo-kelana-banner") {
-      const banner = kelanaAppliedBanner;
-      const rec = currentLibraryRecord();
-      if (!banner || !rec) return;
-      void (async () => {
-        try {
-          const res = await kelanaApi.undoApply({ applyId: banner.applyId, expectedRevision: rec.revision ?? 1 });
-          kelanaAppliedBanner = null;
-          teamDraftEdits = undefined;
-          formDirty = false;
-          statusMsg = `Penerapan AI diurungkan (${res.restoredCount} item dipulihkan ke revisi r${res.revision}).`;
-          await refresh();
-          render();
-        } catch (err) {
-          errorMsg = err instanceof Error ? err.message : "Tidak dapat mengurungkan penerapan AI.";
-          render();
-        }
-      })();
+    if (action === "open-kelana-review") {
+      openKelanaEdit({ mode: "review" });
       return;
     }
-    if (action === "dismiss-kelana-banner") {
-      kelanaAppliedBanner = null;
-      render();
+    if (action === "kelana-claim-idea") {
+      const draft = currentDraft();
+      if (!draft || !isClaimStudioPack(draft.pack)) return;
+      const targetKey = claimStep3.challengeTarget;
+      const lm = draft.pack.geography.landmarks.find(l => l.id === targetKey);
+      openKelanaEdit({
+        scope: lm ? "object" : "pack",
+        targetIds: lm ? [lm.id] : [],
+        prompt: lm
+          ? `Buatkan 3 ide tantangan observasi fisik di ${lm.name}.`
+          : "Buatkan 3 ide tantangan observasi fisik untuk paket ini.",
+        idea: {
+          mode: true,
+          pattern: "see_and_explain",
+          primitive: claimStep3.challengePrimitive,
+          targetKey,
+          count: 3,
+        },
+      });
+      return;
+    }
+    if (action === "kelana-seek-idea") {
+      const draft = currentDraft();
+      if (!draft || isClaimStudioPack(draft.pack)) return;
+      const fam = seekStep3.family;
+      if (fam !== "photo" && fam !== "matching" && fam !== "measuring" && fam !== "tentacles") return;
+      const famLabel = fam === "photo" ? "Foto" : fam === "matching" ? "Cocokkan" : fam === "measuring" ? "Ukur" : "Tentakel";
+      openKelanaEdit({
+        scope: "pack",
+        prompt: `Buatkan 3 ide pertanyaan ${famLabel} untuk draf ini.`,
+        idea: {
+          mode: true,
+          pattern: "see_and_explain",
+          targetFamily: fam,
+          count: 3,
+        },
+      });
       return;
     }
     if (action === "create-official") {

@@ -16,7 +16,6 @@
 .studio-map-editor fieldset { display: grid; gap: 8px; min-inline-size: 0; padding: 0; margin: 0; border: 0; }
 .studio-map-editor fieldset > button { justify-self: start; }
 .studio-map-editor .st-transit-list { max-height: none; }
-.studio-stage-heading [data-map-validation] summary { color: #6f391a; cursor: pointer; font-weight: 750; }
 .studio-map-editor [data-studio-kind]:not(.board-map-pin-selected):not(:focus-visible) {
   display: grid; place-items: center; width: 44px; height: 44px; min-width: 44px; min-height: 44px;
   padding: 0; font-size: 0; border: 0; background: transparent; box-shadow: none;
@@ -32,7 +31,21 @@
 .studio-map-editor [data-studio-kind="start"]:not(.board-map-pin-selected):not(:focus-visible)::before {
   content: "A"; display: grid; place-items: center; color: #fff; font-size: 10px; font-weight: 800;
 }
-.studio-map-editor :is(.board-map-pin-selected, [data-studio-kind]:focus-visible) { z-index: 2; }
+.studio-map-editor [data-studio-kind].board-map-pin-error:not(.board-map-pin-selected):not(:focus-visible) {
+  z-index: 3;
+}
+.studio-map-editor [data-studio-kind].board-map-pin-error:not(.board-map-pin-selected):not(:focus-visible)::before {
+  width: 20px; height: 20px; background: #dc2626; border-color: #fff;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.32), 0 2px 6px rgba(127, 29, 29, 0.45);
+}
+.studio-map-editor [data-studio-kind].board-map-pin-error:not(.board-map-pin-selected):not(:focus-visible) .board-map-pin-label {
+  display: none;
+}
+.studio-map-editor [data-studio-kind].board-map-pin-error:not(.board-map-pin-selected):not(:focus-visible) .board-map-pin-badge {
+  position: absolute; top: 2px; right: 1px; min-width: 17px; height: 17px; padding: 0 4px;
+  font-size: 0.65rem; z-index: 1;
+}
+.studio-map-editor :is(.board-map-pin-selected, [data-studio-kind]:focus-visible) { z-index: 5; }
 
 /* Keep navigation, editing tools, and draft changes visually distinct. */
 .studio-shell :is(button, input, select, textarea, summary):focus-visible {
@@ -195,25 +208,79 @@
 .studio-validation-feedback {
   display: grid;
   align-items: start;
-  gap: 0.4rem 0.65rem;
+  gap: 0.5rem 0.7rem;
   grid-column: 1 / -1;
-  padding: 0.55rem 0.7rem;
-  border-radius: 8px;
+  padding: 0.7rem 0.9rem;
+  border: 1.5px solid #9dc0e3;
+  border-radius: 10px;
   background: #e8f1fb;
   color: #1d4e89;
-  font-weight: 750;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  font-weight: 650;
 }
 .studio-validation-feedback[hidden],
 .studio-validation-feedback [hidden] { display: none; }
 .studio-validation-feedback :is(h4, p) { margin: 0; }
-.studio-validation-issues { display: grid; gap: 8px; padding-inline-start: 20px; margin: 0; }
-.studio-validation-issues li { padding-block: 6px; overflow-wrap: anywhere; }
-.studio-validation-issues button { margin-top: 6px; }
-.st-validation-detail summary { cursor: pointer; display: list-item; align-content: center; min-height: 44px; }
-.st-validation-detail small { font-weight: 500; }
-.studio-validation-feedback[data-state="passed"] { background: #e6f4ea; color: #12483a; }
-.studio-validation-feedback[data-state="findings"] { background: #fef3c7; color: #7c3f06; }
-.studio-validation-feedback[data-state="failed"] { background: #fde9e7; color: #84231c; }
+.studio-validation-feedback h4 { font-size: 0.92rem; font-weight: 800; }
+.studio-validation-issues {
+  list-style: none;
+  display: grid;
+  gap: 0.4rem;
+  padding: 0;
+  margin: 0.3rem 0 0;
+}
+.studio-validation-issues li {
+  display: grid;
+  gap: 0.15rem;
+  padding: 0.42rem 0.65rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(124, 63, 6, 0.22);
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.studio-validation-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+.studio-validation-msg {
+  flex: 1 1 15rem;
+  min-width: 0;
+  font-weight: 700;
+  font-size: 0.88rem;
+}
+.studio-validation-jump {
+  flex: 0 0 auto;
+  width: auto !important;
+  min-height: 44px;
+  padding: 0.35rem 0.75rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.st-validation-detail summary {
+  cursor: pointer;
+  display: list-item;
+  align-content: center;
+  min-height: 28px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  opacity: 0.85;
+}
+.st-validation-detail small {
+  display: block;
+  padding-top: 0.15rem;
+  font-weight: 500;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+.studio-validation-feedback[data-state="passed"] { background: #e6f4ea; border-color: #79b892; color: #12483a; }
+.studio-validation-feedback[data-state="findings"] { background: #fef3c7; border-color: #d99f42; color: #693405; }
+.studio-validation-feedback[data-state="failed"] { background: #fde9e7; border-color: #e08d85; color: #7f1d1d; }
+.studio-validation-feedback[data-state="failed"] .studio-validation-issues li { border-color: rgba(185, 28, 28, 0.25); }
 
 .st-copy-stepper {
   display: inline-flex;

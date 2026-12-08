@@ -74,7 +74,7 @@ function CountUpText({
 }
 
 function editionHref(packId: string, version: number) {
-  return `/?${new URLSearchParams({ edition: packId, version: String(version) }).toString()}`;
+  return `/catalog?${new URLSearchParams({ edition: packId, version: String(version) }).toString()}`;
 }
 
 function sanitizeAlias(raw: string | undefined, fallback: string) {

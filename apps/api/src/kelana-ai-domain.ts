@@ -1973,17 +1973,17 @@ export function computeExperienceReview(input: {
         findingId: "ev-unverified-osm",
         dimension: "evidence_readiness",
         kind: "evidence_gap",
-        priority: "tinggi",
-        title: `${unverifiedOsm.length} landmark sumber peta belum dicek lapangan`,
+        priority: "sedang",
+        title: `${unverifiedOsm.length} landmark sumber peta belum diuji lewat Uji Lapangan`,
         affectedIds: unverifiedOsm.map((l) => l.id),
         affectedLabels: unverifiedOsm.map((l) => l.name),
-        jumpTarget: { step: 2, kind: "landmark", id: unverifiedOsm[0].id, label: `Verifikasi ${unverifiedOsm[0].name}` },
-        observedEvidence: `Validator wajib menahan uji coba privat dan publikasi selama titik kurasi OpenStreetMap belum memiliki status cek lapangan, tanggal, dan catatan ≥ 6 karakter.`,
+        jumpTarget: { step: 4, kind: "validation", label: "Buka Uji Lapangan" },
+        observedEvidence: `${unverifiedOsm.length} titik berasal dari kurasi OpenStreetMap. Uji Sandbox dan Uji Lapangan GPS sudah dapat langsung dibuka.`,
         evidenceSource: "deterministic",
-        possibleImpact: "Gerbang uji coba privat dan pengajuan tinjauan tetap terkunci.",
-        recommendedAction: "Lakukan survei langsung, lalu catat hasil observasi dan centang verifikasi pada tiap landmark.",
+        possibleImpact: "Akses fisik, jam buka, atau posisi pin dapat berbeda dari data peta publik.",
+        recommendedAction: "Jalankan Uji Lapangan di Tahap 4 untuk memastikan rute, akses publik, dan kunci tantangan akurat di lokasi nyata.",
         canProposeEdit: false,
-        uncertainty: "Status bukti hanya boleh diisi oleh manusia setelah pengecekan nyata.",
+        uncertainty: "Data peta publik tidak menggantikan pengamatan langsung saat Uji Lapangan.",
       });
     }
 
@@ -2118,12 +2118,12 @@ export function computeExperienceReview(input: {
         id: "evidence_readiness",
         label: "Bukti & kesiapan lapangan",
         status: structuralErrors.length === 0 && unverifiedOsm.length === 0 && provisionalAnswers.length === 0 ? "kuat" : "bukti_belum_lengkap",
-        summary: `${unverifiedOsm.length} titik OSM menunggu cek lapangan; ${provisionalAnswers.length} tantangan berjawaban sementara.`,
+        summary: `${unverifiedOsm.length} titik OSM disarankan dicek via Uji Lapangan; ${provisionalAnswers.length} tantangan berjawaban sementara.`,
         metrics: [
           { label: "Error struktur", value: String(structuralErrors.length) },
-          { label: "Menunggu cek lapangan", value: String(unverifiedOsm.length) },
+          { label: "Titik OSM", value: String(unverifiedOsm.length) },
         ],
-        uncertainty: "Checklist perencanaan tidak menggantikan verifikasi manusia dan tinjauan editorial.",
+        uncertainty: "Gunakan Uji Lapangan di Tahap 4 untuk mengonfirmasi kondisi nyata di lokasi.",
       },
     ];
 

@@ -17,6 +17,14 @@ import type {
   KelanaCandidateItem,
   KelanaChangeOperation,
   KelanaChangeSet,
+  KelanaChatMessage,
+  KelanaChatRun,
+  KelanaChatRunEvent,
+  KelanaChatScope,
+  KelanaChatStage,
+  KelanaChatStageId,
+  KelanaChatThread,
+  KelanaChatThreadSummary,
   KelanaCreationSession,
   KelanaCreationSessionSummary,
   KelanaDesignPlan,
@@ -69,6 +77,17 @@ import {
   type BriefPatchInput,
   type PlanPatchInput,
 } from "./kelana-ai-domain.js";
+import {
+  buildThreadTitle,
+  countPendingOps,
+  executeChatPipeline,
+  initialChatStages,
+  parseClaimPrimitive,
+  parsePattern,
+  parseSeekFamily,
+  resolveThreadTargets,
+  type KelanaChatIdeaHints,
+} from "./kelana-ai-chat.js";
 
 type Store = ReturnType<typeof rulebookStore>;
 type CoCreator = ReturnType<typeof createStudioAiCoCreator>;
@@ -278,6 +297,7 @@ function appendAttributionIfMissing(snapshot: GeoSnapshot, attribution?: GeoAttr
 function resolveDependencySelection(
   operations: KelanaChangeOperation[],
   requestedOpIds: readonly string[],
+  alreadyAppliedOpIds: ReadonlySet<string> = new Set(),
 ): { selected: KelanaChangeOperation[]; excluded: string[] } {
   const wanted = new Set(requestedOpIds);
   const kept = new Set<string>();
@@ -285,7 +305,7 @@ function resolveDependencySelection(
 
   for (const op of operations) {
     if (!wanted.has(op.opId)) continue;
-    if (op.dependsOnOpIds.every((dep) => wanted.has(dep) && kept.has(dep))) {
+    if (op.dependsOnOpIds.every((dep) => alreadyAppliedOpIds.has(dep) || (wanted.has(dep) && kept.has(dep)))) {
       kept.add(op.opId);
     } else {
       excluded.push(op.opId);
@@ -308,6 +328,8 @@ export function createKelanaAiService(
   const activeControllers = new Map<string, AbortController>();
   const activeRuns = new Map<string, Promise<void>>();
   const jobSubscribers = new Map<string, Set<(event: KelanaJobEvent, job: KelanaGenerationJob) => void>>();
+  const chatRuns = new Map<string, { ownerHash: string; run: KelanaChatRun }>();
+  const chatRunSubscribers = new Map<string, Set<(event: KelanaChatRunEvent, run: KelanaChatRun) => void>>();
 
   function ownerHashFor(actor: KelanaActor): string {
     return store.ownerDigest(actor.cred);
@@ -1997,9 +2019,11 @@ export function createKelanaAiService(
     snapshot: GeoSnapshot,
     operations: KelanaChangeOperation[],
     selectedAlternatives: Readonly<Record<string, string>>,
+    attribution?: GeoAttribution,
   ): { entries: StoredApplySnapshotEntry[]; forceInvalidatePointIds: Set<string> } {
     const entries: StoredApplySnapshotEntry[] = [];
     const forceInvalidatePointIds = new Set<string>();
+    let addedOsmPoint = false;
 
     for (const op of operations) {
       const altId = selectedAlternatives[op.opId];
@@ -2060,6 +2084,7 @@ export function createKelanaAiService(
           continue;
         }
         pack.geography.landmarks.push(lm);
+        if (lm.osmId) addedOsmPoint = true;
         entries.push({ kind: "claim_v2_landmark_added", landmarkId: lm.id, after: structuredClone(lm) });
       } else if (p.kind === "set_claim_v2_challenge" && isClaimTeamRulebook(pack)) {
         const target = pack.geography.landmarks.find((lm) => lm.id === p.targetLandmarkId);
@@ -2112,6 +2137,74 @@ export function createKelanaAiService(
           before,
           after: structuredClone(target),
         });
+      } else if (p.kind === "add_claim_v1_zone" && pack.meta.format === "claim-the-city" && !isClaimTeamRulebook(pack)) {
+        const legacy = pack as ClaimRulebookPack;
+        if (legacy.geography.zones.some((z) => z.id === p.zone.id || normalizeName(z.name) === normalizeName(p.zone.name))) {
+          continue;
+        }
+        const zone = structuredClone(p.zone);
+        legacy.geography.zones.push(zone as never);
+        entries.push({ kind: "claim_v1_zone_added", zoneId: zone.id, after: structuredClone(zone) });
+      } else if (p.kind === "add_claim_v1_landmark" && pack.meta.format === "claim-the-city" && !isClaimTeamRulebook(pack)) {
+        const legacy = pack as ClaimRulebookPack;
+        const lm = structuredClone(p.landmark) as ClaimRulebookPack["geography"]["landmarks"][number];
+        lm.source = "osm-curated";
+        lm.fieldVerified = false;
+        lm.fieldVerifiedAt = "";
+        lm.fieldVerificationNote = "";
+        if (!legacy.geography.zones.some((z) => z.id === lm.zoneId)) {
+          const fallbackZone = legacy.geography.zones[0];
+          if (!fallbackZone) continue;
+          lm.zoneId = fallbackZone.id;
+        }
+        if (
+          !isValidCoordinate(lm) ||
+          !pointInPolygon(lm, snapshot.boundaryPolygon) ||
+          legacy.geography.landmarks.some((x) => x.id === lm.id || (lm.osmId && x.osmId === lm.osmId))
+        ) {
+          continue;
+        }
+        legacy.geography.landmarks.push(lm);
+        if (lm.osmId) addedOsmPoint = true;
+        entries.push({ kind: "claim_v1_landmark_added", landmarkId: lm.id, after: structuredClone(lm) });
+      } else if (p.kind === "add_claim_v1_poi" && pack.meta.format === "claim-the-city") {
+        const poi: GeoPoi = {
+          ...structuredClone(p.poi),
+          source: "osm-curated",
+          fieldVerified: false,
+          fieldVerifiedAt: "",
+          fieldVerificationNote: "",
+        };
+        if (!isValidCoordinate(poi) || !pointInPolygon(poi, snapshot.boundaryPolygon)) continue;
+        if (snapshot.pois.some((x) => x.id === poi.id || (poi.osmId && x.osmId === poi.osmId))) continue;
+        snapshot.pois.push(poi);
+        if (poi.osmId) addedOsmPoint = true;
+        entries.push({ kind: "claim_v1_poi_added", poiId: poi.id, after: structuredClone(poi) });
+      } else if (p.kind === "add_claim_v1_challenge" && pack.meta.format === "claim-the-city" && !isClaimTeamRulebook(pack)) {
+        const legacy = pack as ClaimRulebookPack;
+        const ch: ClaimChallengeItem = {
+          ...structuredClone(p.challenge),
+          reviewed: false,
+          reviewedAt: "",
+        };
+        if (p.targetKey === "backup") {
+          if (legacy.challenges.backupPool.some((c) => c.id === ch.id)) continue;
+          legacy.challenges.backupPool.push(ch);
+        } else if (p.targetKey === "hand" && Array.isArray(legacy.challenges.challengeHandPool)) {
+          if (legacy.challenges.challengeHandPool.some((c) => c.id === ch.id)) continue;
+          legacy.challenges.challengeHandPool.push(ch);
+        } else {
+          if (!legacy.geography.landmarks.some((l) => l.id === p.targetKey)) continue;
+          const bucket = (legacy.challenges.landmarkChallenges[p.targetKey] ??= []);
+          if (bucket.some((c) => c.id === ch.id)) continue;
+          bucket.push(ch);
+        }
+        entries.push({
+          kind: "claim_v1_challenge_added",
+          targetKey: p.targetKey,
+          challengeId: ch.id,
+          after: structuredClone(ch),
+        });
       } else if (p.kind === "update_claim_v1_challenge" && pack.meta.format === "claim-the-city" && !isClaimTeamRulebook(pack)) {
         const legacy = pack as ClaimRulebookPack;
         const list = p.targetKey === "backup" ? legacy.challenges.backupPool : legacy.challenges.landmarkChallenges?.[p.targetKey];
@@ -2143,12 +2236,14 @@ export function createKelanaAiService(
         if (!isValidCoordinate(poi) || !pointInPolygon(poi, snapshot.boundaryPolygon)) continue;
         if (snapshot.pois.some((x) => x.id === poi.id || (poi.osmId && x.osmId === poi.osmId))) continue;
         snapshot.pois.push(poi);
+        if (poi.osmId) addedOsmPoint = true;
         entries.push({ kind: "seek_poi_added", poiId: poi.id, after: structuredClone(poi) });
       } else if (p.kind === "add_seek_station" && pack.meta.format === "hide-and-seek") {
         const st = structuredClone(p.station);
         if (!isValidCoordinate(st) || !pointInPolygon(st, snapshot.boundaryPolygon)) continue;
         if (snapshot.stations.some((x) => x.id === st.id || normalizeName(x.name) === normalizeName(st.name))) continue;
         snapshot.stations.push(st);
+        if (st.osmId) addedOsmPoint = true;
         entries.push({ kind: "seek_station_added", stationId: st.id, after: structuredClone(st) });
       } else if (p.kind === "add_seek_question" && pack.meta.format === "hide-and-seek") {
         const seek = pack as HideSeekRulebookPack;
@@ -2183,6 +2278,11 @@ export function createKelanaAiService(
           before,
           after: structuredClone(nextItem),
         });
+      }
+    }
+    if (addedOsmPoint && attribution) {
+      if (!snapshot.attributions.some((cur) => cur.source === attribution.source && cur.license === attribution.license)) {
+        snapshot.attributions.push(structuredClone(attribution));
       }
     }
     return { entries, forceInvalidatePointIds };
@@ -2589,6 +2689,7 @@ export function createKelanaAiService(
     appliedOpIds: string[];
     excludedOpIds: string[];
     invalidatedProofIds: string[];
+    changeset: KelanaChangeSet;
     record: StoredRulebookRecord;
     validation: ReturnType<Store["validateStudioPack"]>;
     replayed: boolean;
@@ -2602,6 +2703,14 @@ export function createKelanaAiService(
     const cs = found.changeset;
     if (!cs.packId || !cs.version) {
       return { ok: false, status: 400, error: "use-job-apply" };
+    }
+    if (cs.supersededAt) {
+      return {
+        ok: false,
+        status: 409,
+        error: "changeset-superseded",
+        message: "Usulan ini sudah digantikan oleh usulan yang lebih baru di percakapan ini.",
+      };
     }
     const expectedRevision = Number(body.expectedRevision);
     if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1) {
@@ -2626,6 +2735,7 @@ export function createKelanaAiService(
               appliedOpIds: prior.appliedOpIds,
               excludedOpIds: prior.excludedOpIds,
               invalidatedProofIds: [],
+              changeset: cs,
               record: rec,
               validation: store.validateStudioPack(rec.pack, rec.snapshot),
               replayed: true,
@@ -2635,12 +2745,17 @@ export function createKelanaAiService(
       }
     }
 
+    const alreadyApplied = new Set(cs.appliedOpIds ?? []);
     const rawOpIds = Array.isArray(body.selectedOpIds)
       ? body.selectedOpIds.filter((id): id is string => typeof id === "string")
-      : cs.operations.filter((op) => op.selectedByDefault).map((op) => op.opId);
+      : cs.operations.filter((op) => op.selectedByDefault && !alreadyApplied.has(op.opId)).map((op) => op.opId);
     const knownOps = new Set(cs.operations.map((op) => op.opId));
     if (rawOpIds.some((id) => !knownOps.has(id))) {
       return { ok: false, status: 400, error: "unknown-operation-id" };
+    }
+    const remainingRequested = rawOpIds.filter((id) => !alreadyApplied.has(id));
+    if (!remainingRequested.length) {
+      return { ok: false, status: 409, error: "already-applied", message: "Perubahan yang dipilih sudah diterapkan ke draf." };
     }
     const selectedAlternatives: Record<string, string> = {};
     if (isObject(body.selectedAlternatives)) {
@@ -2648,9 +2763,16 @@ export function createKelanaAiService(
         if (typeof v === "string" && knownOps.has(k)) selectedAlternatives[k] = v;
       }
     }
-    const { selected, excluded } = resolveDependencySelection(cs.operations, rawOpIds);
+    const { selected, excluded } = resolveDependencySelection(cs.operations, remainingRequested, alreadyApplied);
     if (!selected.length) {
-      return { ok: false, status: 400, error: "empty-selection", message: "Pilih minimal satu perubahan." };
+      return {
+        ok: false,
+        status: 400,
+        error: excluded.length ? "dependency-required" : "empty-selection",
+        message: excluded.length
+          ? "Terapkan dulu lokasi/prasyarat yang dibutuhkan perubahan ini."
+          : "Pilih minimal satu perubahan.",
+      };
     }
 
     const ts = now();
@@ -2672,9 +2794,15 @@ export function createKelanaAiService(
 
       const nextPack = structuredClone(draft.pack);
       const nextSnapshot = structuredClone(draft.snapshot);
-      const { entries, forceInvalidatePointIds } = applyOperationsInMemory(nextPack, nextSnapshot, selected, selectedAlternatives);
+      const { entries, forceInvalidatePointIds } = applyOperationsInMemory(
+        nextPack,
+        nextSnapshot,
+        selected,
+        selectedAlternatives,
+        cs.attribution,
+      );
       if (!entries.length) {
-        return { ok: false, status: 409, error: "targets-changed", message: "Objek target tidak lagi ditemukan pada draf saat ini." };
+        return { ok: false, status: 409, error: "targets-changed", message: "Objek target tidak lagi ditemukan atau sudah ada pada draf saat ini." };
       }
 
       const saved = store.saveDraft(actor.cred, nextPack, nextSnapshot, ts, {
@@ -2694,6 +2822,13 @@ export function createKelanaAiService(
 
       const appliedRevision = saved.record.revision ?? currentRevision + 1;
       const applyId = `app-${randomUUID().slice(0, 12)}`;
+      const newlyAppliedIds = selected.map((o) => o.opId);
+      const allAppliedIds = [...new Set([...alreadyApplied, ...newlyAppliedIds])];
+      const nextSkippedIds = (cs.skippedOpIds ?? []).filter((id) => !allAppliedIds.includes(id));
+      const allResolved = cs.operations.every((op) => allAppliedIds.includes(op.opId) || nextSkippedIds.includes(op.opId));
+      const applySummary =
+        selected.length === 1 ? selected[0].label : cs.summary;
+
       store.kelanaAi.recordApply({
         applyId,
         ownerHash: found.ownerHash,
@@ -2701,12 +2836,12 @@ export function createKelanaAiService(
         version: draft.version,
         changesetId: cs.changesetId,
         idempotencyKey,
-        summary: cs.summary,
+        summary: applySummary,
         scope: cs.scope,
         baseRevision: currentRevision,
         appliedRevision,
         createdNewDraft: false,
-        appliedOpIds: selected.map((o) => o.opId),
+        appliedOpIds: newlyAppliedIds,
         excludedOpIds: excluded,
         entries,
         createdAt: nowIso,
@@ -2714,9 +2849,14 @@ export function createKelanaAiService(
 
       const updatedCs: KelanaChangeSet = {
         ...cs,
-        appliedAt: nowIso,
+        appliedOpIds: allAppliedIds,
+        skippedOpIds: nextSkippedIds,
+        // Re-anchor untouched sibling operations cleanly to appliedRevision for sequential per-card apply.
+        targetRevision: allResolved ? cs.targetRevision : appliedRevision,
+        appliedAt: allResolved ? nowIso : cs.appliedAt,
         appliedRevision,
         applyId,
+        undoneAt: undefined,
       };
       store.kelanaAi.saveChangeset(found.ownerHash, updatedCs);
 
@@ -2727,15 +2867,53 @@ export function createKelanaAiService(
           version: draft.version,
           revision: appliedRevision,
           applyId,
-          appliedOpIds: selected.map((o) => o.opId),
+          appliedOpIds: newlyAppliedIds,
           excludedOpIds: excluded,
           invalidatedProofIds: [...forceInvalidatePointIds],
+          changeset: updatedCs,
           record: saved.record,
           validation: saved.validation,
           replayed: false,
         },
       };
     });
+  }
+
+  function skipChangesetOps(
+    actor: KelanaActor,
+    changesetId: string,
+    body: Record<string, unknown>,
+  ): KelanaResult<{ changeset: KelanaChangeSet }> {
+    if (!isId(changesetId)) return { ok: false, status: 400, error: "invalid-request" };
+    const found = store.kelanaAi.getChangeset(changesetId);
+    if (!found) return { ok: false, status: 404, error: "not-found" };
+    if (found.ownerHash !== ownerHashFor(actor)) return { ok: false, status: 403, error: "owner-only" };
+    const cs = found.changeset;
+    if (!cs.packId || !cs.version) return { ok: false, status: 400, error: "invalid-request" };
+    const editable = store.loadEditableStudioDraft(actor.cred, cs.packId, cs.version);
+    if (!editable) return { ok: false, status: 403, error: "owner-only" };
+    if (cs.supersededAt) return { ok: false, status: 409, error: "changeset-superseded" };
+
+    const opIds = Array.isArray(body.opIds)
+      ? body.opIds.filter((id): id is string => typeof id === "string")
+      : typeof body.opId === "string"
+        ? [body.opId]
+        : [];
+    const restore = body.restore === true;
+    const known = new Set(cs.operations.map((o) => o.opId));
+    if (!opIds.length || opIds.some((id) => !known.has(id))) {
+      return { ok: false, status: 400, error: "unknown-operation-id" };
+    }
+    const applied = new Set(cs.appliedOpIds ?? []);
+    const skipped = new Set(cs.skippedOpIds ?? []);
+    for (const id of opIds) {
+      if (applied.has(id)) continue;
+      if (restore) skipped.delete(id);
+      else skipped.add(id);
+    }
+    const updated: KelanaChangeSet = { ...cs, skippedOpIds: [...skipped] };
+    store.kelanaAi.saveChangeset(found.ownerHash, updated);
+    return { ok: true, data: { changeset: updated } };
   }
 
   function undoApply(
@@ -2830,6 +3008,47 @@ export function createKelanaAiService(
             continue;
           }
           nextPack.geography.landmarks[idx] = structuredClone(entry.before) as ClaimTeamLandmarkDefinition;
+        } else if (entry.kind === "claim_v1_zone_added" && nextPack.meta.format === "claim-the-city" && !isClaimTeamRulebook(nextPack)) {
+          const legacy = nextPack as ClaimRulebookPack;
+          const idx = legacy.geography.zones.findIndex((z) => z.id === entry.zoneId);
+          if (idx === -1) continue;
+          if (JSON.stringify(legacy.geography.zones[idx]) !== JSON.stringify(entry.after)) {
+            conflicts.push(`Zona "${legacy.geography.zones[idx].name}" sudah disunting manual.`);
+            continue;
+          }
+          legacy.geography.zones.splice(idx, 1);
+        } else if (entry.kind === "claim_v1_landmark_added" && nextPack.meta.format === "claim-the-city" && !isClaimTeamRulebook(nextPack)) {
+          const legacy = nextPack as ClaimRulebookPack;
+          const idx = legacy.geography.landmarks.findIndex((l) => l.id === entry.landmarkId);
+          if (idx === -1) continue;
+          if (JSON.stringify(legacy.geography.landmarks[idx]) !== JSON.stringify(entry.after)) {
+            conflicts.push(`Landmark "${legacy.geography.landmarks[idx].name}" sudah disunting manual.`);
+            continue;
+          }
+          legacy.geography.landmarks.splice(idx, 1);
+        } else if (entry.kind === "claim_v1_poi_added") {
+          const idx = nextSnapshot.pois.findIndex((p) => p.id === entry.poiId);
+          if (idx === -1) continue;
+          if (JSON.stringify(nextSnapshot.pois[idx]) !== JSON.stringify(entry.after)) {
+            conflicts.push(`POI "${nextSnapshot.pois[idx].name}" sudah disunting manual.`);
+            continue;
+          }
+          nextSnapshot.pois.splice(idx, 1);
+        } else if (entry.kind === "claim_v1_challenge_added" && nextPack.meta.format === "claim-the-city" && !isClaimTeamRulebook(nextPack)) {
+          const legacy = nextPack as ClaimRulebookPack;
+          const list =
+            entry.targetKey === "backup"
+              ? legacy.challenges.backupPool
+              : entry.targetKey === "hand"
+                ? legacy.challenges.challengeHandPool
+                : legacy.challenges.landmarkChallenges?.[entry.targetKey];
+          const idx = Array.isArray(list) ? list.findIndex((c) => c.id === entry.challengeId) : -1;
+          if (idx === -1) continue;
+          if (JSON.stringify(list![idx]) !== JSON.stringify(entry.after)) {
+            conflicts.push(`Tantangan "${entry.challengeId}" sudah disunting manual.`);
+            continue;
+          }
+          list!.splice(idx, 1);
         } else if (entry.kind === "claim_v1_challenge_updated" && nextPack.meta.format === "claim-the-city" && !isClaimTeamRulebook(nextPack)) {
           const legacy = nextPack as ClaimRulebookPack;
           const list = entry.targetKey === "backup" ? legacy.challenges.backupPool : legacy.challenges.landmarkChallenges?.[entry.targetKey];
@@ -2904,7 +3123,15 @@ export function createKelanaAiService(
       store.kelanaAi.markApplyUndone(applyId, nowIso, history);
       const csRow = store.kelanaAi.getChangeset(history.changesetId);
       if (csRow) {
-        store.kelanaAi.saveChangeset(csRow.ownerHash, { ...csRow.changeset, undoneAt: nowIso });
+        const undoneSet = new Set(history.appliedOpIds);
+        const remainingApplied = (csRow.changeset.appliedOpIds ?? []).filter((id) => !undoneSet.has(id));
+        const nextRev = saved.record.revision ?? currentRevision + 1;
+        store.kelanaAi.saveChangeset(csRow.ownerHash, {
+          ...csRow.changeset,
+          appliedOpIds: remainingApplied,
+          targetRevision: csRow.changeset.supersededAt ? csRow.changeset.targetRevision : nextRev,
+          ...(remainingApplied.length === 0 ? { appliedAt: undefined, undoneAt: nowIso } : { appliedAt: undefined }),
+        });
       }
       return {
         ok: true,
@@ -3096,6 +3323,499 @@ export function createKelanaAiService(
     return { ok: true, data: { review: updated } };
   }
 
+  const MAX_CHAT_THREADS_PER_DRAFT = 30;
+  const MAX_MESSAGES_PER_THREAD = 60;
+
+  function hydrateThread(raw: KelanaChatThread, draft: StoredRulebookRecord): KelanaChatThread {
+    const { targets, targetLabels, targetsMissing } = resolveThreadTargets(
+      draft,
+      raw.scope,
+      raw.targetIds,
+      raw.targetLabels,
+    );
+    let pendingProposalCount = 0;
+    const messages: KelanaChatMessage[] = raw.messages.map((msg) => {
+      if (!msg.changesetId) return msg;
+      const cs = store.kelanaAi.getChangeset(msg.changesetId)?.changeset;
+      const superseded = Boolean(msg.superseded || cs?.supersededAt);
+      if (cs && !superseded) pendingProposalCount += countPendingOps(cs);
+      return {
+        ...msg,
+        superseded,
+        ...(cs ? { changeset: cs } : {}),
+      };
+    });
+    const activeRun = [...chatRuns.values()].find(
+      (entry) => entry.run.threadId === raw.threadId && entry.run.status === "running",
+    )?.run;
+    return {
+      ...raw,
+      targets,
+      targetLabels,
+      targetsMissing,
+      messageCount: messages.length,
+      pendingProposalCount,
+      ...(activeRun ? { activeRunId: activeRun.runId } : { activeRunId: undefined }),
+      messages,
+    };
+  }
+
+  function toThreadSummary(thread: KelanaChatThread): KelanaChatThreadSummary {
+    const { targets: _targets, messages: _messages, ...summary } = thread;
+    return summary;
+  }
+
+  function emitChatRunEvent(
+    run: KelanaChatRun,
+    stage: KelanaChatStageId | "run",
+    kind: KelanaChatRunEvent["kind"],
+    text: string,
+  ): void {
+    const event: KelanaChatRunEvent = {
+      seq: run.events.length + 1,
+      at: new Date(now()).toISOString(),
+      stage,
+      kind,
+      text,
+    };
+    run.events.push(event);
+    run.updatedAt = event.at;
+    const subs = chatRunSubscribers.get(run.runId);
+    if (subs) {
+      for (const cb of [...subs]) {
+        try {
+          cb(event, run);
+        } catch {
+          // Ignore subscriber errors.
+        }
+      }
+    }
+  }
+
+  function listChatThreads(
+    actor: KelanaActor,
+    packId: string,
+    version: number,
+  ): KelanaResult<{
+    threads: KelanaChatThreadSummary[];
+    activeThread: KelanaChatThread | null;
+    pendingTotal: number;
+    currentDraftRevision: number;
+    aiMode: KelanaAiMode;
+  }> {
+    const draft = store.loadAuthorizedStudioDraft(actor.cred, packId, version);
+    if (!draft) return { ok: false, status: 403, error: "owner-only" };
+    const rows = store.kelanaAi
+      .listChatThreads(packId, version)
+      .filter((r) => r.ownerHash === ownerHashFor(actor) || r.ownerHash === draft.ownerHash);
+    const hydrated = rows.map((r) => hydrateThread(r.thread, draft));
+    const pendingTotal = hydrated.reduce((sum, t) => sum + t.pendingProposalCount, 0);
+    return {
+      ok: true,
+      data: {
+        threads: hydrated.map(toThreadSummary),
+        activeThread: hydrated[0] ?? null,
+        pendingTotal,
+        currentDraftRevision: draft.revision ?? 1,
+        aiMode: ai.mode,
+      },
+    };
+  }
+
+  function getChatThread(actor: KelanaActor, threadId: string): KelanaResult<{ thread: KelanaChatThread }> {
+    if (!isId(threadId)) return { ok: false, status: 400, error: "invalid-request" };
+    const found = store.kelanaAi.getChatThread(threadId);
+    if (!found) return { ok: false, status: 404, error: "not-found" };
+    const draft = store.loadAuthorizedStudioDraft(actor.cred, found.thread.packId, found.thread.version);
+    if (!draft || (found.ownerHash !== ownerHashFor(actor) && found.ownerHash !== draft.ownerHash)) {
+      return { ok: false, status: 403, error: "owner-only" };
+    }
+    return { ok: true, data: { thread: hydrateThread(found.thread, draft) } };
+  }
+
+  function deleteChatThread(actor: KelanaActor, threadId: string): KelanaResult<{ deleted: true }> {
+    if (!isId(threadId)) return { ok: false, status: 400, error: "invalid-request" };
+    const found = store.kelanaAi.getChatThread(threadId);
+    if (!found) return { ok: false, status: 404, error: "not-found" };
+    const draft = store.loadEditableStudioDraft(actor.cred, found.thread.packId, found.thread.version);
+    if (!draft || (found.ownerHash !== ownerHashFor(actor) && found.ownerHash !== draft.ownerHash)) {
+      return { ok: false, status: 403, error: "owner-only" };
+    }
+    // Abort any running SSE turn for this thread.
+    for (const [runId, entry] of chatRuns) {
+      if (entry.run.threadId === threadId && entry.run.status === "running") {
+        activeControllers.get(`chat:${runId}`)?.abort();
+      }
+    }
+    store.kelanaAi.deleteChatThread(threadId, found.ownerHash);
+    return { ok: true, data: { deleted: true } };
+  }
+
+  function sendChatMessage(
+    actor: KelanaActor,
+    body: Record<string, unknown>,
+  ): KelanaResult<{ thread: KelanaChatThread; run: KelanaChatRun }> {
+    const packId = body.packId;
+    const version = Number(body.version);
+    if (!isId(packId) || !Number.isSafeInteger(version) || version < 1) {
+      return { ok: false, status: 400, error: "invalid-request" };
+    }
+    const draft = store.loadEditableStudioDraft(actor.cred, packId, version);
+    if (!draft) {
+      const readonlyDraft = store.loadAuthorizedStudioDraft(actor.cred, packId, version);
+      if (readonlyDraft) {
+        return { ok: false, status: 409, error: "draft-locked", message: "Versi ini hanya-baca dan tidak bisa disunting AI." };
+      }
+      return { ok: false, status: 403, error: "owner-only" };
+    }
+
+    const currentRevision = draft.revision ?? 1;
+    if (body.expectedRevision !== undefined) {
+      const exp = Number(body.expectedRevision);
+      if (!Number.isSafeInteger(exp) || exp !== currentRevision) {
+        return {
+          ok: false,
+          status: 409,
+          error: "stale-revision",
+          message: "Draf telah berubah. Muat ulang revisi terbaru sebelum mengirim pesan.",
+          extra: { currentRevision },
+        };
+      }
+    }
+
+    const rawMessage = typeof body.message === "string" ? body.message : "";
+    if (rawMessage.length > 4_000) {
+      return { ok: false, status: 400, error: "invalid-request", message: "Pesan terlalu panjang (maksimal 2.000 karakter)." };
+    }
+    const message = sanitize(actor, rawMessage).slice(0, 2_000).trim();
+    const action = parseEditAction(body.action);
+    const ideaRaw = isObject(body.idea) ? body.idea : undefined;
+    const idea: KelanaChatIdeaHints | undefined = ideaRaw
+      ? {
+          mode: ideaRaw.mode === true,
+          pattern: parsePattern(ideaRaw.pattern),
+          primitive: parseClaimPrimitive(ideaRaw.primitive),
+          targetFamily: parseSeekFamily(ideaRaw.targetFamily),
+          targetKey: typeof ideaRaw.targetKey === "string" ? cleanText(ideaRaw.targetKey, 80) : undefined,
+          count: typeof ideaRaw.count === "number" && Number.isSafeInteger(ideaRaw.count) ? ideaRaw.count : undefined,
+        }
+      : undefined;
+    const stepVal = Number(body.step);
+    const step = stepVal === 1 || stepVal === 2 || stepVal === 3 || stepVal === 4 ? stepVal : undefined;
+
+    if (!message && action === "custom" && !idea?.mode) {
+      return { ok: false, status: 400, error: "invalid-request", message: "Tulis pesan atau pilih aksi cepat terlebih dahulu." };
+    }
+    const effectiveMessage = message || (idea?.mode ? "Buatkan ide baru untuk konteks ini." : `Jalankan ${action}`);
+
+    const limited = checkRateLimit(actor);
+    if (limited) return limited;
+
+    const actorHash = ownerHashFor(actor);
+    const nowIso = new Date(now()).toISOString();
+    let thread: KelanaChatThread;
+
+    if (typeof body.threadId === "string" && body.threadId.trim().length > 0) {
+      if (!isId(body.threadId)) return { ok: false, status: 400, error: "invalid-request" };
+      const existingRow = store.kelanaAi.getChatThread(body.threadId);
+      if (!existingRow) return { ok: false, status: 404, error: "not-found" };
+      if (existingRow.ownerHash !== actorHash && existingRow.ownerHash !== draft.ownerHash) {
+        return { ok: false, status: 403, error: "owner-only" };
+      }
+      if (existingRow.thread.packId !== packId || existingRow.thread.version !== version) {
+        return { ok: false, status: 400, error: "invalid-request" };
+      }
+      const busyRun = [...chatRuns.values()].find(
+        (e) => e.run.threadId === existingRow.thread.threadId && e.run.status === "running",
+      );
+      if (busyRun) {
+        return { ok: false, status: 409, error: "run-in-progress", message: "Tunggu atau batalkan proses sebelumnya di percakapan ini." };
+      }
+      thread = hydrateThread(existingRow.thread, draft);
+      if (thread.targetsMissing) {
+        return {
+          ok: false,
+          status: 409,
+          error: "target-deleted",
+          message: "Objek pada konteks percakapan ini sudah dihapus. Mulai chat baru untuk konteks lain.",
+        };
+      }
+      if (thread.messages.length >= MAX_MESSAGES_PER_THREAD) {
+        return {
+          ok: false,
+          status: 409,
+          error: "thread-message-limit",
+          message: "Percakapan ini sudah penuh. Mulai chat baru agar konteks tetap ringkas.",
+        };
+      }
+    } else {
+      const existingList = store.kelanaAi.listChatThreads(packId, version);
+      if (existingList.length >= MAX_CHAT_THREADS_PER_DRAFT) {
+        return {
+          ok: false,
+          status: 409,
+          error: "thread-limit",
+          message: `Maksimal ${MAX_CHAT_THREADS_PER_DRAFT} percakapan per versi draf. Hapus salah satu chat lama terlebih dahulu.`,
+        };
+      }
+      const scope: KelanaChatScope =
+        body.scope === "object" || body.scope === "batch" ? body.scope : "pack";
+      const rawTargets = Array.isArray(body.targetIds)
+        ? [...new Set(body.targetIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0))].slice(0, 20)
+        : [];
+      const targetIds = scope === "pack" ? [] : scope === "object" ? rawTargets.slice(0, 1) : rawTargets;
+      if (scope !== "pack" && targetIds.length === 0) {
+        return { ok: false, status: 400, error: "invalid-request", message: "Pilih minimal satu objek untuk konteks percakapan ini." };
+      }
+      const resolved = resolveThreadTargets(draft, scope, targetIds);
+      if (scope !== "pack" && resolved.targets.length === 0) {
+        return { ok: false, status: 400, error: "unknown-target-id", message: "Objek target tidak ditemukan di draf saat ini." };
+      }
+      const fromFindingId = typeof body.fromFindingId === "string" ? cleanText(body.fromFindingId, 64) : undefined;
+      thread = {
+        threadId: `thr-${randomUUID().slice(0, 12)}`,
+        packId,
+        version,
+        title: buildThreadTitle(scope, resolved.targetLabels, effectiveMessage, action),
+        scope,
+        targetIds: resolved.targets.map((t) => t.id),
+        targetLabels: resolved.targetLabels,
+        targets: resolved.targets,
+        targetsMissing: false,
+        ...(fromFindingId ? { fromFindingId } : {}),
+        messageCount: 0,
+        pendingProposalCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        messages: [],
+      };
+    }
+
+    // Collect prior changesets (for unique title deduplication) and supersede any earlier unapplied changesets in this thread!
+    const priorChangesets: KelanaChangeSet[] = [];
+    for (const msg of thread.messages) {
+      if (!msg.changesetId) continue;
+      const csRow = store.kelanaAi.getChangeset(msg.changesetId);
+      if (!csRow) continue;
+      priorChangesets.push(csRow.changeset);
+      if (!csRow.changeset.supersededAt && countPendingOps(csRow.changeset) > 0) {
+        const supersededCs: KelanaChangeSet = { ...csRow.changeset, supersededAt: nowIso };
+        store.kelanaAi.saveChangeset(csRow.ownerHash, supersededCs);
+        msg.superseded = true;
+        msg.changeset = supersededCs;
+      }
+    }
+
+    const runId = `crun-${randomUUID().slice(0, 12)}`;
+    const userMsg: KelanaChatMessage = {
+      messageId: `msg-${randomUUID().slice(0, 10)}`,
+      role: "user",
+      content: effectiveMessage,
+      at: nowIso,
+      ...(action !== "custom" ? { action } : {}),
+    };
+    const stages = initialChatStages();
+    const assistantMsg: KelanaChatMessage = {
+      messageId: `msg-${randomUUID().slice(0, 10)}`,
+      role: "assistant",
+      content: "",
+      at: nowIso,
+      stages,
+      runId,
+      runStatus: "running",
+    };
+
+    const historySnapshot: KelanaChatThread = {
+      ...thread,
+      messages: [...thread.messages],
+    };
+    thread.messages = [...thread.messages, userMsg, assistantMsg];
+    thread.messageCount = thread.messages.length;
+    thread.pendingProposalCount = 0;
+    thread.activeRunId = runId;
+    thread.updatedAt = nowIso;
+    store.kelanaAi.saveChatThread(actorHash, thread);
+
+    const run: KelanaChatRun = {
+      runId,
+      threadId: thread.threadId,
+      packId,
+      version,
+      messageId: assistantMsg.messageId,
+      status: "running",
+      stages: structuredClone(stages),
+      events: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    chatRuns.set(runId, { ownerHash: actorHash, run });
+    const controller = new AbortController();
+    activeControllers.set(`chat:${runId}`, controller);
+
+    const linkedSession = store.kelanaAi.findSessionForPack(packId, version)?.session;
+
+    const persistAssistantState = (patch: Partial<KelanaChatMessage>) => {
+      const stored = store.kelanaAi.getChatThread(thread.threadId);
+      if (!stored) return undefined;
+      const latestDraft = store.loadAuthorizedStudioDraft(actor.cred, packId, version) ?? draft;
+      const updatedMsgs = stored.thread.messages.map((m) =>
+        m.messageId === assistantMsg.messageId ? { ...m, ...patch, stages: structuredClone(run.stages) } : m,
+      );
+      const nextThread: KelanaChatThread = {
+        ...stored.thread,
+        messages: updatedMsgs,
+        updatedAt: new Date(now()).toISOString(),
+      };
+      store.kelanaAi.saveChatThread(stored.ownerHash, nextThread);
+      return hydrateThread(nextThread, latestDraft);
+    };
+
+    const task = (async () => {
+      try {
+        const result = await executeChatPipeline({
+          actorId: actor.userId,
+          privateValues: actor.privateValues,
+          draft,
+          thread: historySnapshot,
+          priorChangesets,
+          linkedSession,
+          message: effectiveMessage,
+          action,
+          idea,
+          step,
+          ai,
+          knowledge: store.studioKnowledge,
+          osmOptions,
+          now,
+          signal: controller.signal,
+          onStage: (stageId, status, detail) => {
+            const st = run.stages.find((s) => s.id === stageId);
+            if (!st) return;
+            const tsIso = new Date(now()).toISOString();
+            st.status = status;
+            if (detail !== undefined) st.detail = detail;
+            if (status === "running") st.startedAt = tsIso;
+            if (status === "done" || status === "skipped" || status === "failed" || status === "cancelled") {
+              st.completedAt = tsIso;
+            }
+            emitChatRunEvent(run, stageId, "stage", `${st.label}${detail ? ` — ${detail}` : ""}`);
+          },
+        });
+
+        if (controller.signal.aborted) {
+          throw new DOMException("Cancelled", "AbortError");
+        }
+
+        if (result.changeset) {
+          store.kelanaAi.saveChangeset(actorHash, result.changeset);
+        }
+
+        run.status = "completed";
+        const hydrated = persistAssistantState({
+          content: result.reply,
+          mode: result.mode,
+          fallbackReason: result.fallbackReason,
+          changesetId: result.changeset?.changesetId,
+          runStatus: "completed",
+        });
+        if (hydrated) run.thread = hydrated;
+        emitChatRunEvent(run, "run", "complete", result.changeset ? result.changeset.summary : "Selesai");
+      } catch (err) {
+        const isCancelled =
+          controller.signal.aborted || (err instanceof Error && err.name === "AbortError");
+        const tsIso = new Date(now()).toISOString();
+        for (const st of run.stages) {
+          if (st.status === "running" || st.status === "pending") {
+            st.status = isCancelled ? "cancelled" : st.status === "running" ? "failed" : "skipped";
+            st.completedAt = tsIso;
+          }
+        }
+        if (isCancelled) {
+          run.status = "cancelled";
+          const hydrated = persistAssistantState({
+            content: "Permintaan dibatalkan.",
+            runStatus: "cancelled",
+          });
+          if (hydrated) run.thread = hydrated;
+          emitChatRunEvent(run, "run", "cancelled", "Dibatalkan oleh kreator.");
+        } else {
+          const msg = "Permintaan belum selesai diproses. Coba kirim ulang sebentar lagi.";
+          run.status = "failed";
+          run.error = msg;
+          const hydrated = persistAssistantState({
+            content: msg,
+            runStatus: "failed",
+            errorMessage: msg,
+          });
+          if (hydrated) run.thread = hydrated;
+          emitChatRunEvent(run, "run", "error", msg);
+        }
+      } finally {
+        activeControllers.delete(`chat:${runId}`);
+        activeRuns.delete(`chat:${runId}`);
+        // Retain completed chat run briefly for poll fallback, cap memory cleanly.
+        if (chatRuns.size > 100) {
+          for (const [id, entry] of chatRuns) {
+            if (entry.run.status !== "running") chatRuns.delete(id);
+            if (chatRuns.size <= 60) break;
+          }
+        }
+      }
+    })();
+
+    activeRuns.set(`chat:${runId}`, task);
+    return { ok: true, data: { thread: hydrateThread(thread, draft), run: structuredClone(run) } };
+  }
+
+  function getChatRun(actor: KelanaActor, runId: string): KelanaResult<{ run: KelanaChatRun }> {
+    if (!isId(runId)) return { ok: false, status: 400, error: "invalid-request" };
+    const entry = chatRuns.get(runId);
+    if (!entry) return { ok: false, status: 404, error: "not-found" };
+    if (entry.ownerHash !== ownerHashFor(actor)) return { ok: false, status: 403, error: "owner-only" };
+    return { ok: true, data: { run: structuredClone(entry.run) } };
+  }
+
+  function subscribeChatRun(
+    actor: KelanaActor,
+    runId: string,
+    afterSeq: number,
+    onEvent: (event: KelanaChatRunEvent, run: KelanaChatRun) => void,
+  ):
+    | { ok: true; run: KelanaChatRun; missed: KelanaChatRunEvent[]; unsubscribe: () => void }
+    | KelanaErrorResult {
+    if (!isId(runId)) return { ok: false, status: 400, error: "invalid-request" };
+    const entry = chatRuns.get(runId);
+    if (!entry) return { ok: false, status: 404, error: "not-found" };
+    if (entry.ownerHash !== ownerHashFor(actor)) return { ok: false, status: 403, error: "owner-only" };
+    const missed = entry.run.events.filter((e) => e.seq > afterSeq);
+    let set = chatRunSubscribers.get(runId);
+    if (!set) {
+      set = new Set();
+      chatRunSubscribers.set(runId, set);
+    }
+    set.add(onEvent);
+    return {
+      ok: true,
+      run: structuredClone(entry.run),
+      missed,
+      unsubscribe: () => {
+        const cur = chatRunSubscribers.get(runId);
+        if (!cur) return;
+        cur.delete(onEvent);
+        if (cur.size === 0) chatRunSubscribers.delete(runId);
+      },
+    };
+  }
+
+  function cancelChatRun(actor: KelanaActor, runId: string): KelanaResult<{ run: KelanaChatRun }> {
+    if (!isId(runId)) return { ok: false, status: 400, error: "invalid-request" };
+    const entry = chatRuns.get(runId);
+    if (!entry) return { ok: false, status: 404, error: "not-found" };
+    if (entry.ownerHash !== ownerHashFor(actor)) return { ok: false, status: 403, error: "owner-only" };
+    activeControllers.get(`chat:${runId}`)?.abort();
+    return { ok: true, data: { run: structuredClone(entry.run) } };
+  }
+
   function close(): void {
     for (const controller of activeControllers.values()) {
       try {
@@ -3106,6 +3826,8 @@ export function createKelanaAiService(
     }
     activeControllers.clear();
     jobSubscribers.clear();
+    chatRunSubscribers.clear();
+    chatRuns.clear();
   }
 
   return {
@@ -3128,11 +3850,19 @@ export function createKelanaAiService(
     applyJob,
     proposeEdit,
     applyChangeset,
+    skipChangesetOps,
     undoApply,
     runReview,
     getLatestReview,
     updateFindingState,
     updateSurveyCheck,
+    listChatThreads,
+    getChatThread,
+    deleteChatThread,
+    sendChatMessage,
+    getChatRun,
+    subscribeChatRun,
+    cancelChatRun,
     close,
   };
 }

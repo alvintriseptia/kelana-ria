@@ -299,6 +299,115 @@ export function createKelanaAiHttpHandler(deps: KelanaHttpDeps) {
       return true;
     }
 
+    // POST /changesets/:changesetId/skip
+    const csSkipMatch = /^\/changesets\/([\w-]+)\/skip$/.exec(sub);
+    if (csSkipMatch && method === "POST") {
+      const body = await readJsonBody(request, response, 32 * 1024);
+      if (!body) return true;
+      sendResult(response, service.skipChangesetOps(actor, csSkipMatch[1], body));
+      return true;
+    }
+
+    // GET /chat/threads?packId=&version=
+    if (sub === "/chat/threads" && method === "GET") {
+      const packId = url.searchParams.get("packId");
+      const version = Number(url.searchParams.get("version"));
+      if (!isId(packId) || !Number.isSafeInteger(version) || version < 1) {
+        json(response, 400, { error: "invalid-request" }, PRIVATE_HEADERS);
+        return true;
+      }
+      sendResult(response, service.listChatThreads(actor, packId, version));
+      return true;
+    }
+
+    // GET | DELETE /chat/threads/:threadId
+    const threadMatch = /^\/chat\/threads\/([\w-]+)$/.exec(sub);
+    if (threadMatch) {
+      if (method === "GET") {
+        sendResult(response, service.getChatThread(actor, threadMatch[1]));
+        return true;
+      }
+      if (method === "DELETE") {
+        sendResult(response, service.deleteChatThread(actor, threadMatch[1]));
+        return true;
+      }
+      json(response, 405, { error: "method-not-allowed" }, PRIVATE_HEADERS);
+      return true;
+    }
+
+    // POST /chat/messages
+    if (sub === "/chat/messages" && method === "POST") {
+      const body = await readJsonBody(request, response, 64 * 1024);
+      if (!body) return true;
+      sendResult(response, service.sendChatMessage(actor, body));
+      return true;
+    }
+
+    // GET /chat/runs/:runId
+    const chatRunMatch = /^\/chat\/runs\/([\w-]+)$/.exec(sub);
+    if (chatRunMatch && method === "GET") {
+      sendResult(response, service.getChatRun(actor, chatRunMatch[1]));
+      return true;
+    }
+
+    // GET /chat/runs/:runId/events (SSE)
+    const chatRunEventsMatch = /^\/chat\/runs\/([\w-]+)\/events$/.exec(sub);
+    if (chatRunEventsMatch && method === "GET") {
+      const rawAfter = Number(url.searchParams.get("afterSeq") ?? request.headers["last-event-id"] ?? 0);
+      const afterSeq = Number.isFinite(rawAfter) && rawAfter >= 0 ? Math.floor(rawAfter) : 0;
+      let closed = false;
+      let keepalive: ReturnType<typeof setInterval> | undefined;
+      let unsubscribe: (() => void) | undefined;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        activeSseStreams.delete(cleanup);
+        clearInterval(keepalive);
+        unsubscribe?.();
+        if (!response.destroyed && !response.writableEnded) response.end();
+      };
+      const isTerminal = (status: string) =>
+        status === "completed" || status === "failed" || status === "cancelled";
+      const subRes = service.subscribeChatRun(actor, chatRunEventsMatch[1], afterSeq, (event, run) => {
+        if (closed || response.destroyed || response.writableEnded) return;
+        response.write(`id: ${event.seq}\nevent: run\ndata: ${JSON.stringify({ event, run })}\n\n`);
+        if (isTerminal(run.status)) cleanup();
+      });
+      if (!subRes.ok) {
+        sendResult(response, subRes);
+        return true;
+      }
+      unsubscribe = subRes.unsubscribe;
+      activeSseStreams.add(cleanup);
+      response.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-store, no-transform",
+        Connection: "keep-alive",
+      });
+      response.write(`event: snapshot\ndata: ${JSON.stringify({ run: subRes.run, replayed: subRes.missed.length })}\n\n`);
+      for (const missed of subRes.missed) {
+        response.write(`id: ${missed.seq}\nevent: run\ndata: ${JSON.stringify({ event: missed, run: subRes.run })}\n\n`);
+      }
+      if (isTerminal(subRes.run.status)) {
+        cleanup();
+        return true;
+      }
+      keepalive = setInterval(() => {
+        if (!closed && !response.destroyed && !response.writableEnded) response.write(": keepalive\n\n");
+      }, SSE_KEEPALIVE_MS);
+      keepalive.unref();
+      request.on("close", cleanup);
+      response.on("close", cleanup);
+      return true;
+    }
+
+    // POST /chat/runs/:runId/cancel
+    const chatRunCancelMatch = /^\/chat\/runs\/([\w-]+)\/cancel$/.exec(sub);
+    if (chatRunCancelMatch && method === "POST") {
+      sendResult(response, service.cancelChatRun(actor, chatRunCancelMatch[1]));
+      return true;
+    }
+
     // POST /undo
     if (sub === "/undo" && method === "POST") {
       const body = await readJsonBody(request, response, 32 * 1024);

@@ -64,7 +64,10 @@ export function createOpsMetrics(token: string, databasePath: string) {
   function trackResponse(path: string, response: ServerResponse) {
     // Retain only these fixed route classes in the listeners.
     const isOtp = path === "/api/auth/request-otp";
-    const isStudioAi = path === "/api/rulebooks/studio/ai-suggest" || path === "/api/rulebooks/studio/ai-chat";
+    const isStudioAi =
+      path === "/api/rulebooks/studio/ai-suggest" ||
+      path === "/api/rulebooks/studio/ai-chat" ||
+      path.startsWith("/api/rulebooks/studio/kelana/chat");
     response.once("finish", () => {
       if (streamResponses.has(response)) return;
       const { statusCode } = response;

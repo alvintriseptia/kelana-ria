@@ -203,71 +203,82 @@ try {
   await page.screenshot({ path: path.join(resultsDir, "04-build-mobile-390.png"), animations: "disabled" });
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Apply selected candidates -> opens real private Claim v2 draft on Step 3
+  // Apply selected candidates -> opens real private Claim v2 draft on Step 3 (Tantangan sub-tab, without post-apply Kelana AI banner)
   await page.getByTestId("kelana-apply-job-btn").click();
-  await page.getByTestId("kelana-applied-banner").waitFor({ timeout: 10_000 });
-  await page.getByTestId("kelana-team-inline-ai").waitFor();
+  await page.getByTestId("studio-claim-team-draft").waitFor({ timeout: 10_000 });
+  await page.getByTestId("kelana-team-inline-ai").waitFor({ timeout: 10_000 });
+  assert.equal(await page.getByTestId("kelana-applied-banner").count(), 0, "Editor post-apply Kelana AI banner should be removed");
 
   // Verify zero horizontal overflow on newly created draft + returning Home hero is compact
   const urlAfterApply = new URL(page.url());
   const packId = urlAfterApply.searchParams.get("draft");
   assert.ok(packId, "Expected real private packId in URL after apply");
 
-  // Flow 05 — Contextual single edit + diff + apply + surgical undo
+  // Flow 05 — Contextual single edit (pre-filled scoped thread) + SSE step-by-step diff + apply + surgical undo
+  const sidebar = page.getByTestId("kelana-ai-sidebar");
+  await sidebar.waitFor({ state: "visible" });
   await page.getByTestId("kelana-refine-selected-btn").click();
-  await page.getByTestId("kelana-edit-panel").waitFor();
-  await page.getByTestId("kelana-propose-edit-btn").click();
-  await page.getByTestId("kelana-edit-diff-list").waitFor();
-  await page.getByTestId("kelana-edit-diff-list").scrollIntoViewIfNeeded();
+  await page.waitForFunction(() => (document.querySelector("#st-ai-composer")?.value?.length ?? 0) > 10);
+  await sidebar.getByTestId("kelana-send-btn").click();
+  await sidebar.getByTestId("kelana-stage-summary").waitFor({ timeout: 10_000 });
+  await sidebar.getByTestId("kelana-edit-diff-list").waitFor({ timeout: 10_000 });
   await page.screenshot({ path: path.join(resultsDir, "05-cocreate-diff-desktop.png"), animations: "disabled" });
-  await page.getByTestId("kelana-apply-edit-btn").click();
-  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r2" }).waitFor();
+  await sidebar.locator("[data-apply-op]").first().click();
+  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r2" }).waitFor({ timeout: 10_000 });
 
-  // Batch edit across multiple landmarks
-  await page.locator('[data-edit-scope="batch"]').click();
-  await page.locator('[data-edit-action="simplify"]').click();
-  await page.getByTestId("kelana-propose-edit-btn").click();
-  await page.getByTestId("kelana-edit-diff-list").waitFor();
-  await page.getByTestId("kelana-apply-edit-btn").click();
-  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r3" }).waitFor();
+  // Batch edit across multiple landmarks (separate context thread)
+  await page.getByTestId("kelana-batch-edit-btn").click();
+  await sidebar.getByTestId("kelana-quick-actions-btn").click();
+  await sidebar.locator('[data-edit-action="simplify"]').click();
+  await sidebar.getByTestId("kelana-send-btn").click();
+  await sidebar.getByTestId("kelana-edit-diff-list").waitFor({ timeout: 10_000 });
+  await sidebar.getByTestId("kelana-apply-edit-btn").click();
+  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r3" }).waitFor({ timeout: 10_000 });
 
-  // Undo latest AI batch via history inside dock
-  await page.locator('[data-testid="kelana-undo-history"] summary').click();
-  await page.locator('[data-undo-apply]').first().click();
-  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r4" }).waitFor();
+  // Undo latest AI batch via Riwayat popover inside sidebar
+  await sidebar.getByTestId("kelana-history-btn").click();
+  await sidebar.getByTestId("kelana-undo-history").waitFor();
+  await sidebar.locator("[data-undo-apply]").first().click();
+  await page.locator('[data-testid="kelana-draft-revision"]', { hasText: "r4" }).waitFor({ timeout: 10_000 });
+  await sidebar.getByTestId("kelana-history-btn").click();
 
-  // Minimize dock via Escape
+  // Hide docked rail via Escape, then reopen via Step 4 shortcut into Tinjau mode
   await page.locator("#st-ai-heading").focus();
   await page.keyboard.press("Escape");
+  await sidebar.waitFor({ state: "hidden" });
 
-  // Flow 06 — On-demand Experience Review on Step 4 (separate from hard validator!)
+  // Flow 06 — On-demand Experience Review inside Kelana AI sidebar (Tinjau tab; hard gates stay in Step 4)
   await page.locator('#st-stepper-slot [data-step="4"]').click();
-  await page.getByTestId("kelana-experience-review").waitFor();
-  await page.getByTestId("kelana-run-review-btn").click();
-  await page.getByTestId("kelana-readiness-separation").waitFor();
-  const readinessText = await page.getByTestId("kelana-readiness-separation").innerText();
+  await page.getByTestId("kelana-open-review-btn").click();
+  await sidebar.getByTestId("kelana-experience-review").waitFor();
+  await sidebar.getByTestId("kelana-run-review-btn").click();
+  await sidebar.getByTestId("kelana-readiness-separation").waitFor({ timeout: 10_000 });
+  const readinessText = await sidebar.getByTestId("kelana-readiness-separation").innerText();
   assert.match(readinessText, /Valid/);
-  assert.match(readinessText, /Masih tertahan/, "Private playtest must stay blocked before manual field checks");
-  await page.getByTestId("kelana-experience-review").scrollIntoViewIfNeeded();
+  assert.match(readinessText, /Siap/, "Private playtest is directly eligible without manual fieldVerified checkbox");
   await page.screenshot({ path: path.join(resultsDir, "06-review-desktop.png"), animations: "disabled" });
 
   // Survey plan toggle keeps fieldVerified false
-  await page.getByTestId("kelana-survey-tab").click();
-  await page.getByTestId("kelana-survey-plan").waitFor();
-  const firstSurveyCheck = page.locator('input[data-survey-check]').first();
+  await sidebar.getByTestId("kelana-survey-tab").click();
+  await sidebar.getByTestId("kelana-survey-plan").waitFor();
+  const firstSurveyCheck = sidebar.locator("input[data-survey-check]").first();
   await firstSurveyCheck.check();
-  assert.match(await page.getByTestId("kelana-survey-plan").innerText(), /Belum terverifikasi lapangan/);
+  assert.match(await sidebar.getByTestId("kelana-survey-plan").innerText(), /Belum terverifikasi lapangan/);
 
-  // Complete manual field verification through normal save-draft API (simulating creator site visit) -> private playtest becomes eligible!
+  // Private Sandbox playtest is immediately eligible without manual field verification checkmarks
+  const playtestRes = await context.request.post(`${origin}/api/rulebooks`, {
+    data: { type: "start-claim-playtest", packId, version: 1, roomMode: "sandbox" },
+  });
+  const playtestJson = await playtestRes.json();
+  assert.equal(playtestJson.ok, true, `Expected eligible private sandbox playtest directly: ${JSON.stringify(playtestJson)}`);
+  evidence.timingsMs.eligiblePrivatePlaytest = Math.round(performance.now() - startedMs);
+
+  // Edit draft to advance revision so Tinjau marks the previous review stale
   const libAfter = await context.request.get(`${origin}/api/rulebooks?role=writer`).then((r) => r.json());
   const draftRec = libAfter.versions.find((v) => v.packId === packId && v.version === 1);
   assert.ok(draftRec);
-  for (const lm of draftRec.pack.geography.landmarks) {
-    lm.fieldVerified = true;
-    lm.fieldVerifiedAt = "2026-12-07";
-    lm.fieldVerificationNote = "Dicek langsung di lokasi publik (simulasi QA).";
-  }
-  const verifySave = await context.request.post(`${origin}/api/rulebooks`, {
+  draftRec.pack.geography.landmarks[0].accessNotes = `${draftRec.pack.geography.landmarks[0].accessNotes} (diperbarui)`.trim();
+  const editSave = await context.request.post(`${origin}/api/rulebooks`, {
     data: {
       type: "save-draft",
       pack: draftRec.pack,
@@ -277,26 +288,21 @@ try {
       expectedRevision: draftRec.revision,
     },
   });
-  assert.equal(verifySave.status(), 200, await verifySave.text());
+  assert.equal(editSave.status(), 200, await editSave.text());
 
-  const playtestRes = await context.request.post(`${origin}/api/rulebooks`, {
-    data: { type: "start-claim-playtest", packId, version: 1, roomMode: "sandbox" },
-  });
-  const playtestJson = await playtestRes.json();
-  assert.equal(playtestJson.ok, true, `Expected eligible private sandbox playtest after field verification: ${JSON.stringify(playtestJson)}`);
-  evidence.timingsMs.eligiblePrivatePlaytest = Math.round(performance.now() - startedMs);
-
-  // Verify Step 4 at 390x844 mobile & all 6 viewports for zero overflow & clean copy
+  // Verify Tinjau stale badge after reload + mobile 390x844 & all 6 viewports zero overflow
   await page.reload({ waitUntil: "networkidle" });
   await page.locator('#st-stepper-slot [data-step="4"]').click();
-  await page.getByTestId("kelana-experience-review").waitFor();
-  await page.getByTestId("kelana-review-stale").waitFor();
+  await page.getByTestId("kelana-open-review-btn").click();
+  await sidebar.getByTestId("kelana-experience-review").waitFor();
+  await sidebar.getByTestId("kelana-review-stale").waitFor();
   for (const vp of viewports) {
     await page.setViewportSize(vp);
     await checkNoHorizontalOverflow(page, `review-${vp.width}x${vp.height}`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId("kelana-experience-review").scrollIntoViewIfNeeded();
+  await page.getByTestId("kelana-open-review-btn").click();
+  await sidebar.getByTestId("kelana-experience-review").waitFor();
   await page.screenshot({ path: path.join(resultsDir, "06-review-mobile-390.png"), animations: "disabled" });
 
   // Returning user Home shows compact hero & existing draft

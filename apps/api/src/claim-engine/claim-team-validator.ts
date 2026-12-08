@@ -1,7 +1,17 @@
-import type { ClaimTeamChallenge, ClaimTeamRulebookPack, ClaimTeamRules, GeoSnapshot, RulebookValidationIssue } from "@kelana-ria/contracts";
+import type { ClaimTeamChallenge, ClaimTeamRulebookPack, ClaimTeamRules, GeoSnapshot, RulebookValidationIssue, StudioPointProvenance } from "@kelana-ria/contracts";
 import { computeGeoSnapshotHash, isValidCoordinate, pointInPolygon } from "../seek-engine/rulebook-validator.js";
-import { validateStudioPoint } from "../studio-field-verification.js";
 import { claimTeamRewardTier } from "./claim-team-reward-tiers.js";
+
+function validateOptionalProximity(
+  point: StudioPointProvenance,
+  path: string,
+  add: (code: string, path: string, message: string) => void,
+) {
+  const proximity = point.gpsVerifiedProximityMeters;
+  if (proximity !== undefined && (!Number.isFinite(proximity) || proximity < 0)) {
+    add("invalid-verification-proximity", `${path}.gpsVerifiedProximityMeters`, "GPS proximity must be a finite non-negative distance.");
+  }
+}
 
 const difficulties = new Set(["starter", "standard", "expert"]);
 const transitModes = new Set(["walk", "mrt", "krl", "transjakarta", "lrt", "other"]);
@@ -160,7 +170,7 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
     add("unsupported-claim-zone", "snapshot.claimZonePolygons", "Team Claim has no zones.");
   }
   for (const [index, poi] of (Array.isArray(snapshot?.pois) ? snapshot.pois : []).entries()) {
-    if (poi) validateStudioPoint(poi, `snapshot.pois[${index}]`, "poi", add);
+    if (poi) validateOptionalProximity(poi, `snapshot.pois[${index}]`, add);
   }
 
   const geography = pack?.geography;
@@ -205,7 +215,7 @@ export function validateClaimTeamRulebook(pack: ClaimTeamRulebookPack, snapshot:
       if (landmark.challenge !== undefined && !isValidChallenge(landmark.challenge, session)) {
         add("invalid-team-challenge", `${path}.challenge`, "Check the authored time, effort, instructions and answer or photo requirements.");
       }
-      validateStudioPoint(landmark, path, "landmark", add);
+      validateOptionalProximity(landmark, path, add);
     }
   }
 

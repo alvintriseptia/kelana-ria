@@ -35,11 +35,11 @@ const viewports = [
   { width: 768, height: 1024 }, { width: 390, height: 844 }, { width: 320, height: 640 },
 ];
 
-const guide = [
-  "Panduan observasi kota",
-  `1. ${museum} — Look at the public entrance.`,
-  `2. ${gallery} — Compare the permanent shapes.`,
-  `3. ${unknown} — Check the route notes.`,
+const pastedPlaces = [
+  "Tambahkan lokasi observasi berikut:",
+  `1. ${museum} — Amati pintu masuk publik.`,
+  `2. ${gallery} — Bandingkan bentuk permanen.`,
+  `3. ${unknown} — Cek catatan rute.`,
 ].join("\n");
 
 function submitted(page, type) {
@@ -85,180 +85,176 @@ try {
       }
       await page.locator("#ed-meta-title").waitFor();
       const step = number => page.locator(`#st-stepper-slot [data-step="${number}"]`);
-      const trigger = page.getByRole("button", { name: "Asisten AI", exact: true });
-      const drawer = page.getByRole("dialog", { name: "Asisten AI" });
-      const open = async () => {
-        const docsRead = page.waitForResponse(response => response.url().includes("/studio/knowledge?"));
-        await trigger.press("Enter");
-        assert.ok((await docsRead).ok());
-        await drawer.waitFor();
-      };
+      const trigger = page.locator('[data-action="studio-assistant"]');
+      const sidebar = page.getByTestId("kelana-ai-sidebar");
+
+      // Single trigger in header labeled "Kelana AI" & OPEN BY DEFAULT on desktop (1440px)
       assert.equal(await trigger.count(), 1);
-      assert.ok(await trigger.evaluate((button) => Boolean(button.closest("#st-header-slot"))), "Asisten AI trigger should sit cleanly in the Studio header");
+      assert.match(await trigger.innerText(), /Kelana AI/);
+      assert.ok(await trigger.evaluate((button) => Boolean(button.closest("#st-header-slot"))));
+      await sidebar.waitFor({ state: "visible" });
+      assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+      assert.equal(await page.locator(".studio-workspace").getAttribute("data-ai-open"), "true");
+      assert.equal(await sidebar.evaluate(panel => getComputedStyle(panel.parentElement).position), "relative");
+
+      // No file attachment input or "Simpan sebagai panduan" in draft-editing composer
+      assert.equal(await sidebar.locator('input[type="file"]').count(), 0);
+      assert.equal(await sidebar.getByRole("button", { name: /Simpan sebagai panduan/i }).count(), 0);
+
+      // Hide via Escape retains unsaved manual input & focuses trigger
       await page.fill("#ed-meta-summary", "Ringkasan yang sedang ditulis.");
-      await open();
-      assert.notEqual(await drawer.evaluate((panel) => getComputedStyle(panel).backgroundColor), "rgba(0, 0, 0, 0)");
-      assert.equal(await page.evaluate(() => document.activeElement.id), "st-ai-heading");
-      await page.locator("#ed-meta-summary").click();
-      assert.ok(await drawer.isVisible());
-      await drawer.getByRole("button", { name: "Minimalkan" }).focus();
+      await sidebar.getByRole("button", { name: "Sembunyikan Kelana AI" }).focus();
       await page.keyboard.press("Escape");
-      await drawer.waitFor({ state: "hidden" });
+      await sidebar.waitFor({ state: "hidden" });
       assert.ok(await trigger.evaluate(button => document.activeElement === button));
       assert.equal(await page.inputValue("#ed-meta-summary"), "Ringkasan yang sedang ditulis.");
 
+      // Step 2: reopen docked rail, verify MapLibre canvas stays mounted
       await step(2).press("Enter");
       const mapHost = page.locator("#st-map-host");
       const canvas = await mapHost.locator(".maplibregl-canvas").elementHandle();
       await mapHost.locator(".maplibregl-marker").first().waitFor();
-      await open();
-      const composer = drawer.getByRole("textbox", { name: "Pesan untuk Asisten AI" });
-      assert.equal(await composer.getAttribute("placeholder"), "Tulis instruksi atau tempel teks panduan...");
-      assert.equal(await composer.getAttribute("maxlength"), "50000");
-      await composer.fill("x".repeat(1201));
-      assert.ok(await drawer.getByRole("button", { name: "Kirim pesan" }).isDisabled());
-      assert.ok(await drawer.getByRole("button", { name: "Simpan sebagai panduan" }).isEnabled());
-      await composer.fill(guide);
-      await drawer.getByRole("button", { name: "Simpan sebagai panduan" }).press("Enter");
-      await drawer.getByRole("status").filter({ hasText: "Panduan disimpan" }).waitFor();
+      await trigger.press("Enter");
+      await sidebar.waitFor({ state: "visible" });
 
-      const upload = drawer.locator('input[type="file"]');
-      const ingest = "**/api/rulebooks/studio/knowledge/ingest";
-      let ingests = 0;
-      page.on("request", (request) => {
-        if (request.url().endsWith("/knowledge/ingest")) ingests++;
-      });
-      await upload.setInputFiles({ name: "Rute.exe", mimeType: "application/octet-stream", buffer: Buffer.from("invalid") });
-      await drawer.getByRole("alert").getByText("Pilih file PDF, TXT, atau MD.").waitFor();
-      await upload.setInputFiles({ name: "Dihapus.txt", mimeType: "text/plain", buffer: Buffer.from("Unsent guide") });
-      await drawer.getByRole("button", { name: "Hapus lampiran", exact: true }).press("Enter");
-      assert.equal(ingests, 0);
-      await upload.setInputFiles({ name: "Rute.txt", mimeType: "text/plain", buffer: Buffer.from("Public route notes for the museum walking tour.") });
-      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
-      await composer.fill("Teks yang belum dikirim.");
-      await drawer.getByRole("button", { name: "Minimalkan" }).press("Enter");
-      await step(1).press("Enter");
-      await step(2).press("Enter");
-      await open();
-      assert.equal(await composer.inputValue(), "Teks yang belum dikirim.");
-      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
-      assert.equal(ingests, 0);
-      await page.route(ingest, route => route.fulfill({ status: 422, json: { error: "pdf-no-extractable-text" } }), { times: 1 });
-      await composer.press("Enter");
-      await drawer.getByRole("alert").getByText(/Salin-tempel teks panduan/).waitFor();
-      assert.equal(await composer.inputValue(), "Teks yang belum dikirim.");
-      await drawer.getByText(/Rute.txt.*Belum diunggah/).waitFor();
-      await composer.fill("Terjemahkan panduan observasi kota dan tambahkan lokasi serta tantangan.");
-      const answered = page.waitForResponse(response => response.url().endsWith("/studio/ai-chat"));
-      await drawer.getByRole("button", { name: "Coba lagi" }).press("Enter");
-      const answer = await answered;
-      const result = await answer.json();
-      assert.ok(answer.ok(), JSON.stringify(result));
-      assert.equal(result.mode, "template-fallback");
-      assert.equal(answer.request().postDataJSON().docIds.length, 2);
-      assert.equal(ingests, 2);
-      assert.ok(result.ragMetrics.docChunks > 0);
-      await drawer.getByText("Mode Simulasi").waitFor();
-      await drawer.getByText(/Memakai \d+ bagian relevan/).waitFor();
-      await drawer.getByText(unknown, { exact: true }).waitFor();
-      const discardRow = drawer.getByRole("checkbox", { name: new RegExp(`^(Landmark|POI) · ${gallery}`) });
-      await discardRow.uncheck();
+      const composer = sidebar.locator("#st-ai-composer");
+      await composer.fill(pastedPlaces);
+      await sidebar.getByTestId("kelana-send-btn").click();
+
+      // SSE stage summary + step-by-step proposal cards + unresolved place card appear
+      await sidebar.getByTestId("kelana-stage-summary").waitFor({ timeout: 10_000 });
+      await sidebar.getByTestId("kelana-edit-diff-list").waitFor({ timeout: 10_000 });
+      await sidebar.locator(".studio-ai-unresolved").filter({ hasText: unknown }).waitFor();
+
+      // Both OSM pins preview on the mounted map (2 preview rings)
+      await page.waitForFunction(() => document.querySelector("#st-map-host")?.dataset.studioPreviewCount === "2");
+
+      // Skip gallery location card -> preview count drops to 1
+      const galleryCard = sidebar.locator(".kai-op-card").filter({ hasText: new RegExp(`Tambah (landmark|POI) · ${gallery}`) });
+      await galleryCard.locator("[data-skip-op]").click();
+      await sidebar.locator(".kai-op-skipped").filter({ hasText: gallery }).waitFor();
       await page.waitForFunction(() => document.querySelector("#st-map-host")?.dataset.studioPreviewCount === "1");
+
+      // Check all 6 responsive viewports: zero horizontal overflow, same mounted MapLibre canvas, clean copy
       for (const viewport of viewports) {
         await page.setViewportSize(viewport);
+        if (viewport.width < 1100) {
+          await sidebar.waitFor({ state: "hidden" });
+          await trigger.click();
+          await sidebar.waitFor({ state: "visible" });
+          assert.equal(await sidebar.evaluate(panel => getComputedStyle(panel.parentElement).position), "fixed");
+        } else {
+          await sidebar.waitFor({ state: "visible" });
+          assert.equal(await sidebar.evaluate(panel => getComputedStyle(panel.parentElement).position), "relative");
+        }
         await assertCleanUiCopy(page, `Studio chat ${tag} ${viewport.width}`);
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Overflow on ${tag} at ${viewport.width}`);
         assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")));
-        assert.ok(await drawer.locator("button:visible").evaluateAll(buttons =>
-          buttons.every(button => button.offsetWidth >= 44 && button.offsetHeight >= 44)));
+        if (viewport.width === 390) {
+          await page.screenshot({ path: path.join(out, `assistant-${tag}-390.png`), animations: "disabled" });
+        }
+        if (viewport.width === 320) {
+          await page.screenshot({ path: path.join(out, `assistant-${tag}-320.png`), animations: "disabled" });
+        }
+        if (viewport.width === 1280) {
+          await page.screenshot({ path: path.join(out, `assistant-${tag}-1280.png`), animations: "disabled" });
+        }
+        if (viewport.width === 1440) {
+          await page.screenshot({ path: path.join(out, `assistant-${tag}-1440.png`), animations: "disabled" });
+        }
+        if (viewport.width < 1100) {
+          await sidebar.getByRole("button", { name: "Sembunyikan Kelana AI" }).click();
+          await sidebar.waitFor({ state: "hidden" });
+        }
       }
-      await drawer.getByRole("region", { name: "Usulan perubahan" }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: path.join(out, `assistant-${tag}-320.png`) });
-      await page.setViewportSize({ width: 390, height: 440 });
-      await composer.focus();
-      const panelBounds = await drawer.boundingBox();
-      assert.ok(panelBounds.y >= 0 && panelBounds.y + panelBounds.height <= 440);
-      assert.ok(await composer.evaluate(el => document.activeElement === el));
+
+      // Return to 1440 desktop — step footer stays unobstructed beside docked rail
       await page.setViewportSize(viewports[0]);
-      await page.evaluate(() => scrollTo(0, 0));
-      await drawer.locator(".studio-ai-content").evaluate(panel => { panel.scrollTop = 0; });
+      await sidebar.waitFor({ state: "visible" });
       const footer = page.locator(".studio-map-editor > .studio-stage-actions");
-      assert.ok(await page.locator("#st-step2-bottom").isVisible());
       assert.ok(await footer.isVisible());
       const footerActionsClear = await footer.locator("button").evaluateAll((controls) => controls.every(button => {
         const rect = button.getBoundingClientRect();
         if (!rect.width || !rect.height) return true;
         return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
       }));
-      assert.ok(footerActionsClear, "Assistant leaves the Studio step footer actionable");
-      assert.equal(await drawer.evaluate(panel => getComputedStyle(panel.parentElement).position), "fixed");
-      await page.screenshot({ path: path.join(out, `assistant-${tag}-1440.png`) });
+      assert.ok(footerActionsClear, "Docked rail must leave Studio step footer unobstructed");
 
-      const [save] = await Promise.all([submitted(page, "save-draft"), drawer.getByRole("button", { name: /Terapkan \d+ Perubahan ke Draf/ }).click()]);
-      const saved = await save.json();
-      assert.ok(save.ok(), JSON.stringify(saved));
-      const seeded = tag === "claim"
-        ? saved.record.pack.geography.landmarks : saved.record.snapshot.pois;
+      // Apply museum per-card via unified KelanaChangeSet API
+      const museumCard = sidebar.locator(".kai-op-card").filter({ hasText: new RegExp(`Tambah (landmark|POI) · ${museum}`) });
+      const [appliedRes] = await Promise.all([
+        page.waitForResponse(r => r.url().includes("/kelana/changesets/") && r.url().endsWith("/apply")),
+        museumCard.locator("[data-apply-op]").click(),
+      ]);
+      const applied = await appliedRes.json();
+      assert.ok(appliedRes.ok(), JSON.stringify(applied));
+      const seeded = tag === "claim" ? applied.record.pack.geography.landmarks : applied.record.snapshot.pois;
       const found = seeded.find(item => item.name === museum);
-      assert.ok(found, JSON.stringify(result.proposals));
+      assert.ok(found, "Expected museum added to draft");
       assert.equal(found.osmId, "way/415");
       assert.equal(found.fieldVerified, false);
       assert.ok(!seeded.some(item => item.name === gallery || item.name === unknown));
-      assert.ok(saved.record.snapshot.attributions.some(item => item.license === "ODbL 1.0" && item.source === result.attribution.source));
-      assert.ok(saved.validation.errors.some(error => error.code.startsWith("unverified-osm")));
-      if (tag === "claim") {
-        const [challenge] = saved.record.pack.challenges.landmarkChallenges[found.id];
-        assert.equal(challenge.reviewed, false);
-        assert.match(challenge.verificationNotes, /^\[PERLU CEK LAPANGAN\]/);
-      } else {
-        assert.ok(saved.record.pack.investigationBook.families.photo.items.some(item => item.aiProvenance && !item.fieldVerified));
-      }
-      await drawer.getByRole("status").filter({ hasText: "perubahan tersimpan" }).waitFor();
+      assert.ok(applied.record.snapshot.attributions.some(item => item.license === "ODbL 1.0"));
+      assert.ok(applied.validation.errors.some(error => error.code.startsWith("unverified-osm")));
+
+      // Verify Step 4 hard field-check gate still blocks submission
       await step(4).press("Enter");
-      assert.ok(await drawer.isVisible());
-      await drawer.getByRole("button", { name: "Minimalkan" }).click();
       await page.getByRole("region", { name: "Checklist Verifikasi Lapangan" }).getByText(museum, { exact: true }).waitFor();
       const [submission] = await Promise.all([submitted(page, "submit-draft"), page.getByRole("button", { name: "Ajukan untuk Tinjauan" }).click()]);
       assert.equal(submission.ok(), false);
-      await step(2).press("Enter");
-      assert.ok(await canvas.evaluate(el => el === document.querySelector("#st-map-host .maplibregl-canvas")));
-      const [undo] = await Promise.all([submitted(page, "save-draft"), page.getByTestId("studio-map-undo").click()]);
-      assert.ok(undo.ok());
-      const restored = (await undo.json()).record;
+
+      // Surgical undo from Riwayat popover inside Kelana AI sidebar
+      await sidebar.getByTestId("kelana-history-btn").click();
+      await sidebar.getByTestId("kelana-undo-history").waitFor();
+      const [undoRes] = await Promise.all([
+        page.waitForResponse(r => r.url().endsWith("/kelana/undo")),
+        sidebar.locator("[data-undo-apply]").first().click(),
+      ]);
+      assert.ok(undoRes.ok(), await undoRes.text());
+      const restored = (await undoRes.json()).record;
       const remaining = tag === "claim" ? restored.pack.geography.landmarks : restored.snapshot.pois;
       assert.ok(!remaining.some(item => item.name === museum));
-      assert.deepEqual(restored.snapshot.attributions, initial.snapshot.attributions);
+      await sidebar.getByTestId("kelana-history-btn").click();
 
-      await open();
-      await drawer.getByText(/Panduan tersimpan/).click();
-      await drawer.getByRole("button", { name: "Hapus panduan Rute.txt" }).press("Enter");
-      await drawer.getByRole("button", { name: "Hapus panduan Rute.txt" }).waitFor({ state: "hidden" });
-      const unresolved = drawer.locator(".studio-ai-unresolved").filter({ hasText: unknown });
-      await unresolved.getByRole("button", { name: "Tentukan Pin Manual" }).press("Enter");
-      await drawer.waitFor({ state: "hidden" });
+      // Context persistence across full page reload (SQLite) + manual pin check
+      await page.reload({ waitUntil: "networkidle" });
+      await sidebar.waitFor({ state: "visible" });
+      await sidebar.getByTestId("kelana-stage-summary").waitFor({ timeout: 10_000 });
+      const unresolved = sidebar.locator(".studio-ai-unresolved").filter({ hasText: unknown });
+      await unresolved.getByRole("button", { name: "Tentukan Pin Manual" }).click();
       await page.getByText(`Ketuk posisi ${unknown} di peta.`, { exact: true }).waitFor();
       assert.equal(await page.locator('[data-map-mode="add"]').getAttribute("aria-pressed"), "true");
 
+      // Follow-up in same pack thread supersedes earlier unapplied proposal card
+      await composer.fill("Rapikan ringkasan paket agar ringkas.");
+      await sidebar.getByTestId("kelana-send-btn").click();
+      await sidebar.getByTestId("kelana-superseded-changeset").waitFor({ timeout: 10_000 });
+
+      // Start a second isolated context thread via "+" scope picker
+      await sidebar.getByTestId("kelana-new-chat-btn").click();
+      await sidebar.getByTestId("kelana-scope-picker").waitFor();
+      await sidebar.locator('[data-pick-scope="object"]').click();
+      await sidebar.getByTestId("kelana-confirm-scope-btn").click();
+      await sidebar.getByTestId("kelana-chat-starter").waitFor();
+      assert.equal(await sidebar.locator("[data-chat-turn]").count(), 0);
+
       if (tag === "seek") {
-        await open();
-        await composer.fill("Pesan khusus draf pertama");
-        await upload.setInputFiles({ name: "Privat-draf.txt", mimeType: "text/plain", buffer: Buffer.from("Unsent old draft notes") });
-        await drawer.getByRole("button", { name: "Minimalkan" }).press("Enter");
+        // Switching to a brand-new draft has zero leaked threads from the first draft
         await page.getByRole("button", { name: "‹ Studio", exact: true }).click();
         await startDraft(page, format);
         await page.locator("#st-template").selectOption("official-jakarta-compact-seek");
         await page.fill("#st-title", "Draf kedua tanpa riwayat");
         await page.getByRole("button", { name: "Buat draf", exact: true }).click();
         await page.locator("#ed-meta-title").waitFor();
-        await open();
-        assert.equal(await composer.inputValue(), "");
-        assert.equal(await drawer.locator("[data-chat-turn],.studio-ai-attachment,.studio-ai-shelf").count(), 0);
+        await sidebar.waitFor({ state: "visible" });
+        await sidebar.getByTestId("kelana-chat-starter").waitFor();
+        assert.equal(await sidebar.locator("[data-chat-turn]").count(), 0);
       }
     } finally {
       await context.close();
     }
   }
-  console.log("Studio chat passed: scoped guide storage, provider fixture, selective preview and apply, undo, field gates, and six responsive layouts");
+  console.log("Studio chat passed: docked default rail, no draft uploads, SSE stage progress, skip/apply/undo, SQLite thread isolation, supersede, field gates, and six responsive layouts");
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

@@ -141,6 +141,7 @@ function LandingPage({ options, signal }: { options: LandingOptions; signal: Abo
             authState: auth,
             signal,
             onJoined: options.openRoom,
+            onClaimInvite: options.navigate,
           }),
         about: options.openAbout,
         resume: room && {

@@ -4,7 +4,6 @@ import type {
   LocationFix,
   FieldTestSafety,
   RoomActivityFeed,
-  RulebookEntitlementSummary,
   SeekBoardPoint,
   SeekCardInstance,
   SeekDeckHiderView,
@@ -17,36 +16,6 @@ import type {
   SeekPublicBoard,
 } from "@kelana-ria/contracts";
 import type { PlayerErrorTone } from "../player-errors";
-
-export type SeekPublicListing = {
-  packId: string;
-  version: number;
-  format: "hide-and-seek";
-  isOfficial: boolean;
-  title: string;
-  byline: string;
-  summary: string;
-  cityLabel: string;
-  difficulty: string;
-  priceIdr: number;
-  minPlayers: number;
-  maxPlayers: number;
-  hidingZoneRadiusMeters: number;
-  headStartMinutes: number;
-  searchLimitMinutes: number;
-  regroupMinutes: number;
-  stationCount: number;
-  startName: string;
-  repeatCostMode: HideSeekRepeatCostMode;
-  questionFamilies: { family: string; itemCount: number; drawCount: number; keepCount: number }[];
-  deckSummary: {
-    totalCards: number;
-    timeBonuses: number;
-    powerups: number;
-    curses: number;
-    baseHandLimit: number;
-  };
-};
 
 export type SeekRoomPayload = {
   activity: RoomActivityFeed;
@@ -94,8 +63,6 @@ export type DraftFixState = {
 };
 
 export type SeekInlineSlot =
-  | "catalog"
-  | "join"
   | "lobby"
   | "lobby-checkin"
   | "board-checkin"
@@ -262,10 +229,6 @@ export function rewardLabel(batches: SeekDrawBatch[]): string {
   return draw > 0 ? `Ambil ${draw} · Simpan ${keep}` : "Tanpa kartu";
 }
 
-export function idr(amount: number): string {
-  return amount === 0 ? "Gratis (Resmi)" : `Rp ${amount.toLocaleString("id-ID")} · Beli sekali`;
-}
-
 export function clockText(milliseconds: number): string {
   const seconds = Math.max(0, Math.ceil(milliseconds / 1000));
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -392,5 +355,3 @@ export function inlineSlotForSeekAction(
   if (type === "answer-question") return "answer-field";
   return roomPhase === "lobby" ? "lobby" : "board-checkin";
 }
-
-export type SeekEntitlementList = RulebookEntitlementSummary[];

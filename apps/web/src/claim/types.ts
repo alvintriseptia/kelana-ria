@@ -12,29 +12,6 @@ import type {
 } from "@kelana-ria/contracts";
 import type { PlayerErrorTone } from "../player-errors";
 
-export type ClaimPublicListing = {
-  packId: string;
-  version: number;
-  format: "claim-the-city";
-  isOfficial: boolean;
-  title: string;
-  byline: string;
-  summary: string;
-  cityLabel: string;
-  difficulty: string;
-  priceIdr: number;
-  minPlayers: number;
-  maxPlayers: number;
-  teamMode: string;
-  durationMinutes: number;
-  soloTargets: { lockedLandmarks: number; distinctZones: number } | null;
-  startName: string;
-  zones: { id: string; name: string; label: string; landmarkCount: number }[];
-  landmarkCount: number;
-  challengePrimitives: string[];
-  tacticalDeckSummary: { enabled: boolean; totalCards: number; maxHandSize: number };
-};
-
 export type ClaimRoomPayload = {
   activity: RoomActivityFeed;
   format: "claim-the-city";
@@ -59,8 +36,6 @@ export type ClaimRoomPayload = {
 };
 
 export type ClaimInlineSlot =
-  | "catalog"
-  | "join"
   | "lobby"
   | "lobby-checkin"
   | "landmark-checkin"
@@ -114,10 +89,6 @@ const claimPrimitiveLabels: Record<string, string> = {
 
 export function claimPrimitiveLabel(primitive: string): string {
   return claimPrimitiveLabels[primitive] ?? primitive;
-}
-
-export function idr(amount: number): string {
-  return amount === 0 ? "Gratis (Resmi)" : `Rp ${amount.toLocaleString("id-ID")} · Beli sekali`;
 }
 
 export function getActiveLeaf(attempt: ClaimActiveAttemptView): ClaimSanitizedLeafChallenge | null {

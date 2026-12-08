@@ -44,8 +44,6 @@ async function exerciseStandardPageHeaders(page, origin, results, width, typogra
     ["/?recaps=1", "Riwayat pertandingan", ".recap-shell", 'p:text-is("Pertandingan yang kamu selesaikan akan muncul di sini.")'],
     ["/?shared=SR-000000000000", "Ringkasan komunitas", ".recap-shell", ".recap-panel"],
     ["/?play=rulebook-studio", "Studio Kreator", ".studio-shell", '[data-testid="studio-auth-gate"]'],
-    ["/?play=rulebook-claim", "Claim the City (1–6 Pemain)", ".rb-shell", ".rb-card"],
-    ["/?play=rulebook-seek", "Hide & Seek (2–6 Pemain)", ".rb-shell", ".rb-card"],
   ]) {
     await page.goto(origin + href);
     const container = page.locator(containerSelector).first();
@@ -70,6 +68,39 @@ async function exerciseStandardPageHeaders(page, origin, results, width, typogra
   await titleOnlyPage.getByRole("heading", { name: "Komunitas Tanpa Profil", level: 1 }).waitFor();
   await assertPageTitle(titleOnlyPage, typography, titleOnlyPage.locator(".community-editions"));
   assert.equal(await titleOnlyPage.locator(".community-profile").count(), 0, "A title-only profile has no empty card");
+
+  if (width === 390) {
+    for (const [legacyHref, expectedPath, expectedParams] of [
+      ["/?play=rulebook-seek", "/catalog", { format: "hide-and-seek" }],
+      ["/?play=rulebook-claim", "/catalog", { format: "claim-the-city" }],
+      ["/?play=rulebook-seek&room=&resume=1", "/catalog", { format: "hide-and-seek" }],
+      ["/?play=rulebook-seek&pack=official-jakarta-compact-seek&launch=1", "/catalog", { edition: "official-jakarta-compact-seek" }],
+      ["/?edition=official-jakarta-compact-seek&version=1", "/catalog", { edition: "official-jakarta-compact-seek", version: "1" }],
+      ["/catalog/", "/catalog", {}],
+    ]) {
+      await page.goto(origin + legacyHref);
+      await page.waitForFunction((path) => location.pathname === path, expectedPath);
+      const current = new URL(page.url());
+      assert.equal(current.pathname, expectedPath, `Expected ${legacyHref} to normalize to ${expectedPath}`);
+      assert.equal(current.searchParams.has("play"), false, `Expected play param stripped for ${legacyHref}`);
+      assert.equal(current.searchParams.has("launch"), false, `Expected launch param stripped for ${legacyHref}`);
+      assert.equal(current.searchParams.has("resume"), false, `Expected resume param stripped for ${legacyHref}`);
+      for (const [key, value] of Object.entries(expectedParams)) {
+        assert.equal(current.searchParams.get(key), value, `Expected ${key}=${value} for ${legacyHref}`);
+      }
+      if (!expectedParams.edition) {
+        await page.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
+      } else {
+        await page.locator(".cat-detail").waitFor();
+      }
+    }
+
+    await page.goto(origin + "/?play=claim-tabletop");
+    await page.getByTestId("claim-tabletop-invalid").getByRole("alert").waitFor();
+    await page.getByTestId("claim-tabletop-invalid").getByRole("button", { name: "Kembali ke Arena" }).click();
+    await page.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/catalog");
+  }
 }
 
 export async function exerciseArenaJourney(browser, origin, results) {

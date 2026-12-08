@@ -111,7 +111,7 @@ test("single-origin staticDir serves built PWA files on / and /catalog with cach
   const health = await (await fetch(`${base}/api/health`)).json();
   assert.equal(health.staticWeb, true);
 
-  for (const spaPath of ["/", "/catalog", "/catalog?edition=official-jakarta-compact-seek&version=1"]) {
+  for (const spaPath of ["/", "/catalog", "/catalog/", "/catalog?edition=official-jakarta-compact-seek&version=1"]) {
     const res = await fetch(`${base}${spaPath}`);
     assert.equal(res.status, 200, `Expected 200 for ${spaPath}`);
     assert.match(res.headers.get("content-type") ?? "", /text\/html/);

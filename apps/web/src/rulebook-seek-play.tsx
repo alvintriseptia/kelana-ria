@@ -8,7 +8,6 @@ import type {
   HideSeekQuestionFamily,
   LocationFix,
   RoomActivityEvent,
-  RulebookEntitlementSummary,
   SeekBoardPoint,
   SeekDeckHiderView,
   SeekEngineQuestion,
@@ -46,7 +45,6 @@ import { isSimulatedLocationAllowed } from "./runtime-config";
 import { SeekActivityPanel } from "./seek/SeekActivityPanel";
 import { SeekAskCluePanel } from "./seek/SeekAskCluePanel";
 import { SeekBoardPanel } from "./seek/SeekBoardPanel";
-import { SeekCatalogView } from "./seek/SeekCatalogView";
 import { SeekDockSheet } from "./seek/SeekDockSheet";
 import { animateSeekCardFlights, type SeekCardFlight } from "./seek/seek-motion";
 import { SeekHandPanel } from "./seek/SeekHandPanel";
@@ -74,7 +72,6 @@ import {
   type SeekInlineError,
   type SeekInlineSlot,
   type SeekPanel,
-  type SeekPublicListing,
   type SeekRoomPayload,
 } from "./seek/types";
 import { InlineAlert } from "./ui/InlineAlert";
@@ -121,19 +118,13 @@ function SeekPinFreshnessSync({
 }
 
 class SeekController {
-  readonly listingsSig = signal<SeekPublicListing[]>([]);
   readonly ownedPackIdsSig = signal<string[]>([]);
-  readonly entitlementsSig = signal<RulebookEntitlementSummary[]>([]);
-  readonly allowSandboxCheckoutSig = signal(false);
-  readonly activeOrderIdSig = signal<string | null>(null);
   readonly liveSig = signal<SeekRoomPayload | null>(null);
   readonly statusMsgSig = signal("");
   readonly inlineErrorSig = signal<SeekInlineError>(null);
   readonly busySig = signal(false);
   readonly mapFailedSig = signal(false);
 
-  readonly joinCodeSig = signal("");
-  readonly joinNameSig = signal("");
   readonly copiedCodeSig = signal(false);
   readonly copiedLinkSig = signal(false);
   readonly editingNameSig = signal(false);
@@ -179,7 +170,6 @@ class SeekController {
   readonly liveLocation;
 
   roomCode = "";
-  joinNameEdited = false;
   cachedBoard: { code: string; board: SeekPublicBoard } | null = null;
   roomEtag: { code: string; includeBoard: boolean; value: string } | null = null;
   qaAdvanceRetry:
@@ -196,7 +186,6 @@ class SeekController {
   pendingFocusPanelTitle = false;
   readonly photoClueFocusSig = signal<number | null>(null);
   pendingLivePayload: SeekRoomPayload | null = null;
-  catalogLaunching = false;
 
   renderedTurn = "";
   drawKey = "";
@@ -231,12 +220,7 @@ class SeekController {
     readonly root: HTMLElement,
     readonly onBack: (fieldExit?: FieldExit) => void,
   ) {
-    this.roomCode = new URLSearchParams(location.search).get("room") ?? "";
-    this.joinCodeSig.value = this.roomCode;
-    this.joinNameSig.value = resolveDefaultPlayerName(
-      getCachedAuth()?.user?.displayName,
-      "Pemain Baru",
-    );
+    this.roomCode = (new URLSearchParams(location.search).get("room") ?? "").trim();
 
     this.toast = createPlayerToast({ signal: this.lifecycle.signal, layout: "page" });
 
@@ -322,7 +306,6 @@ class SeekController {
 
     let previousAuth = getCachedAuth();
     onAuthChange((next) => {
-      this.applySignedInJoinName(next.user?.displayName);
       const nextAccount = next.user?.userId;
       if (previousAuth && previousAuth.user?.userId !== nextAccount && this.roomCode) {
         this.liveSig.value = null;
@@ -333,20 +316,13 @@ class SeekController {
         this.roomEtag = null;
         this.cachedBoard = null;
         this.roomEvents.sync();
-        void this.refreshRoom();
+        void this.loadRoom();
       }
       previousAuth = next;
-      if (!this.liveSig.peek() && !this.roomCode && !this.catalogLaunching) {
-        void this.loadCatalog();
-      }
     }, this.lifecycle.signal);
 
     if (!getCachedAuth()) {
-      void fetchAuthMe(this.lifecycle.signal).then((fresh) => {
-        if (!this.lifecycle.signal.aborted) {
-          this.applySignedInJoinName(fresh.user?.displayName);
-        }
-      }).catch(() => {});
+      void fetchAuthMe(this.lifecycle.signal).catch(() => {});
     }
 
     this.ticker = window.setInterval(() => {
@@ -355,11 +331,7 @@ class SeekController {
       }
     }, 1000);
 
-    void this.loadCatalog().catch((error) => {
-      if (!this.lifecycle.signal.aborted && !this.roomCode) {
-        this.reportError(error, { surface: "catalog", action: "load-catalog" }, "catalog");
-      }
-    });
+    void this.loadRoom();
   }
 
   currentNow(): number {
@@ -367,11 +339,6 @@ class SeekController {
     if (pt?.paused) return this.roomNow;
     const speed = pt?.speed ?? 1;
     return this.roomNow + (performance.now() - this.clockBase) * speed;
-  }
-
-  applySignedInJoinName(displayName?: string | null): void {
-    if (!displayName || this.joinNameEdited) return;
-    this.joinNameSig.value = displayName;
   }
 
   syncLiveLocation(): void {
@@ -385,8 +352,7 @@ class SeekController {
 
   currentSurface(): PlayerErrorSurface {
     const current = this.liveSig.peek();
-    if (!current) return "catalog";
-    return current.room.phase === "lobby" ? "lobby" : "seek";
+    return !current || current.room.phase === "lobby" ? "lobby" : "seek";
   }
 
   ensurePendingAction(
@@ -469,11 +435,7 @@ class SeekController {
       } else {
         this.toast.clear();
         const slot: SeekInlineSlot =
-          resolved.placement === "inline-screen"
-            ? this.liveSig.peek()
-              ? "lobby"
-              : "catalog"
-            : inlineSlot;
+          resolved.placement === "inline-screen" ? "lobby" : inlineSlot;
         this.inlineErrorSig.value = {
           slot,
           code: resolved.code,
@@ -489,12 +451,14 @@ class SeekController {
   syncRoomUrl(code: string): void {
     const url = new URL(location.href);
     if (url.searchParams.get("room") !== code) url.searchParams.delete("adminPlaytest");
+    url.pathname = "/";
     url.searchParams.set("play", "rulebook-seek");
+    url.searchParams.set("room", code);
     url.searchParams.delete("pack");
     url.searchParams.delete("launch");
-    if (code) url.searchParams.set("room", code);
-    else url.searchParams.delete("room");
-    history.replaceState(history.state, "", url);
+    url.searchParams.delete("resume");
+    url.hash = "";
+    history.replaceState({ ...history.state, resumeRoom: code }, "", url);
   }
 
   buildStartMiniMapState(payload: SeekRoomPayload): BoardMapUpdateOptions {
@@ -841,91 +805,22 @@ class SeekController {
     }
   }
 
-  async loadCatalog(): Promise<void> {
-    if (this.roomCode) {
-      await this.refreshRoom();
-      if (!this.liveSig.peek()) return;
+  async loadRoom(): Promise<void> {
+    if (!this.roomCode) {
+      this.onBack();
+      return;
     }
-    const params = new URLSearchParams(location.search);
-    const launchPackId = params.get("pack");
-    const shouldLaunch = !this.roomCode && params.get("launch") === "1" && Boolean(launchPackId);
-    if (shouldLaunch && this.catalogLaunching) return;
-    if (shouldLaunch) this.catalogLaunching = true;
+    await this.refreshRoom();
+    if (!this.liveSig.peek() || this.lifecycle.signal.aborted) return;
     try {
-      const { data } = await fetchApiJson<{
-        listings?: SeekPublicListing[];
-        ownedPackIds?: string[];
-        entitlements?: RulebookEntitlementSummary[];
-        allowSandboxCheckout?: boolean;
-      }>("/api/rulebooks?format=hide-and-seek", { signal: this.lifecycle.signal });
+      const { data } = await fetchApiJson<{ ownedPackIds?: string[] }>(
+        "/api/rulebooks?format=hide-and-seek",
+        { signal: this.lifecycle.signal },
+      );
       if (this.lifecycle.signal.aborted) return;
-
-      const listings = (data.listings ?? []).filter((l) => l.format === "hide-and-seek");
-      const ownedPackIds = Array.isArray(data.ownedPackIds) ? data.ownedPackIds : [];
-      const entitlements = Array.isArray(data.entitlements) ? data.entitlements : [];
-
-      batch(() => {
-        this.allowSandboxCheckoutSig.value = data.allowSandboxCheckout === true;
-        this.listingsSig.value = listings;
-        this.ownedPackIdsSig.value = ownedPackIds;
-        this.entitlementsSig.value = entitlements;
-      });
-
-      if (!this.roomCode && shouldLaunch && launchPackId) {
-        const target = listings.find(
-          (l) => l.packId === launchPackId && (l.priceIdr === 0 || ownedPackIds.includes(l.packId)),
-        );
-        if (target) {
-          const isOwnedPaid = target.priceIdr > 0 && ownedPackIds.includes(target.packId);
-          const persistKey = `kelana-seek-${isOwnedPaid ? "owned" : "free"}:${target.packId}:${target.version}:0`;
-          const pending = this.ensurePendingAction(
-            `create-${isOwnedPaid ? "owned" : "free"}:${target.packId}:${target.version}:0`,
-            isOwnedPaid ? "create-owned-room" : "create-free-room",
-            undefined,
-            persistKey,
-          );
-          const { ok, status, data: res } = await fetchApiJson<{
-            ok?: boolean;
-            roomCode?: string;
-            error?: string;
-          }>("/api/rulebooks", {
-            signal: this.lifecycle.signal,
-            body: {
-              type: isOwnedPaid ? "create-owned-room" : "create-free-room",
-              packId: target.packId,
-              version: target.version,
-              requestId: pending.id,
-            },
-          });
-          if (ok && res.ok && res.roomCode) {
-            this.clearPendingAction(persistKey);
-            this.roomCode = res.roomCode;
-            this.joinCodeSig.value = res.roomCode;
-            this.statusMsgSig.value = `Ruang ${this.roomCode} siap dimainkan.`;
-            await this.refreshRoom();
-            return;
-          }
-          this.clearPendingAction(persistKey);
-          if (status === 401 && !this.lifecycle.signal.aborted) {
-            openHostSignIn(() => {
-              if (!this.lifecycle.signal.aborted) void this.loadCatalog();
-            });
-            return;
-          }
-          this.reportError(
-            { error: res.error, status },
-            {
-              surface: "catalog",
-              action: isOwnedPaid ? "start-owned" : "start-free",
-              target: target.packId,
-            },
-            "catalog",
-          );
-        }
-      }
-
-    } finally {
-      if (shouldLaunch) this.catalogLaunching = false;
+      this.ownedPackIdsSig.value = Array.isArray(data.ownedPackIds) ? data.ownedPackIds : [];
+    } catch {
+      // Ownership hints only affect non-host replay eligibility; keep the active room usable.
     }
   }
 
@@ -1598,7 +1493,6 @@ class SeekController {
     this.destroyStartMiniMap();
     this.toast.clear();
     batch(() => {
-      this.joinCodeSig.value = nextCode;
       this.liveSig.value = null;
       this.answerChoiceSig.value = "";
       this.seekPhotoDraftSig.value = null;
@@ -1713,47 +1607,13 @@ class SeekController {
 
   // ---- UI Action Handlers ----
 
-  handleOpenStudio = () => {
-    const url = new URL(location.href);
-    url.searchParams.set("play", "rulebook-studio");
-    url.searchParams.delete("room");
-    url.searchParams.delete("adminPlaytest");
-    history.pushState({ fromChooser: true }, "", url);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  };
-
   handleNavigateCatalog = () => {
     const current = this.liveSig.peek();
-    if (current?.fieldPlaytest && current.room.outcome) {
-      this.onBack({ surveyRoomCode: current.room.code });
-      return;
-    }
-    if (current?.pass.mode || current?.room.phase === "canceled") {
-      this.onBack();
-      return;
-    }
-    this.destroyStartMiniMap();
-    this.closeMap();
-    this.liveLocation.stop();
-    this.drawKey = "";
-    this.pendingId = "";
-    this.pendingAction = null;
-    this.pendingLivePayload = null;
-    this.roomCode = "";
-    this.toast.clear();
-    batch(() => {
-      this.liveSig.value = null;
-      this.startMapExpandedSig.value = false;
-      this.seekPhotoDraftSig.value = null;
-      this.seekPhotoUploadingSig.value = false;
-      this.statusMsgSig.value = "";
-      this.inlineErrorSig.value = null;
-      this.mapFailedSig.value = false;
-      this.joinCodeSig.value = "";
-    });
-    this.syncRoomUrl("");
-    this.roomEvents.sync();
-    void this.loadCatalog();
+    this.onBack(
+      current?.fieldPlaytest && current.room.outcome
+        ? { surveyRoomCode: current.room.code }
+        : undefined,
+    );
   };
 
   handleCopyCode = () => {
@@ -1856,258 +1716,11 @@ class SeekController {
         if (format === "hide-and-seek") {
           void this.switchToSeekRoom(nextCode);
         } else {
-          const url = new URL(location.href);
-          url.searchParams.set("play", "rulebook-claim");
-          url.searchParams.set("room", nextCode);
-          url.searchParams.delete("pack");
-          url.searchParams.delete("launch");
-          url.searchParams.delete("adminPlaytest");
-          history.pushState({ fromChooser: true }, "", url);
+          const query = new URLSearchParams({ play: "rulebook-claim", room: nextCode });
+          history.pushState({ resumeRoom: nextCode }, "", `/?${query}`);
           window.dispatchEvent(new PopStateEvent("popstate"));
         }
       },
-    });
-  };
-
-  handleJoinRoom = () => {
-    const codeInput = this.joinCodeSig.peek().trim();
-    const nameInput = this.joinNameSig.peek().trim() || "Pemain";
-    batch(() => {
-      this.joinCodeSig.value = codeInput;
-      this.joinNameSig.value = nameInput;
-    });
-    if (!codeInput) {
-      this.reportError("join-code-required", { surface: "lobby", action: "join-room" }, "join");
-      this.root.querySelector<HTMLInputElement>("#rb-join-code")?.focus({ preventScroll: true });
-      return;
-    }
-    void this.runGuardedAction("join-room", "join", codeInput, async () => {
-      this.busySig.value = true;
-      try {
-        const { ok, status, data: res } = await fetchApiJson<{ ok?: boolean; error?: string }>(
-          "/api/rulebooks",
-          {
-            signal: this.lifecycle.signal,
-            body: {
-              type: "join-room",
-              roomCode: codeInput,
-              name: nameInput,
-            },
-          },
-        );
-        if (ok && res.ok) {
-          if (!getCachedAuth()?.authenticated) saveRememberedGuestName(nameInput);
-          this.roomCode = codeInput;
-          this.toast.clear();
-          this.toast.resetDedupe();
-          await this.refreshRoom(false, true);
-        } else {
-          this.reportError(
-            { error: res.error ?? "room-not-found", status },
-            { surface: "lobby", action: "join-room", target: codeInput },
-            "join",
-          );
-        }
-      } catch (error) {
-        if (!this.lifecycle.signal.aborted) {
-          this.reportError(
-            error,
-            { surface: "lobby", action: "join-room", target: codeInput },
-            "join",
-          );
-        }
-      } finally {
-        this.flushPendingPayloadAndUnlock();
-      }
-    });
-  };
-
-  handleCreateRoom = (kind: "start-free" | "start-owned", packId: string, version: number) => {
-    if (this.lifecycle.signal.aborted) return;
-    void this.runGuardedAction(kind, "catalog", packId, async () => {
-      this.busySig.value = true;
-      const isOwnedLaunch = kind === "start-owned";
-      const persistKey = `kelana-seek-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}`;
-      const pending = this.ensurePendingAction(
-        `create-${isOwnedLaunch ? "owned" : "free"}:${packId}:${version}`,
-        isOwnedLaunch ? "create-owned-room" : "create-free-room",
-        undefined,
-        persistKey,
-      );
-      try {
-        const { ok, status, data: res } = await fetchApiJson<{
-          ok?: boolean;
-          roomCode?: string;
-          error?: string;
-        }>("/api/rulebooks", {
-          signal: this.lifecycle.signal,
-          body: {
-            type: isOwnedLaunch ? "create-owned-room" : "create-free-room",
-            packId,
-            version,
-            requestId: pending.id,
-          },
-        });
-        this.clearPendingAction(persistKey);
-        if (ok && res.ok && res.roomCode) {
-          this.roomCode = res.roomCode;
-          this.joinCodeSig.value = res.roomCode;
-          this.statusMsgSig.value = `Ruang ${this.roomCode} berhasil dibuat.`;
-          this.toast.clear();
-          this.toast.resetDedupe();
-          await this.refreshRoom(false, true);
-        } else if (status === 401 && !this.lifecycle.signal.aborted) {
-          openHostSignIn(() => this.handleCreateRoom(kind, packId, version));
-        } else {
-          this.reportError(
-            { error: res.error ?? "invalid-request", status },
-            { surface: "catalog", action: kind, target: packId },
-            "catalog",
-          );
-          if (res.error === "entitlement-active-room-exists") void this.loadCatalog();
-        }
-      } catch (error) {
-        if (!this.lifecycle.signal.aborted) {
-          const resolved = this.reportError(
-            error,
-            { surface: "catalog", action: kind, target: packId },
-            "catalog",
-          );
-          if (!resolved.uncertain) this.clearPendingAction(persistKey);
-        }
-      } finally {
-        this.flushPendingPayloadAndUnlock();
-      }
-    });
-  };
-
-  handleResumeOwned = (targetRoom: string) => {
-    if (!targetRoom) return;
-    void this.runGuardedAction("resume-owned", "catalog", targetRoom, async () => {
-      this.busySig.value = true;
-      try {
-        this.roomCode = targetRoom;
-        this.joinCodeSig.value = targetRoom;
-        this.toast.clear();
-        this.toast.resetDedupe();
-        await this.refreshRoom(false, true);
-      } finally {
-        this.flushPendingPayloadAndUnlock();
-      }
-    });
-  };
-
-  handleBuyPack = (packId: string, version: number) => {
-    void this.runGuardedAction("buy-pack", "catalog", packId, async () => {
-      this.busySig.value = true;
-      const persistKey = `kelana-seek-order:${packId}:${version}`;
-      const pending = this.ensurePendingAction(
-        `create-order:${packId}:${version}`,
-        "create-order",
-        undefined,
-        persistKey,
-      );
-      try {
-        const { ok, status, data: res } = await fetchApiJson<{
-          ok?: boolean;
-          order?: { orderId: string };
-          error?: string;
-        }>("/api/rulebooks", {
-          signal: this.lifecycle.signal,
-          body: {
-            type: "create-order",
-            packId,
-            version,
-            requestId: pending.id,
-          },
-        });
-        this.clearPendingAction(persistKey);
-        if (ok && res.ok && res.order) {
-          this.activeOrderIdSig.value = res.order.orderId;
-          this.statusMsgSig.value = `Order ${res.order.orderId} dibuat (Uji Pembayaran).`;
-          this.toast.clear();
-          this.toast.resetDedupe();
-        } else if (status === 401 || res.error === "auth-required") {
-          openAuthModal({
-            reason: "Masuk dengan email agar paket tersimpan permanen di akunmu.",
-            onSignedIn: () => {
-              if (!this.lifecycle.signal.aborted) void this.loadCatalog();
-            },
-          });
-        } else {
-          this.reportError(
-            { error: res.error ?? "invalid-request", status },
-            { surface: "checkout", action: "buy-pack", target: packId },
-            "catalog",
-          );
-          if (res.error === "pack-already-owned") void this.loadCatalog();
-        }
-      } catch (error) {
-        if (!this.lifecycle.signal.aborted) {
-          const resolved = this.reportError(
-            error,
-            { surface: "checkout", action: "buy-pack", target: packId },
-            "catalog",
-          );
-          if (!resolved.uncertain) this.clearPendingAction(persistKey);
-        }
-      } finally {
-        this.flushPendingPayloadAndUnlock();
-      }
-    });
-  };
-
-  handleSettleOrder = (orderId: string) => {
-    void this.runGuardedAction("settle-order", "catalog", orderId, async () => {
-      this.busySig.value = true;
-      try {
-        const { ok, status, data: res } = await fetchApiJson<{
-          ok?: boolean;
-          pass?: { roomCode: string };
-          error?: string;
-        }>("/api/rulebooks", {
-          signal: this.lifecycle.signal,
-          body: {
-            type: "verify-settlement",
-            orderId,
-            transactionStatus: "settlement",
-            statusCode: "200",
-            currency: "IDR",
-          },
-        });
-        if (ok && res.ok && res.pass) {
-          this.activeOrderIdSig.value = null;
-          this.toast.clear();
-          this.toast.resetDedupe();
-          this.roomCode = res.pass.roomCode;
-          this.joinCodeSig.value = res.pass.roomCode;
-          this.statusMsgSig.value = `Pembayaran lunas! Ruang ${this.roomCode} terbuka.`;
-          await this.refreshRoom(false, true);
-        } else if (status === 401 || res.error === "auth-required") {
-          openAuthModal({
-            reason: "Masuk dengan email agar paket tersimpan permanen di akunmu.",
-            onSignedIn: () => {
-              if (!this.lifecycle.signal.aborted) void this.loadCatalog();
-            },
-          });
-        } else {
-          this.reportError(
-            { error: res.error ?? "payment-pending", status },
-            { surface: "checkout", action: "settle-order", target: orderId },
-            "catalog",
-          );
-        }
-      } catch (error) {
-        if (!this.lifecycle.signal.aborted) {
-          this.reportError(
-            error,
-            { surface: "checkout", action: "settle-order", target: orderId },
-            "catalog",
-          );
-        }
-      } finally {
-        this.flushPendingPayloadAndUnlock();
-      }
     });
   };
 
@@ -2696,7 +2309,7 @@ function SeekActiveGame({
   const showPhaseCue = !detailPanel && !family && !showClueResult &&
     !(room.phase === "head_start" && (stationId || room.ownAnchorStationId));
   const activeScreenAlert =
-    inlineError && (inlineError.slot === "lobby" || inlineError.slot === "catalog")
+    inlineError && inlineError.slot === "lobby"
       ? inlineError
       : null;
 
@@ -3191,37 +2804,9 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
     }
   }, [boardPhase, live, ctrl]);
 
-  if (!live && ctrl.roomCode) {
-    return <RestoreRulebookRoom failure={ctrl.restoreFailure.value} onRetry={() => void ctrl.refreshRoom()} onBack={ctrl.onBack}
-      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void ctrl.refreshRoom() })} />;
-  }
-
   if (!live) {
-    return (
-      <SeekCatalogView
-        listings={ctrl.listingsSig.value}
-        ownedPackIds={ctrl.ownedPackIdsSig.value}
-        entitlements={ctrl.entitlementsSig.value}
-        allowSandboxCheckout={ctrl.allowSandboxCheckoutSig.value}
-        activeOrderId={ctrl.activeOrderIdSig.value}
-        statusMsg={statusMsg}
-        inlineError={inlineError}
-        busy={busy}
-        joinCodeSig={ctrl.joinCodeSig}
-        joinNameSig={ctrl.joinNameSig}
-        onJoinNameEdited={() => {
-          ctrl.joinNameEdited = true;
-        }}
-        onJoinRoom={ctrl.handleJoinRoom}
-        onStartFree={(packId, version) => ctrl.handleCreateRoom("start-free", packId, version)}
-        onStartOwned={(packId, version) => ctrl.handleCreateRoom("start-owned", packId, version)}
-        onResumeOwned={ctrl.handleResumeOwned}
-        onBuyPack={ctrl.handleBuyPack}
-        onSettleOrder={ctrl.handleSettleOrder}
-        onOpenStudio={ctrl.handleOpenStudio}
-        onBack={ctrl.onBack}
-      />
-    );
+    return <RestoreRulebookRoom failure={ctrl.roomCode ? ctrl.restoreFailure.value : "unavailable"} onRetry={() => void ctrl.loadRoom()} onBack={ctrl.onBack}
+      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void ctrl.loadRoom() })} />;
   }
 
   if (!boardPhase) {

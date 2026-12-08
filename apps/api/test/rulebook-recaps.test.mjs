@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   applyClaimEngineAction, createClaimEngineMatch, createSoloServer, expireClaimEngineMatch,
   joinClaimEngineMatch, loadOfficialClaimPacks, loadOfficialSeekPacks, rulebookStore, viewClaimEngineMatch,
 } from "../dist/index.js";
-import { claimMatchRecap } from "../dist/rulebook-recaps.js";
+import { claimMatchRecap, projectPublicRecap, rulebookRecapStore } from "../dist/rulebook-recaps.js";
 import { TEST_ADMIN } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
@@ -247,7 +248,7 @@ test("community recap sharing is private by default, strips private fields, supp
   const sharedV1 = await sharedV1Res.json();
   assert.match(sharedV1.share.shareId, /^SR-[\dA-F]{12}$/);
   assert.equal(sharedV1.publicRecap.editionVersion, 1);
-  assert.equal(sharedV1.publicRecap.editionHref, `/?edition=${customPackId}&version=1`);
+  assert.equal(sharedV1.publicRecap.editionHref, `/catalog?edition=${customPackId}&version=1`);
   assert.deepEqual(sharedV1.publicRecap.players.map(p => p.alias), ["Pemain 1", "Pemain 2"]);
 
   // Visitor reads the public recap and catalog without any cookie.
@@ -265,7 +266,7 @@ test("community recap sharing is private by default, strips private fields, supp
     aliases: { [v2Seat]: `Penjelajah ${v2Code} Jaya` },
   }, host)).json();
   assert.equal(sharedV2.publicRecap.editionVersion, 2);
-  assert.equal(sharedV2.publicRecap.editionHref, `/?edition=${customPackId}&version=2`);
+  assert.equal(sharedV2.publicRecap.editionHref, `/catalog?edition=${customPackId}&version=2`);
   assert.equal(sharedV2.publicRecap.players[0].alias, "Penjelajah Jaya");
   assert.equal(JSON.stringify(sharedV2.publicRecap).includes(v2Code), false);
 
@@ -274,8 +275,8 @@ test("community recap sharing is private by default, strips private fields, supp
   const v2List = (await (await get(`/shared?edition=${customPackId}&version=2`)).json()).recaps;
   assert.deepEqual(v1List.map(item => item.shareId), [sharedV1.share.shareId]);
   assert.deepEqual(v2List.map(item => item.shareId), [sharedV2.share.shareId]);
-  assert.equal(v1List[0].editionHref, `/?edition=${customPackId}&version=1`);
-  assert.equal(v2List[0].editionHref, `/?edition=${customPackId}&version=2`);
+  assert.equal(v1List[0].editionHref, `/catalog?edition=${customPackId}&version=1`);
+  assert.equal(v2List[0].editionHref, `/catalog?edition=${customPackId}&version=2`);
 
   // Edition with no shared matches returns an empty list gracefully.
   assert.deepEqual((await (await get(`/shared?edition=${wideSeek.packId}&version=${wideSeek.version}`)).json()).recaps, []);
@@ -363,5 +364,40 @@ test("Seek activity restores the current deadline and keeps old question events 
     assert.equal(store.viewRoom(roomCode, host, seeking.phaseEndsAt).activity.prompt, null);
   } finally {
     store.close();
+  }
+});
+
+test("Legacy shared recap rows normalize editionHref from /?edition= to /catalog?edition=", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const recaps = rulebookRecapStore(db);
+    const matchId = "RB-LEGACY1";
+    const shareId = "SR-112233445566";
+    const packId = "official-jakarta-compact-seek";
+    const version = 1;
+    const participantHash = "p".repeat(64);
+    const privateRecap = {
+      matchId, packId, editionVersion: version, title: "Legacy Seek", completedAt: start, simulated: false,
+      format: "hide-and-seek", phase: "finished", outcome: { reason: "scored", winnerSeatId: "seat-1", at: start },
+      players: [{ seatId: "seat-1", name: "Host" }], turns: [],
+    };
+    const legacyPublic = {
+      ...projectPublicRecap(privateRecap, shareId, start, { "seat-1": "Pemain 1" }),
+      editionHref: `/?edition=${packId}&version=${version}`,
+    };
+    db.prepare("INSERT INTO rulebook_recaps (match_id, completed_at, payload) VALUES (?, ?, ?)")
+      .run(matchId, start, JSON.stringify(privateRecap));
+    db.prepare("INSERT INTO rulebook_recap_participants (credential_hash, match_id) VALUES (?, ?)")
+      .run(participantHash, matchId);
+    db.prepare(
+      "INSERT INTO rulebook_shared_recaps (share_id, match_id, pack_id, edition_version, published_at, aliases, payload) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(shareId, matchId, packId, version, start, JSON.stringify({ "seat-1": "Pemain 1" }), JSON.stringify(legacyPublic));
+
+    const expected = `/catalog?edition=${packId}&version=${version}`;
+    assert.equal(recaps.getPublic(shareId)?.editionHref, expected);
+    assert.equal(recaps.getWithShare(matchId, participantHash)?.publicRecap?.editionHref, expected);
+    assert.equal(recaps.listPublic(packId, version)[0]?.editionHref, expected);
+  } finally {
+    db.close();
   }
 });

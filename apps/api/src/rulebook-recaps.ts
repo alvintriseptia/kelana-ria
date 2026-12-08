@@ -34,7 +34,13 @@ function formatDuration(ms: number) {
 }
 
 function editionHref(packId: string, editionVersion: number) {
-  return `/?${new URLSearchParams({ edition: packId, version: String(editionVersion) }).toString()}`;
+  return `/catalog?${new URLSearchParams({ edition: packId, version: String(editionVersion) }).toString()}`;
+}
+
+function parsePublicRecap(payload: string): PublicMatchRecap {
+  const parsed = JSON.parse(payload) as PublicMatchRecap;
+  const href = editionHref(parsed.packId, parsed.editionVersion);
+  return parsed.editionHref === href ? parsed : { ...parsed, editionHref: href };
 }
 
 export function sanitizePublicAlias(value: unknown, fallback: string): string {
@@ -362,7 +368,7 @@ export function rulebookRecapStore(db: DatabaseSync) {
         publishedAt: row.published_at,
         aliases: JSON.parse(row.aliases) as Record<string, string>,
       },
-      publicRecap: JSON.parse(row.payload) as PublicMatchRecap,
+      publicRecap: parsePublicRecap(row.payload),
     };
   }
 
@@ -471,7 +477,7 @@ export function rulebookRecapStore(db: DatabaseSync) {
     },
     getPublic(shareId: string): PublicMatchRecap | undefined {
       const row = readPublicById.get(shareId) as { payload: string } | undefined;
-      return row ? (JSON.parse(row.payload) as PublicMatchRecap) : undefined;
+      return row ? parsePublicRecap(row.payload) : undefined;
     },
     listPublic(packId?: string, editionVersion?: number): PublicMatchRecapSummary[] {
       const rows = (
@@ -481,7 +487,7 @@ export function rulebookRecapStore(db: DatabaseSync) {
             ? listPublicByPack.all(packId)
             : listPublicAll.all()
       ) as { payload: string }[];
-      return rows.map(({ payload }) => summarizePublicRecap(JSON.parse(payload) as PublicMatchRecap));
+      return rows.map(({ payload }) => summarizePublicRecap(parsePublicRecap(payload)));
     },
     has(matchId: string) {
       return Boolean(exists.get(matchId));

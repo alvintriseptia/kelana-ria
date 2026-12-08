@@ -75,7 +75,12 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         <p class="player-lobby-error" role="alert">Tautan undangan tidak lengkap. Periksa kembali tautan atau minta undangan baru dari penyelenggara.</p>
         <button class="secondary" type="button" onClick={onExit}>Kembali ke Arena</button>
       </PlayerLobby>
-      : <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>);
+      : <div class="claim-tabletop" data-testid="claim-tabletop-invalid">
+        <p role="alert">Tautan undangan Tabletop tidak lengkap. Minta tautan baru dari kreator.</p>
+        <div class="tabletop-actions">
+          <button class="secondary" type="button" onClick={onExit}>Kembali ke Arena</button>
+        </div>
+      </div>);
   }
   const sandboxMode = play === "claim-sandbox";
   const fieldMode = publicMode || play === "claim-field-preview";

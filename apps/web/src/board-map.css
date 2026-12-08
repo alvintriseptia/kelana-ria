@@ -43,6 +43,48 @@
   outline-offset: 1px;
 }
 
+.board-map-pin-error {
+  border-color: #b91c1c;
+  background: #fef2f2;
+  color: #7f1d1d;
+  box-shadow: 0 2px 8px rgba(185, 28, 28, 0.34);
+  z-index: 4;
+}
+
+.board-map-pin-error.board-map-pin-start {
+  background: #fee2e2;
+  color: #7f1d1d;
+  border-color: #b91c1c;
+}
+
+.board-map-pin-error.board-map-pin-claimed {
+  background: #991b1b;
+  color: #fff5f5;
+  border-color: #fee2e2;
+}
+
+.board-map-pin-error.board-map-pin-selected {
+  outline: 3px solid #dc2626;
+  outline-offset: 2px;
+}
+
+.board-map-pin-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 850;
+  line-height: 1;
+  letter-spacing: 0.01em;
+  box-shadow: 0 0 0 1.5px #ffffff;
+  flex: none;
+}
+
 .board-map-pin-rival {
   background: #7c2d12;
   color: #fffbeb;

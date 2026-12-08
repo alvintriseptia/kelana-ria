@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type {
   KelanaApplyHistorySummary,
   KelanaChangeSet,
+  KelanaChatThread,
   KelanaCreationSession,
   KelanaCreationSessionSummary,
   KelanaExperienceReview,
@@ -28,6 +29,27 @@ export type StoredApplySnapshotEntry =
       kind: "claim_v2_landmark_updated";
       landmarkId: string;
       before: unknown;
+      after: unknown;
+    }
+  | {
+      kind: "claim_v1_zone_added";
+      zoneId: string;
+      after: unknown;
+    }
+  | {
+      kind: "claim_v1_landmark_added";
+      landmarkId: string;
+      after: unknown;
+    }
+  | {
+      kind: "claim_v1_poi_added";
+      poiId: string;
+      after: unknown;
+    }
+  | {
+      kind: "claim_v1_challenge_added";
+      targetKey: string;
+      challengeId: string;
       after: unknown;
     }
   | {
@@ -154,6 +176,19 @@ export function createKelanaAiStore(db: DatabaseSync) {
     );
     CREATE INDEX IF NOT EXISTS kelana_ai_reviews_pack
       ON kelana_ai_reviews (pack_id, version, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS kelana_ai_chat_threads (
+      thread_id TEXT PRIMARY KEY,
+      owner_hash TEXT NOT NULL,
+      pack_id TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      scope TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS kelana_ai_chat_threads_pack
+      ON kelana_ai_chat_threads (pack_id, version, updated_at DESC);
   `);
 
   const upsertSessionStmt = db.prepare(`
@@ -240,6 +275,20 @@ export function createKelanaAiStore(db: DatabaseSync) {
   const latestReviewByPackStmt = db.prepare(
     "SELECT owner_hash, payload FROM kelana_ai_reviews WHERE pack_id = ? AND version = ? ORDER BY updated_at DESC LIMIT 1",
   );
+
+  const upsertChatThreadStmt = db.prepare(`
+    INSERT INTO kelana_ai_chat_threads (thread_id, owner_hash, pack_id, version, scope, payload, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(thread_id) DO UPDATE SET
+      payload = excluded.payload,
+      updated_at = excluded.updated_at
+  `);
+  const getChatThreadStmt = db.prepare("SELECT owner_hash, payload FROM kelana_ai_chat_threads WHERE thread_id = ?");
+  const listChatThreadsByPackStmt = db.prepare(
+    "SELECT owner_hash, payload FROM kelana_ai_chat_threads WHERE pack_id = ? AND version = ? ORDER BY updated_at DESC LIMIT 40",
+  );
+  const deleteChatThreadStmt = db.prepare("DELETE FROM kelana_ai_chat_threads WHERE thread_id = ? AND owner_hash = ?");
+  const deleteChatThreadsForPackStmt = db.prepare("DELETE FROM kelana_ai_chat_threads WHERE pack_id = ? AND version = ?");
 
   const unlinkSessionsForPackStmt = db.prepare(
     "UPDATE kelana_ai_sessions SET pack_id = NULL, version = NULL WHERE pack_id = ? AND version = ?",
@@ -443,11 +492,46 @@ export function createKelanaAiStore(db: DatabaseSync) {
     return { ownerHash: row.owner_hash, review: JSON.parse(row.payload) as KelanaExperienceReview };
   }
 
+  function saveChatThread(ownerHash: string, thread: KelanaChatThread): void {
+    // Store messages without duplicating full hydrated changesets (changesets live in kelana_ai_changesets).
+    const compact: KelanaChatThread = {
+      ...thread,
+      messages: thread.messages.map((m) => (m.changeset ? { ...m, changeset: undefined } : m)),
+    };
+    upsertChatThreadStmt.run(
+      thread.threadId,
+      ownerHash,
+      thread.packId,
+      thread.version,
+      thread.scope,
+      JSON.stringify(compact),
+      thread.createdAt,
+      thread.updatedAt,
+    );
+  }
+
+  function getChatThread(threadId: string): { ownerHash: string; thread: KelanaChatThread } | undefined {
+    const row = getChatThreadStmt.get(threadId) as { owner_hash: string; payload: string } | undefined;
+    if (!row) return undefined;
+    return { ownerHash: row.owner_hash, thread: JSON.parse(row.payload) as KelanaChatThread };
+  }
+
+  function listChatThreads(packId: string, version: number): Array<{ ownerHash: string; thread: KelanaChatThread }> {
+    const rows = listChatThreadsByPackStmt.all(packId, version) as Array<{ owner_hash: string; payload: string }>;
+    return rows.map((row) => ({ ownerHash: row.owner_hash, thread: JSON.parse(row.payload) as KelanaChatThread }));
+  }
+
+  function deleteChatThread(threadId: string, ownerHash: string): boolean {
+    const res = deleteChatThreadStmt.run(threadId, ownerHash);
+    return Number(res.changes ?? 0) > 0;
+  }
+
   function clearDraftArtifacts(packId: string, version: number): void {
     unlinkSessionsForPackStmt.run(packId, version);
     deleteReviewsForPackStmt.run(packId, version);
     deleteApplyForPackStmt.run(packId, version);
     deleteChangesetsForPackStmt.run(packId, version);
+    deleteChatThreadsForPackStmt.run(packId, version);
   }
 
   return {
@@ -471,6 +555,10 @@ export function createKelanaAiStore(db: DatabaseSync) {
     saveReview,
     getReview,
     getLatestReview,
+    saveChatThread,
+    getChatThread,
+    listChatThreads,
+    deleteChatThread,
     clearDraftArtifacts,
   };
 }

@@ -63,16 +63,16 @@ Run `npm test --workspace @kelana-ria/api` for server rules, Rulebook validators
 
 Set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (optional `CLOUDFLARE_AI_MODEL`, defaulting to `@cf/zai-org/glm-4.7-flash`) plus `GEOAPIFY_API_KEY` in the API runtime environment to enable live edition generation and Geoapify walking-route refreshes. When those variables are unset, the API serves validated official Rulebook packs and deterministic route snapshots. Run `npm run capture:integration --workspace @kelana-ria/api` to write a redacted evidence bundle to `apps/api/.data/integration-evidence.json` (labeled `live` when credentials are configured, or `recorded-rehearsal` with a local HTTP stub otherwise; pass `-- --require-live` to enforce live credentials). See [live integration evidence](docs/qa/live-integration-evidence.md) for provider quotas, data rights, and recorded rehearsal results.
 
-## Run an interactive Hide & Seek QA room
+## Run an interactive Hide & Seek playtest room
 
 ```sh
 npm run build
-ALLOW_HIDE_SEEK_QA=1 SOLO_DATABASE_PATH=:memory: npm start
+ALLOW_SANDBOX_AUTH_OTP=1 SOLO_DATABASE_PATH=:memory: npm start
 ```
 
-Open `http://127.0.0.1:8787/?play=rulebook-seek` and choose **Buat Ruang QA** on a free pack. Open the invite in a separate browser profile for the second seat. Each player can select **Lokasi simulasi kamu** in the lobby and under **QA** on the game board. GPS actions use that player's selected checkpoint. The host can advance the room clock by one minute, five minutes, or to **Akhir fase**. The clock runs normally between jumps, and each jump applies to both players in that QA room.
+Open **Studio Kreator** (`http://127.0.0.1:8787/?play=rulebook-studio`), sign in with Email OTP, and open **Uji Coba** on a Hide & Seek draft (or official edition as the configured official edition manager) to launch a private **Sandbox** or **Uji Meja (Virtual)** room. Open the invite in a separate browser profile for the second seat. Each player can select **Lokasi simulasi kamu** in the lobby and in the playtest panel on the game board; in **Sandbox** mode the host can also pause, advance the room clock by one minute, five minutes, or to **Akhir fase**, and grant cards. Public player rooms live under `/catalog` without QA controls.
 
-QA rooms are temporary and require explicit server opt-in. Run the two-seat browser test with `npm run qa:seek-mode --workspace @kelana-ria/web`.
+Run the two-seat browser test with `npm run qa:seek-mode --workspace @kelana-ria/web`.
 
 See the [runtime profiles and configuration](docs/qa/runtime-configuration.md) for staging and public startup.
 

@@ -2172,7 +2172,7 @@ export function rulebookStore(
       let reviewNote: string | null = note.trim() || null;
       if (isClaimTeamRulebook(record.pack)) {
         if (record.pack.geography.landmarks.length === 0 ||
-            record.pack.geography.landmarks.some((point) => point.fieldVerified !== true || !point.challenge)) {
+            record.pack.geography.landmarks.some((point) => !point.challenge)) {
           return { ok: false, status: 400, error: "claim-edition-not-ready-for-free-release" };
         }
         reviewNote = `official-release:${computeOfficialBundleHash(record.pack, record.snapshot)}`;
@@ -4837,7 +4837,7 @@ export function rulebookStore(
       return { ok: false, error: "release-approval-missing" };
     }
     if (pack.meta.priceIdr !== 0 || pack.geography.landmarks.length === 0 ||
-        pack.geography.landmarks.some(point => point.fieldVerified !== true || !point.challenge)) {
+        pack.geography.landmarks.some(point => !point.challenge)) {
       return { ok: false, error: "claim-edition-not-ready-for-free-release" };
     }
     return transact(() => {

@@ -36,6 +36,7 @@ function cacheControlFor(pathname: string): string {
   if (
     pathname === "/" ||
     pathname === "/catalog" ||
+    pathname === "/catalog/" ||
     communityRoute.test(pathname) ||
     pathname === "/index.html" ||
     pathname === "/sw.js" ||
@@ -65,7 +66,10 @@ export function staticHandler(staticDir: string) {
     }
     if (decodedPath.includes("\0") || decodedPath.includes("\\")) return false;
 
-    const relativePath = decodedPath === "/" || decodedPath === "/catalog" || communityRoute.test(decodedPath) ? "/index.html" : decodedPath;
+    const relativePath =
+      decodedPath === "/" || decodedPath === "/catalog" || decodedPath === "/catalog/" || communityRoute.test(decodedPath)
+        ? "/index.html"
+        : decodedPath;
     if (relativePath.split("/").some((segment) => segment.startsWith("."))) return false;
 
     const candidate = resolve(rootDir, `.${relativePath}`);

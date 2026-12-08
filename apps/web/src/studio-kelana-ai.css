@@ -330,7 +330,7 @@
   background: var(--studio-leaf-strong, #dceccc);
 }
 
-.kai-chip[aria-pressed="true"] {
+.kai-chip[aria-pressed="true"], .kai-chip[aria-pressed="true"]:hover:not(:disabled) {
   background: var(--rb-forest, #104a40);
   color: #f5f2e9;
   border-color: #0b352d;
@@ -811,11 +811,6 @@
 
 .kai-finding-card[data-state="dismissed"] {
   opacity: 0.68;
-}
-
-.studio-stage-heading .kai-banner-applied {
-  flex-basis: 100%;
-  margin-bottom: 0.2rem;
 }
 
 .kai-banner-applied {

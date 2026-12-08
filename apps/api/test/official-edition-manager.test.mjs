@@ -535,10 +535,11 @@ test("Official Edition Manager has exclusive full authoring and lifecycle contro
   });
   assert.equal(claimLobby.status, 200, JSON.stringify(claimLobby.body));
 
-  // Claim v2 official versioning + fieldVerified release gate + publish/pause/resume
+  // Claim v2 official versioning + challenge release gate (without manual fieldVerified requirement) + publish/pause/resume
   const blokV2Pack = structuredClone(blokM.pack);
   blokV2Pack.meta.version = 2;
-  blokV2Pack.geography.landmarks[0].fieldVerified = false;
+  const savedChallenge = structuredClone(blokV2Pack.geography.landmarks[0].challenge);
+  delete blokV2Pack.geography.landmarks[0].challenge;
   const savedBlokV2 = await official.post("/api/rulebooks", {
     type: "save-draft",
     pack: blokV2Pack,
@@ -555,8 +556,9 @@ test("Official Edition Manager has exclusive full authoring and lifecycle contro
   assert.equal(blockedPub.status, 400);
   assert.equal(blockedPub.body.error, "claim-edition-not-ready-for-free-release");
 
-  // Mark all landmarks fieldVerified -> publish succeeds, pause & resume work
-  for (const lm of blokV2Pack.geography.landmarks) lm.fieldVerified = true;
+  // Restore challenge while keeping fieldVerified = false -> publish succeeds, pause & resume work
+  blokV2Pack.geography.landmarks[0].challenge = savedChallenge;
+  for (const lm of blokV2Pack.geography.landmarks) lm.fieldVerified = false;
   assert.equal((await official.post("/api/rulebooks", {
     type: "save-draft",
     pack: blokV2Pack,

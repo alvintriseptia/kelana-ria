@@ -127,24 +127,30 @@ Use baseline `fdc7ca0` for the #296 refinement or `e02fe46` for the original pro
 through the production editor and use local offline map data. The screenshots
 and automated browser interactions are simulated QA evidence.
 
-### Asisten AI
+### Kelana AI
 
-Open **Asisten AI** in any of the four steps of an editable draft. Paste a guide
-or attach a PDF, TXT, or Markdown file up to 2 MiB. The guide shelf belongs to
-the current draft version. The assistant shows whether the reply came from the
-live provider or the simulation fallback and how many guide passages were used.
+Toggle **Kelana AI** from the Studio header on any of the four steps. On desktop
+(`≥1,100 px`), editable drafts open the elevated docked right rail by default
+and reflow the editor and persistent MapLibre canvas beside it. On tablet and
+phone, and on read-only versions (`submitted`, `published`, `archived`), the
+sidebar starts collapsed and opens as a floating drawer or sheet.
 
-Review the proposed changes before applying them. Checked locations appear on the
-existing map as preview rings. Locations that could not be resolved open the
-manual pin tool with their name prefilled. An explicit apply saves the checked
-changes as one batch. **Urungkan** in Peta restores the last batch while it is
-still the latest saved change. Apply or cancel pending location edits before
-using undo. Imported OSM locations and observation challenges still require a
-field check in **Validasi & Ajukan**.
+The sidebar uses a compact 2-way switcher: **Chat** and **Tinjau** (Experience
+Review moved out of Step 4 while deterministic hard validation gates stay in
+Step 4). Each chat thread locks to one explicit context (**Paket**, **1 Objek**,
+or **Batch**), persists in SQLite per account and draft version, and supersedes
+earlier unapplied proposals when refined in follow-up turns. Guide file uploads
+(PDF, TXT, or Markdown up to 2 MiB) live strictly in the **Kelana AI** creation
+brief (`/?play=rulebook-studio&studio=ai-create`), not in draft editing.
 
-The Studio browser suite includes the chat journey with recorded OSM fixtures.
-It covers draft-scoped guide storage, preview, selective apply and undo, and
-publication gates for both formats at all six authoring viewport sizes.
+Messages stream real backend stage progress via SSE before presenting compact
+expandable step-by-step proposal cards backed by `KelanaChangeSet`. Pending
+locations render preview rings on the mounted map, and targeted editor cards
+highlight subtly. Apply cards individually (**Terapkan** / **Lewati**) or in
+batch (**Terapkan semua**), with server-side `expectedRevision` checks and
+surgical undo inside **Riwayat**. Unresolved locations open the manual pin tool
+with their name prefilled. Imported OSM locations and AI-assisted challenges
+still require manual field checks in **Validasi & Ajukan**.
 
 ### Claim zone boundaries
 

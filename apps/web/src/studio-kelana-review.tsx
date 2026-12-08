@@ -12,6 +12,7 @@ import { kelanaApi, kelanaModeLabel } from "./studio-kelana-api";
 export function StudioKelanaReviewPanel(props: {
   record: StudioLibraryRecord;
   editable: boolean;
+  compact?: boolean;
   onJump: (target: NonNullable<KelanaReviewFinding["jumpTarget"]>) => void;
   onProposeImprovement: (input: {
     targetIds: string[];
@@ -20,7 +21,7 @@ export function StudioKelanaReviewPanel(props: {
     findingId: string;
   }) => void;
 }): JSX.Element {
-  const { record, editable, onJump, onProposeImprovement } = props;
+  const { record, editable, compact = false, onJump, onProposeImprovement } = props;
   const currentRev = record.revision ?? 1;
   const [review, setReview] = useState<KelanaExperienceReview | null>(null);
   const [loading, setLoading] = useState(false);
@@ -30,13 +31,20 @@ export function StudioKelanaReviewPanel(props: {
 
   useEffect(() => {
     let alive = true;
-    void kelanaApi.getReview(record.packId, record.version).then((res) => {
-      if (alive) setReview(res.review);
-    }).catch(() => {});
-    return () => { alive = false; };
+    setError(null);
+    void kelanaApi
+      .getReview(record.packId, record.version)
+      .then((res) => {
+        if (alive) setReview(res.review);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
   }, [record.packId, record.version, currentRev]);
 
   const handleRun = async (findingIds?: string[]) => {
+    if (!editable) return;
     setLoading(true);
     setError(null);
     try {
@@ -54,7 +62,7 @@ export function StudioKelanaReviewPanel(props: {
   };
 
   const handleFindingDecision = async (findingId: string, state: "open" | "acknowledged" | "dismissed") => {
-    if (!review) return;
+    if (!review || !editable) return;
     setError(null);
     try {
       const res = await kelanaApi.updateFinding(review.reviewId, findingId, state);
@@ -65,7 +73,7 @@ export function StudioKelanaReviewPanel(props: {
   };
 
   const handleToggleSurvey = async (targetId: string, checkKey: string, doneInPlan: boolean) => {
-    if (!review) return;
+    if (!review || !editable) return;
     setError(null);
     try {
       const res = await kelanaApi.updateSurveyCheck(review.reviewId, targetId, checkKey, doneInPlan);
@@ -80,46 +88,65 @@ export function StudioKelanaReviewPanel(props: {
     : [];
 
   const kindLabel = (kind: KelanaReviewFindingKind) =>
-    kind === "hard_gate" ? "◆ Gerbang wajib" : kind === "evidence_gap" ? "▲ Celah bukti" : "◇ Saran desain";
+    kind === "hard_gate" ? "◆ Wajib" : kind === "evidence_gap" ? "▲ Bukti" : "◇ Saran";
 
   const dimStatusLabel = (status: string) =>
-    status === "kuat" ? "✓ Kuat" : status === "perlu_perhatian" ? "▲ Perlu perhatian" : "○ Bukti belum lengkap";
+    status === "kuat" ? "✓ Kuat" : status === "perlu_perhatian" ? "▲ Perhatian" : "○ Bukti kurang";
 
   const dimStatusTone = (status: string) =>
     status === "kuat" ? "ok" : status === "perlu_perhatian" ? "warn" : "neutral";
 
   return (
-    <section class="kai-review-card" data-testid="kelana-experience-review" aria-label="Tinjauan Pengalaman Kelana AI">
-      <div class="kai-brief-field-head">
-        <div>
-          <p class="kai-eyebrow kai-eyebrow-dark">KELANA AI · TINJAUAN PENGALAMAN</p>
-          <h4 style="margin:0.1rem 0 0;">Evaluasi Desain &amp; Rencana Survei</h4>
+    <section
+      class={compact ? "kai-review-sidebar" : "kai-review-card"}
+      data-testid="kelana-experience-review"
+      data-compact={compact ? "true" : "false"}
+      aria-label="Tinjauan Pengalaman Kelana AI"
+    >
+      <div class="kai-review-top">
+        <div class="kai-review-title-copy">
+          <strong>Tinjauan Pengalaman</strong>
+          <small>Saran 7 dimensi &amp; rencana survei · terpisah dari gerbang wajib Langkah 4.</small>
         </div>
-        <button
-          type="button"
-          class="secondary"
-          data-testid="kelana-run-review-btn"
-          disabled={loading}
-          onClick={() => void handleRun()}
-        >
-          {loading ? "Meninjau…" : review ? "Jalankan Ulang Tinjauan" : "Jalankan Tinjauan Pengalaman"}
-        </button>
+        {editable && (
+          <button
+            type="button"
+            class="primary kai-review-run-btn"
+            data-testid="kelana-run-review-btn"
+            disabled={loading}
+            onClick={() => void handleRun()}
+          >
+            {loading ? "Meninjau…" : review ? "Tinjau ulang" : "Jalankan tinjauan"}
+          </button>
+        )}
       </div>
 
-      <p class="kai-privacy-note">
-        Terpisah dari gerbang validasi wajib di atas. Tinjauan ini menilai 7 dimensi pengalaman tanpa skor tunggal yang menyesatkan, serta tidak menggantikan cek lapangan atau peninjauan manusia.
-      </p>
+      {!editable && !review && (
+        <p class="kai-empty-note">Belum ada hasil tinjauan tersimpan untuk versi hanya-baca ini.</p>
+      )}
 
-      {error && <p role="alert" class="rb-errors">{error}</p>}
+      {error && (
+        <p role="alert" class="rb-errors">
+          {error}
+        </p>
+      )}
 
       {review?.stale && (
-        <div class="kai-banner-applied" style="background:#fdf3dc; border-color:#c2872b;" data-testid="kelana-review-stale">
+        <div class="kai-stale-bar" data-testid="kelana-review-stale" role="status">
           <span>
-            ▲ Draf telah disunting sejak tinjauan terakhir (r{review.draftRevision} → r{review.currentDraftRevision}). Jalankan ulang agar temuan selaras.
+            ▲ Draf berubah (r{review.draftRevision} → r{review.currentDraftRevision}).
           </span>
-          <button type="button" class="studio-tool" disabled={loading} onClick={() => void handleRun()}>
-            Tinjau ulang
-          </button>
+          {editable && (
+            <button type="button" class="studio-tool" disabled={loading} onClick={() => void handleRun()}>
+              Perbarui
+            </button>
+          )}
+        </div>
+      )}
+
+      {!review && editable && (
+        <div class="kai-starter-box">
+          <p>Evaluasi keselarasan tema, kualitas observasi, variasi aktivitas, ritme, dan daftar cek lapangan tanpa skor tunggal yang menyesatkan.</p>
         </div>
       )}
 
@@ -127,53 +154,81 @@ export function StudioKelanaReviewPanel(props: {
         <>
           <div class="kai-ev-badges">
             <span class="rb-badge">{kelanaModeLabel(review.mode, review.fallbackReason)}</span>
-            <span class="rb-badge">Revisi ditinjau: r{review.draftRevision}</span>
-            {review.privateGuideLocalOnly && <span class="rb-badge">Panduan diproses lokal</span>}
+            <span class="rb-badge">r{review.draftRevision}</span>
           </div>
 
-          <div class="kai-readiness-strip" data-testid="kelana-readiness-separation">
+          <div class={compact ? "kai-readiness-compact" : "kai-readiness-strip"} data-testid="kelana-readiness-separation">
             <div class="kai-readiness-box" data-ok={review.readinessSeparation.structural.status === "passed" ? "true" : "false"}>
-              <small><strong>1. Struktur</strong></small>
-              <strong>{review.readinessSeparation.structural.status === "passed" ? "✓ Valid" : `◆ ${review.readinessSeparation.structural.errorCount} error wajib`}</strong>
-              <small>{review.readinessSeparation.structural.summary}</small>
+              <div class="kai-readiness-row">
+                <small>1. Struktur</small>
+                <strong>
+                  {review.readinessSeparation.structural.status === "passed"
+                    ? "✓ Valid"
+                    : `◆ ${review.readinessSeparation.structural.errorCount} wajib`}
+                </strong>
+              </div>
+              <small class="kai-muted">{review.readinessSeparation.structural.summary}</small>
             </div>
             <div class="kai-readiness-box" data-ok={review.readinessSeparation.privatePlaytest.eligible ? "true" : "false"}>
-              <small><strong>2. Uji Coba Privat</strong></small>
-              <strong>{review.readinessSeparation.privatePlaytest.eligible ? "✓ Memenuhi syarat" : "▲ Masih tertahan"}</strong>
-              <small>{review.readinessSeparation.privatePlaytest.reasons[0]}</small>
+              <div class="kai-readiness-row">
+                <small>2. Uji Coba Privat</small>
+                <strong>{review.readinessSeparation.privatePlaytest.eligible ? "✓ Siap" : "▲ Masih tertahan"}</strong>
+              </div>
+              <small class="kai-muted">{review.readinessSeparation.privatePlaytest.reasons[0]}</small>
             </div>
             <div class="kai-readiness-box" data-ok={review.readinessSeparation.publishing.eligible ? "true" : "false"}>
-              <small><strong>3. Publikasi</strong></small>
-              <strong>{review.readinessSeparation.publishing.eligible ? "○ Siap diajukan" : "▲ Gerbang terpisah"}</strong>
-              <small>{review.readinessSeparation.publishing.reasons[0]}</small>
+              <div class="kai-readiness-row">
+                <small>3. Publikasi</small>
+                <strong>{review.readinessSeparation.publishing.eligible ? "○ Siap diajukan" : "▲ Terpisah"}</strong>
+              </div>
+              <small class="kai-muted">{review.readinessSeparation.publishing.reasons[0]}</small>
             </div>
           </div>
 
-          <div class="kai-chip-row" role="tablist" aria-label="Bagian tinjauan pengalaman">
-            <button type="button" role="tab" class="kai-chip" aria-selected={activeTab === "findings"} aria-pressed={activeTab === "findings"} onClick={() => setActiveTab("findings")}>
+          <div class="kai-subtabs" role="tablist" aria-label="Bagian tinjauan pengalaman">
+            <button
+              type="button"
+              role="tab"
+              class="kai-subtab"
+              aria-selected={activeTab === "findings"}
+              onClick={() => setActiveTab("findings")}
+            >
               Temuan ({review.findings.length})
             </button>
-            <button type="button" role="tab" class="kai-chip" aria-selected={activeTab === "dimensions"} aria-pressed={activeTab === "dimensions"} onClick={() => setActiveTab("dimensions")}>
+            <button
+              type="button"
+              role="tab"
+              class="kai-subtab"
+              aria-selected={activeTab === "dimensions"}
+              onClick={() => setActiveTab("dimensions")}
+            >
               7 Dimensi
             </button>
-            <button type="button" role="tab" class="kai-chip" aria-selected={activeTab === "survey"} aria-pressed={activeTab === "survey"} data-testid="kelana-survey-tab" onClick={() => setActiveTab("survey")}>
-              Rencana Survei ({review.surveyPlan.length})
+            <button
+              type="button"
+              role="tab"
+              class="kai-subtab"
+              aria-selected={activeTab === "survey"}
+              data-testid="kelana-survey-tab"
+              onClick={() => setActiveTab("survey")}
+            >
+              Survei ({review.surveyPlan.length})
             </button>
           </div>
 
           {activeTab === "findings" && (
-            <div style="display:grid; gap:0.55rem;">
-              <div class="kai-chip-row" aria-label="Filter jenis temuan">
+            <div class="kai-review-list">
+              <div class="kai-filter-row" aria-label="Filter jenis temuan">
                 {([
                   ["all", `Semua (${review.findings.length})`],
-                  ["hard_gate", `Gerbang wajib (${review.findings.filter((f) => f.kind === "hard_gate").length})`],
-                  ["evidence_gap", `Celah bukti (${review.findings.filter((f) => f.kind === "evidence_gap").length})`],
-                  ["advisory", `Saran desain (${review.findings.filter((f) => f.kind === "advisory").length})`],
+                  ["hard_gate", `Wajib (${review.findings.filter((f) => f.kind === "hard_gate").length})`],
+                  ["evidence_gap", `Bukti (${review.findings.filter((f) => f.kind === "evidence_gap").length})`],
+                  ["advisory", `Saran (${review.findings.filter((f) => f.kind === "advisory").length})`],
                 ] as const).map(([key, label]) => (
                   <button
                     key={key}
                     type="button"
-                    class="studio-tool"
+                    class="kai-mini-pill"
                     aria-pressed={filterKind === key}
                     onClick={() => setFilterKind(key)}
                   >
@@ -182,145 +237,168 @@ export function StudioKelanaReviewPanel(props: {
                 ))}
               </div>
               {filteredFindings.length === 0 ? (
-                <p style="margin:0; font-size:0.88rem;">Tidak ada temuan pada filter ini.</p>
+                <p class="kai-empty-note">Tidak ada temuan pada filter ini.</p>
               ) : (
-                filteredFindings.map((f) => (
-                  <article
+                filteredFindings.map((f, idx) => (
+                  <details
                     key={f.findingId}
-                    class="kai-finding-card"
+                    class="kai-finding-compact"
                     data-kind={f.kind}
                     data-state={f.state}
                     data-finding-id={f.findingId}
+                    open={idx < 2}
                   >
-                    <div class="kai-brief-field-head">
-                      <strong>{f.title}</strong>
+                    <summary>
+                      <span
+                        class="kai-ev-pill"
+                        data-tone={f.kind === "hard_gate" ? "err" : f.kind === "evidence_gap" ? "warn" : "neutral"}
+                      >
+                        {kindLabel(f.kind)}
+                      </span>
+                      <span class="kai-finding-title">{f.title}</span>
+                    </summary>
+                    <div class="kai-finding-body">
                       <div class="kai-ev-badges">
-                        <span class="kai-ev-pill" data-tone={f.kind === "hard_gate" ? "err" : f.kind === "evidence_gap" ? "warn" : "neutral"}>
-                          {kindLabel(f.kind)}
-                        </span>
                         <span class="kai-ev-pill">Prioritas: {f.priority}</span>
-                        <span class="kai-ev-pill">{f.evidenceSource === "deterministic" ? "Deterministik" : "Interpretasi AI"}</span>
+                        <span class="kai-ev-pill">{f.evidenceSource === "deterministic" ? "Deterministik" : "AI"}</span>
+                        {f.state !== "open" && <span class="kai-ev-pill">{f.state === "acknowledged" ? "Dicatat" : "Diabaikan"}</span>}
+                      </div>
+                      {f.affectedLabels.length > 0 && (
+                        <small>
+                          <strong>Terdampak:</strong> {f.affectedLabels.slice(0, 4).join(", ")}
+                          {f.affectedLabels.length > 4 ? ` (+${f.affectedLabels.length - 4})` : ""}
+                        </small>
+                      )}
+                      <p>{f.observedEvidence}</p>
+                      <p class="kai-muted">
+                        <strong>Saran:</strong> {f.recommendedAction}
+                      </p>
+                      <small class="kai-muted">
+                        <em>{f.uncertainty}</em>
+                      </small>
+                      <div class="kai-card-actions">
+                        {f.canProposeEdit && editable && (
+                          <button
+                            type="button"
+                            class="primary kai-sm-btn"
+                            data-finding-improve={f.findingId}
+                            onClick={() =>
+                              onProposeImprovement({
+                                targetIds: f.affectedIds,
+                                action: f.suggestedEditAction ?? "improve_observation",
+                                prompt: f.suggestedEditPrompt ?? f.recommendedAction,
+                                findingId: f.findingId,
+                              })
+                            }
+                          >
+                            ✦ Perbaiki di Chat
+                          </button>
+                        )}
+                        {f.jumpTarget && (
+                          <button
+                            type="button"
+                            class="secondary kai-sm-btn"
+                            data-finding-jump={f.findingId}
+                            onClick={() => onJump(f.jumpTarget!)}
+                          >
+                            {f.jumpTarget.label} ↗
+                          </button>
+                        )}
+                        {editable && (
+                          <button
+                            type="button"
+                            class="studio-tool kai-sm-btn"
+                            disabled={loading}
+                            onClick={() => void handleRun([f.findingId])}
+                          >
+                            Cek ulang
+                          </button>
+                        )}
+                        {editable && f.kind === "advisory" && (
+                          <>
+                            <button
+                              type="button"
+                              class="studio-tool kai-sm-btn"
+                              data-finding-ack={f.findingId}
+                              aria-pressed={f.state === "acknowledged"}
+                              onClick={() =>
+                                void handleFindingDecision(f.findingId, f.state === "acknowledged" ? "open" : "acknowledged")
+                              }
+                            >
+                              {f.state === "acknowledged" ? "✓ Dicatat" : "Catat"}
+                            </button>
+                            <button
+                              type="button"
+                              class="studio-tool kai-sm-btn"
+                              data-finding-dismiss={f.findingId}
+                              aria-pressed={f.state === "dismissed"}
+                              onClick={() =>
+                                void handleFindingDecision(f.findingId, f.state === "dismissed" ? "open" : "dismissed")
+                              }
+                            >
+                              {f.state === "dismissed" ? "Aktifkan" : "Abaikan"}
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
-                    {f.affectedLabels.length > 0 && (
-                      <small><strong>Terdampak:</strong> {f.affectedLabels.slice(0, 5).join(", ")}{f.affectedLabels.length > 5 ? ` (+${f.affectedLabels.length - 5} lainnya)` : ""}</small>
-                    )}
-                    <p style="margin:0; font-size:0.85rem;"><strong>Bukti teramati:</strong> {f.observedEvidence}</p>
-                    <p style="margin:0; font-size:0.84rem;"><strong>Dampak potensial:</strong> {f.possibleImpact}</p>
-                    <p style="margin:0; font-size:0.84rem;"><strong>Saran tindakan:</strong> {f.recommendedAction}</p>
-                    <small style="color:#4f6457;"><em>Ketidakpastian: {f.uncertainty}</em></small>
-                    <div class="kai-chip-row">
-                      {f.jumpTarget && (
-                        <button
-                          type="button"
-                          class="studio-tool"
-                          data-finding-jump={f.findingId}
-                          onClick={() => onJump(f.jumpTarget!)}
-                        >
-                          {f.jumpTarget.label} →
-                        </button>
-                      )}
-                      {f.canProposeEdit && editable && (
-                        <button
-                          type="button"
-                          class="secondary"
-                          data-finding-improve={f.findingId}
-                          onClick={() =>
-                            onProposeImprovement({
-                              targetIds: f.affectedIds,
-                              action: f.suggestedEditAction ?? "improve_observation",
-                              prompt: f.suggestedEditPrompt ?? f.recommendedAction,
-                              findingId: f.findingId,
-                            })
-                          }
-                        >
-                          Usulkan perbaikan AI
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        class="studio-tool"
-                        disabled={loading}
-                        onClick={() => void handleRun([f.findingId])}
-                      >
-                        Periksa ulang temuan ini
-                      </button>
-                      {f.kind === "advisory" ? (
-                        <>
-                          <button
-                            type="button"
-                            class="studio-tool"
-                            data-finding-ack={f.findingId}
-                            aria-pressed={f.state === "acknowledged"}
-                            onClick={() => void handleFindingDecision(f.findingId, f.state === "acknowledged" ? "open" : "acknowledged")}
-                          >
-                            {f.state === "acknowledged" ? "✓ Dicatat" : "Catat"}
-                          </button>
-                          <button
-                            type="button"
-                            class="studio-tool"
-                            data-finding-dismiss={f.findingId}
-                            aria-pressed={f.state === "dismissed"}
-                            onClick={() => void handleFindingDecision(f.findingId, f.state === "dismissed" ? "open" : "dismissed")}
-                          >
-                            {f.state === "dismissed" ? "Aktifkan kembali" : "Abaikan saran"}
-                          </button>
-                        </>
-                      ) : (
-                        <small style="align-self:center; color:#6b4704;">Wajib diperiksa di draf (tidak dapat diabaikan).</small>
-                      )}
-                    </div>
-                  </article>
+                  </details>
                 ))
               )}
             </div>
           )}
 
           {activeTab === "dimensions" && (
-            <div class="kai-dim-grid" data-testid="kelana-review-dimensions">
+            <div class="kai-review-list" data-testid="kelana-review-dimensions">
               {review.dimensions.map((dim) => (
-                <div key={dim.id} class="kai-dim-card">
-                  <div class="kai-brief-field-head">
-                    <strong>{dim.label}</strong>
-                    <span class="kai-ev-pill" data-tone={dimStatusTone(dim.status)}>{dimStatusLabel(dim.status)}</span>
+                <details key={dim.id} class="kai-finding-compact">
+                  <summary>
+                    <span class="kai-ev-pill" data-tone={dimStatusTone(dim.status)}>
+                      {dimStatusLabel(dim.status)}
+                    </span>
+                    <span class="kai-finding-title">{dim.label}</span>
+                  </summary>
+                  <div class="kai-finding-body">
+                    <p>{dim.summary}</p>
+                    <div class="kai-ev-badges">
+                      {dim.metrics.map((m) => (
+                        <span key={m.label} class="kai-ev-pill">
+                          {m.label}: {m.value}
+                        </span>
+                      ))}
+                    </div>
+                    <small class="kai-muted">{dim.uncertainty}</small>
                   </div>
-                  <p style="margin:0; font-size:0.83rem;">{dim.summary}</p>
-                  <div class="kai-ev-badges">
-                    {dim.metrics.map((m) => (
-                      <span key={m.label} class="kai-ev-pill">{m.label}: {m.value}</span>
-                    ))}
-                  </div>
-                  <small style="color:#4f6457;">{dim.uncertainty}</small>
-                </div>
+                </details>
               ))}
             </div>
           )}
 
           {activeTab === "survey" && (
-            <div style="display:grid; gap:0.55rem;" data-testid="kelana-survey-plan">
+            <div class="kai-review-list" data-testid="kelana-survey-plan">
               <p class="kai-privacy-note" style="background:#fdf3dc; border-color:#dfc071;">
-                <strong>Perhatian:</strong> {review.surveyDisclaimer}
+                <strong>Catatan:</strong> {review.surveyDisclaimer}
               </p>
               {review.surveyPlan.map((item) => (
                 <div key={item.id} class="kai-cand-card">
                   <div class="kai-brief-field-head">
-                    <strong>{item.targetName}</strong>
+                    <strong style="font-size:0.84rem;">{item.targetName}</strong>
                     <span class="kai-ev-pill" data-tone={item.alreadyFieldVerified ? "ok" : "warn"}>
-                      {item.alreadyFieldVerified ? "✓ Sudah dicek di draf" : "Belum terverifikasi lapangan"}
+                      {item.alreadyFieldVerified ? "✓ Sudah dicek" : "Belum terverifikasi lapangan"}
                     </span>
                   </div>
                   {item.checks.map((c) => (
-                    <label key={c.key} style="display:flex; gap:0.45rem; align-items:flex-start; font-size:0.84rem; cursor:pointer;">
+                    <label key={c.key} class="kai-survey-check">
                       <input
                         type="checkbox"
                         checked={c.doneInPlan}
+                        disabled={!editable}
                         data-survey-check={`${item.targetId}:${c.key}`}
                         onChange={(e) => void handleToggleSurvey(item.targetId, c.key, e.currentTarget.checked)}
                       />
                       <span>
                         <strong>{c.label}</strong>
-                        <br />
-                        <small style="color:#4f6457;">Mengapa: {c.why}</small>
+                        <small>{c.why}</small>
                       </span>
                     </label>
                   ))}

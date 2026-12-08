@@ -29,6 +29,7 @@ export type StudioMapEditorOptions = {
   editable?: boolean;
   selectedTarget: { kind: "start" | "station" | "poi" | "landmark"; id: string } | null;
   transitStations?: StudioTransitPin[];
+  errorBadges?: ReadonlyMap<string, { count: number; summary: string }>;
   zoneSelected?: string | null;
   zonePreview?: StudioZonePreview;
   boundaryPreview?: StudioBoundaryPreview;
@@ -53,6 +54,7 @@ export type StudioMapUpdate = Pick<
   | "editable"
   | "selectedTarget"
   | "transitStations"
+  | "errorBadges"
   | "zoneSelected"
   | "zonePreview"
   | "boundaryPreview"
@@ -343,6 +345,7 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
     editable: options.editable,
     selectedTarget: options.selectedTarget,
     transitStations: options.transitStations,
+    errorBadges: options.errorBadges,
     zoneSelected: options.zoneSelected,
     zonePreview: options.zonePreview,
     boundaryPreview: options.boundaryPreview,
@@ -688,15 +691,45 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       });
     });
 
+    function renderPinContent(btn: HTMLButtonElement, label: string, err?: { count: number; summary: string }) {
+      const badgeText = err && err.count > 0 ? (err.count > 1 ? `!${err.count}` : "!") : "";
+      if (!badgeText) {
+        if (btn.childElementCount > 0 || btn.textContent !== label) btn.textContent = label;
+        btn.removeAttribute("title");
+        delete btn.dataset.errorCount;
+        btn.setAttribute("aria-label", label);
+        return;
+      }
+      const nextSignature = `${label}\u0000${badgeText}`;
+      if (btn.dataset.pinSig !== nextSignature) {
+        btn.dataset.pinSig = nextSignature;
+        btn.replaceChildren();
+        const labelSpan = document.createElement("span");
+        labelSpan.className = "board-map-pin-label";
+        labelSpan.textContent = label;
+        const badge = document.createElement("span");
+        badge.className = "board-map-pin-badge";
+        badge.setAttribute("aria-hidden", "true");
+        badge.textContent = badgeText;
+        btn.append(labelSpan, badge);
+      }
+      btn.dataset.errorCount = String(err!.count);
+      btn.title = err!.summary;
+      btn.setAttribute("aria-label", `${label} — ${err!.count} masalah: ${err!.summary}`);
+    }
+
     const seenKeys = new Set<string>();
     for (const item of desired) {
       seenKeys.add(item.key);
       const isSel =
         current.selectedTarget?.kind === item.target.kind && current.selectedTarget?.id === item.target.id;
       const canDrag = Boolean(isSel && current.editable);
+      const err = current.errorBadges?.get(item.key);
+      const hasError = Boolean(err && err.count > 0);
       const classes = [
         "board-map-pin",
         ...item.classes,
+        hasError ? "board-map-pin-error" : "",
         isSel ? "board-map-pin-selected" : "",
         canDrag ? "board-map-pin-draggable" : "",
       ].filter(Boolean);
@@ -704,8 +737,8 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
       if (existing) {
         existing.target = item.target;
         existing.customClassList = syncStudioPinClasses(existing.el, existing.customClassList, classes);
-        if (existing.el.textContent !== item.label) existing.el.textContent = item.label;
-        existing.el.setAttribute("aria-label", item.label);
+        if (!hasError) delete existing.el.dataset.pinSig;
+        renderPinContent(existing.el, item.label, err);
         existing.el.dataset.mapPoint = item.target.id;
         existing.el.dataset.draggable = canDrag ? "true" : "false";
         if (existing.draggable !== canDrag) {
@@ -721,11 +754,10 @@ export function mountStudioMapEditor(options: StudioMapEditorOptions): StudioMap
         const btn = document.createElement("button");
         btn.type = "button";
         btn.classList.add(...classes);
-        btn.textContent = item.label;
+        renderPinContent(btn, item.label, err);
         btn.dataset.mapPoint = item.target.id;
         btn.dataset.studioKind = item.target.kind;
         btn.dataset.draggable = canDrag ? "true" : "false";
-        btn.setAttribute("aria-label", item.label);
         const marker = new maplibregl.Marker({ element: btn, draggable: canDrag })
           .setLngLat([item.coord.longitude, item.coord.latitude])
           .addTo(map);

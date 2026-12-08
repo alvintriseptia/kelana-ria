@@ -260,7 +260,7 @@ export function renderClaimChallenges(
       </select>
     </label>
 
-    ${editable ? '<div data-studio-ai="claim"></div>' : ""}
+    ${editable ? '<div class="kai-inline-trigger" data-testid="kelana-claim-inline-ai"><button type="button" class="studio-tool" data-action="kelana-claim-idea" data-testid="kelana-claim-idea-btn">✦ Racik ide tantangan di Kelana AI</button></div>' : ""}
     <details class="rb-accordion" data-studio-accordion="claim-challenges">
       <summary>Varian tantangan (${items.length})</summary>
       ${compare ? '<p>Selisih perkiraan lebih dari 20 detik. Bandingkan usaha yang diperlukan sebelum menerbitkan.</p>' : ""}

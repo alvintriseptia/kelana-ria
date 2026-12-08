@@ -421,40 +421,37 @@ async function exerciseAiStudio(page, adminStorageState) {
   await page.getByTestId("step2-inspector").getByText(imported.name, { exact: false }).first().waitFor();
   await page.getByRole("button", { name: "Sunting tantangan landmark" }).click();
   await page.locator('button[data-c3-prim="observation_mcq"]').click();
-  const claimPanel = page.locator('[data-studio-ai="claim"]');
-  await claimPanel.getByText("Racik Ide AI", { exact: true }).press("Enter");
-  await claimPanel.getByRole("button", { name: "Bandingkan Detail" }).click();
-  let [ideasResponse] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith("/studio/ai-suggest")),
-    claimPanel.getByRole("button", { name: "Buat Ide Tantangan" }).press("Enter"),
+  await page.getByTestId("kelana-claim-idea-btn").click();
+  const aiSidebar = page.getByTestId("kelana-ai-sidebar");
+  await aiSidebar.waitFor({ state: "visible" });
+  await aiSidebar.locator('[data-idea-pattern="compare_features"]').click();
+  await aiSidebar.getByTestId("kelana-send-btn").click();
+  await aiSidebar.getByTestId("kelana-edit-diff-list").waitFor({ timeout: 10_000 });
+  const firstLabels = await aiSidebar.locator(".kai-op-card .kai-op-label").allInnerTexts();
+  assert.equal(firstLabels.length, 3);
+  assert.match(await aiSidebar.innerText(), /Mode Simulasi · Templat/);
+  // Ask for fresh variation in same scoped thread -> supersedes old unapplied cards & produces 3 unique titles
+  await aiSidebar.locator("#st-ai-composer").fill("Racik ulang 3 ide tantangan pilihan ganda lainnya dengan pola berbeda.");
+  await aiSidebar.getByTestId("kelana-send-btn").click();
+  await aiSidebar.getByTestId("kelana-superseded-changeset").waitFor({ timeout: 10_000 });
+  const latestCs = aiSidebar.getByTestId("kelana-edit-diff-list").last();
+  await latestCs.locator(".kai-op-card").first().waitFor({ timeout: 10_000 });
+  const laterLabels = await latestCs.locator(".kai-op-card .kai-op-label").allInnerTexts();
+  assert.equal(laterLabels.length, 3);
+  assert.ok(laterLabels.every(label => !firstLabels.includes(label)));
+  // Apply 2 ideas sequentially via per-card Terapkan (preserves aiProvenance + reviewed: false)
+  const [saved1] = await Promise.all([
+    page.waitForResponse(r => r.url().includes("/kelana/changesets/") && r.url().endsWith("/apply")),
+    latestCs.locator("[data-apply-op]").first().click(),
   ]);
-  const firstIdeas = await ideasResponse.json();
-  assert.equal(firstIdeas.mode, "template-fallback");
-  assert.equal(ideasResponse.request().postDataJSON().landmark.id, imported.id);
-  assert.equal(ideasResponse.request().postDataJSON().pattern, "compare_features");
-  assert.equal(ideasResponse.request().postDataJSON().primitive, "observation_mcq");
-  await claimPanel.getByText("Templat Cerdas (Mode Simulasi)", { exact: true }).first().waitFor();
-  [ideasResponse] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith("/studio/ai-suggest")),
-    claimPanel.getByRole("button", { name: "Racik Ulang" }).press("Enter"),
-  ]);
-  const later = await ideasResponse.json();
-  assert.equal(later.suggestions.length, 3);
-  assert.ok(later.suggestions.every(item => !firstIdeas.suggestions.some(previous => previous.title === item.title)));
-  await claimPanel.getByText(later.suggestions[0].title, { exact: true }).waitFor();
-  await phoneChecks(claimPanel, "claim-ai");
-  const [saved] = await Promise.all([saveResponse("save-draft"),
-    claimPanel.getByRole("button", { name: "Simpan Draf (Cek Nanti)" }).first().click()]);
-  const savedChallenge = (await saved.json()).record.pack.challenges.landmarkChallenges[imported.id][0];
+  const savedChallenge = (await saved1.json()).record.pack.challenges.landmarkChallenges[imported.id][0];
   assert.equal(savedChallenge.reviewed, false);
   assert.equal(savedChallenge.aiProvenance.source, "template-fallback");
-  const editIdea = claimPanel.getByRole("button", { name: "Pakai & Sunting" })
-    .and(claimPanel.locator("button:enabled")).first();
-  await editIdea.press("Enter");
-  await page.locator("[data-ai-answer]:focus").waitFor();
-  assert.equal(await page.locator("#ed-chal-reviewed").isChecked(), false);
-  assert.ok(await page.locator("#ed-chal-title").inputValue());
-  await Promise.all([saveResponse("save-draft"), page.locator('button[data-c3-action="add-challenge"]').click()]);
+  const [saved2] = await Promise.all([
+    page.waitForResponse(r => r.url().includes("/kelana/changesets/") && r.url().endsWith("/apply")),
+    latestCs.locator("[data-apply-op]").first().click(),
+  ]);
+  assert.ok(saved2.ok(), await saved2.text());
   await go(4);
   assert.match(await checklist.innerText(), /Lokasi OSM · 0\/1 terverifikasi.*Ide AI · 0\/2 terverifikasi/s);
   const rejectedClaim = await submit(400);
@@ -499,23 +496,18 @@ async function exerciseAiStudio(page, adminStorageState) {
   const seek = await setup("seek", "hide-and-seek");
   await go(3);
   await page.locator('button[data-s3-tab="book"]').click();
-  const seekPanel = page.locator('[data-studio-ai="seek"]');
+  const seekSidebar = page.getByTestId("kelana-ai-sidebar");
   for (const family of ["matching", "measuring", "tentacles", "photo"]) {
     await page.locator(`button[data-s3-family="${family}"]`).click();
-    await seekPanel.getByText("Racik Ide Pertanyaan AI", { exact: true }).press("Enter");
-    const [response] = await Promise.all([
-      page.waitForResponse(res => res.url().endsWith("/studio/ai-suggest")),
-      seekPanel.getByRole("button", { name: "Buat Ide Pertanyaan" }).click(),
+    await page.getByTestId("kelana-seek-idea-btn").click();
+    await seekSidebar.waitFor({ state: "visible" });
+    await seekSidebar.getByTestId("kelana-send-btn").click();
+    const diffList = seekSidebar.getByTestId("kelana-edit-diff-list").last();
+    await diffList.locator("[data-apply-op]").first().waitFor({ timeout: 10_000 });
+    const [committed] = await Promise.all([
+      page.waitForResponse(res => res.url().includes("/kelana/changesets/") && res.url().endsWith("/apply")),
+      diffList.locator("[data-apply-op]").first().click(),
     ]);
-    const request = response.request().postDataJSON();
-    const ideas = await response.json();
-    assert.equal(request.targetFamily, family);
-    assert.ok(request.availablePoiCategories.every(category => seek.record.snapshot.pois.filter(poi => poi.category === category).length >= 2));
-    assert.equal(ideas.mode, "template-fallback");
-    assert.ok(ideas.suggestions.every(idea => idea.family === family));
-    if (family === "photo") await phoneChecks(seekPanel, "seek-ai");
-    const button = family === "photo" ? "Simpan Draf (Cek Nanti)" : "+ Tambah ke Pertanyaan";
-    const [committed] = await Promise.all([saveResponse("save-draft"), seekPanel.getByRole("button", { name: button, exact: true }).first().click()]);
     assert.ok(committed.ok(), await committed.text());
   }
   await go(4);
@@ -1334,8 +1326,10 @@ try {
   await page.fill("#ed-new-zone-name", "Kemang");
   await page.fill("#ed-new-zone-label", "KM");
   await clickAndWaitStudioSave(page, 'button[data-map-action="add-zone"]');
-  await page.locator("[data-map-validation] > summary").click();
-  await page.locator('button[data-jump-zone="kemang"][data-jump-path^="geography.zones"]').first().press("Enter");
+  assert.equal(await page.locator("[data-validation-feedback]").count(), 0, "Step 2 should not show Hasil validasi banner");
+  await page.locator('[data-select-kind="zone"][data-select-id="kemang"] .studio-error-badge').waitFor();
+  await page.locator('[data-select-kind="zone"][data-select-id="kemang"]').click();
+  await page.locator('[data-testid="studio-inspector-errors"]').waitFor();
   assert.equal(await page.inputValue("#ed-zone-name"), "Kemang");
   await page.click('button[data-map-tab="primary"]');
   await clickAndWaitStudioSave(page, 'button[data-map-action="add-landmark"]');
@@ -1343,7 +1337,7 @@ try {
   await page.fill('[data-testid="step2-inspector"] input[data-field="name"]', "Landmark Kemang QA Persistent");
   await clickAndWaitStudioSave(page, 'button[data-map-action="apply-selected"]');
   await placeQaLandmarkInZone(page, "kemang");
-  assert.equal(await page.locator('button[data-jump-zone="kemang"]').count(), 0);
+  assert.equal(await page.locator('[data-select-kind="zone"][data-select-id="kemang"] .studio-error-badge').count(), 0);
   assert.equal(await fixedPin.evaluate(pin => pin.style.transform), pinTransform, "Editing retains the map camera");
 
   assert.equal(await page.getByTestId("claim-challenge-composer").count(), 0);
@@ -1791,26 +1785,40 @@ try {
     await assertNoHorizontalOverflow(page, `Claim map editor ${viewport.width}×${viewport.height}`);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('#st-claim-team-fields [data-map-tab="start"]').click();
   await page.getByLabel("Nama titik mulai").fill("Gerbang Uji");
   async function setNumber(field, value) {
     await field.fill(String(value));
     await field.press("Tab");
   }
+  await page.locator('#st-claim-team-fields [data-testid="coord-advanced"] summary').click();
   await setNumber(page.getByLabel("Lintang", { exact: true }), -6.2);
   await setNumber(page.getByLabel("Bujur", { exact: true }), 106.8);
   await page.getByLabel("Catatan akses").fill("Pintu depan");
-  for (const [index, [lat, lng]] of [[-6.21, 106.79], [-6.19, 106.79], [-6.19, 106.81], [-6.21, 106.81]].entries()) {
+  await page.locator('#st-claim-team-fields [data-map-tab="boundary"]').click();
+  await page.getByTestId("studio-boundary-begin").click();
+  for (const [lat, lng] of [[-6.21, 106.79], [-6.19, 106.79], [-6.19, 106.81], [-6.21, 106.81]]) {
     await page.getByRole("button", { name: "Tambah sudut", exact: true }).click();
-    const vertex = page.getByRole("group", { name: `Sudut ${index + 1}`, exact: true });
-    await setNumber(vertex.getByLabel("Lintang"), lat);
-    await setNumber(vertex.getByLabel("Bujur"), lng);
+    await setNumber(page.getByTestId("studio-boundary-lat"), lat);
+    await setNumber(page.getByTestId("studio-boundary-lng"), lng);
   }
-  await page.getByRole("button", { name: "Tambah landmark", exact: true }).click();
+  await page.getByRole("button", { name: "Selesai sunting batas", exact: true }).click();
+  await page.locator('#st-claim-team-fields [data-map-tab="primary"]').click();
+  await page.getByRole("button", { name: "+ Tambah landmark", exact: true }).click();
   await page.getByLabel("Nama landmark").fill("Galeri Uji");
   await page.getByLabel("Catatan akses").fill("Akses umum");
   await page.getByLabel("Jam buka").fill("09.00–17.00");
+  assert.equal(await page.getByLabel("Terverifikasi di lapangan").count(), 0, "Manual field verification checkbox must be removed in Claim v2");
+  assert.equal(await page.getByLabel("Catatan verifikasi lapangan").count(), 0, "Manual field verification note must be removed in Claim v2");
+  // Place landmark temporarily outside boundary to verify red error badge on pinpoint
+  await page.locator('#st-claim-team-fields [data-testid="coord-advanced"] summary').click();
+  await setNumber(page.getByLabel("Lintang", { exact: true }), -6.25);
+  await page.locator('#st-claim-team-fields .board-map-pin-error .board-map-pin-badge').first().waitFor();
+  await page.locator('#st-claim-team-fields [data-testid="studio-inspector-errors"]').waitFor();
+  await setNumber(page.getByLabel("Lintang", { exact: true }), -6.2);
   await goToTeamStep(3);
   assert.equal(await teamCanvas.evaluate(canvas => canvas.isConnected), true);
+  await page.locator('#st-claim-team-fields [data-ct3-tab="challenges"]').click();
   await page.getByRole("button", { name: "Tambah tantangan" }).click();
   await page.getByLabel("Jenis langkah").selectOption("photo_proof");
   await page.getByLabel("Instruksi").fill("Foto pintu galeri dari area publik.");
@@ -1839,7 +1847,9 @@ try {
   await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
   assert.equal(await teamSteps.getByRole("button").count(), 4);
   await goToTeamStep(3);
+  await page.locator('#st-claim-team-fields [data-ct3-tab="deck"]').click();
   assert.equal(await page.getByLabel("Paket kartu").inputValue(), "standard");
+  assert.equal(await page.getByTestId("claim-team-card-list").locator(".st-game-card").count(), 22);
   assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
   await assertCleanUiCopy(page, "Studio team draft 390x844");
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }, { width: 320, height: 640 }]) {
@@ -1992,8 +2002,10 @@ try {
     const officialSteps = officialPage.getByRole("navigation", { name: "Tahap penyusunan paket" });
     assert.equal(await officialSteps.getByRole("button").count(), 4);
     await officialSteps.locator('[data-step="2"]').click();
+    await officialPage.locator('#st-claim-team-fields [data-map-tab="start"]').click();
     await officialPage.getByLabel("Nama titik mulai").waitFor();
     await officialSteps.locator('[data-step="3"]').click();
+    await officialPage.locator('#st-claim-team-fields [data-ct3-tab="challenges"]').click();
     await officialPage.getByLabel("Jenis langkah").first().waitFor();
     await officialSteps.locator('[data-step="4"]').click();
     await playtest.getByRole("button", { name: "Buka Sandbox" }).waitFor();

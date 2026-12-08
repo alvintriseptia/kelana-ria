@@ -17,7 +17,7 @@ const categories = {
 };
 
 type Face = { category: keyof typeof categories; effect: string };
-const faces: Record<ClaimTeamCardType, Face> = {
+export const claimTeamCardFaces: Record<ClaimTeamCardType, Face> = {
   fog: { category: "curse", effect: "Sembunyikan identitas pemilik dari tim lawan." },
   detour: { category: "curse", effect: "Blokir tantangan baru di satu landmark bagi lawan." },
   "empty-pocket": { category: "curse", effect: "Batasi simpan kartu pada hadiah lawan berikutnya." },
@@ -52,7 +52,7 @@ const categoryFrames: Record<keyof typeof categories, string> = {
 export function TabletopCardFace({ type, heading, descriptionId }: {
   type: ClaimTeamCardType; heading?: string; descriptionId?: string;
 }) {
-  const face = faces[type];
+  const face = claimTeamCardFaces[type];
   const category = categories[face.category];
   return <span class="tabletop-card-face" data-category={face.category} data-augmented-ui={categoryFrames[face.category]}>
     <span class="tabletop-card-kind" id={descriptionId && `${descriptionId}-kind`}><span aria-hidden="true">{category.symbol}</span> {category.name}</span>

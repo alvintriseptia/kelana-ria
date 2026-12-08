@@ -1,9 +1,16 @@
 import type {
+  ClaimChallengePrimitive,
   GeoCoordinate,
+  HideSeekQuestionFamily,
   KelanaAiMode,
   KelanaApplyHistorySummary,
   KelanaAreaPreset,
   KelanaChangeSet,
+  KelanaChatRun,
+  KelanaChatRunEvent,
+  KelanaChatScope,
+  KelanaChatThread,
+  KelanaChatThreadSummary,
   KelanaCreationSession,
   KelanaCreationSessionSummary,
   KelanaDesignPlan,
@@ -15,6 +22,7 @@ import type {
   KelanaReviewFindingState,
   RulebookFormat,
   StudioKnowledgeDocSummary,
+  StudioObservationPattern,
 } from "@kelana-ria/contracts";
 import type { StudioLibraryRecord, StudioValidationState } from "./studio-types";
 
@@ -60,6 +68,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   "draft-locked": "Versi ini sudah diajukan/terbit dan bersifat hanya-baca.",
   "unknown-target-id": "Satu atau lebih target tidak ditemukan pada draf saat ini.",
   "empty-selection": "Pilih minimal satu usulan valid untuk diterapkan.",
+  "changeset-superseded": "Usulan ini sudah digantikan oleh usulan yang lebih baru di percakapan ini.",
+  "already-applied": "Perubahan ini sudah diterapkan ke draf.",
+  "dependency-required": "Terapkan lokasi/prasyarat yang dibutuhkan terlebih dahulu.",
+  "target-deleted": "Objek pada konteks percakapan ini sudah dihapus. Mulai chat baru untuk konteks lain.",
+  "thread-limit": "Batas percakapan pada versi draf ini tercapai. Hapus salah satu chat lama.",
+  "thread-message-limit": "Percakapan ini sudah penuh. Mulai chat baru agar konteks tetap ringkas.",
+  "run-in-progress": "Tunggu atau batalkan proses sebelumnya di percakapan ini.",
 };
 
 export function kelanaErrorText(code: string, fallback?: string): string {
@@ -237,12 +252,70 @@ export const kelanaApi = {
       appliedOpIds: string[];
       excludedOpIds: string[];
       invalidatedProofIds: string[];
+      changeset?: KelanaChangeSet;
       record: StudioLibraryRecord;
       validation: StudioValidationState;
       replayed: boolean;
     }>(`/changesets/${encodeURIComponent(changesetId)}/apply`, {
       method: "POST",
       body: JSON.stringify(body),
+    }),
+
+  skipChangesetOps: (changesetId: string, body: { opId?: string; opIds?: string[]; restore?: boolean }) =>
+    requestJson<{ ok: true; changeset: KelanaChangeSet }>(
+      `/changesets/${encodeURIComponent(changesetId)}/skip`,
+      { method: "POST", body: JSON.stringify(body) },
+    ),
+
+  listChatThreads: (packId: string, version: number) =>
+    requestJson<{
+      ok: true;
+      threads: KelanaChatThreadSummary[];
+      activeThread: KelanaChatThread | null;
+      pendingTotal: number;
+      currentDraftRevision: number;
+      aiMode: KelanaAiMode;
+    }>(`/chat/threads?packId=${encodeURIComponent(packId)}&version=${version}`),
+
+  getChatThread: (threadId: string) =>
+    requestJson<{ ok: true; thread: KelanaChatThread }>(`/chat/threads/${encodeURIComponent(threadId)}`),
+
+  deleteChatThread: (threadId: string) =>
+    requestJson<{ ok: true; deleted: true }>(`/chat/threads/${encodeURIComponent(threadId)}`, {
+      method: "DELETE",
+    }),
+
+  sendChatMessage: (body: {
+    packId: string;
+    version: number;
+    threadId?: string;
+    scope?: KelanaChatScope;
+    targetIds?: string[];
+    fromFindingId?: string;
+    message: string;
+    action?: KelanaEditAction;
+    step?: 1 | 2 | 3 | 4;
+    expectedRevision?: number;
+    idea?: {
+      mode?: boolean;
+      pattern?: StudioObservationPattern;
+      primitive?: ClaimChallengePrimitive["primitive"];
+      targetFamily?: Extract<HideSeekQuestionFamily, "photo" | "matching" | "measuring" | "tentacles">;
+      targetKey?: string;
+      count?: number;
+    };
+  }) =>
+    requestJson<{ ok: true; thread: KelanaChatThread; run: KelanaChatRun }>("/chat/messages", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+
+  getChatRun: (runId: string) =>
+    requestJson<{ ok: true; run: KelanaChatRun }>(`/chat/runs/${encodeURIComponent(runId)}`),
+
+  cancelChatRun: (runId: string) =>
+    requestJson<{ ok: true; run: KelanaChatRun }>(`/chat/runs/${encodeURIComponent(runId)}/cancel`, {
+      method: "POST",
     }),
 
   undoApply: (body: { applyId: string; expectedRevision: number }) =>
@@ -338,6 +411,78 @@ export function streamKelanaJob(
         const data = JSON.parse((raw as MessageEvent<string>).data) as { job: KelanaGenerationJob; event: KelanaJobEvent };
         onUpdate(data.job, data.event);
         if (isDone(data.job.status)) stop();
+      } catch {
+        // Ignore malformed frame.
+      }
+    });
+    source.onerror = () => {
+      if (closed) return;
+      source?.close();
+      source = null;
+      startFallbackPoll();
+    };
+  } else {
+    startFallbackPoll();
+  }
+
+  return stop;
+}
+
+export function streamKelanaChatRun(
+  runId: string,
+  afterSeq: number,
+  onUpdate: (run: KelanaChatRun, event?: KelanaChatRunEvent) => void,
+  onError?: () => void,
+): () => void {
+  const url = `${BASE}/chat/runs/${encodeURIComponent(runId)}/events?afterSeq=${Math.max(0, Math.floor(afterSeq))}`;
+  let closed = false;
+  let source: EventSource | null = null;
+  let pollTimer: number | undefined;
+
+  const stop = () => {
+    if (closed) return;
+    closed = true;
+    source?.close();
+    source = null;
+    if (pollTimer !== undefined) window.clearInterval(pollTimer);
+  };
+
+  const isDone = (status: KelanaChatRun["status"]) =>
+    status === "completed" || status === "failed" || status === "cancelled";
+
+  const startFallbackPoll = () => {
+    if (closed || pollTimer !== undefined) return;
+    pollTimer = window.setInterval(async () => {
+      if (closed) return;
+      try {
+        const res = await kelanaApi.getChatRun(runId);
+        if (closed) return;
+        onUpdate(res.run);
+        if (isDone(res.run.status)) stop();
+      } catch {
+        onError?.();
+      }
+    }, 350);
+  };
+
+  if (typeof EventSource !== "undefined") {
+    source = new EventSource(url, { withCredentials: true });
+    source.addEventListener("snapshot", (raw) => {
+      if (closed) return;
+      try {
+        const data = JSON.parse((raw as MessageEvent<string>).data) as { run: KelanaChatRun };
+        onUpdate(data.run);
+        if (isDone(data.run.status)) stop();
+      } catch {
+        // Ignore malformed frame.
+      }
+    });
+    source.addEventListener("run", (raw) => {
+      if (closed) return;
+      try {
+        const data = JSON.parse((raw as MessageEvent<string>).data) as { run: KelanaChatRun; event: KelanaChatRunEvent };
+        onUpdate(data.run, data.event);
+        if (isDone(data.run.status)) stop();
       } catch {
         // Ignore malformed frame.
       }

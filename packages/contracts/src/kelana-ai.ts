@@ -17,6 +17,7 @@ import type {
   StudioKnowledgeDocSummary,
   StudioObservationPattern,
   StudioPoiCategory,
+  StudioResolvedPinpoint,
 } from "./studio-cocreator.js";
 
 export type KelanaAiMode = "live" | "recorded-rehearsal" | "template-fallback";
@@ -249,6 +250,32 @@ export type KelanaChangeOperationPayload =
       };
     }
   | {
+      kind: "add_claim_v1_zone";
+      zone: {
+        id: string;
+        name: string;
+        label: string;
+        color?: string;
+        polygon?: GeoCoordinate[];
+      };
+    }
+  | {
+      kind: "add_claim_v1_landmark";
+      tempId: string;
+      landmark: Record<string, unknown>;
+    }
+  | {
+      kind: "add_claim_v1_poi";
+      tempId: string;
+      poi: GeoPoi;
+    }
+  | {
+      kind: "add_claim_v1_challenge";
+      targetKey: string;
+      targetLandmarkName: string;
+      challenge: ClaimChallengeItem;
+    }
+  | {
       kind: "update_claim_v1_challenge";
       targetKey: string;
       challengeId: string;
@@ -277,6 +304,22 @@ export type KelanaChangeOperationPayload =
       item: Record<string, unknown>;
     };
 
+export type KelanaOperationPointPreview = {
+  latitude: number;
+  longitude: number;
+  name: string;
+  kind: "landmark" | "poi" | "station";
+};
+
+export type KelanaOperationJumpTarget = {
+  step: 1 | 2 | 3 | 4;
+  kind: "meta" | "boundary" | "zone" | "landmark" | "poi" | "station" | "challenge" | "question";
+  id?: string;
+  family?: Extract<HideSeekQuestionFamily, "photo" | "matching" | "measuring" | "tentacles">;
+  targetKey?: string;
+  label: string;
+};
+
 export type KelanaChangeOperation = {
   opId: string;
   kind: KelanaChangeOperationPayload["kind"];
@@ -293,6 +336,8 @@ export type KelanaChangeOperation = {
   alternatives?: KelanaOperationAlternative[];
   unknowns: string[];
   surveyTasks: string[];
+  pointPreview?: KelanaOperationPointPreview;
+  jumpTarget?: KelanaOperationJumpTarget;
   payload: KelanaChangeOperationPayload;
 };
 
@@ -302,6 +347,7 @@ export type KelanaChangeSet = {
   format: RulebookFormat;
   ruleset: "claim-city-rulebook-v2" | "claim-city-rulebook-v1" | "hide-seek-rulebook-v1";
   sessionId?: string;
+  threadId?: string;
   packId?: string;
   version?: number;
   targetRevision?: number;
@@ -312,10 +358,14 @@ export type KelanaChangeSet = {
   fallbackReason?: string;
   privateGuideLocalOnly: boolean;
   attribution?: GeoAttribution;
+  unresolvedPlaces?: StudioResolvedPinpoint[];
   createdAt: string;
   appliedAt?: string;
   appliedRevision?: number;
   applyId?: string;
+  appliedOpIds?: string[];
+  skippedOpIds?: string[];
+  supersededAt?: string;
   undoneAt?: string;
   operations: KelanaChangeOperation[];
 };
@@ -599,4 +649,95 @@ export type KelanaApplyHistorySummary = {
   appliedCount: number;
   createdAt: string;
   undoneAt?: string;
+};
+
+export type KelanaChatScope = "pack" | "object" | "batch";
+
+export type KelanaChatStageId = "context" | "draft" | "places" | "validate";
+
+export type KelanaChatStageStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "skipped"
+  | "failed"
+  | "cancelled";
+
+export type KelanaChatStage = {
+  id: KelanaChatStageId;
+  label: string;
+  status: KelanaChatStageStatus;
+  detail?: string;
+  startedAt?: string;
+  completedAt?: string;
+};
+
+export type KelanaChatRunEvent = {
+  seq: number;
+  at: string;
+  stage: KelanaChatStageId | "run";
+  kind: "stage" | "note" | "complete" | "error" | "cancelled";
+  text: string;
+};
+
+export type KelanaChatTargetRef = {
+  id: string;
+  label: string;
+  kind: "landmark" | "poi" | "station" | "challenge" | "question";
+  family?: Extract<HideSeekQuestionFamily, "photo" | "matching" | "measuring" | "tentacles">;
+  targetKey?: string;
+};
+
+export type KelanaChatMessage = {
+  messageId: string;
+  role: "user" | "assistant";
+  content: string;
+  at: string;
+  action?: KelanaEditAction;
+  mode?: KelanaAiMode;
+  fallbackReason?: string;
+  stages?: KelanaChatStage[];
+  changesetId?: string;
+  changeset?: KelanaChangeSet;
+  superseded?: boolean;
+  runId?: string;
+  runStatus?: "running" | "completed" | "failed" | "cancelled";
+  errorMessage?: string;
+};
+
+export type KelanaChatThreadSummary = {
+  threadId: string;
+  packId: string;
+  version: number;
+  title: string;
+  scope: KelanaChatScope;
+  targetIds: string[];
+  targetLabels: string[];
+  targetsMissing: boolean;
+  fromFindingId?: string;
+  messageCount: number;
+  pendingProposalCount: number;
+  activeRunId?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type KelanaChatThread = KelanaChatThreadSummary & {
+  targets: KelanaChatTargetRef[];
+  messages: KelanaChatMessage[];
+};
+
+export type KelanaChatRun = {
+  runId: string;
+  threadId: string;
+  packId: string;
+  version: number;
+  messageId: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  stages: KelanaChatStage[];
+  events: KelanaChatRunEvent[];
+  thread?: KelanaChatThread;
+  error?: string;
+  createdAt: string;
+  updatedAt: string;
 };

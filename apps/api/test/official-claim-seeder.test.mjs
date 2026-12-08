@@ -319,6 +319,9 @@ test("release mode requires owner approval and field-ready landmarks, and pause/
   writeOfficialBundle(packsDir, { edition: "cand", packId: "official-cand-claim", version: 1, stage: "private-candidate" });
   writeOfficialBundle(packsDir, {
     edition: "approved-synth", packId: "official-approved-synth", version: 1, stage: "approved-release", releaseApproval: "valid",
+    mutatePack(pack) {
+      delete pack.geography.landmarks[0].challenge;
+    },
   });
 
   const store = api.rulebookStore(dbPath, { now: () => T0 });

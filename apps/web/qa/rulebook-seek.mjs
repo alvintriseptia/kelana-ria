@@ -232,12 +232,17 @@ try {
   const ctxG3 = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const pageG3 = await ctxG3.newPage();
   pageG3.setDefaultTimeout(20_000);
-  await pageG3.goto(`${baseUrl}/?play=rulebook-seek`, { waitUntil: "networkidle" });
+  await pageG3.goto(`${baseUrl}/catalog`, { waitUntil: "networkidle" });
   await assertCleanUiCopy(pageG3, "seek catalog");
-  await pageG3.fill("#rb-join-code", roomCode);
-  await pageG3.fill("#rb-join-name", "Pencari 2");
-  await pageG3.click('button[data-action="join-room"]');
+  await pageG3.getByTestId("home-join-room-btn").click();
+  await pageG3.getByTestId("join-room-modal").waitFor();
+  await pageG3.fill("#cat-join-code", roomCode);
+  await pageG3.fill("#cat-join-name", "Pencari 2");
+  await pageG3.getByTestId("join-modal-submit").click();
   await pageG3.waitForFunction(() => document.body.textContent.includes("Kursi Pemain (3/4)"));
+  await pageG3.goto(`${baseUrl}/?play=rulebook-seek&room=${roomCode}&resume=1`, { waitUntil: "networkidle" });
+  await pageG3.waitForFunction(() => document.body.textContent.includes("Kursi Pemain (3/4)"));
+  assert.equal(new URL(pageG3.url()).searchParams.has("resume"), false, "syncRoomUrl should strip resume=1 once room loads");
 
 async function refreshSeekRoom(page) {
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -918,7 +923,7 @@ async function refreshSeekRoom(page) {
   const recapViewer = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
   try {
     const visitor = await recapViewer.newPage();
-    const editionPath = "/?edition=pack-senopati-seek&version=1";
+    const editionPath = "/catalog?edition=pack-senopati-seek&version=1";
     await visitor.goto(pageG2.url());
     await visitor.locator(".recap-shell").getByText(/privat.*belum tersedia/i).waitFor();
     await visitor.goto(new URL(editionPath, baseUrl).href);

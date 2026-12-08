@@ -9,7 +9,6 @@ import type {
   GeoCoordinate,
   LocationFix,
   RoomActivityEvent,
-  RulebookEntitlementSummary,
   RulebookPlayMode,
 } from "@kelana-ria/contracts";
 import { batch, useSignal } from "@preact/signals";
@@ -19,7 +18,6 @@ import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-
 import type { BoardMapHandle, BoardMapUpdateOptions } from "./board-map";
 import { ClaimActivityPanel } from "./claim/ClaimActivityPanel";
 import { ClaimCardsPanel } from "./claim/ClaimCardsPanel";
-import { ClaimCatalogView } from "./claim/ClaimCatalogView";
 import { ClaimHud } from "./claim/ClaimHud";
 import {
   ClaimActiveAlerts,
@@ -50,7 +48,6 @@ import {
   type ClaimInlineError,
   type ClaimInlineSlot,
   type ClaimPanel,
-  type ClaimPublicListing,
   type ClaimRoomPayload,
   type PendingClaimAction,
   claimPanels,
@@ -109,23 +106,15 @@ function ClaimPlayApp({
   onBack: (fieldExit?: FieldExit) => void;
   lifetime: AbortController;
 }) {
-  const initialRoomCode = new URLSearchParams(location.search).get("room") ?? "";
+  const initialRoomCode = (new URLSearchParams(location.search).get("room") ?? "").trim();
 
-  const allowSandboxCheckoutSig = useSignal(false);
-  const listingsSig = useSignal<ClaimPublicListing[]>([]);
   const ownedPackIdsSig = useSignal<string[]>([]);
-  const entitlementsSig = useSignal<RulebookEntitlementSummary[]>([]);
   const roomCodeSig = useSignal(initialRoomCode);
-  const joinCodeSig = useSignal(initialRoomCode);
-  const joinNameSig = useSignal(
-    resolveDefaultPlayerName(getCachedAuth()?.user?.displayName, "Pemain"),
-  );
   const copiedCodeSig = useSignal(false);
   const copiedLinkSig = useSignal(false);
   const editingNameSig = useSignal(false);
   const renameDraftSig = useSignal("");
   const liveSig = useSignal<ClaimRoomPayload | null>(null);
-  const activeOrderIdSig = useSignal<string | null>(null);
   const statusMsgSig = useSignal("");
   const inlineErrorSig = useSignal<ClaimInlineError>(null);
   const busySig = useSignal(false);
@@ -153,7 +142,6 @@ function ClaimPlayApp({
   const clockNowSig = useSignal(Date.now());
 
   const wakeLockSupported = typeof navigator !== "undefined" && "wakeLock" in navigator;
-  const joinNameEditedRef = useRef(false);
   const cachedBoardRef = useRef<{ code: string; board: ClaimRoomPayload["publicBoard"] } | null>(
     null,
   );
@@ -204,8 +192,7 @@ function ClaimPlayApp({
 
   function currentSurface(): PlayerErrorSurface {
     const live = liveSig.value;
-    if (!live) return "catalog";
-    return live.room.phase === "lobby" ? "lobby" : "claim";
+    return !live || live.room.phase === "lobby" ? "lobby" : "claim";
   }
 
   function releaseWakeLock() {
@@ -723,18 +710,14 @@ function ClaimPlayApp({
       } else {
         toastRef.current?.clear();
         const slot: ClaimInlineSlot =
-          resolved.placement === "inline-screen"
-            ? liveSig.value
-              ? "lobby"
-              : "catalog"
-            : inlineSlot;
+          resolved.placement === "inline-screen" ? "lobby" : inlineSlot;
         inlineErrorSig.value = {
           slot,
           code: resolved.code,
           message: resolved.message,
           tone: resolved.tone,
           targetId:
-            slot === "lobby" || slot === "catalog" || slot === "join" || slot === "lobby-checkin"
+            slot === "lobby" || slot === "lobby-checkin"
               ? undefined
               : targetId,
         };
@@ -749,12 +732,14 @@ function ClaimPlayApp({
   function syncRoomUrl(code: string) {
     const url = new URL(location.href);
     if (url.searchParams.get("room") !== code) url.searchParams.delete("adminPlaytest");
+    url.pathname = "/";
     url.searchParams.set("play", "rulebook-claim");
+    url.searchParams.set("room", code);
     url.searchParams.delete("pack");
     url.searchParams.delete("launch");
-    if (code) url.searchParams.set("room", code);
-    else url.searchParams.delete("room");
-    history.replaceState(history.state, "", url);
+    url.searchParams.delete("resume");
+    url.hash = "";
+    history.replaceState({ ...history.state, resumeRoom: code }, "", url);
   }
 
   async function refreshRoom(background = false) {
@@ -919,78 +904,22 @@ function ClaimPlayApp({
     }
   }
 
-  async function loadCatalog() {
-    const restoreCode = roomCodeSig.peek();
-    if (restoreCode) {
-      await refreshRoom();
-      if (!liveSig.peek()) return;
+  async function loadRoom() {
+    if (!roomCodeSig.peek()) {
+      onBack();
+      return;
     }
-    const { data } = await fetchApiJson<{
-      listings?: ClaimPublicListing[];
-      ownedPackIds?: string[];
-      entitlements?: RulebookEntitlementSummary[];
-      allowSandboxCheckout?: boolean;
-    }>("/api/rulebooks?format=claim-the-city", { signal: lifetime.signal });
-    if (lifetime.signal.aborted) return;
-    const filtered = (data.listings ?? []).filter((l) => l.format === "claim-the-city");
-    const owned = Array.isArray(data.ownedPackIds) ? data.ownedPackIds : [];
-    const ents = Array.isArray(data.entitlements) ? data.entitlements : [];
-    batch(() => {
-      allowSandboxCheckoutSig.value = data.allowSandboxCheckout === true;
-      listingsSig.value = filtered;
-      ownedPackIdsSig.value = owned;
-      entitlementsSig.value = ents;
-    });
-    const params = new URLSearchParams(location.search);
-    const launchPackId = params.get("pack");
-    const shouldLaunch = params.get("launch") === "1";
-    if (!roomCodeSig.value && shouldLaunch && launchPackId) {
-      const target = filtered.find(
-        (l) => l.packId === launchPackId && (l.priceIdr === 0 || owned.includes(l.packId)),
+    await refreshRoom();
+    if (!liveSig.peek() || lifetime.signal.aborted) return;
+    try {
+      const { data } = await fetchApiJson<{ ownedPackIds?: string[] }>(
+        "/api/rulebooks?format=claim-the-city",
+        { signal: lifetime.signal },
       );
-      if (target) {
-        const isOwnedPaid = target.priceIdr > 0 && owned.includes(target.packId);
-        const persistKey = `kelana-claim-${isOwnedPaid ? "owned" : "free"}:${target.packId}:${target.version}`;
-        const pending = ensurePendingAction(
-          `create-${isOwnedPaid ? "owned" : "free"}:${target.packId}:${target.version}`,
-          isOwnedPaid ? "create-owned-room" : "create-free-room",
-          undefined,
-          persistKey,
-        );
-        const { ok, status, data: res } = await fetchApiJson<{
-          ok?: boolean;
-          roomCode?: string;
-          error?: string;
-        }>("/api/rulebooks", {
-          signal: lifetime.signal,
-          body: {
-            type: isOwnedPaid ? "create-owned-room" : "create-free-room",
-            packId: target.packId,
-            version: target.version,
-            requestId: pending.id,
-          },
-        });
-        if (ok && res.ok && res.roomCode) {
-          clearPendingAction(persistKey);
-          batch(() => {
-            roomCodeSig.value = res.roomCode!;
-            joinCodeSig.value = res.roomCode!;
-            statusMsgSig.value = `Ruang Claim ${res.roomCode} siap dimainkan.`;
-          });
-          await refreshRoom();
-          return;
-        }
-        clearPendingAction(persistKey);
-        reportError(
-          { error: res.error, status },
-          {
-            surface: "catalog",
-            action: isOwnedPaid ? "start-owned" : "start-free",
-            target: target.packId,
-          },
-          "catalog",
-        );
-      }
+      if (lifetime.signal.aborted) return;
+      ownedPackIdsSig.value = Array.isArray(data.ownedPackIds) ? data.ownedPackIds : [];
+    } catch {
+      // Ownership hints only affect non-host replay eligibility; keep the active room usable.
     }
   }
 
@@ -1340,7 +1269,6 @@ function ClaimPlayApp({
     toastRef.current?.clear();
     batch(() => {
       roomCodeSig.value = nextCode;
-      joinCodeSig.value = nextCode;
       liveSig.value = null;
       selectedIdSig.value = "";
       selectedCardIdSig.value = "";
@@ -1442,46 +1370,11 @@ function ClaimPlayApp({
 
   function handleNavigateCatalog() {
     const live = liveSig.value;
-    if (live?.fieldPlaytest && live.room.outcome) {
-      onBack({ surveyRoomCode: live.room.code });
-      return;
-    }
-    if (live?.pass.mode || live?.room.phase === "canceled") {
-      onBack();
-      return;
-    }
-    destroyClaimMap();
-    destroyStartMiniMap();
-    liveLocationRef.current?.stop();
-    releaseWakeLock();
-    cachedBoardRef.current = null;
-    roomEtagRef.current = null;
-    photoDraftsRef.current.clear();
-    pendingActionRef.current = null;
-    lastProcessedActivityKeyRef.current = "";
-    toastRef.current?.clear();
-    refreshSeqRef.current++;
-    batch(() => {
-      liveSig.value = null;
-      roomCodeSig.value = "";
-      joinCodeSig.value = "";
-      selectedIdSig.value = "";
-      selectedCardIdSig.value = "";
-      selectedRivalIdSig.value = "";
-      selectedRivalPinSeatIdSig.value = "";
-      challengeHandIdSig.value = "";
-      photoDraftVersionSig.value += 1;
-      uploadingPhotoTargetSig.value = "";
-      startMapExpandedSig.value = false;
-      panelSig.value = "challenge";
-      mapFailedSig.value = false;
-      foldedSig.value = false;
-      statusMsgSig.value = "";
-      inlineErrorSig.value = null;
-    });
-    syncRoomUrl("");
-    roomEventsRef.current?.sync();
-    void loadCatalog();
+    onBack(
+      live?.fieldPlaytest && live.room.outcome
+        ? { surveyRoomCode: live.room.code }
+        : undefined,
+    );
   }
 
   function handleOpenQuickGuide() {
@@ -1682,39 +1575,28 @@ function ClaimPlayApp({
       { signal: lifetime.signal },
     );
 
-    const applySignedInJoinName = (displayName?: string | null) => {
-      if (!displayName || joinNameEditedRef.current) return;
-      joinNameSig.value = displayName;
-    };
-
     let previousAuth = getCachedAuth();
     onAuthChange((next) => {
-      applySignedInJoinName(next.user?.displayName);
       const nextAccount = next.user?.userId;
       if (previousAuth && previousAuth.user?.userId !== nextAccount && roomCodeSig.peek()) {
         liveSig.value = null;
         cachedBoardRef.current = null;
         roomEtagRef.current = null;
         roomEventsRef.current?.sync();
-        void refreshRoom();
+        void loadRoom();
       }
       previousAuth = next;
     }, lifetime.signal);
 
     if (!getCachedAuth()) {
-      void fetchAuthMe(lifetime.signal).then((fresh) => {
-        if (!lifetime.signal.aborted) applySignedInJoinName(fresh.user?.displayName);
-      }).catch(() => {});
+      void fetchAuthMe(lifetime.signal).catch(() => {});
     }
 
     void isSimulatedLocationAllowed(lifetime.signal).then((allowed) => {
       if (!lifetime.signal.aborted) demoLocationSig.value = allowed;
     });
 
-    void loadCatalog().catch((error) => {
-      if (lifetime.signal.aborted || roomCodeSig.peek()) return;
-      reportError(error, { surface: "catalog", action: "load-catalog" }, "catalog");
-    });
+    void loadRoom();
 
     const clock = window.setInterval(() => {
       clockNowSig.value = Date.now() + serverOffsetRef.current;
@@ -1907,264 +1789,9 @@ function ClaimPlayApp({
     );
   }
 
-  if (!live && roomCodeSig.value) {
-    return <RestoreRulebookRoom failure={restoreFailure.value} onRetry={() => void refreshRoom()} onBack={onBack}
-      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void refreshRoom() })} />;
-  }
-
   if (!live) {
-    return (
-      <ClaimCatalogView
-        listings={listingsSig.value}
-        ownedPackIds={ownedPackIdsSig.value}
-        entitlements={entitlementsSig.value}
-        allowSandboxCheckout={allowSandboxCheckoutSig.value}
-        activeOrderId={activeOrderIdSig.value}
-        joinCode={joinCodeSig.value}
-        joinName={joinNameSig.value}
-        statusMsg={statusMsgSig.value}
-        inlineError={inlineErrorSig.value}
-        busy={busySig.value}
-        onJoinCodeInput={(val) => {
-          joinCodeSig.value = val;
-        }}
-        onJoinNameInput={(val) => {
-          joinNameSig.value = val;
-          joinNameEditedRef.current = true;
-        }}
-        onJoinRoom={() => {
-          const codeInput = joinCodeSig.value.trim();
-          const chosenName = joinNameSig.value.trim() || "Pemain";
-          joinCodeSig.value = codeInput;
-          joinNameSig.value = chosenName;
-          if (!codeInput) {
-            reportError("join-code-required", { surface: "lobby", action: "join-room" }, "join");
-            root.querySelector<HTMLInputElement>("#rb-claim-join-code")?.focus({ preventScroll: true });
-            return;
-          }
-          runBusyAction("join-room", "join", codeInput, async () => {
-            const { ok, status, data: res } = await fetchApiJson<{ ok?: boolean; error?: string }>(
-              "/api/rulebooks",
-              {
-                signal: lifetime.signal,
-                body: {
-                  type: "join-room",
-                  roomCode: codeInput,
-                  name: chosenName,
-                },
-              },
-            );
-            if (ok && res.ok) {
-              if (!getCachedAuth()?.authenticated) saveRememberedGuestName(chosenName);
-              roomCodeSig.value = codeInput;
-              toastRef.current?.clear();
-              toastRef.current?.resetDedupe();
-              await refreshRoom();
-            } else {
-              reportError(
-                { error: res.error ?? "room-not-found", status },
-                { surface: "lobby", action: "join-room", target: codeInput },
-                "join",
-              );
-            }
-          });
-        }}
-        onOpenStudio={() => {
-          const url = new URL(location.href);
-          url.searchParams.set("play", "rulebook-studio");
-          url.searchParams.set("format", "claim-the-city");
-          url.searchParams.delete("room");
-          url.searchParams.delete("adminPlaytest");
-          history.pushState({ fromChooser: true }, "", url);
-          window.dispatchEvent(new PopStateEvent("popstate"));
-        }}
-        onBack={onBack}
-        onStartFree={(packId, version) => {
-          runBusyAction("start-free", "catalog", packId, async () => {
-            const persistKey = `kelana-claim-free:${packId}:${version}`;
-            const pending = ensurePendingAction(
-              `create-free:${packId}:${version}`,
-              "create-free-room",
-              undefined,
-              persistKey,
-            );
-            const { ok, status, data: res } = await fetchApiJson<{
-              ok?: boolean;
-              roomCode?: string;
-              error?: string;
-            }>("/api/rulebooks", {
-              signal: lifetime.signal,
-              body: {
-                type: "create-free-room",
-                packId,
-                version,
-                requestId: pending.id,
-              },
-            });
-            clearPendingAction(persistKey);
-            if (ok && res.ok && res.roomCode) {
-              batch(() => {
-                roomCodeSig.value = res.roomCode!;
-                joinCodeSig.value = res.roomCode!;
-                statusMsgSig.value = `Ruang Claim ${res.roomCode} berhasil dibuat.`;
-              });
-              toastRef.current?.clear();
-              toastRef.current?.resetDedupe();
-              await refreshRoom();
-            } else {
-              reportError(
-                { error: res.error ?? "invalid-request", status },
-                { surface: "catalog", action: "start-free", target: packId },
-                "catalog",
-              );
-            }
-          });
-        }}
-        onStartOwned={(packId, version) => {
-          runBusyAction("start-owned", "catalog", packId, async () => {
-            const persistKey = `kelana-claim-owned:${packId}:${version}`;
-            const pending = ensurePendingAction(
-              `create-owned:${packId}:${version}`,
-              "create-owned-room",
-              undefined,
-              persistKey,
-            );
-            const { ok, status, data: res } = await fetchApiJson<{
-              ok?: boolean;
-              roomCode?: string;
-              error?: string;
-            }>("/api/rulebooks", {
-              signal: lifetime.signal,
-              body: {
-                type: "create-owned-room",
-                packId,
-                version,
-                requestId: pending.id,
-              },
-            });
-            clearPendingAction(persistKey);
-            if (ok && res.ok && res.roomCode) {
-              batch(() => {
-                roomCodeSig.value = res.roomCode!;
-                joinCodeSig.value = res.roomCode!;
-                statusMsgSig.value = `Ruang Claim ${res.roomCode} berhasil dibuat.`;
-              });
-              toastRef.current?.clear();
-              toastRef.current?.resetDedupe();
-              await refreshRoom();
-            } else {
-              reportError(
-                { error: res.error ?? "invalid-request", status },
-                { surface: "catalog", action: "start-owned", target: packId },
-                "catalog",
-              );
-              if (res.error === "entitlement-active-room-exists") void loadCatalog();
-            }
-          });
-        }}
-        onResumeOwned={(targetRoom) => {
-          if (!targetRoom) return;
-          runBusyAction("resume-owned", "catalog", targetRoom, async () => {
-            batch(() => {
-              roomCodeSig.value = targetRoom;
-              joinCodeSig.value = targetRoom;
-            });
-            toastRef.current?.clear();
-            toastRef.current?.resetDedupe();
-            await refreshRoom();
-          });
-        }}
-        onBuyPack={(packId, version) => {
-          runBusyAction("buy-pack", "catalog", packId, async () => {
-            const persistKey = `kelana-claim-order:${packId}:${version}`;
-            const pending = ensurePendingAction(
-              `create-order:${packId}:${version}`,
-              "create-order",
-              undefined,
-              persistKey,
-            );
-            const { ok, status, data: res } = await fetchApiJson<{
-              ok?: boolean;
-              order?: { orderId: string };
-              error?: string;
-            }>("/api/rulebooks", {
-              signal: lifetime.signal,
-              body: {
-                type: "create-order",
-                packId,
-                version,
-                requestId: pending.id,
-              },
-            });
-            clearPendingAction(persistKey);
-            if (ok && res.ok && res.order) {
-              batch(() => {
-                activeOrderIdSig.value = res.order!.orderId;
-                statusMsgSig.value = `Order ${res.order!.orderId} dibuat (Uji Pembayaran).`;
-              });
-              toastRef.current?.clear();
-              toastRef.current?.resetDedupe();
-            } else if (status === 401 || res.error === "auth-required") {
-              openAuthModal({
-                reason: "Masuk dengan email agar paket tersimpan permanen di akunmu.",
-                onSignedIn: () => {
-                  if (!lifetime.signal.aborted) void loadCatalog();
-                },
-              });
-            } else {
-              reportError(
-                { error: res.error ?? "invalid-request", status },
-                { surface: "checkout", action: "buy-pack", target: packId },
-                "catalog",
-              );
-              if (res.error === "pack-already-owned") void loadCatalog();
-            }
-          });
-        }}
-        onSettleOrder={(orderId) => {
-          runBusyAction("settle-order", "catalog", orderId, async () => {
-            const { ok, status, data: res } = await fetchApiJson<{
-              ok?: boolean;
-              pass?: { roomCode: string };
-              error?: string;
-            }>("/api/rulebooks", {
-              signal: lifetime.signal,
-              body: {
-                type: "verify-settlement",
-                orderId,
-                transactionStatus: "settlement",
-                statusCode: "200",
-                currency: "IDR",
-              },
-            });
-            if (ok && res.ok && res.pass) {
-              toastRef.current?.clear();
-              toastRef.current?.resetDedupe();
-              batch(() => {
-                activeOrderIdSig.value = null;
-                roomCodeSig.value = res.pass!.roomCode;
-                joinCodeSig.value = res.pass!.roomCode;
-                statusMsgSig.value = `Pembayaran lunas! Ruang ${res.pass!.roomCode} terbuka.`;
-              });
-              await refreshRoom();
-            } else if (status === 401 || res.error === "auth-required") {
-              openAuthModal({
-                reason: "Masuk dengan email agar paket tersimpan permanen di akunmu.",
-                onSignedIn: () => {
-                  if (!lifetime.signal.aborted) void loadCatalog();
-                },
-              });
-            } else {
-              reportError(
-                { error: res.error ?? "payment-pending", status },
-                { surface: "checkout", action: "settle-order", target: orderId },
-                "catalog",
-              );
-            }
-          });
-        }}
-      />
-    );
+    return <RestoreRulebookRoom failure={roomCodeSig.value ? restoreFailure.value : "unavailable"} onRetry={() => void loadRoom()} onBack={onBack}
+      onSignIn={() => openAuthModal({ reason: "Masuk dengan akun yang memiliki kursi di ruang ini.", onSignedIn: () => void loadRoom() })} />;
   }
 
   if (live.room.phase === "lobby") {
@@ -2565,7 +2192,7 @@ function ClaimPlayApp({
             />
           )}
 
-          {inlineError && (inlineError.slot === "lobby" || inlineError.slot === "catalog") && (
+          {inlineError && inlineError.slot === "lobby" && (
             <InlineAlert message={inlineError.message} tone={inlineError.tone} />
           )}
 
@@ -2661,13 +2288,8 @@ function ClaimPlayApp({
                     if (format === "claim-the-city") {
                       void switchToClaimRoom(nextCode);
                     } else {
-                      const url = new URL(location.href);
-                      url.searchParams.set("play", "rulebook-seek");
-                      url.searchParams.set("room", nextCode);
-                      url.searchParams.delete("pack");
-                      url.searchParams.delete("launch");
-                      url.searchParams.delete("adminPlaytest");
-                      history.pushState({ fromChooser: true }, "", url);
+                      const query = new URLSearchParams({ play: "rulebook-seek", room: nextCode });
+                      history.pushState({ resumeRoom: nextCode }, "", `/?${query}`);
                       window.dispatchEvent(new PopStateEvent("popstate"));
                     }
                   },

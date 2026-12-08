@@ -314,16 +314,20 @@ try {
 
     // Inline join validation preserves the guest name, then the same client joins the real lobby.
     const seeker = await guest.newPage();
-    await seeker.goto(`${baseUrl}/?play=rulebook-seek`);
-    await seeker.fill("#rb-join-name", "Budi Penjelajah");
-    await seeker.click('button[data-action="join-room"]');
-    const joinAlert = seeker.locator('[data-error-slot="join"][role="alert"]');
+    await seeker.goto(`${baseUrl}/catalog`);
+    await seeker.getByTestId("home-join-room-btn").click();
+    const joinModal = seeker.getByTestId("join-room-modal");
+    await joinModal.waitFor();
+    await joinModal.locator("#cat-join-name").fill("Budi Penjelajah");
+    await joinModal.locator("form[data-join-form]").evaluate(form => { form.noValidate = true; });
+    await joinModal.getByTestId("join-modal-submit").click();
+    const joinAlert = joinModal.getByTestId("join-modal-alert");
     await joinAlert.waitFor();
     assert.match(await joinAlert.innerText(), /Masukkan kode ruang/);
-    assert.equal(await seeker.inputValue("#rb-join-name"), "Budi Penjelajah");
+    assert.equal(await joinModal.locator("#cat-join-name").inputValue(), "Budi Penjelajah");
     assert.equal(await seeker.getByTestId("player-toast").count(), 0);
-    await seeker.fill("#rb-join-code", roomCode);
-    assert.equal((await roomPost(seeker, seeker.locator('button[data-action="join-room"]'))).status(), 200);
+    await joinModal.locator("#cat-join-code").fill(roomCode);
+    assert.equal((await roomPost(seeker, joinModal.getByTestId("join-modal-submit"))).status(), 200);
     await seeker.getByRole("button", { name: "Undang", exact: true }).waitFor();
 
     const fixAt = ({ latitude, longitude }) => ({ latitude, longitude, accuracy: 10, timestamp: now });
