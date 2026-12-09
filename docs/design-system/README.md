@@ -50,7 +50,7 @@ D6 defines scope before duration. Keep the short input/offer transitions in the 
 
 D7 uses bounded rings, geometric shards, directional streaks, stamp, light sweep and restrained shake. Reuse tactile/snappy for presses, sheet for panels, bouncy/dramatic sparingly for reveals and confirmed outcomes. Use one focal effect, clear queued decoration on cancellation or reduced motion. Keep timers, input, map, evidence capture and navigation available throughout. Avoid perpetual animation, particle fields and signals that urge players to rush in traffic.
 
-D12 pairs an optional short click with local press, flip cue with reveal and impact pulse with committed results. Unlock sound after user gesture, detect capability and honor independent sound and vibration preferences. No exploration BGM. Muted, unsupported, interrupted and reduced-motion paths retain complete static feedback. Record provenance for audio as for art.
+D12 pairs an optional short click with local press, flip cue with reveal and impact pulse with committed results. Unlock sound after user gesture, detect capability and honor independent sound and vibration preferences. No exploration BGM. Muted, unsupported, interrupted and reduced-motion paths retain complete static feedback. Record provenance for audio as for art. See the [gameplay sound inventory](game-sound.md).
 
 ## Mobile acceptance
 

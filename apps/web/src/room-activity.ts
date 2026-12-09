@@ -41,6 +41,7 @@ export function createRoomActivityUi(
   signal: AbortSignal,
   open: (notice: RoomActivityNotice | "activity") => void,
   onLiveEvents?: (events: RoomActivityEvent[]) => void,
+  onLiveNotice?: (notice: RoomActivityNotice) => void,
 ) {
   let key = "";
   let cursor: Cursor | undefined;
@@ -123,14 +124,16 @@ export function createRoomActivityUi(
     if (!viewer || !feed || (cursor && feed.sequence < cursor.sequence)) return;
     const previousSequence = cursor?.sequence ?? feed.sequence;
     const fresh = feed.events.filter(event => event.sequence > previousSequence);
-    if (!restored && !changedRoom && fresh.length) {
-      onLiveEvents?.(fresh.filter(event => viewer.now - event.at <= 8000 &&
-        (event.turn === undefined || event.turn === viewer.turnNumber)));
-    }
+    const liveEvents = !restored && !changedRoom ? fresh.filter(event => viewer.now - event.at <= 8000 &&
+      (event.turn === undefined || event.turn === viewer.turnNumber || event.kind === "turn-complete")) : [];
+    if (liveEvents.length) onLiveEvents?.(liveEvents);
     const newPrompt = !viewer.outcome && feed.prompt && (feed.prompt.deadline === undefined || feed.prompt.deadline > viewer.now)
       ? feed.prompt : null;
     const seenPrompts = cursor?.prompts ?? [];
     const newPromptId = newPrompt && !seenPrompts.includes(newPrompt.id) ? newPrompt.id : "";
+    if (newPrompt && newPromptId && !restored && !changedRoom && !liveEvents.some(event => event.kind === newPrompt.kind)) {
+      onLiveNotice?.(newPrompt);
+    }
     const promptChanged = newPrompt?.id !== prompt?.id;
     prompt = newPrompt;
     if (viewer.outcome || (briefTurn !== undefined && briefTurn !== viewer.turnNumber) || promptChanged) clearBrief();
@@ -145,6 +148,7 @@ export function createRoomActivityUi(
         present(alert, alert.turn);
       }
       if (brief && (alert || brief.id === "catch-up" && fresh.length > 1)) pendingAnnouncement = brief.text;
+      if (brief?.id === "catch-up" && fresh.length > 1 && !changedRoom && !liveEvents.length) onLiveNotice?.(brief);
     }
     if (newPromptId && prompt) pendingAnnouncement = prompt.text;
     if (feed.sequence !== cursor?.sequence || newPromptId) {

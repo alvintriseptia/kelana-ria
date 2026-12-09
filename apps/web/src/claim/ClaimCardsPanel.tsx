@@ -15,16 +15,16 @@ function ClaimRewardChoices({ offer, busy, canDeal, onPresented, onChoose }: {
   onChoose: (offerId: string, cardInstanceId: string) => void;
 }) {
   const [selected, select] = useState("");
-  const [deal] = useState(() => canDeal && motionAllowed() ? offer.offerId : null);
+  const [deal] = useState(() => canDeal ? offer.offerId : null);
   return (
     <section aria-labelledby="cg-reward-title" class="cg-reward-draw">
       <GameMoveHeader heading="h3" id="cg-reward-title" symbol="▣"
         title="Pilih satu kartu hadiah" context={`${offer.cards.length} pilihan`} />
-      <div class={`sg-reward-grid${deal !== null ? " sg-deal" : ""}`} data-count={offer.cards.length}>
+      <div class={`sg-reward-grid${deal !== null && motionAllowed() ? " sg-deal" : ""}`} data-count={offer.cards.length}>
         {offer.cards.map((item, index) => {
           const [label, art] = cardLabels[item.effect.primitive];
           return (
-            <RewardDrawCard key={item.instanceId} index={index} deal={deal} sourcePanel="cards"
+            <RewardDrawCard key={item.instanceId} index={index} deal={deal} revealId={offer.offerId} sourcePanel="cards"
               selected={selected === item.instanceId} onPresented={onPresented}>
               <div class="sg-reward-entry">
                 <button type="button" class="sg-reward-card" data-augmented-ui="tl-clip br-clip border" data-action="select-claim-reward"
@@ -112,6 +112,7 @@ export function ClaimCardsPanel({
                   class="cg-tactic"
                   data-augmented-ui="tl-clip br-clip border"
                   data-action="select-card"
+                  data-game-card-inspect
                   data-instance={item.instanceId}
                   disabled={busy}
                   onClick={() => onSelectCard(item.instanceId)}

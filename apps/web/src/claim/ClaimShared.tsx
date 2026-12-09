@@ -6,6 +6,7 @@ import { FieldRoomSafety } from "../ui/FieldRoomSafety";
 import { DraftStudioLink } from "../ui/DraftStudioLink";
 import { InlineAlert } from "../ui/InlineAlert";
 import { RollingClock } from "../ui/RollingNumber";
+import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
 import {
   destructiveExitSpec,
   isDraftPlaytest,
@@ -237,6 +238,7 @@ export function ClaimMoreMenu({
         ⋯
       </summary>
       <div class="sg-room-menu-actions">
+        <GameFeedbackSettings />
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
         {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={feedbackTargets} />}
         {isDraftPlaytest(payload) && !payload.fieldPlaytest && (

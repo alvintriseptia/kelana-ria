@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createSoloServer } from "../../api/dist/index.js";
 import { contrastRatio } from "./contrast.mjs";
+import { expectGameCue, feedbackTrace, observeGameFeedback, resetFeedbackTrace } from "./game-feedback.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
 const apiPath = "**/api/rulebooks";
@@ -30,6 +31,8 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   const page = captain.page;
   const member = teammate.page;
   const firstClaim = edition === "jakarta-edition";
+  await Promise.all([observeGameFeedback(page), observeGameFeedback(member)]);
+  await Promise.all([page.reload(), member.reload()]);
   const pack = JSON.parse(await readFile(new URL(`../../api/packs/official/${edition}/v1/pack.json`, import.meta.url)));
   const [point] = pack.geography.landmarks;
   const [step] = point.challenge.steps;
@@ -45,6 +48,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   const title = detail.getByRole("heading", { name: point.name, exact: true });
   const task = detail.getByRole("form", { name: "Tantangan aktif" });
   await tab(page, "Skor").press("Enter");
+  await expectGameCue(page, "press");
   await ownScore(page).getByText("Tim kamu").waitFor();
   assert.equal(await points(ownScore(page)).innerText(), "0");
   await ownScore(page).getByText("Seri", { exact: true }).waitFor();
@@ -67,6 +71,17 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await page.getByText("Belum ada penawaran aktif.").waitFor();
   await page.getByText("0 dari 5 kartu", { exact: true }).waitFor();
   await tab(page, "Peta").press("Enter");
+  const memberMenu = member.locator(".tabletop-header > .tabletop-menu > summary");
+  await memberMenu.click();
+  const sound = member.getByRole("button", { name: "Suara permainan", exact: true });
+  await sound.click();
+  assert.equal(await sound.getAttribute("aria-pressed"), "false");
+  const vibration = member.getByRole("button", { name: "Getaran", exact: true });
+  await vibration.click();
+  assert.equal(await vibration.getAttribute("aria-pressed"), "true");
+  await member.keyboard.press("Escape");
+  if (await memberMenu.evaluate(summary => summary.parentElement.open)) await memberMenu.click();
+  await resetFeedbackTrace(member);
   assert.ok(await page.evaluate(() => Array.from(document.querySelectorAll(".tabletop-tabs button"))
     .every(button => button.getBoundingClientRect().height >= 44)));
 
@@ -145,8 +160,10 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     }
   }
   await page.evaluate(() => { window.claimGpsMode = "valid"; });
+  await resetFeedbackTrace(page);
   await checkIn.click();
   await task.waitFor();
+  await expectGameCue(page, "confirm");
   await member.getByRole("button", { name: "Lihat tantangan" }).click();
   const memberTask = member.getByRole("form", { name: "Tantangan aktif" });
   await memberTask.getByText(/Kapten mengerjakan/).waitFor();
@@ -210,6 +227,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     assert.equal(requests[0].actionId, requests[1].actionId);
     assert.deepEqual(requests[0].responses, requests[1].responses);
   }
+  await expectGameCue(page, "result", firstClaim ? 0 : 1);
   await send(captain.context, url.origin, { ...room, type: "claim-team-match-action", action: requests.at(-1) });
   const confirmed = (await readMatch()).match;
   assert.equal(confirmed.discoveries.length, 1);
@@ -217,6 +235,10 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   assert.equal(confirmed.standings.find(item => item.teamId === confirmed.teamId).ownedLandmarks, 1);
   await page.unroute(apiPath);
   await member.waitForFunction(() => document.querySelector(".claim-player-standings [data-own] td:nth-of-type(2)")?.textContent === "1");
+  await expectGameCue(page, "result", firstClaim ? 0 : 1);
+  const muted = await feedbackTrace(member);
+  assert.deepEqual(muted.audio, []);
+  assert.ok(muted.vibration.some(pattern => pattern === 24), "Muted teammate receives independent vibration and visible updates");
   await detail.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(results, `claim-player-${edition}-confirmed.png`), animations: "disabled" });
 
@@ -225,6 +247,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   const offer = page.getByRole("region", { name: `Hadiah ${point.name}` });
   const reward = confirmed.rewardOffers[0];
   await offer.getByText(new RegExp(`${reward.drawCount} kartu tersedia.*Simpan hingga ${Math.min(reward.drawCount, reward.keepLimit)}`)).waitFor();
+  await expectGameCue(page, "reveal", firstClaim ? 0 : 1);
   if (!firstClaim) await page.screenshot({ path: join(results, "claim-player-kartu-390.png"), animations: "disabled" });
   assert.equal(await member.getByRole("button", { name: "Simpan pilihan" }).count(), 0);
   assert.equal(await member.locator(".claim-player-offered-card").count(), reward.drawCount);
@@ -233,6 +256,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     ? route.fulfill({ status: 409, json: { ok: false, error: "invalid-selection" } }) : route.continue());
   await offer.getByRole("button", { name: "Simpan pilihan" }).click();
   await page.getByRole("alert").filter({ hasText: /Pilihan tidak berlaku/ }).waitFor();
+  await expectGameCue(page, "card", 0);
   await page.getByText("0 dari 5 kartu", { exact: true }).waitFor();
   assert.equal((await readMatch()).match.hand.length, 0);
   await page.unroute(apiPath);

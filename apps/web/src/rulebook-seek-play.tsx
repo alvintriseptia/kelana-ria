@@ -23,6 +23,8 @@ import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal, openHostSignIn
 import type { BoardMapHandle, BoardMapOptions, BoardMapUpdateOptions } from "./board-map";
 import { getLocation } from "./device-location";
 import { motionAllowed, playGameMotion } from "./game-motion";
+import { createGameFeedback, GameFeedbackContext, type GameCue } from "./game-feedback";
+import { activityCue, seekStateCues } from "./room-feedback";
 import { createGameFxController, GameFxOverlay } from "./game-fx-overlay";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "./guest-name";
 import { createLiveLocationWatcher, haversineMeters, type LiveLocationStatus } from "./live-location";
@@ -220,6 +222,7 @@ class SeekController {
     readonly root: HTMLElement,
     readonly onBack: (fieldExit?: FieldExit) => void,
   ) {
+    this.feedback = createGameFeedback(root, this.lifecycle.signal);
     this.roomCode = (new URLSearchParams(location.search).get("room") ?? "").trim();
 
     this.toast = createPlayerToast({ signal: this.lifecycle.signal, layout: "page" });
@@ -256,7 +259,9 @@ class SeekController {
       },
       (events) => {
         this.pendingEffects = [...this.pendingEffects, ...events];
+        for (const event of events) this.activityCues.add(activityCue[event.kind]);
       },
+      notice => this.activityCues.add(notice.id === "catch-up" ? "notice" : activityCue[notice.kind]),
     );
 
     this.roomEvents = createRoomEventBridge({
@@ -270,6 +275,7 @@ class SeekController {
       isBusy: () => this.busySig.peek() || this.actionPending,
       onSync: () => this.refreshRoom(true),
       onConnectionChange: (state) => {
+        if (state === "offline") this.feedback.play("warn");
         this.connectionStateSig.value = state;
       },
     });
@@ -333,6 +339,9 @@ class SeekController {
 
     void this.loadRoom();
   }
+
+  readonly feedback: ReturnType<typeof createGameFeedback>;
+  private readonly activityCues = new Set<GameCue>();
 
   currentNow(): number {
     const pt = this.liveSig.peek()?.playtest;
@@ -425,13 +434,14 @@ class SeekController {
     });
     reportFieldDeviceError(this.liveSig.peek(), input, resolved.code, this.lifecycle.signal);
     if (recoverRoom && resolved.uncertain) return resolved;
+    const cue = resolved.tone === "info" ? "notice" : "warn";
     batch(() => {
       if (resolved.staleTarget) {
         this.stationIdSig.value = "";
       }
       if (resolved.placement === "toast") {
         this.inlineErrorSig.value = null;
-        this.toast.show(resolved);
+        if (this.toast.show(resolved)) this.feedback.play(cue);
       } else {
         this.toast.clear();
         const slot: SeekInlineSlot =
@@ -443,6 +453,7 @@ class SeekController {
           tone: resolved.tone,
           targetId: slot === "curse-action" ? targetId : undefined,
         };
+        this.feedback.play(cue);
       }
     });
     return resolved;
@@ -708,7 +719,13 @@ class SeekController {
   commitLivePayload(payload: SeekRoomPayload): void {
     const room = payload.room;
     const previous = this.liveSig.peek();
-    this.activityUi.update(room, payload.activity, this.restoredRoom === room);
+    const restored = this.restoredRoom === room || previous?.room.seatId !== room.seatId;
+    this.activityUi.update(room, payload.activity, restored);
+    if (!restored && previous?.room.code === room.code) {
+      for (const cue of seekStateCues(previous, payload)) this.activityCues.add(cue);
+    }
+    for (const cue of this.activityCues) this.feedback.play(cue);
+    this.activityCues.clear();
 
     batch(() => {
       this.updateBoardMotion(this.restoredRoom === room ? null : previous, payload);
@@ -733,7 +750,7 @@ class SeekController {
       const nextPending = room.questions.find((q) => q.status === "pending")?.id ?? "";
       const busy = this.busySig.peek();
       const openDraw = !busy && nextDraw !== "" && nextDraw !== this.drawKey;
-      const deal = openDraw && motionAllowed()
+      const deal = openDraw
         ? this.pendingEffects.filter(event => event.kind === "draw").at(-1)?.sequence ?? null
         : null;
 
@@ -1420,6 +1437,7 @@ class SeekController {
       onError: () =>
         queueMicrotask(() => {
           if (mountSeq !== this.mapRequest || this.mapFailedSig.peek()) return;
+          this.feedback.play("warn");
           batch(() => {
             this.mapFailedSig.value = true;
             const latest = this.liveSig.peek();
@@ -1470,7 +1488,8 @@ class SeekController {
       this.mapHandle = handle;
       handle.setQuestionPreview(this.activeDraftPreview()?.data, this.previewPadding(host));
     } catch {
-      if (current !== this.mapRequest) return;
+      if (current !== this.mapRequest || this.mapFailedSig.peek()) return;
+      this.feedback.play("warn");
       batch(() => {
         this.mapFailedSig.value = true;
         if (payload.room.role !== "hider" || this.panelSig.peek() !== "hand") {
@@ -1940,6 +1959,7 @@ class SeekController {
           throw { code: "outside-radius" };
         }
         this.anchorCheckSig.value = { stationId, validUntil, fix };
+        this.feedback.play("confirm");
         queueMicrotask(() => this.root.querySelector<HTMLButtonElement>('[data-action="lock-anchor"]')?.focus());
       } finally {
         this.checkingAnchorSig.value = false;
@@ -2896,7 +2916,9 @@ function RulebookSeekApp({ ctrl }: { ctrl: SeekController }) {
 
 export function mountRulebookSeekPlay(root: HTMLElement, onBack: (fieldExit?: FieldExit) => void): () => void {
   const ctrl = new SeekController(root, onBack);
-  const unmount = mountPreact(root, () => <RulebookSeekApp ctrl={ctrl} />);
+  const unmount = mountPreact(root, () => <GameFeedbackContext.Provider value={ctrl.feedback}>
+    <RulebookSeekApp ctrl={ctrl} />
+  </GameFeedbackContext.Provider>);
   return () => {
     ctrl.destroy();
     unmount();

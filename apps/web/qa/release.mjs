@@ -9,6 +9,7 @@ import { preview } from "vite";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { phoneOptions } from "./profile.mjs";
 import { catalogUrl, openEdition } from "./catalog.mjs";
+import { expectGameCue, feedbackTrace, observeGameFeedback, resetFeedbackTrace } from "./game-feedback.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -46,6 +47,7 @@ try {
 
   async function openDevice() {
     const context = await browser.newContext(phoneOptions(browser));
+    await observeGameFeedback(context);
     const page = await context.newPage();
     return { context, page };
   }
@@ -163,6 +165,8 @@ try {
         guest.page.reload({ waitUntil: "networkidle" }),
       ]);
       await guest.page.waitForFunction(() => document.body.textContent.includes("Fase Cari"));
+      await refreshSeekRoom(host.page);
+      await expectGameCue(host.page, "press", 2);
 
       await guest.page.locator("[data-map-ready=true]").waitFor();
       await guest.page.screenshot({ path: join(results, `release-${board}-seek-map.png`) });
@@ -177,14 +181,24 @@ try {
       await guest.page.locator('[data-panel="ask"]').click();
       await guest.page.locator(radarFamily).click();
       await guest.page.locator(radar500).click();
+      await Promise.all([host.page, guest.page].map(resetFeedbackTrace));
       const originalAsk = (await clickAndWaitPost(guest.page, askClue)).request().postDataJSON();
 
       await refreshSeekRoom(host.page);
       await host.page.getByRole("button", { name: "Jawab", exact: true }).click();
+      await expectGameCue(host.page, "notice");
+      await expectGameCue(guest.page, "confirm");
+      await expectGameCue(guest.page, "notice", 0);
       await host.page.locator('button[data-answer="yes"]').click();
+      await Promise.all([host.page, guest.page].map(resetFeedbackTrace));
       await clickAndWaitPost(host.page, 'button[data-action="answer-pending"]');
+      await expectGameCue(host.page, "draw");
+      await expectGameCue(host.page, "reveal");
+      await expectGameCue(guest.page, "confirm");
+      await expectGameCue(guest.page, "draw", 0);
       await host.page.locator('button[data-action="choose-draw"]').first().click();
       await clickAndWaitPost(host.page, 'button[data-action="confirm-draw"]');
+      await expectGameCue(host.page, "card");
 
       const retry = await guest.context.request.post(`${origin}/api/rulebooks`, { data: originalAsk });
       assert.equal(retry.status(), 200);
@@ -198,9 +212,13 @@ try {
       assert.equal(hostRoom.deck.hiderHandCount, 1);
       assert.equal(hostRoom.deck.activeDraw, null);
       assert.equal(hostRoom.deck.queuedBatchCount, 0);
+      await refreshSeekRoom(host.page);
+      await expectGameCue(host.page, "draw");
+      await expectGameCue(host.page, "card");
 
       await guest.page.reload();
       await guest.page.locator('[data-panel="history"]').click();
+      await expectGameCue(guest.page, "confirm", 0);
       await guest.page.getByRole("heading", { name: "Riwayat petunjuk" }).waitFor();
       const history = guest.page.getByRole("listitem").filter({ hasText: "Radar 500 m" });
       await history.getByText("Ya, di dalam radar", { exact: true }).waitFor();
@@ -223,9 +241,30 @@ try {
       await host.page.getByRole("button", { name: "Kode temuan", exact: true }).click();
       const code = (await host.page.locator('[data-testid="hider-found-code"]').textContent()).trim();
       await guestBoard.click();
+      await resetFeedbackTrace(guest.page);
+      const wrongCode = code === "0000" ? "0001" : "0000";
+      await guest.page.locator("#rb-found-input").fill(wrongCode);
+      await clickAndWaitPost(guest.page, 'button[data-action="submit-found-code"]');
+      await guest.page.getByText(/Kode temuan tidak cocok/).first().waitFor();
+      await expectGameCue(guest.page, "warn");
+      await expectGameCue(guest.page, "result", 0);
+      await guest.page.getByLabel("Menu permainan", { exact: true }).click();
+      const sound = guest.page.getByRole("button", { name: "Suara permainan", exact: true });
+      const vibration = guest.page.getByRole("button", { name: "Getaran", exact: true });
+      await sound.click();
+      assert.equal(await sound.getAttribute("aria-pressed"), "false");
+      await vibration.click();
+      assert.equal(await vibration.getAttribute("aria-pressed"), "true");
+      await guest.page.keyboard.press("Escape");
+      await Promise.all([host.page, guest.page].map(resetFeedbackTrace));
       await guest.page.locator("#rb-found-input").fill(code);
       await clickAndWaitPost(guest.page, 'button[data-action="submit-found-code"]');
+      await guest.page.locator('[data-action="regroup"]').waitFor();
+      const muted = await feedbackTrace(guest.page);
+      assert.deepEqual(muted.audio, []);
+      assert.ok(muted.vibration.includes(24));
       await refreshSeekRoom(host.page);
+      await expectGameCue(host.page, "result");
       for (const page of [host.page, guest.page]) {
         await clickAndWaitPost(page, 'button[data-action="regroup"]');
       }

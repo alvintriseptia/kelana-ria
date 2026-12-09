@@ -23,6 +23,7 @@ export function CardInfo({ title, description, rules }: {
         ref={triggerRef}
         type="button"
         class="sg-quiet card-info-button"
+        data-game-card-inspect
         aria-label={`Info ${title}`}
         aria-haspopup="dialog"
         onClick={() => dialogRef.current?.showModal()}

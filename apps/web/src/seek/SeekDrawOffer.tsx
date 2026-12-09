@@ -33,7 +33,7 @@ export function SeekDrawOffer({
         data-count={activeDraw.cards.length}
       >
         {activeDraw.cards.map((card, index) => (
-          <RewardDrawCard key={card.instanceId} index={index} deal={deal}
+          <RewardDrawCard key={card.instanceId} index={index} deal={deal} revealId={card.instanceId}
             selected={keepIds.has(card.instanceId)} sourcePanel="hand">
             <SeekRewardCard card={card} action="choose-draw" selected={keepIds.has(card.instanceId)} disabled={busy}
               onClick={() => onToggleKeep(card.instanceId)} />
