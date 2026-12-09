@@ -12,7 +12,9 @@ import type {
   RulebookPlayMode,
 } from "@kelana-ria/contracts";
 import { batch, useSignal } from "@preact/signals";
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { createGameFeedback, GameFeedbackContext, type GameCue } from "./game-feedback";
+import { activityCue, legacyClaimStateCues } from "./room-feedback";
 import { clearActiveRoom, saveActiveRoom } from "./active-room-storage";
 import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "./board-map";
@@ -106,6 +108,9 @@ function ClaimPlayApp({
   onBack: (fieldExit?: FieldExit) => void;
   lifetime: AbortController;
 }) {
+  const feedback = useContext(GameFeedbackContext);
+  const activityCues = useRef(new Set<GameCue>());
+  const previousFeedback = useRef<ClaimRoomPayload | undefined>(undefined);
   const initialRoomCode = (new URLSearchParams(location.search).get("room") ?? "").trim();
 
   const ownedPackIdsSig = useSignal<string[]>([]);
@@ -132,6 +137,10 @@ function ClaimPlayApp({
   const demoLocationSig = useSignal(false);
   const qaLocationIdSig = useSignal("");
   const mapFailedSig = useSignal(false);
+  const mapFailedForFeedback = mapFailedSig.value;
+  useEffect(() => {
+    if (mapFailedForFeedback) feedback?.play("warn");
+  }, [mapFailedForFeedback, feedback]);
   const panelSig = useSignal<ClaimPanel>("challenge");
   const foldedSig = useSignal(true);
   const selectedIdSig = useSignal("");
@@ -696,6 +705,7 @@ function ClaimPlayApp({
     });
     reportFieldDeviceError(liveSig.peek(), input, resolved.code, lifetime.signal);
     if (recoverRoom && resolved.uncertain) return resolved;
+    const cue = resolved.tone === "info" ? "notice" : "warn";
     batch(() => {
       if (resolved.staleTarget) {
         selectedIdSig.value = "";
@@ -706,7 +716,7 @@ function ClaimPlayApp({
       }
       if (resolved.placement === "toast") {
         inlineErrorSig.value = null;
-        toastRef.current?.show(resolved);
+        if (toastRef.current?.show(resolved)) feedback?.play(cue);
       } else {
         toastRef.current?.clear();
         const slot: ClaimInlineSlot =
@@ -721,6 +731,7 @@ function ClaimPlayApp({
               ? undefined
               : targetId,
         };
+        feedback?.play(cue);
       }
     });
     if (resolved.tone !== "info" && (inlineSlot === "landmark-checkin" || inlineSlot.startsWith("challenge-"))) {
@@ -1486,7 +1497,9 @@ function ClaimPlayApp({
         if (events.length) {
           pendingEffectsRef.current = [...pendingEffectsRef.current, ...events];
         }
+        for (const event of events) activityCues.current.add(activityCue[event.kind]);
       },
+      notice => activityCues.current.add(notice.id === "catch-up" ? "notice" : activityCue[notice.kind]),
     );
     activityUiRef.current = activityUi;
 
@@ -1541,6 +1554,7 @@ function ClaimPlayApp({
         };
       },
       onConnectionChange: (state) => {
+        if (state === "offline") feedback?.play("warn");
         connectionStateSig.value = state;
       },
     });
@@ -1653,6 +1667,13 @@ function ClaimPlayApp({
       lastProcessedActivityKeyRef.current = activityKey;
       activityUiRef.current?.update(live?.room, live?.activity, restoredRoomRef.current === live?.room);
     }
+    const before = previousFeedback.current;
+    previousFeedback.current = live ?? undefined;
+    if (live && before && restoredRoomRef.current !== live.room && before.room.code === live.room.code && before.room.seatId === live.room.seatId) {
+      for (const cue of legacyClaimStateCues(before, live)) activityCues.current.add(cue);
+    }
+    for (const cue of activityCues.current) feedback?.play(cue);
+    activityCues.current.clear();
     if (isActiveView && activityHostRef.current) {
       activityUiRef.current?.mount(activityHostRef.current);
     }
@@ -2574,8 +2595,11 @@ function ClaimPinFreshnessSync({
 
 export function mountRulebookClaimPlay(root: HTMLElement, onBack: (fieldExit?: FieldExit) => void): () => void {
   const lifetime = new AbortController();
+  const feedback = createGameFeedback(root, lifetime.signal);
   const unmount = mountPreact(root, () => (
-    <ClaimPlayApp root={root} onBack={onBack} lifetime={lifetime} />
+    <GameFeedbackContext.Provider value={feedback}>
+      <ClaimPlayApp root={root} onBack={onBack} lifetime={lifetime} />
+    </GameFeedbackContext.Provider>
   ));
   return () => {
     lifetime.abort();

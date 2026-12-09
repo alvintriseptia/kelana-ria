@@ -11,6 +11,7 @@ import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
 import { isSimulatedLocationAllowed, isStagingMatchFinishAllowed } from "../runtime-config";
 import { createGameFxController, GameFxOverlay } from "../game-fx-overlay";
+import { createGameFeedback, GameFeedbackContext } from "../game-feedback";
 import { animatePop, motionAllowed, motionEaseOut } from "../game-motion";
 import { closeLobbyDialog, openConfirmDialog } from "../lobby-ui";
 import { LobbyNextAction, PlayerLobby } from "../player-lobby";
@@ -19,6 +20,7 @@ import { fetchMapConfig } from "../map-config";
 import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
 import { createRoomEventBridge, type RoomConnectionState } from "../room-events";
 import { MapHost } from "../ui/MapHost";
+import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
 import { mountPreact } from "../ui/mount";
 import { RollingClock, RollingNumber } from "../ui/RollingNumber";
 import landmarkArt from "../assets/map-tokens/landmark.svg";
@@ -28,6 +30,7 @@ import { CurseStatus } from "./TabletopCurseCards";
 import { cardNames } from "./TabletopCardFace";
 import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
+import { claimBoardCues, claimLobbyCues } from "./claim-feedback";
 import { ClaimInviteLobby, JoinClaimTeam } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
 import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
@@ -95,6 +98,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const studioHref = `/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=${encodeURIComponent(packId)}&version=${version}&step=4`;
   const controller = new AbortController();
   const { signal: lifetime } = controller;
+  const feedback = createGameFeedback(root, lifetime);
   const auth = signal<AuthMeReply | null>(null);
   const room = signal<Room | null>(null);
   const invitation = signal<ClaimRoomInvitation | ClaimPlaytestInvitation | null>(null);
@@ -167,6 +171,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     onSync: () => sync(),
     onConnectionChange: state => {
       if (state !== "connected") recovering = true;
+      if (state === "offline") feedback.play("warn");
       connection.value = state;
     },
     heartbeatMs: 4000,
@@ -239,6 +244,13 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           revision = Math.max(revision, data.revision ?? 0);
         }
         const restored = recovering || !admitted;
+        const previous = room.peek();
+        if (!restored && previous) {
+          const cues = previous.board && board ? claimBoardCues(previous.board, board)
+            : board ? new Set(["result"] as const) : claimLobbyCues(previous.lobby, lobby);
+          for (const cue of cues) feedback.play(cue);
+          if (previous.sandbox && sandbox && previous.sandbox.paused !== sandbox.paused) feedback.play("notice");
+        }
         if (!admitted) error.value = "";
         admitted = true;
         recovering = false;
@@ -364,7 +376,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         markUncertain();
         return;
       }
-      if (!result.ok) report(tabletopError(result.data.error));
+      if (!result.ok) {
+        report(tabletopError(result.data.error));
+        if (result.data.error !== "wrong-answer") feedback.play("warn"); // The committed cooldown cues both teammates.
+      }
       if (result.ok && inviteMode && typeof fields.teamId === "string" &&
           (type === "join-claim-invite" || (type === "move-claim-invite-player" && fields.memberId === undefined))) {
         focusTeam.value = fields.teamId;
@@ -378,6 +393,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       if (!lifetime.aborted && epoch === accountEpoch) {
         if (cause instanceof LocationError) {
           report(cause.message);
+          feedback.play("warn");
           return false;
         }
         markUncertain();
@@ -534,6 +550,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     }
     const menu = <details class="tabletop-menu">
       <summary>Lainnya</summary>
+      <GameFeedbackSettings />
       <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
       {canFinishStagingMatch && <button type="button" class="secondary claim-staging-finish-btn" disabled={actionBusy}
         data-testid="claim-staging-finish-btn" onClick={confirmFinishStagingMatch}>Akhiri pertandingan (Staging)</button>}
@@ -615,7 +632,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
         }}>
           <summary aria-label="Menu permainan"><span aria-hidden="true">⋯</span></summary>
           <div class="player-lobby-menu-actions" onClickCapture={event => {
-            if (!(event.target instanceof HTMLButtonElement)) return;
+            if (!(event.target instanceof HTMLButtonElement) || event.target.hasAttribute("data-game-preference")) return;
             const menu = event.currentTarget.closest("details");
             if (!menu) return;
             menu.open = false;
@@ -627,11 +644,14 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             <button type="button" class="lobby-danger-btn" disabled={busy.value} onClick={leavePlayerLobby}>
               {isOrganizer ? "Tutup ruang" : current?.lobby.teamId ? "Keluar" : "Tutup"}
             </button>
+            <GameFeedbackSettings />
           </div>
         </details></>}>{body}</PlayerLobby> : body}
     </div>;
   }
-  const unmount = mountPreact(root, () => <TabletopRoom />);
+  const unmount = mountPreact(root, () => <GameFeedbackContext.Provider value={feedback}>
+    <TabletopRoom />
+  </GameFeedbackContext.Provider>);
   return () => {
     controller.abort();
     closeAuthModal();
@@ -801,6 +821,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   const playerQueue = playerLayout && !firstClaim;
   const [tab, setTab] = useState<"map" | "score" | "cards">("map");
   const [mapUnavailable, setMapUnavailable] = useState(false);
+  const feedback = useContext(GameFeedbackContext);
+  useEffect(() => {
+    if (mapUnavailable) feedback?.play("warn");
+  }, [mapUnavailable, feedback]);
   const [selection, select] = useState<{ id: string; trigger: HTMLElement | null; focusPlace: boolean }>();
   const [queueDetails, setQueueDetails] = useState<string>();
   const selected = selection?.id;

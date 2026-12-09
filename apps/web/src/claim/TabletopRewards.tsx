@@ -288,7 +288,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
         {visible && offer.cards.map((card, index) => {
           const selected = keep.includes(card.instanceId);
           const descriptionId = `tabletop-offered-${card.instanceId}`;
-          return <RewardDrawCard key={card.instanceId} index={index} deal={deal} selected={selected} sourcePanel="cards" source={source} skipOnIntent
+          return <RewardDrawCard key={card.instanceId} index={index} deal={deal} revealId={offer.id} selected={selected} sourcePanel="cards" source={source} skipOnIntent
             onPresented={() => presented.current?.add(offer.id)}>
             {publicMode && !team.isCaptain ? <div class="tabletop-card claim-player-offered-card">
               <TabletopCardFace type={card.cardType} />
@@ -330,7 +330,7 @@ export function TabletopRewards({ team, now, name, duration, enabled, visible, r
         const heading = card.cardType === "sacrifice-master" ? `${label} · Pembayaran Curse` : playable ? `Pilih ${label}` : label;
         const descriptionId = `tabletop-held-${card.instanceId}`;
         return <li key={card.instanceId} data-instance={card.instanceId}>
-          <button type="button" class="tabletop-card" data-instance={card.instanceId}
+          <button type="button" class="tabletop-card" data-instance={card.instanceId} data-game-card-inspect
             aria-pressed={playedId === card.instanceId} aria-label={`${playable ? "Pilih" : "Rincian"} ${label}`}
             aria-describedby={`${descriptionId}-kind ${descriptionId}`} disabled={team.isCaptain && !team.ended && !enabled}
             onClick={() => {

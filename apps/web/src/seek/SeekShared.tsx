@@ -1,6 +1,7 @@
 import type { HideSeekQuestionFamily, SeekCardInstance, SeekSandboxAction } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
 import { CardInfo } from "../card-info";
+import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
 import { seekCardRules } from "../card-rules";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { FieldFeedbackButton } from "../field-feedback-entry";
@@ -233,6 +234,7 @@ export function SeekRoomMenu({
         <span aria-hidden="true">⋯</span>
       </summary>
       <div class="sg-room-menu-actions">
+        <GameFeedbackSettings />
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
         {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={
           payload.publicBoard.pois.map(({ id, name }) => ({ kind: "landmark", id, label: name }))
