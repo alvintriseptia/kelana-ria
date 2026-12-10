@@ -42,7 +42,6 @@ ALLOW_SANDBOX_AUTH_OTP=1
 Verifikasi cepat setelah deploy: buka `GET /api/health` dan pastikan respons memuat:
 - `"runtimeMode": "staging"`
 - `"allowSimulatedLocation": true`
-- `"allowStagingMatchFinish": true`
 - `"studioAiMode": "live"` *(bila Cloudflare Workers AI diaktifkan; jangan hanya memeriksa `"aiMode"`, karena `"studioAiMode"` tetap `"template-fallback"` bila `KELANA_STAGING_STUDIO_AI_ENABLED=1` belum disetel)*
 
 > **Catatan demo Kelana AI:** Di Beranda Studio, klik **Buat game dengan AI**. Pastikan lencana mode menampilkan **`AI Langsung`** dan lencana kuota menampilkan sisa aksi harian (`Sisa X/Y AI hari ini`). Bila terjadi batas waktu atau kuota habis, lencana menampilkan alasan fallback yang spesifik (`Templat · AI Batas Waktu`, `Templat · Kuota AI Harian Habis`, atau `Mode Lokal · Panduan Privat` saat melampirkan panduan pribadi). Tanpa `KELANA_STAGING_OVERPASS_API_URL` non-publik, penemuan lokasi Flow 04 memakai titik cadangan lokal berlabel.
@@ -90,7 +89,7 @@ Siapkan 2–3 profil browser (mis. Chrome Normal + Incognito, atau Laptop + Pons
    - **Tim 2**: ketuk **Blok M Plaza & Akses MRT** → klik **Simulasikan tiba di sini** → jawab isian `MRT`; lalu ketuk **Koridor Melawai (Little Tokyo)** → **Simulasikan tiba di sini** → unggah foto bukti untuk memamerkan tantangan foto D17.
    - *(Opsional)* Gunakan kartu taktis dari tab **Kartu** (mis. Curse / Espionage / Shield) atau **Token Kunci Permanen** di landmark yang dikuasai.
 5. Saat siap berpindah ke hasil akhir tanpa menunggu jam habis:
-   - Di **Browser B (Penyelenggara)**, buka menu **Lainnya** di pojok kanan atas → klik **Akhiri pertandingan (Staging)** → konfirmasi.
+   - Di **Browser B (Penyelenggara)**, buka menu **Lainnya** di pojok kanan atas → klik **Akhiri Pertandingan** → konfirmasi.
 
 ### Tahap 4 — Post-Game
 1. Kedua browser otomatis beralih ke layar **Hasil Akhir**:

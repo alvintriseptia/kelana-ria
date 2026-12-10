@@ -1,6 +1,6 @@
-import type { ClaimTeamLobbyView, ClaimTeamRoster, ClaimTeamRules } from "@kelana-ria/contracts";
+import { isClaimTeamColor, type ClaimTeamColor, type ClaimTeamLobbyView, type ClaimTeamRoster, type ClaimTeamRules } from "@kelana-ria/contracts";
 
-type LobbyTeam = ClaimTeamRoster & { ready: boolean; captainRevision: number };
+type LobbyTeam = ClaimTeamRoster & { ready: boolean; captainRevision: number; color?: ClaimTeamColor };
 export type ClaimTeamLobbyState = LobbyTeam[];
 
 export function createClaimTeamLobby(
@@ -20,6 +20,7 @@ export function createClaimTeamLobby(
     const team: LobbyTeam = {
       teamId: item.teamId, memberIds: [...item.memberIds], captainId: item.captainId,
       ready: state?.ready ?? false, captainRevision: state?.captainRevision ?? 0,
+      ...(state?.color && { color: state.color }),
     };
     teams.set(team.teamId, team);
     for (const member of team.memberIds) {
@@ -35,7 +36,9 @@ export function createClaimTeamLobby(
       packId, version, isOrganizer: organizer,
       teamId: team?.teamId ?? null,
       isCaptain: team?.captainId === actor,
-      teams: [...teams.values()].map(({ teamId, memberIds, ready }) => ({ teamId, memberCount: memberIds.length, ready })),
+      teams: [...teams.values()].map(({ teamId, memberIds, ready, color }) => ({
+        teamId, memberCount: memberIds.length, ready, ...(color && { color }),
+      })),
       roster: [...teams.values()].filter(candidate => organizer || candidate === team)
         .map(({ teamId, memberIds, captainId }) => ({ teamId, memberIds: [...memberIds], captainId })),
     };
@@ -46,6 +49,13 @@ export function createClaimTeamLobby(
     if (!team || team.captainId !== actor) return "captain-only";
     if (typeof ready !== "boolean") return "invalid-ready";
     team.ready = ready;
+  }
+
+  function setColor(actor: string, color: unknown) {
+    const team = members.get(actor);
+    if (!team || team.captainId !== actor) return "captain-only";
+    if (!isClaimTeamColor(color)) return "invalid-team-color";
+    team.color = color;
   }
 
   function transfer(actor: string, organizer: boolean, teamId: unknown, memberId: unknown) {
@@ -76,7 +86,7 @@ export function createClaimTeamLobby(
   }
 
   return {
-    view, setReady, transfer, memberAuthority, beforeCaptainTransfer,
+    view, setReady, setColor, transfer, memberAuthority, beforeCaptainTransfer,
     teamIds: [...teams.keys()],
     allReady: () => [...teams.values()].every(team => team.ready),
     snapshot: (): ClaimTeamLobbyState => structuredClone([...teams.values()]),

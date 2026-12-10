@@ -50,11 +50,13 @@ export function CurseStatus({ curse, now, duration, name }: {
       <div class="kr-cond-bar">
         {active && <span class="kr-cond-chip" data-augmented-ui="tr-clip bl-clip border inlay">ϟ {curseCardNames[active.cardType]}</span>}
         {safe && <span class="kr-cond-chip kr-cond-chip--safe" data-augmented-ui="tr-clip bl-clip border inlay">⬟ Safe Passage</span>}
-        {immunity && <span class="kr-cond-chip kr-cond-chip--immunity" data-augmented-ui="tr-clip bl-clip border inlay">⬟ Kebal Curse</span>}
+        {immunity && <span class="kr-cond-chip kr-cond-chip--immunity" data-augmented-ui="tr-clip bl-clip border inlay"
+          role="img" aria-label="Kebal Curse" title={`Kebal Curse · ${duration(immunity - now)} tersisa`}>
+          <span aria-hidden="true">⬟</span>
+        </span>}
       </div>
       {active && <p>{curseCardNames[active.cardType]} · {restriction} · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
       {safe && <p>Safe Passage · Terlindung dari Curse · <span aria-live="off">{duration(safe - now)}</span> tersisa.</p>}
-      {immunity && <p>Kebal terhadap Curse baru · <span aria-live="off">{duration(immunity - now)}</span> tersisa.</p>}
     </section>}
   </div>;
 }

@@ -9,7 +9,7 @@ import type {
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
-import { isSimulatedLocationAllowed, isStagingMatchFinishAllowed } from "../runtime-config";
+import { isSimulatedLocationAllowed } from "../runtime-config";
 import { createGameFxController, GameFxOverlay } from "../game-fx-overlay";
 import { createGameFeedback, GameFeedbackContext } from "../game-feedback";
 import { animatePop, motionAllowed, motionEaseOut } from "../game-motion";
@@ -21,6 +21,7 @@ import { RoomRecoveryStatus } from "../ui/RoomRecoveryStatus";
 import { createRoomEventBridge, type RoomConnectionState } from "../room-events";
 import { MapHost } from "../ui/MapHost";
 import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
+import { DirectionsLink } from "../ui/LocationWidgets";
 import { mountPreact } from "../ui/mount";
 import { RollingClock, RollingNumber } from "../ui/RollingNumber";
 import landmarkArt from "../assets/map-tokens/landmark.svg";
@@ -31,12 +32,12 @@ import { cardNames } from "./TabletopCardFace";
 import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
 import { claimBoardCues, claimLobbyCues } from "./claim-feedback";
-import { ClaimInviteLobby, JoinClaimTeam } from "./ClaimInviteLobby";
+import { ClaimInviteLobby, ClaimTeamColorPicker, JoinClaimTeam, lobbyTeamColor } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
 import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
 import { ClaimPostGame, ClaimStandings } from "./ClaimPostGame";
 import {
-  ClaimChallengeAttempt, ClaimChallengeBrief, ClaimChallengeResult, ClaimChallengeScreen,
+  ClaimChallengeAttempt, ClaimChallengeBrief, ClaimChallengeInstructions, ClaimChallengeResult, ClaimChallengeScreen,
   type ChallengeOwnershipState, type ChallengeSubmission, type ChallengeSubmissionStatus,
 } from "./ClaimChallengeScreen";
 import "./claim-tabletop.css";
@@ -117,17 +118,11 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
   const connection = signal<RoomConnectionState>(navigator.onLine ? "connected" : "offline");
   const notice = signal("");
   const simulatedLocationAllowed = signal(false);
-  const stagingFinishAllowed = signal(false);
   const simulatedLocationId = signal<string>("device");
   if (fieldMode) {
     void isSimulatedLocationAllowed(lifetime).then(allowed => {
       if (!lifetime.aborted) simulatedLocationAllowed.value = allowed;
     });
-    if (publicMode) {
-      void isStagingMatchFinishAllowed(lifetime).then(allowed => {
-        if (!lifetime.aborted) stagingFinishAllowed.value = allowed;
-      });
-    }
   }
 
   async function resolveFieldFix() {
@@ -147,6 +142,14 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       }
     }
     return getLocation();
+  }
+
+  async function shareCaptainPosition(signal: AbortSignal, stop = false) {
+    const session = AbortSignal.any([signal, lifetime]);
+    const fix = stop ? null : await resolveFieldFix();
+    if (session.aborted) return;
+    const reply = await sendTabletop(key, "share-claim-captain-position", { fix }, session);
+    if (!reply.ok) throw new Error(tabletopError(reply.data.error));
   }
   let uncertain: {
     type: string;
@@ -238,8 +241,9 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
           const map = fieldMode ? data.field?.map : data.tabletop?.map;
           if (!map) throw new Error("Missing Claim room map");
           const movement = data.tabletop?.movement ?? null;
-          board = data.scope === "team" ? { scope: data.scope, match: data.match, map, movement }
-            : { scope: data.scope, match: data.match, map, movement };
+          const captainPositions = data.captainPositions ?? [];
+          board = data.scope === "team" ? { scope: data.scope, match: data.match, map, movement, captainPositions }
+            : { scope: data.scope, match: data.match, map, movement, captainPositions };
           sandbox = data.sandbox;
           revision = Math.max(revision, data.revision ?? 0);
         }
@@ -534,12 +538,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       ? `Claim the City · ${playerTeam ? teamNames.get(playerTeam.teamId) ?? teamName(playerTeam.teamId) : "Pengamat"}${playtestContext}${modeLabel && sandboxMode ? ` · ${current.info.speed}×` : ""}`
       : fieldMode ? "Claim the City · GPS kapten"
       : `Claim the City · Uji privat virtual${current ? ` · ${current.info.speed}×` : ""}`;
-    const canFinishStagingMatch = Boolean(
-      publicMode && isOrganizer && stagingFinishAllowed.value && current?.board && !current.board.match.ended,
-    );
-    function confirmFinishStagingMatch() {
+    const canFinishMatch = Boolean(isOrganizer && current?.board && !current.board.match.ended);
+    function confirmFinishMatch() {
       openConfirmDialog({
-        title: "Akhiri pertandingan sekarang (Staging)?",
+        title: "Akhiri pertandingan sekarang?",
         body: "Skor saat ini akan langsung dikunci, tantangan aktif ditutup, dan semua tim berpindah ke layar Hasil Akhir.",
         confirmLabel: "Akhiri pertandingan",
         danger: true,
@@ -550,10 +552,10 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     }
     const menu = <details class="tabletop-menu">
       <summary>Lainnya</summary>
-      <GameFeedbackSettings />
+      <GameFeedbackSettings icons />
       <button type="button" class="secondary" disabled={busy.value} onClick={() => void sync()}>Perbarui ruang</button>
-      {canFinishStagingMatch && <button type="button" class="secondary claim-staging-finish-btn" disabled={actionBusy}
-        data-testid="claim-staging-finish-btn" onClick={confirmFinishStagingMatch}>Akhiri pertandingan (Staging)</button>}
+      {canFinishMatch && <button type="button" class="secondary claim-finish-btn" disabled={actionBusy}
+        onClick={confirmFinishMatch}>Akhiri Pertandingan</button>}
       <button type="button" class="secondary" onClick={onExit}>Keluar</button>
     </details>;
     const body = <>
@@ -597,6 +599,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync}
             returnToStudio={modeLabel && isOrganizer ? studioHref : undefined} onExit={onExit}
             verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
+            shareCaptainPosition={shareCaptainPosition}
             fieldError={fieldError.value} queueError={queueError.value} cardError={cardError.value}
             recoveryNotice={notice.value} retryConnection={() => bridge.retry()}
             simulatedLocationAllowed={fieldMode && simulatedLocationAllowed.value}
@@ -644,7 +647,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
             <button type="button" class="lobby-danger-btn" disabled={busy.value} onClick={leavePlayerLobby}>
               {isOrganizer ? "Tutup ruang" : current?.lobby.teamId ? "Keluar" : "Tutup"}
             </button>
-            <GameFeedbackSettings />
+            <GameFeedbackSettings icons />
           </div>
         </details></>}>{body}</PlayerLobby> : body}
     </div>;
@@ -690,6 +693,7 @@ function Lobby({ room, act, busy, publicMode, startPending, startError }: {
       </li>)}
     </ul>
     {team && <p>{teamName(team.teamId)} · {lobby.isCaptain ? "Kapten" : "Anggota · hanya lihat"}</p>}
+    {team && lobby.isCaptain && <ClaimTeamColorPicker color={lobbyTeamColor(team, lobby.teams.indexOf(team))} busy={busy} act={act} />}
     {lobby.roster.length > 0 && <details class="tabletop-menu">
       <summary>Susunan tim</summary>
       {lobby.roster.map(item => <div key={item.teamId}>
@@ -784,7 +788,7 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
   return teams.length > 0 ? `Tantangan aktif · ${teams.join(", ")}` : "";
 }
 
-function Board({ room, board, act, connection, busy, cardBusy, events, audit, playerLayout, modeLabel, verifyAttempt, refreshTeam,
+function Board({ room, board, act, connection, busy, cardBusy, events, audit, playerLayout, modeLabel, verifyAttempt, refreshTeam, shareCaptainPosition,
   title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit, returnToStudio,
   renewQueuePresence, fieldError, queueError, cardError, recoveryNotice, retryConnection,
   simulatedLocationAllowed, simulatedLocationId, onSimulatedLocationChange }: {
@@ -801,6 +805,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   returnToStudio?: string;
   verifyAttempt: (id: string) => Promise<boolean>;
   refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
+  shareCaptainPosition: (signal: AbortSignal, stop?: boolean) => Promise<void>;
   renewQueuePresence: QueuePresenceCheck;
   fieldError?: FieldFeedback;
   queueError?: { rightId: string; message: string };
@@ -1089,6 +1094,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
         <FieldAnswers key={current.id} attempt={current} busy={busy} expired={expired} notice={team.photoEvidenceNotice}
           submit={(responses, actionId) => action("submit", { attemptId: current.id, actionId, responses })} />
       </div>}
+      {fieldMode && !canPlay && <ClaimChallengeInstructions steps={current.steps} />}
       {canPlay && (confirming ? <div class="tabletop-confirm">
         <p ref={placeConfirmation} tabIndex={-1}>Jika dihentikan, tim harus menunggu 20 menit waktu permainan sebelum mencoba lagi di sini.</p>
         <div class="tabletop-actions">
@@ -1129,9 +1135,11 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
 
   const ownership = point ? ownershipLabel(point, teamName, playerBoard && firstClaim) +
     (point.ownership.status === "protected" ? ` · ${duration(point.ownership.protectedUntil - now)} perlindungan tersisa` : "") : "";
+  const directions = fieldMode && placeInfo && <DirectionsLink coord={placeInfo} testId="claim-landmark-directions-link" />;
   const placeAccess = <>
     {placeInfo?.publicHours && <p>Jam buka · {placeInfo.publicHours}</p>}
     {placeInfo?.accessNotes && <p>{placeInfo.accessNotes}</p>}
+    {directions}
   </>;
   const rewardPreview = teamPoint?.eligibility === "available" && teamPoint.effortMinutes !== undefined &&
     (teamPoint.rewardPreview
@@ -1149,7 +1157,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     : eligibility === "pending-claim-right" && queue
       ? "Selesaikan atau tinggalkan antrean sebelum memulai tantangan baru."
       : eligibility ? eligibilityCopy[eligibility] : "Lihat status landmark dan tentukan tujuan berikutnya.";
-  const cooldown = teamPoint?.cooldown;
+  const cooldown = teamPoint?.cooldown && teamPoint.cooldown.until > now ? teamPoint.cooldown : undefined;
   const cooldownText = cooldown ? `Percobaan berikutnya dalam ${duration(cooldown.until - now)}.` : undefined;
   const cancellation = team?.lastAttemptCancellation?.landmarkId === selected ? team?.lastAttemptCancellation : undefined;
   const placeError = fieldError?.landmarkId === selected ? fieldError?.message : undefined;
@@ -1298,6 +1306,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
         } : undefined}>
         <p>{ownership}</p>
         {discovery?.learningExplanation && <p>{discovery.learningExplanation}</p>}
+        {directions}
         {placeError && <p class="claim-challenge-alert" role="alert">{placeError}</p>}
         {lockControls}
         {recoveryPanel}
@@ -1427,8 +1436,9 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     {challengeScreen}
     <section ref={mapView} class={playerBoard ? "claim-player-map-view" : undefined} data-map-failed={mapUnavailable || undefined}
       hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
+      {fieldMode && canPlay && <ClaimCaptainLocation connected={connection === "connected"} share={shareCaptainPosition} />}
       <div class={`tabletop-map-layout${point && !playerBoard ? " tabletop-map-layout--selected" : ""}`}>
-        <TabletopMapView board={board} selected={selected}
+        <TabletopMapView board={board} teams={room.lobby.teams} now={now} selected={selected}
           select={id => openPlace(id, true, mapView.current?.querySelector<HTMLElement>(`button[data-map-point="${CSS.escape(id)}"]`) ?? undefined)}
           fieldMode={fieldMode} playerBoard={playerBoard} hideStart={fieldMode && Boolean(room.info.briefing)}
           unavailable={mapUnavailable} onUnavailableChange={setMapUnavailable} />
@@ -1438,14 +1448,16 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       {(!playerBoard || mapUnavailable) && <div class="tabletop-landmarks" aria-label="Daftar landmark">
         {match.landmarks.map(landmark => {
           const activity = challengeActivityLabel(match.activeChallenges, landmark.id, teamName);
-          const detail = playerBoard ? team?.landmarks.find(place => place.id === landmark.id) : undefined;
+          const detail = team?.landmarks.find(place => place.id === landmark.id);
           const district = board.map.landmarks.find(place => place.id === landmark.id)?.district;
           return <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
             data-ownership={landmark.ownership.status}
             onClick={event => openPlace(landmark.id, true, event.currentTarget)}>
             <strong>{landmark.name}</strong><span>{ownershipLabel(landmark, teamName, playerBoard && firstClaim)}</span>
-            {detail?.eligibility === "available" && <span>Tersedia{detail.challengeTimeLimitMs !== undefined
+            {playerBoard && detail?.eligibility === "available" && <span>Tersedia{detail.challengeTimeLimitMs !== undefined
               && ` · Tantangan ${duration(detail.challengeTimeLimitMs)}`}</span>}
+            {detail?.cooldown?.reason === "wrong-answer" && detail.cooldown.until > now &&
+              <span>Jeda percobaan · {duration(detail.cooldown.until - now)}</span>}
             {district && <span>Kecamatan {district}</span>}
             {team?.curse.active?.cardType === "detour" && team.curse.active.landmarkId === landmark.id &&
               <span>Detour · Tantangan diblokir</span>}
@@ -1623,7 +1635,8 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
   }, [leaveId]);
   const discovery = discoveries.at(-1);
   const shownDiscovery = discoveryOpen || (playerQueue && discovery?.ownership === "conditional-right") ? undefined : discovery;
-  const cooldown = team.landmarks.filter(place => place.cooldown).sort((a, b) => (b.cooldown?.until ?? 0) - (a.cooldown?.until ?? 0))[0];
+  const cooldown = team.landmarks.filter(place => (place.cooldown?.until ?? 0) > now)
+    .sort((a, b) => (b.cooldown?.until ?? 0) - (a.cooldown?.until ?? 0))[0];
   const claimPoint = claimRight && team.landmarks.find(landmark => landmark.id === claimRight.landmarkId);
   const hasStatus = travel || attempt || claimRight || shownDiscovery || cooldown || lastAttemptCancellation || lastClaimRightOutcome ||
     busy || progress || team.undercoverUntil || team.decoy || team.stakeout || team.stakeoutSignal ||
@@ -1678,14 +1691,13 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
       {claimRight.status === "queued" && <button type="button" class="secondary" onClick={() => onOpen(claimRight.landmarkId)}>Lihat landmark antrean</button>}
     </>}
     <div role="status">
-      {shownDiscovery && <p>Penemuan terakhir · {name(shownDiscovery.landmarkId)} · {shownDiscovery.ownership === "acquired" ? "Klaim diperoleh" : "Hak klaim bersyarat"}.
-        Lihat hadiah tim di Kartu.</p>}
       {cooldown && <p>{name(cooldown.id)} · {fieldMode || cooldown.cooldown?.reason === "wrong-answer"
         ? `${challengeFailure(cooldown.cooldown?.reason, fieldMode)}.` : "Percobaan ditutup."} Jeda sebelum mencoba kembali.</p>}
       {lastAttemptCancellation && <p>{name(lastAttemptCancellation.landmarkId)} · {reasons[lastAttemptCancellation.reason]}.</p>}
       {lastClaimRightOutcome && <p>{name(lastClaimRightOutcome.landmarkId)} · {reasons[lastClaimRightOutcome.reason]}.</p>}
     </div>
-    {shownDiscovery && <button type="button" class="secondary" onClick={() => onOpen(shownDiscovery.landmarkId)}>Lihat penemuan terakhir</button>}
+    {shownDiscovery && <button type="button" class="secondary" title={name(shownDiscovery.landmarkId)}
+      onClick={() => onOpen(shownDiscovery.landmarkId)}>Lihat penemuan terakhir</button>}
     {busy && <p role="status">Menunggu konfirmasi ruang…</p>}
     {progress && <p class="tabletop-card-feedback tabletop-score-feedback" role="status">{progress}</p>}
     {team.undercoverUntil !== null && team.undercoverUntil > now && <p role="status">
@@ -1704,17 +1716,62 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
   </aside>;
 }
 
-function TabletopMapView({ board, selected, select, fieldMode, hideStart, playerBoard, unavailable, onUnavailableChange }: {
-  board: TabletopMatch; selected?: string; select: (id: string) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
+function ClaimCaptainLocation({ connected, share }: {
+  connected: boolean;
+  share: (signal: AbortSignal, stop?: boolean) => Promise<void>;
+}) {
+  const [sharing, setSharing] = useState(false);
+  const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (!sharing || !connected) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    async function publish() {
+      if (!document.hidden) {
+        try {
+          await share(controller.signal);
+          if (!controller.signal.aborted) setMessage("Posisi terlihat oleh pemain di ruang ini.");
+        } catch (error) {
+          if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Posisi belum bisa dibagikan.");
+        }
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(publish, 6_000);
+    }
+    void publish();
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [sharing, connected, share]);
+
+  return <div class="claim-captain-location">
+    <button type="button" class="secondary" aria-pressed={sharing} disabled={!sharing && !connected}
+      aria-description="Posisi terlihat oleh pemain di ruang ini saat dibagikan."
+      onClick={() => {
+        setSharing(!sharing);
+        setMessage(sharing ? "" : "Mencari posisi GPS…");
+        if (sharing) void share(AbortSignal.timeout(8_000), true).catch(() => {});
+      }}>Bagikan posisi kapten</button>
+    <span role="status">{sharing && (connected ? message : "Berbagi posisi dijeda saat offline.")}</span>
+  </div>;
+}
+
+function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, unavailable, onUnavailableChange }: {
+  board: TabletopMatch; teams: ClaimTeamLobbyView["teams"]; now: number;
+  selected?: string; select: (id: string) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
   unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
 }) {
   const teamName = useContext(ClaimTeamNames);
   const handle = useRef<BoardMapHandle | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
-  const { map, match, movement } = board;
-  const owner = board.scope === "team" ? board.match.teamId : null;
-  const curse = board.scope === "team" ? board.match.curse.active : null;
+  const { map, match, captainPositions } = board;
+  const teamColors = new Map(teams.map((team, index) => [team.teamId, lobbyTeamColor(team, index)]));
+  const teamView = board.scope === "team" ? board.match : undefined;
+  const curse = teamView?.curse.active;
   const detourLandmarkId = curse?.cardType === "detour" ? curse.landmarkId : undefined;
+  const cooldowns = new Set(teamView?.landmarks.filter(point =>
+    point.cooldown?.reason === "wrong-answer" && point.cooldown.until > now).map(point => point.id));
+  const cooldownKey = JSON.stringify([...cooldowns]);
   const options: BoardMapUpdateOptions = {
     start: { ...map.start, name: "Titik awal", id: "start", x: 0, y: 0 },
     startSelectable: false,
@@ -1723,30 +1780,48 @@ function TabletopMapView({ board, selected, select, fieldMode, hideStart, player
     selectedId: selected,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
-      const label = [
-        ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } }, teamName, playerBoard && match.ownershipPolicy === "first-claim"),
+      const teamColor = ownership && "ownerTeamId" in ownership ? teamColors.get(ownership.ownerTeamId) : undefined;
+      const cooldown = cooldowns.has(point.id);
+      const indicators = [
         point.district ? `Kecamatan ${point.district}` : "",
         point.id === detourLandmarkId ? "Detour" : "",
+        cooldown ? "Jeda percobaan" : "",
         challengeActivityLabel(match.activeChallenges, point.id, teamName),
-      ].filter(Boolean).join(" · ");
+      ].filter(Boolean);
+      const label = [
+        ownershipLabel({ ownership: ownership ?? { status: "unclaimed" } }, teamName, playerBoard && match.ownershipPolicy === "first-claim"),
+        ...indicators,
+      ].join(" · ");
       return {
         ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
         label,
+        markerText: ownership && ownership.status !== "unclaimed" ? [point.name, ...indicators].join(" · ") : undefined,
+        colors: teamColor ? { foreground: teamColor, background: "#fffdf5" } : undefined,
+        dataAttrs: {
+          ...(teamColor && { "data-claim-team-owned": "true" }),
+          ...(cooldown && { "data-claim-cooldown": "true" }),
+          ...(ownership?.status === "protected" && { "data-protected": "true" }),
+        },
         statusTag: playerBoard && match.ownershipPolicy === "first-claim" && ownership?.status === "claimed" ? "locked"
           : ownership?.status === "protected" ? "shielded" : ownership?.status,
-        ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === owner ? "mine" : "rival") : undefined,
+        ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === teamView?.teamId ? "mine" : "rival") : undefined,
       };
     }),
-    labels: movement ? [{
-      ...movement.position, name: "Posisi virtual tim", label: "Posisi virtual tim",
-      id: "virtual-team-position", x: 0, y: 0, markerKind: "station", selectable: false,
-    }] : [],
+    labels: captainPositions.map(position => {
+      const name = `Kapten · ${teamName(position.teamId)}`;
+      const color = teamColors.get(position.teamId);
+      return {
+        ...position, name, markerText: name, id: `captain-${position.teamId}`,
+        x: 0, y: 0, markerKind: "rival", selectable: false,
+        colors: color ? { foreground: color, background: "#fffdf5" } : undefined,
+      };
+    }),
     onSelect: select,
     onError: () => onUnavailableChange(true),
   };
   const currentOptions = useRef(options);
   currentOptions.current = options;
-  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected]);
+  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected, teams, cooldownKey]);
   const mapNode = <MapHost key={mapVersion} className="tabletop-map" ariaLabel={fieldMode ? "Peta landmark" : "Peta virtual landmark"} testId="tabletop-map" hidden={unavailable}
     onMount={container => {
       const controller = new AbortController();
@@ -1766,6 +1841,7 @@ function TabletopMapView({ board, selected, select, fieldMode, hideStart, player
       <li data-state="protected">Dilindungi</li>
       <li data-state="locked">Dikunci</li>
     </>}
+    {cooldowns.size > 0 && <li data-state="cooldown">Jeda percobaan</li>}
   </ul>;
   return <>
     {playerBoard ? <div class="claim-player-map-stage" hidden={unavailable}>{mapNode}{legendNode}</div> : mapNode}

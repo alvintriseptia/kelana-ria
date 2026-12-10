@@ -115,7 +115,7 @@ try {
   await dialog.getByRole("heading", exact("Penemuan terkonfirmasi")).waitFor();
 
   await open("member", /Taman Literasi/);
-  await dialog.getByText(/Kapten mengerjakan/).waitFor();
+  await dialog.getByRole("list", { name: "Langkah tantangan" }).waitFor();
   assert.equal(await dialog.locator("input").count(), 0);
   assert.equal(await button("Periksa posisi").count(), 0);
 

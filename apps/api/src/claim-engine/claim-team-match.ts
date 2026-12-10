@@ -1376,6 +1376,8 @@ export function createClaimTeamMatch({
 
   return {
     sandboxTargets, forceSandboxOutcome, sandboxTravelBlocked, grantSandboxCard: tacticalDeck.grantFromDrawPile,
+    captainPositionVisible: (teamId: string, viewerTeamId?: string) =>
+      !viewerTeamId || viewerTeamId === teamId || !teams.get(teamId)?.undercover,
     view, start, submit, abandon, presence, decideClaimRight, claimRightPresence, claimRightConnectionLost,
     permanentLock, activateShield, activateCurseCard, activateEspionageCard, activateExtraDraw, activateSecondChance, activateRecycle, activateFilteringCard, resolveReward, prepareSubmission, commitSubmission, snapshotState, overview, recover, disconnect, endEarly,
     tactical: {

@@ -18,6 +18,17 @@ import "../ui/game-frames.css";
 import "./claim-challenge-screen.css";
 
 type Step = NonNullable<ClaimTeamChallengeView["attempt"]>["steps"][number];
+
+export function ClaimChallengeInstructions({ steps }: { steps: Step[] }) {
+  return <ol class="claim-challenge-instructions" aria-label="Langkah tantangan">
+    {steps.map((step, index) => <li key={index}>
+      <strong>{step.prompt}</strong>
+      {step.primitive === "observation_mcq" && <ul>
+        {step.choices.map(choice => <li key={choice.id}>{choice.label}</li>)}
+      </ul>}
+    </li>)}
+  </ol>;
+}
 type Draft = string | PreparedPhoto | undefined;
 export type ChallengeSubmission = { actionId: string; responses: ClaimTeamChallengeResponse[] };
 export type ChallengeSubmissionStatus = "idle" | "sending" | "received" | "unconfirmed" | "checking" | "retry";
@@ -374,7 +385,10 @@ export function ClaimChallengeAttempt({
               />
             )}
           </section>
-        ) : <p>Kapten mengerjakan dan mengirim jawaban untuk tim.</p>}
+        ) : <>
+          <ClaimChallengeInstructions steps={steps} />
+          <p>Kapten mengirim jawaban untuk tim.</p>
+        </>}
         {photoError && <p class="claim-challenge-alert" role="alert">{photoError}</p>}
         {error && <p class="claim-challenge-alert" role="alert">{error}</p>}
         {recovery && <p class="claim-challenge-recovery" role="status">{recovery}</p>}

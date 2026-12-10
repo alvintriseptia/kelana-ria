@@ -48,7 +48,6 @@ test("staging E2E demo flow: Blok M template -> admin publish -> buy -> 2x1 live
   assert.equal(health.status, 200);
   assert.equal(health.body.runtimeMode, "staging");
   assert.equal(health.body.allowSimulatedLocation, true);
-  assert.equal(health.body.allowStagingMatchFinish, true);
 
   async function signIn(email, displayName) {
     now += 16 * 60_000;
@@ -336,7 +335,7 @@ test("staging E2E demo flow: Blok M template -> admin publish -> buy -> 2x1 live
   assert.equal(writerFinal.body.dashboard.summary.paidOutIdr, 29750);
 });
 
-test("public runtime disables staging match finish and simulated location", async t => {
+test("public runtime disables simulated location and rejects unauthorized match finish", async t => {
   const origin = "https://play.example.test";
   const server = createSoloServer({
     databasePath: ":memory:",
@@ -353,7 +352,6 @@ test("public runtime disables staging match finish and simulated location", asyn
   const health = await sendRaw(`${url}/api/health`, { method: "GET", headers });
   assert.equal(health.status, 200);
   assert.equal(health.body.allowSimulatedLocation, false);
-  assert.equal(health.body.allowStagingMatchFinish, false);
 
   const finishAttempt = await sendRaw(`${url}/api/rulebooks`, {
     method: "POST",

@@ -584,7 +584,14 @@ export function rulebookHandler(
     }
     if (request.method === "GET" && path === "/api/rulebooks/recaps") {
       const member = resolveReadCred(request, response, now());
-      return json(response, 200, { recaps: member ? store.listRecaps(member) : [] });
+      const recaps = [
+        ...(member ? store.listRecaps(member) : []),
+        ...store.listCompletedClaimTeamMatches({
+          account: member?.startsWith("user:") ? member : undefined,
+          guest: credential(request, claimGuestCookie),
+        }),
+      ].sort((first, second) => second.completedAt - first.completedAt);
+      return json(response, 200, { recaps }, privateResponse);
     }
     const recapRoute = /^\/api\/rulebooks\/recaps\/((?:RC|RB)-[\dA-F]{6})$/.exec(path);
     if (request.method === "GET" && recapRoute) {
@@ -1436,10 +1443,11 @@ export function rulebookHandler(
         return json(response, result.ok ? 200 : result.status, result, privateResponse);
       }
       if (type === "create-claim-team-lobby" || type === "read-claim-team-lobby" ||
-          type === "set-claim-team-ready" || type === "set-claim-sandbox-speed" ||
+          type === "set-claim-team-ready" || type === "set-claim-team-color" || type === "set-claim-sandbox-speed" ||
           type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "finish-claim-team-match" || type === "read-claim-team-match" ||
-          type === "claim-team-match-action" || type === "claim-sandbox-control" || type === "read-claim-team-history" ||
+          type === "claim-team-match-action" || type === "share-claim-captain-position" ||
+          type === "claim-sandbox-control" || type === "read-claim-team-history" ||
           type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos" ||
           type === "read-claim-invite" || type === "join-claim-invite" || type === "save-claim-invite-team" ||
           type === "remove-claim-invite-team" || type === "move-claim-invite-player") {

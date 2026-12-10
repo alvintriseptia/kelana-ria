@@ -126,12 +126,14 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
       }
       await row.getByRole("button", { name: "Batal", exact: true }).click();
       await field.waitFor({ state: "detached" });
+      await pencil.and(page.locator(":focus")).waitFor();
 
       await disclosure.press("Enter");
       const fullName = sheet.getByRole("heading", { name, exact: true });
       await fullName.waitFor();
       assert.ok(await fullName.evaluate(node => node.scrollWidth <= node.clientWidth));
       assert.ok(await sheet.evaluate(node => node.scrollWidth <= node.clientWidth));
+      await sheet.getByLabel("Warna tim").waitFor();
       await sheet.getByLabel("Kapten baru", { exact: true }).waitFor();
       await sheet.getByLabel("Pemain", { exact: true }).waitFor();
       assert.equal(await sheet.getByLabel("Pindah ke", { exact: true }).count(), 1);

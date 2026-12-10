@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import type { ClaimTeamLobbyView, ClaimTeamRules } from "@kelana-ria/contracts";
+import { isClaimTeamColor, type ClaimTeamColor, type ClaimTeamLobbyView, type ClaimTeamRules } from "@kelana-ria/contracts";
 import type { ClaimTeamLobbyState } from "./claim-team-lobby.js";
 
 type Player = { id: string; name: string };
-type Team = { teamId: string; name: string; captainId: string | null; ready: boolean; players: Player[] };
+type Team = { teamId: string; name: string; captainId: string | null; ready: boolean; players: Player[]; color?: ClaimTeamColor };
 type Capacity = Pick<ClaimTeamRules, "maxTeams" | "maxTeamSize">;
 export type ClaimInviteLobby = {
   code: string;
@@ -51,7 +51,7 @@ export function inviteLobbyView(lobby: ClaimInviteLobby, key: Pick<ClaimTeamLobb
   const view = startedView ?? {
     packId: key.packId, version: key.version, isOrganizer: organizer, teamId: own?.teamId ?? null,
     isCaptain: own?.captainId === actor,
-    teams: lobby.teams.map(team => ({ ...summary(team), ready: team.ready })),
+    teams: lobby.teams.map(team => ({ ...summary(team), ready: team.ready, ...(team.color && { color: team.color }) })),
     roster: visible.flatMap(team => team.captainId ? [{
       teamId: team.teamId, captainId: team.captainId, memberIds: team.players.map(player => player.id),
     }] : []),
@@ -69,7 +69,7 @@ export function inviteMatchRoster(lobby: ClaimInviteLobby, rules: Minimums): Cla
     if (!team.ready || !team.captainId || team.players.length < rules.minTeamSize ||
         (lobby.capacity && team.players.length > lobby.capacity.maxTeamSize)) return;
     roster.push({ teamId: team.teamId, captainId: team.captainId, memberIds: team.players.map(player => player.id),
-      ready: true, captainRevision: 0 });
+      ready: true, captainRevision: 0, ...(team.color && { color: team.color }) });
   }
   return roster;
 }
@@ -145,6 +145,11 @@ export function editInviteLobby(lobby: ClaimInviteLobby, actor: string, organize
       }
       return;
     }
+    case "set-claim-team-color":
+      if (!own || own.captainId !== actor) return "captain-only";
+      if (!isClaimTeamColor(input.color)) return "invalid-team-color";
+      own.color = input.color;
+      return;
     case "set-claim-team-ready":
       if (!own || own.captainId !== actor) return "captain-only";
       if (typeof input.ready !== "boolean") return "invalid-ready";

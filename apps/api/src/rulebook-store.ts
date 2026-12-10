@@ -585,7 +585,6 @@ export function rulebookStore(
     productionPayments?: ProductionOrderPolicy;
     officialPacksDir?: string;
     publishBundledClaimEditions?: boolean;
-    allowStagingMatchFinish?: boolean;
     now?: () => number;
     hasAccount?: (id: string) => boolean;
     isOfficialManager?: (credential: string) => boolean;
@@ -1008,7 +1007,6 @@ export function rulebookStore(
     onTickFailure: options.onClaimTickFailure,
     onStorageError: options.onClaimStorageError,
     allowBundledRooms: options.publishBundledClaimEditions,
-    allowStagingMatchFinish: options.allowStagingMatchFinish,
     publicEdition: publicClaimEdition,
     accessDraft({ packId, version }, credential) {
       const record = getRecord(packId, version);
@@ -5108,6 +5106,7 @@ export function rulebookStore(
     listAllVersions: allRecords,
     listReviewVersions,
     listRecaps: (participant: string) => recaps.list(digest(participant)),
+    listCompletedClaimTeamMatches: claimTeamRooms.listCompletedMatches,
     readRecap: (matchId: string, participant: string) => recaps.get(matchId, digest(participant)),
     readRecapDetail: (matchId: string, participant: string) => recaps.getWithShare(matchId, digest(participant)),
     shareRecap: (matchId: string, participant: string, options: ShareRecapOptions, at: number) =>

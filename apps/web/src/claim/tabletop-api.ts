@@ -1,13 +1,13 @@
 import type {
   ClaimPlaytestInvitation, ClaimPlaytestReport, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTabletopMap, ClaimTabletopMovement,
-  ClaimTeamChallengeView, ClaimTeamHistoryEvent,
+  ClaimTeamCaptainPosition, ClaimTeamChallengeView, ClaimTeamHistoryEvent,
   ClaimTeamLobbyView, ClaimTeamMatchOverview, ClaimTeamRoomInfo, ClaimTeamRoomMode,
   ClaimTeamPhotoSummary,
 } from "@kelana-ria/contracts";
 import { fetchApiJson } from "../player-errors";
 
 export type TabletopKey = { packId: string; version: number; roomMode?: ClaimTeamRoomMode; publicRoom?: string; playtestRoom?: string };
-export type TabletopMatch = { map: ClaimTabletopMap; movement: ClaimTabletopMovement | null } & (
+export type TabletopMatch = { map: ClaimTabletopMap; movement: ClaimTabletopMovement | null; captainPositions: ClaimTeamCaptainPosition[] } & (
   | { scope: "team"; match: ClaimTeamChallengeView }
   | { scope: "organizer"; match: ClaimTeamMatchOverview }
 );
@@ -20,6 +20,7 @@ export type TabletopReply = {
   publicRoom?: string;
   invitation?: ClaimRoomInvitation | ClaimPlaytestInvitation;
   lobby?: ClaimTeamLobbyView;
+  captainPositions?: ClaimTeamCaptainPosition[];
   room?: ClaimTeamRoomInfo;
   field?: { map: ClaimTabletopMap };
   sandbox?: ClaimSandboxView;
@@ -66,6 +67,7 @@ const errors: Record<string, string> = {
   "invalid-player-name": "Isi nama pemain, maksimal 32 karakter.",
   "duplicate-player-name": "Nama ini sudah dipakai di ruang. Pilih nama lain.",
   "invalid-team-name": "Isi nama tim, maksimal 32 karakter.",
+  "invalid-team-color": "Pilih warna tim yang tersedia.",
   "duplicate-team-name": "Nama tim sudah dipakai. Pilih nama lain.",
   "team-not-empty": "Pindahkan semua anggota sebelum menghapus tim.",
   "claim-team-full": "Tim ini sudah penuh. Pilih tim lain.",
@@ -138,7 +140,6 @@ const errors: Record<string, string> = {
   "lock-unavailable": "Token kunci tidak digunakan di edisi ini.",
   "lock-token-spent": "Token kunci tim sudah digunakan.",
   "organizer-only": "Hanya fasilitator ruang ini yang dapat melakukan aksi ini.",
-  "staging-only": "Kontrol ini hanya tersedia pada lingkungan staging.",
   "sandbox-clock-running": "Jeda waktu sebelum memajukannya.",
   "sandbox-clock-unchanged": "Status waktu sudah berubah. Periksa status lalu coba lagi.",
   "sandbox-attempt-unavailable": "Percobaan ini sudah tidak aktif. Pilih percobaan lain.",
