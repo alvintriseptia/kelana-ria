@@ -1,4 +1,4 @@
-import type { ClaimInviteTeam, ClaimTeamLobbyView, ClaimTeamRoomInfo } from "@kelana-ria/contracts";
+import { CLAIM_TEAM_COLORS, type ClaimInviteTeam, type ClaimTeamColor, type ClaimTeamLobbyView, type ClaimTeamRoomInfo } from "@kelana-ria/contracts";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { resolveDefaultPlayerName, saveRememberedGuestName } from "../guest-name";
@@ -252,6 +252,7 @@ function TeamRow({ lobby, team, name, emblem, roster, busy, act, selected, expan
   const own = lobby.teamId === team.teamId;
   const expandable = isOrganizer || Boolean(roster);
   const otherTeams = teams.filter(candidate => candidate !== team);
+  const color = lobbyTeamColor(team, teams.indexOf(team));
   const canMove = otherTeams.length > 0 && (own || (isOrganizer && Boolean(roster)));
   const missing = invite.minTeamSize - team.memberCount;
   const ready = team.ready && missing <= 0;
@@ -264,7 +265,7 @@ function TeamRow({ lobby, team, name, emblem, roster, busy, act, selected, expan
   return <li data-lobby-selected={selected || undefined}>
     <div class="claim-lobby-team-row" data-expanded={expanded && expandable || undefined}
       onKeyDown={nameEditor ? event => cancelNameEditOnEscape(event, nameEditor) : undefined}>
-      <span class="claim-lobby-team-emblem" aria-hidden="true">{emblem}</span>
+      <span class="claim-lobby-team-emblem" style={{ borderColor: color }} aria-hidden="true">{emblem}</span>
       {nameEditor ? <form id={formId} class="claim-lobby-inline-name" onSubmit={event => {
         event.preventDefault();
         nameEditor.onSave();
@@ -306,6 +307,7 @@ function TeamRow({ lobby, team, name, emblem, roster, busy, act, selected, expan
         {roster && <ul class="claim-lobby-players">{roster.memberIds.map(id => <li key={id}>
           {invite.names[id]} · {id === roster.captainId ? "Kapten" : "Anggota"}
         </li>)}</ul>}
+        {own && lobby.isCaptain && <ClaimTeamColorPicker color={color} busy={busy} act={act} />}
         {captainTransfer}
         {(canMove || own) && <section class="claim-lobby-team-action">
           {canMove && <h4>Pindah tim</h4>}
@@ -326,6 +328,23 @@ function TeamRow({ lobby, team, name, emblem, roster, busy, act, selected, expan
       </div>}
     </div>}
   </li>;
+}
+
+export function lobbyTeamColor(team: ClaimTeamLobbyView["teams"][number], index: number) {
+  return team.color ?? CLAIM_TEAM_COLORS[index % CLAIM_TEAM_COLORS.length].value;
+}
+
+export function ClaimTeamColorPicker({ color, busy, act }: { color: ClaimTeamColor; busy: boolean; act: Act }) {
+  return <label class="rb-field claim-team-color-field">
+    <span><span class="claim-team-color-swatch" style={{ backgroundColor: color }} aria-hidden="true" /> Warna tim</span>
+    <select value={color} disabled={busy} onChange={event => {
+      const next = event.currentTarget.value;
+      event.currentTarget.value = color;
+      void act("set-claim-team-color", { color: next });
+    }}>
+      {CLAIM_TEAM_COLORS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+    </select>
+  </label>;
 }
 
 function TeamNameInput({ label, draft, saving, error, onChange }: Pick<TeamNameEditorProps, "draft" | "saving" | "error" | "onChange"> & { label: string }) {

@@ -9,7 +9,7 @@ import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 test("Jakarta invitation rooms start with dynamic teams and keep guest seats across a restart", async t => {
   const dir = await mkdtemp(join(tmpdir(), "jakarta-invite-"));
-  const now = 1_800_000_000_000;
+  let now = 1_800_000_000_000;
   let server;
   t.after(async () => {
     if (server) await new Promise(resolve => server.close(resolve));
@@ -91,6 +91,11 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   assert.equal(JSON.stringify(await lobby()).includes(signedIn.body.user.userId), false);
   assert.equal(JSON.stringify(await lobby()).includes([...first.member.cookies.values()][0]), false);
   assert.equal((await act(first.member, "set-claim-team-ready", { ready: true })).status, 403);
+  const color = "#684297";
+  assert.equal((await act(first.member, "set-claim-team-color", { color })).status, 403);
+  assert.equal((await act(first.captain, "set-claim-team-color", { color: "red" })).body.error, "invalid-team-color");
+  await accepted(first.captain, "set-claim-team-color", { color });
+  assert.equal((await lobby(first.member)).teams[0].color, color);
   assert.equal((await act(first.captain, "move-claim-invite-player", { teamId: teams[1].teamId })).body.error, "transfer-before-moving");
   await accepted(host, "transfer-claim-captain", { teamId: firstTeam, memberId: memberLobby.invite.playerId });
   await accepted(first.captain, "join-claim-invite", { teamId: teams[1].teamId, name: "Ignore retry" });
@@ -119,10 +124,27 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   assert.equal((await act(outsider, "read-claim-team-match")).status, 404);
   assert.equal((await act(first.member, "move-claim-invite-player", { teamId: teams[1].teamId })).status, 400);
   assert.equal((await accepted(more[0], "read-claim-team-match")).match.isCaptain, false);
+  assert.equal((await lobby(first.member)).teams[0].color, color);
+  assert.equal((await act(first.member, "set-claim-team-color", { color: "#2459a7" })).body.error, "claim-team-match-started");
 
   const action = { type: "start", actionId: "guest-start-landmark", landmarkId: "jkt-monas", fix: {
     latitude: -6.17615, longitude: 106.82292, accuracy: 5, timestamp: now,
   } };
+  assert.equal((await act(first.captain, "share-claim-captain-position", { fix: action.fix })).status, 403);
+  assert.equal((await act(outsider, "share-claim-captain-position", { fix: action.fix })).status, 404);
+  assert.equal((await act(first.member, "share-claim-captain-position", {
+    fix: { ...action.fix, timestamp: now - 60_000 },
+  })).body.error, "stale-fix");
+  await accepted(first.member, "share-claim-captain-position", { fix: action.fix });
+  assert.deepEqual((await accepted(groups[1].member, "read-claim-team-match")).captainPositions, [{
+    teamId: firstTeam, latitude: action.fix.latitude, longitude: action.fix.longitude,
+  }]);
+  now += 15_000;
+  assert.deepEqual((await accepted(first.captain, "read-claim-team-match")).captainPositions, []);
+  action.fix.timestamp = now;
+  await accepted(first.member, "share-claim-captain-position", { fix: action.fix });
+  await accepted(first.member, "share-claim-captain-position", { fix: null });
+  assert.deepEqual((await accepted(host, "read-claim-team-match")).captainPositions, []);
   assert.equal((await act(first.captain, "claim-team-match-action", { action })).body.error, "captain-only");
   assert.equal((await shortcut(first.member)).roomKind, "claim-team");
   assert.equal((await shortcut(first.member)).phase, "active");
@@ -136,6 +158,7 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   const submitPath = `${endpoint}/claim-team/${pack.packId}/1/submit?claimRoom=${room.publicRoom}`;
   assert.equal((await outsider.post(submitPath, {})).status, 404);
   assert.equal((await first.captain.post(submitPath, {})).body.error, "captain-only");
+  await accepted(first.member, "share-claim-captain-position", { fix: action.fix });
 
   await new Promise(resolve => server.close(resolve));
   const restartedPort = await listen();
@@ -150,12 +173,27 @@ test("Jakarta invitation rooms start with dynamic teams and keep guest seats acr
   assert.equal(restored.isCaptain, true);
   assert.equal(restored.invite.playerId, memberLobby.invite.playerId);
   assert.equal(restored.teams[0].name, "Jelajah Kota");
+  assert.equal(restored.teams[0].color, color);
   assert.equal(restored.teams[0].memberCount, 12);
   const replayed = await readRestored("read-claim-team-match", receipt);
   assert.equal(replayed.actionAccepted, true);
+  assert.deepEqual(replayed.captainPositions, []);
   const restoredMatch = replayed.match;
   assert.equal(restoredMatch.standings.length, 12);
   assert.equal(restoredMatch.attempt.landmarkId, "jkt-monas");
+  const restoreClient = client => ({ post: (path, body) => reconnect.post(path, body, {
+    cookie: [...client.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
+  }) });
+  assert.equal((await act(restoreClient(first.member), "finish-claim-team-match")).status, 403);
+  const ended = await accepted(restoreClient(host), "finish-claim-team-match");
+  assert.equal(ended.match.result.endedAt, now);
+  const replayedFinish = await accepted(restoreClient(host), "finish-claim-team-match");
+  assert.deepEqual(replayedFinish.match.result, ended.match.result);
+  assert.equal((await readRestored("read-claim-team-match")).match.attempt, null);
+  const participantHistory = await reconnect.get(`${endpoint}/recaps`, { cookie });
+  assert.equal(participantHistory.body.recaps[0].claimTeamRoom.publicRoom, room.publicRoom);
+  assert.equal(participantHistory.body.recaps.length, 1);
+  assert.deepEqual((await reconnect.get(`${endpoint}/recaps`)).body.recaps, []);
 });
 
 test("Blok M invite rooms apply edition capacity without opening the unapproved edition in public", async t => {

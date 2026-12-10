@@ -13,6 +13,7 @@ import type {
 import { useSignal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { fetchAuthMe, getCachedAuth, onAuthChange, openAuthModal } from "./auth-modal";
+import { tabletopLink } from "./claim/tabletop-api";
 import {
   animateCountUp,
   animateSheetIn,
@@ -848,7 +849,9 @@ function PrivateRecapApp({ mastSlot, matchId, signal }: PrivateRecapOptions) {
         <ul class="recap-list recap-history">
           {current.recaps.map((item) => (
             <li key={item.matchId}>
-              <a href={`/?recap=${encodeURIComponent(item.matchId)}`}>
+              <a href={item.claimTeamRoom
+                ? tabletopLink({ packId: item.packId, version: item.editionVersion, ...item.claimTeamRoom })
+                : `/?recap=${encodeURIComponent(item.matchId)}`}>
                 <div class="recap-head-row">
                   <strong>{item.title}</strong>
                   <span

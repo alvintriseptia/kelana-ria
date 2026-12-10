@@ -1,4 +1,4 @@
-import type { ClaimEngineOutcome, ClaimEngineRoomView, ClaimTeamScore } from "./rulebook-claim.js";
+import type { ClaimEngineOutcome, ClaimEngineRoomView, ClaimTeamRoomMode, ClaimTeamScore } from "./rulebook-claim.js";
 import type { SeekEngineOutcome, SeekEngineTurnResult } from "./rulebook-seek.js";
 
 type RecapEdition = {
@@ -43,6 +43,7 @@ export type RecapPublicShareState = {
 export type RulebookRecapSummary = RecapEdition & {
   format: RulebookMatchRecap["format"];
   shared?: { shareId: string; publishedAt: number };
+  claimTeamRoom?: { publicRoom?: string; playtestRoom?: string; roomMode: ClaimTeamRoomMode };
 };
 
 export type PublicRecapPlayer = {

@@ -356,7 +356,6 @@ export function createSoloServer({
   kelanaStageHook,
 }: GameServerOptions = {}) {
   const publicRuntime = runtimeMode === "public";
-  const allowStagingMatchFinish = !publicRuntime && (runtimeMode === "staging" || Boolean(allowSimulatedLocation));
   if (Boolean(productionPayments) !== (midtrans?.mode === "midtrans-production") ||
       (productionPayments && !publicRuntime)) throw new Error("Invalid runtime configuration: production payments");
   if (publicRuntime && (!httpsProxy || !secureCookie || emailAdapter?.mode !== "http-transactional" ||
@@ -373,7 +372,6 @@ export function createSoloServer({
     midtrans, productionPayments, now, hasAccount: auth.hasUser,
     isOfficialManager: (credential) => credential.startsWith("user:") && auth.isOfficialManager(credential.slice(5)),
     publishBundledClaimEditions: runtimeMode === "local" || runtimeMode === "staging",
-    allowStagingMatchFinish,
     onClaimRoomRecovered: ops && (() => ops.count("claimRoomsRecovered")),
     onClaimTickFailure: ops && (error => { ops.count("claimTickFailures"); ops.sqliteError(error); }),
     onClaimStorageError: ops?.sqliteError,
@@ -454,7 +452,6 @@ export function createSoloServer({
           mapMode,
           staticWeb: Boolean(handleStatic),
           allowSimulatedLocation: Boolean(allowSimulatedLocation),
-          allowStagingMatchFinish,
           demoVideoYoutubeId: resolvedDemoVideoYoutubeId,
         }, { "Cache-Control": "no-store" });
         return;

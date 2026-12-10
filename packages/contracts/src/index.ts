@@ -110,6 +110,8 @@ export {
   CLAIM_TEAM_HAND_CAP,
   CLAIM_TEAM_PHOTO_NOTICE,
   CLAIM_TEAM_PHOTO_RETENTION_MS,
+  CLAIM_TEAM_COLORS,
+  isClaimTeamColor,
   isClaimTeamRulebook,
 } from "./rulebook-claim.js";
 export { matchesClaimInputAnswer } from "./claim-answer.js";

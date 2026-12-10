@@ -610,6 +610,29 @@ export type ClaimTeamRoster = {
   captainId: string;
 };
 
+export const CLAIM_TEAM_COLORS = [
+  { label: "Biru", value: "#2459a7" },
+  { label: "Jingga", value: "#a95013" },
+  { label: "Hijau", value: "#1c7053" },
+  { label: "Ungu", value: "#684297" },
+  { label: "Merah", value: "#aa364a" },
+  { label: "Biru kehijauan", value: "#176c7e" },
+  { label: "Cokelat", value: "#795230" },
+  { label: "Abu-abu", value: "#4f5869" },
+  { label: "Merah muda", value: "#a33276" },
+  { label: "Zaitun", value: "#616c22" },
+  { label: "Emas", value: "#866200" },
+  { label: "Nila", value: "#463b9e" },
+] as const;
+
+export type ClaimTeamColor = typeof CLAIM_TEAM_COLORS[number]["value"];
+
+export function isClaimTeamColor(value: unknown): value is ClaimTeamColor {
+  return CLAIM_TEAM_COLORS.some(color => color.value === value);
+}
+
+export type ClaimTeamCaptainPosition = GeoCoordinate & { teamId: string };
+
 export type ClaimInviteTeam = {
   teamId: string;
   name: string;
@@ -636,7 +659,7 @@ export type ClaimTeamLobbyView = {
   isOrganizer: boolean;
   teamId: string | null;
   isCaptain: boolean;
-  teams: { teamId: string; memberCount: number; ready: boolean; name?: string }[];
+  teams: { teamId: string; memberCount: number; ready: boolean; name?: string; color?: ClaimTeamColor }[];
   roster: ClaimTeamRoster[];
   invite?: {
     code: string;

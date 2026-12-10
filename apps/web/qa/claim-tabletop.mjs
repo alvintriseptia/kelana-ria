@@ -9,6 +9,9 @@ import { createClaimTeamTacticalDeck } from "../../api/dist/claim-engine/claim-t
 import { createSoloServer } from "../../api/dist/index.js";
 import { signInQaContext } from "./studio-navigation.mjs";
 
+const latestDiscovery = (page, name) => page.getByRole("button", { name: "Lihat penemuan terakhir" })
+  .and(page.getByTitle(name, { exact: true }));
+
 export async function verifyClaimTabletop(browser, staticDir, results) {
   const fixtures = new URL("../../../docs/qa/claim-tabletop/", import.meta.url);
   const [draft, routes, challenges] = await Promise.all(["draft", "routes", "challenges"].map(async name =>
@@ -106,18 +109,11 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
       await click(person.page, "Mulai tantangan");
       await person.page.getByText(`Tantangan virtual di ${stop.name} sedang berlangsung.`, { exact: true }).waitFor();
       advance(4_000);
-      await person.page.getByText(`Penemuan terakhir · ${stop.name} · Klaim diperoleh.`, { exact: false }).waitFor();
+      await latestDiscovery(person.page, stop.name).waitFor();
     }
 
-    await east.page.goto(`${origin}/?play=rulebook-studio`);
-    await click(east.page, "Buat Game");
-    await east.page.locator('[data-format="claim-the-city"]').click();
-    await east.page.getByLabel("Alat Lanjutan").click();
-    await east.page.getByRole("menuitem", { name: "Impor JSON" }).click();
-    await east.page.getByLabel("JSON Bundel").fill(JSON.stringify(draft));
-    await click(east.page, "Impor & Validasi JSON");
-    await east.page.getByTestId("studio-claim-team-draft").waitFor();
-    // Build a walking-room fixture through its compatibility API and exercise the stored session in the browser.
+    // Set up the walking-room fixture through the API and exercise the stored session in the browser.
+    await east.send("save-draft", { ...draft, rehashSnapshot: true });
     await east.send("create-claim-team-lobby", {
       speed: 4,
       roster: [
@@ -222,7 +218,7 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     await west.page.getByText(/Tantangan virtual di Taman Uji Pusat sedang berlangsung/).waitFor();
     assert.deepEqual((await east.send("read-claim-team-match")).match.attempt, eastAttempt);
     advance(55_000);
-    await east.page.getByText(/Penemuan terakhir · Taman Uji Pusat · Klaim diperoleh/).waitFor();
+    await latestDiscovery(east.page, "Taman Uji Pusat").waitFor();
     await click(east.page, "Lihat penemuan terakhir");
     await eastPlace.getByText(garden.challenge.learningExplanation, { exact: true }).waitFor();
     await east.page.screenshot({ path: join(results, "claim-tabletop-discovery-390.png"), fullPage: true });
@@ -772,8 +768,8 @@ async function verifyCurseCards(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Fragile Shield", "Silent Hand"]);
   await keep(b, hall, ["Counter", "Safe Passage"]);
   await cards(observer.page);
@@ -818,7 +814,7 @@ async function verifyCurseCards(fixture) {
   assert.ok((await defense.getByRole("button", { name: "Gunakan Counter" }).boundingBox()).height >= 44);
   await click(defense, "Gunakan Counter");
   await status(b, "Counter digunakan.").waitFor();
-  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  await effect(b).getByRole("img", { name: "Kebal Curse" }).waitFor();
   await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor({ state: "hidden" });
   const after = (await b.send("read-claim-team-match")).match;
   assert.equal(after.claimRight.id, before.claimRight.id);
@@ -845,7 +841,7 @@ async function verifyCurseCards(fixture) {
   await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor();
   advance(300_000);
   await effect(b).getByText(/Shield tidak dapat digunakan/).waitFor({ state: "hidden" });
-  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  await effect(b).getByRole("img", { name: "Kebal Curse" }).waitFor();
   const last = (await b.send("read-claim-team-match")).match;
   advance(last.deadline - last.now);
   await a.page.getByRole("heading", { name: "Hasil akhir · Uji virtual" }).waitFor();
@@ -864,8 +860,8 @@ async function verifyChallengeRestrictions(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Silent Hand", "Safe Passage"]);
   await keep(b, hall, ["Counter", "Silent Hand"]);
   await cards(observer.page);
@@ -891,7 +887,7 @@ async function verifyChallengeRestrictions(fixture) {
   await click(panel(b, "Counter"), "Gunakan Counter");
   await status(b, "Counter digunakan.").waitFor();
   await effect(b).getByText(/Curse baru tidak dapat digunakan/).waitFor({ state: "hidden" });
-  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  await effect(b).getByRole("img", { name: "Kebal Curse" }).waitFor();
 
   await click(a.page, "Peta");
   await shortSuccess(a, stop);
@@ -942,7 +938,7 @@ async function verifyChallengeRestrictions(fixture) {
   assert.ok(await b.page.getByRole("button", { name: "Mulai tantangan" }).isDisabled());
   await shortSuccess(b, alternative);
   await effect(b).getByText(/Tantangan baru di Pos Hadiah 1 diblokir/).waitFor({ state: "hidden" });
-  await effect(b).getByText(/Kebal terhadap Curse baru/).waitFor();
+  await effect(b).getByRole("img", { name: "Kebal Curse" }).waitFor();
 
   const last = (await b.send("read-claim-team-match")).match;
   advance(last.deadline - last.now);
@@ -960,8 +956,8 @@ async function verifyInformationCurses(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Memory", "Trade-off"]);
   await keep(b, hall, ["Fog", "Fragile Shield"]);
   await click(a.page, "Peta");
@@ -1087,8 +1083,8 @@ async function verifyOpenHand(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await keep(a, garden, ["Open Hand", "Fog"]);
   await keep(b, hall, ["Counter", "Detour"]);
@@ -1142,7 +1138,7 @@ async function verifySecondChance(fixture) {
   const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Second Chance"]);
   await cards(observer.page);
   await observer.page.getByRole("list", { name: "Inventaris tim" }).getByText("Second Chance", { exact: true }).waitFor();
@@ -1193,8 +1189,8 @@ async function verifyEspionage(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Undercover"]);
   await keep(b, hall, ["Broken Signal", "Shield"]);
   await click(a.page, "Peta");
@@ -1255,7 +1251,7 @@ async function verifySacrificeMaster(fixture) {
     await openTacticalTestRoom(fixture, "sacrifice-master", "202");
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Detour", "Sacrifice Master"]);
   const inventory = actor => actor.page.getByRole("list", { name: "Inventaris tim" });
   await cards(observer.page);
@@ -1299,7 +1295,7 @@ async function verifyExtraDraw(fixture) {
   const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Extra Draw"]);
   await click(a.page, "Peta");
   await shortSuccess(a, stop);
@@ -1344,8 +1340,8 @@ async function verifyDecoyAndStakeout(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Decoy"]);
   await keep(b, hall, ["Stakeout"]);
   await click(b.page, "Pilih Stakeout");
@@ -1408,8 +1404,8 @@ async function verifyDoubleAgent(fixture) {
   await start(a, garden);
   await start(b, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(a, garden, ["Double Agent"]);
   await keep(b, hall, ["Shield"]);
 
@@ -1454,7 +1450,7 @@ async function verifyRecycle(fixture) {
   const canvas = await a.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   // Keep Recycle and Shield; Double Agent is declined ("released") and must NOT be recyclable.
   await keep(a, garden, ["Recycle", "Shield"]);
   const shieldId = (await a.send("read-claim-team-match")).match.hand.find(c => c.cardType === "shield")?.instanceId;
@@ -1516,7 +1512,7 @@ async function verifyEmptyPocket(fixture) {
   // Team A earns Empty Pocket + Recycle (sacrifice) from garden (effort 7 -> draw 3, keep 2).
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Empty Pocket", "Recycle"]);
 
   // Cast Empty Pocket on Tim Barat at phone width (390×844) with 44px controls & zero overflow.
@@ -1543,7 +1539,7 @@ async function verifyEmptyPocket(fixture) {
   // Team B solves hall (effort 7 -> normally draw 3, keep 2) and is capped to simpan hingga 1; Curse clears immediately on issuance.
   await start(b, hall);
   advance(4_000);
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await cards(b.page);
   const hallOffer = offer(b.page, hall.name);
   await hallOffer.getByText(/3 kartu tersedia · simpan hingga 1/).waitFor();
@@ -1570,7 +1566,7 @@ async function verifyFiltering(fixture) {
   // Team A earns Fortune and Trade-off from garden (effort 7 -> draw 3, keep 2).
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Fortune", "Trade-off"]);
 
   // Cast Fortune at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.
@@ -1604,7 +1600,7 @@ async function verifyFiltering(fixture) {
   await walkTo(a, hall.name);
   await start(a, hall);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(a.page, "Balai Uji Barat").waitFor();
 
   // Cast Trade-off paying Shield at 320×640 reduced-motion; verify independent pending discovery + Trade-off offers.
   await a.page.emulateMedia({ reducedMotion: "reduce" });
@@ -1650,12 +1646,12 @@ async function verifyWiretap(fixture) {
   // Team A solves garden first (gets Wiretap), then Team B solves hall (gets Undercover + Double Agent).
   await start(a, garden);
   advance(4_000);
-  await a.page.getByText(/Penemuan terakhir · Taman Uji Pusat/).waitFor();
+  await latestDiscovery(a.page, "Taman Uji Pusat").waitFor();
   await keep(a, garden, ["Wiretap"]);
 
   await start(b, hall);
   advance(4_000);
-  await b.page.getByText(/Penemuan terakhir · Balai Uji Barat/).waitFor();
+  await latestDiscovery(b.page, "Balai Uji Barat").waitFor();
   await keep(b, hall, ["Undercover", "Double Agent"]);
 
   // Team A activates Wiretap on Tim Barat at phone width (390×844) with >=44px controls, Enter confirm, and zero overflow.

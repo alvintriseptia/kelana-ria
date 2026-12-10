@@ -492,9 +492,49 @@
 .claim-staging-brief-gps button {
   min-height: 2.35rem;
 }
-.claim-staging-finish-btn {
+.claim-finish-btn {
   color: #8f1d1d;
   font-weight: 700;
+}
+
+.claim-tabletop .board-map-canvas--player .board-map-token[data-claim-team-owned]::before {
+  border-color: var(--map-token-team);
+  background: var(--token-art) center / 80% no-repeat color-mix(in srgb, var(--map-token-team) 25%, #fffdf5);
+}
+
+.claim-tabletop .board-map-canvas--player .board-map-token[data-claim-cooldown]::after {
+  content: "◷";
+  position: absolute;
+  inset: 0 0 auto auto;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: #70400a;
+  color: #fffdf5;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+.claim-player-map-key [data-state="cooldown"]::before {
+  content: "◷";
+  display: inline-grid;
+  place-items: center;
+  width: 1em;
+  height: 1em;
+  border: 0;
+  background: #70400a;
+  color: #fffdf5;
+}
+
+.claim-captain-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block: 0.35rem;
+  padding-inline: 0.55rem;
 }
 
 @media (prefers-reduced-motion: reduce) {

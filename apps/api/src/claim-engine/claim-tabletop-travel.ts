@@ -188,6 +188,9 @@ export function createTabletopTravel(
 
   return {
     move, teleport, advance, finish, view, snapshot: () => teams,
+    positions(at: number) {
+      return teams.map(team => ({ ...coordinate(positionAt(team, at)), teamId: team.teamId }));
+    },
     availableAt: (teamId: string, landmarkId: string) => teams.some(team =>
       team.teamId === teamId && !team.trip && "landmarkId" in team.position && team.position.landmarkId === landmarkId),
     reachableLandmarks: (teamId: string, at: number) => {

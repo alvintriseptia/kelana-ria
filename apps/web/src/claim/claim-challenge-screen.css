@@ -85,12 +85,26 @@
 .claim-challenge-body {
   display: grid;
   align-content: start;
+  grid-auto-rows: max-content;
   gap: 1rem;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
   padding: 1rem var(--challenge-gutter) 1.2rem;
   line-height: 1.45;
+}
+
+.claim-challenge-instructions {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0;
+  padding-inline-start: 1.35rem;
+  overflow-wrap: anywhere;
+}
+
+.claim-challenge-instructions ul {
+  padding-inline-start: 1.15rem;
+  margin-block-start: 0.25rem;
 }
 
 .claim-challenge-body h2 { font-size: clamp(1.55rem, 6vw, 2.15rem); font-weight: 800; }

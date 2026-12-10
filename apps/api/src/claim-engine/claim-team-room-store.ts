@@ -6,6 +6,7 @@ import type {
   ClaimSandboxAction,
   ClaimSandboxAuditEntry,
   ClaimSandboxView,
+  ClaimTeamCaptainPosition,
   ClaimTeamChallengeResponse,
   ClaimTeamHistoryEvent,
   ClaimTeamHistoryFact,
@@ -18,8 +19,10 @@ import type {
   ClaimTabletopSpeed,
   GeoSnapshot,
   LocationFix,
+  RulebookRecapSummary,
 } from "@kelana-ria/contracts";
 import { createClaimTeamLobby, type ClaimTeamLobbyState } from "./claim-team-lobby.js";
+import { verifyGpsFreshAndAccurate } from "../seek-engine/geo-evaluator.js";
 import { isClaimTeamCardType } from "./claim-team-tactical-deck.js";
 import { createClaimTeamMatch, type ClaimTeamMatchState } from "./claim-team-match.js";
 import { validateClaimStudioReadiness, validateClaimTeamRulebook } from "./claim-team-validator.js";
@@ -65,6 +68,7 @@ type RoomRow = { room_key: string; payload: string; revision: number; observed_a
 type Subscriber = { actor: string; write: (revision: number, state?: Snapshot) => void; close: () => void };
 type Lobby = NonNullable<ReturnType<typeof createClaimTeamLobby>>;
 type Match = ReturnType<typeof createClaimTeamMatch>;
+type SharedPosition = { fix: LocationFix; captainRevision: number; expiresAt: number };
 
 const unavailable = { ok: false, status: 404, error: "claim-team-lobby-unavailable" } as const;
 const accept = <T extends object>(fields: T) => ({ ok: true as const, ...fields });
@@ -173,7 +177,7 @@ const tabletopActionFields: Record<string, readonly string[]> = {
 };
 
 export function createClaimTeamRoomStore({
-  db, transact, onCommit, now, hasAccount, onRecovered, onTickFailure, onStorageError, accessDraft, publicEdition, allowBundledRooms, allowStagingMatchFinish,
+  db, transact, onCommit, now, hasAccount, onRecovered, onTickFailure, onStorageError, accessDraft, publicEdition, allowBundledRooms,
 }: {
   db: DatabaseSync;
   transact: <T>(fn: () => T) => T;
@@ -186,7 +190,6 @@ export function createClaimTeamRoomStore({
   accessDraft: (key: RoomKey, credential: string) => DraftAccess | undefined;
   publicEdition: (key: RoomKey, credential?: string) => (Edition & { bundledOnly?: true; invitePolicy?: "flexible" | "edition-capacity" }) | undefined;
   allowBundledRooms?: boolean;
-  allowStagingMatchFinish?: boolean;
 }) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS claim_team_rooms (
@@ -237,6 +240,9 @@ export function createClaimTeamRoomStore({
     WHERE json_extract(room_key, '$[2]') = 'playtest' AND json_extract(room_key, '$[0]') = ?
       AND json_extract(room_key, '$[1]') = ? ORDER BY rowid DESC`);
   const active = db.prepare("SELECT room_key FROM claim_team_rooms WHERE active = 1");
+  const completed = db.prepare(`SELECT room_key, payload FROM claim_team_rooms
+    WHERE active = 0 AND json_type(payload, '$.match.finalResult') = 'object'`);
+  const sharedPositions = new Map<string, Map<string, SharedPosition>>();
   const insert = db.prepare("INSERT INTO claim_team_rooms VALUES (?, ?, 1, ?, 0)");
   const save = db.prepare("UPDATE claim_team_rooms SET payload = ?, revision = ?, observed_at = ?, active = ? WHERE room_key = ?");
   const heartbeat = db.prepare("UPDATE claim_team_rooms SET observed_at = ? WHERE room_key = ?");
@@ -395,6 +401,7 @@ export function createClaimTeamRoomStore({
           stampRoomPhotoExpiry.run(expiresAt, row.room_key);
         }
         save.run(payload, ++revision, observedAt, Number(active), row.room_key);
+        if (state.match?.finalResult) onCommit(() => sharedPositions.delete(row.room_key));
         if (expiresAt !== undefined) purgeExpiredPhotos();
         broadcast(row.room_key, revision);
       } else if (state.match && !state.match.finalResult && row.observed_at !== observedAt) {
@@ -406,7 +413,7 @@ export function createClaimTeamRoomStore({
       return revision;
     }
     return {
-      lobby, state, persist, map, travel,
+      id: row.room_key, lobby, state, persist, map, travel,
       get match() { return match; },
       start() {
         if (state.tabletop) {
@@ -421,6 +428,13 @@ export function createClaimTeamRoomStore({
   }
 
   function tick() {
+    const wallAt = now();
+    for (const [id, positions] of sharedPositions) {
+      for (const [teamId, position] of positions) {
+        if (position.expiresAt <= wallAt) positions.delete(teamId);
+      }
+      if (!positions.size) sharedPositions.delete(id);
+    }
     try {
       purgeExpiredPhotos();
     } catch (error) {
@@ -541,8 +555,25 @@ export function createClaimTeamRoomStore({
       paused: room.state.sandbox.clock?.paused ?? false,
       ...(organizer && !projection.match.ended ? { facilitator: match.sandboxTargets() } : {}),
     };
+    const captainPositions: ClaimTeamCaptainPosition[] = [];
+    if (!projection.match.ended) {
+      for (const position of room.travel?.positions(projection.match.now) ?? []) {
+        if (match.captainPositionVisible(position.teamId, team?.teamId)) captainPositions.push(position);
+      }
+      const positions = sharedPositions.get(room.id);
+      if (positions) {
+        for (const roster of room.lobby.snapshot()) {
+          const position = positions.get(roster.teamId);
+          if (!position || position.expiresAt <= projection.match.now || position.captainRevision !== roster.captainRevision ||
+              !match.captainPositionVisible(roster.teamId, team?.teamId)) continue;
+          const { latitude, longitude } = position.fix;
+          captainPositions.push({ teamId: roster.teamId, latitude, longitude });
+        }
+      }
+    }
     return {
       ...projection,
+      captainPositions,
       ...(sandbox ? { sandbox } : {}),
       ...(room.map && room.state.tabletop ? {
         tabletop: { map: room.map, movement: team ? room.travel?.view(team.teamId, team.now) ?? null : null },
@@ -820,6 +851,32 @@ export function createClaimTeamRoomStore({
     return rooms;
   }
 
+  function listCompletedMatches(credential: Credential): RulebookRecapSummary[] {
+    if (!accountCredential(credential) && !(typeof credential === "object" && credential.guest)) return [];
+    const matches: RulebookRecapSummary[] = [];
+    for (const row of completed.iterate() as Iterable<Pick<RoomRow, "room_key" | "payload">>) {
+      const [packId, version, kind, room, playtestRoom] = JSON.parse(row.room_key) as [
+        string, number, string?, string?, string?,
+      ];
+      const publicRoom = kind === "public" ? room : undefined;
+      const state = JSON.parse(row.payload) as Snapshot;
+      const result = state.match?.finalResult;
+      if (!result) continue;
+      const { mode: roomMode } = roomInfo(state);
+      const access = roomAccess({ packId, version, publicRoom, playtestRoom, roomMode }, credential, state);
+      if (!access) continue;
+      const actor = roomActor(row.room_key, credential, state);
+      if (!actor || (!access.organizer && !state.lobby.some(team => team.memberIds.includes(actor)))) continue;
+      matches.push({
+        matchId: publicRoom ?? playtestRoom ?? row.room_key,
+        format: "claim-the-city", packId, editionVersion: version,
+        title: state.pack.meta.title, completedAt: result.endedAt, simulated: Boolean(state.tabletop),
+        claimTeamRoom: { publicRoom, playtestRoom, roomMode },
+      });
+    }
+    return matches;
+  }
+
   function recordReceipt(state: Snapshot, actor: string, actionId: unknown) {
     if (!sandboxId(actionId)) return;
     const receipts = state.receipts ??= [];
@@ -989,6 +1046,12 @@ export function createClaimTeamRoomStore({
               : accept({ lobby: lobbyView(lobby, key, actor, organizer) });
             break;
           }
+          case "set-claim-team-color": {
+            const error = match ? "claim-team-match-started" : lobby.setColor(actor, input.color);
+            reply = error ? reject(error, error === "captain-only" ? 403 : 400)
+              : accept({ lobby: lobbyView(lobby, key, actor, organizer) });
+            break;
+          }
           case "transfer-claim-captain": {
             const error = lobby.transfer(actor, organizer, input.teamId, input.memberId);
             reply = error ? reject(error, error === "transfer-forbidden" ? 403 : 400)
@@ -1089,7 +1152,6 @@ export function createClaimTeamRoomStore({
             reply = match ? applySandboxControl(room, match, actor, input) : reject("claim-team-match-not-started", 409);
             break;
           case "finish-claim-team-match":
-            if (!allowStagingMatchFinish) return reject("staging-only", 403);
             if (!organizer) return reject("organizer-only", 403);
             if (!match) reply = reject("claim-team-match-not-started", 409);
             else {
@@ -1097,6 +1159,37 @@ export function createClaimTeamRoomStore({
               reply = accept(matchView(match, actor, room, organizer));
             }
             break;
+          case "share-claim-captain-position": {
+            const authority = lobby.memberAuthority(actor);
+            if (!authority?.isCaptain) return reject("captain-only", 403);
+            if (virtual || !match || match.overview().ended) return reject("claim-team-match-not-active", 409);
+            const positions = sharedPositions.get(id);
+            if (input.fix === null) {
+              onCommit(() => positions?.delete(authority.teamId));
+            } else {
+              const fix = input.fix as LocationFix;
+              const { maxGpsFixAgeMs, maxGpsAccuracyMeters } = stored.pack.geography;
+              const maxAge = Math.min(maxGpsFixAgeMs, 15_000);
+              const verified = verifyGpsFreshAndAccurate(fix, now(), {
+                maxGpsAccuracyMeters: Math.min(maxGpsAccuracyMeters, 50),
+                maxGpsFixAgeMs: maxAge,
+              });
+              if (!verified.ok) return reject(verified.error);
+              const prior = positions?.get(authority.teamId);
+              if (prior?.captainRevision !== authority.captainRevision || prior.fix.timestamp <= fix.timestamp) {
+                onCommit(() => {
+                  const current = positions ?? new Map<string, SharedPosition>();
+                  current.set(authority.teamId, {
+                    fix: { latitude: fix.latitude, longitude: fix.longitude, accuracy: fix.accuracy, timestamp: fix.timestamp },
+                    captainRevision: authority.captainRevision, expiresAt: fix.timestamp + maxAge,
+                  });
+                  sharedPositions.set(id, current);
+                });
+              }
+            }
+            reply = accept({});
+            break;
+          }
           case "claim-team-match-action": {
             if (!match) {
               reply = reject("claim-team-match-not-started");
@@ -1305,7 +1398,8 @@ export function createClaimTeamRoomStore({
   }
 
   return {
-    action, studioPlaytest, subscribe, readPhoto, findInvitation, guestPhotoAccess, listActivePublicRooms, summarizePublicRoomStats,
+    action, studioPlaytest, subscribe, readPhoto, findInvitation, guestPhotoAccess, listActivePublicRooms, listCompletedMatches,
+    summarizePublicRoomStats,
     has: (key: RoomKey) => Boolean(load(roomKey(key))),
     hasStarted(key: RoomKey) {
       const row = load(roomKey(key));

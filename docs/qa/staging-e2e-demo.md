@@ -42,7 +42,6 @@ ALLOW_SANDBOX_AUTH_OTP=1
 Verifikasi cepat setelah deploy: buka `GET /api/health` dan pastikan respons memuat:
 - `"runtimeMode": "staging"`
 - `"allowSimulatedLocation": true`
-- `"allowStagingMatchFinish": true`
 - `"studioAiMode": "live"` *(bila Cloudflare Workers AI diaktifkan; jangan hanya memeriksa `"aiMode"`, karena `"studioAiMode"` tetap `"template-fallback"` bila `KELANA_STAGING_STUDIO_AI_ENABLED=1` belum disetel)*
 
 > **Catatan demo Kelana AI:** Di Beranda Studio, klik **Buat game dengan AI**. Pastikan lencana mode menampilkan **`AI Langsung`** dan lencana kuota menampilkan sisa aksi harian (`Sisa X/Y AI hari ini`). Bila terjadi batas waktu atau kuota habis, lencana menampilkan alasan fallback yang spesifik (`Templat · AI Batas Waktu`, `Templat · Kuota AI Harian Habis`, atau `Mode Lokal · Panduan Privat` saat melampirkan panduan pribadi). Tanpa `KELANA_STAGING_OVERPASS_API_URL` non-publik, penemuan lokasi Flow 04 memakai titik cadangan lokal berlabel.
