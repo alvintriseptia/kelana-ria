@@ -32,6 +32,7 @@ import { cardNames } from "./TabletopCardFace";
 import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
 import { claimBoardCues, claimLobbyCues } from "./claim-feedback";
+import { ClaimResultSprite, useClaimResultFx, type ClaimLandmarkFx } from "./claim-result-fx";
 import { ClaimInviteLobby, ClaimTeamColorPicker, JoinClaimTeam, lobbyTeamColor } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
 import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
@@ -833,6 +834,14 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   const [selection, select] = useState<{ id: string; trigger: HTMLElement | null; focusPlace: boolean }>();
   const [queueDetails, setQueueDetails] = useState<string>();
   const selected = selection?.id;
+  const openLandmark = tab === "map" && selection?.focusPlace ? selected : undefined;
+  const resultFx = useClaimResultFx({
+    team, enabled: playerBoard && firstClaim, restored: room.restored || connection !== "connected",
+    selected, travel: movement?.travel?.landmarkId, mapVisible: tab === "map", openLandmark,
+  });
+  const mapFx = tab === "map" && !openLandmark && resultFx.landmark?.surface === "map" ? resultFx.landmark : undefined;
+  const detailFx = resultFx.landmark?.surface === "detail" && resultFx.landmark.landmarkId === openLandmark
+    ? resultFx.landmark.kind : undefined;
   const [lockId, confirmLock] = useState<string>();
   const [abandonId, confirmAbandon] = useState<string>();
   const [checkingLandmark, setCheckingLandmark] = useState<string>();
@@ -934,7 +943,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       setProgress("");
     } else if (prior.rank !== own.rank || prior.ownedLandmarks !== own.ownedLandmarks) {
       setProgress(`Tim kamu · Peringkat ${own.rank} · ${own.ownedLandmarks} dikuasai.`);
-      if (playerBoard && !selection?.focusPlace && own.ownedLandmarks > prior.ownedLandmarks) {
+      if (playerBoard && !selection?.focusPlace && (!firstClaim || tab !== "map") && own.ownedLandmarks > prior.ownedLandmarks) {
         showSingleBanner(
           "Klaim Bertambah!",
           `Tim menguasai ${own.ownedLandmarks} landmark · Peringkat #${own.rank}`,
@@ -1041,10 +1050,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   useLayoutEffect(() => {
     const prior = prevRewards.current;
     prevRewards.current = pendingRewards;
-    if (!room.restored && prior !== undefined && pendingRewards > prior && cardsTab.current) {
+    if (!firstClaim && !room.restored && prior !== undefined && pendingRewards > prior && cardsTab.current) {
       return animatePop(cardsTab.current, { fromScale: 0.9, preset: "bouncy" });
     }
-  }, [pendingRewards, room.restored]);
+  }, [pendingRewards, room.restored, firstClaim]);
   const ownTied = own && match.standings.some(item => item.teamId !== own.teamId && item.rank === own.rank);
 
   function showTab(next: typeof tab) {
@@ -1128,6 +1137,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     {!match.ended && <button type="button" class="secondary" ref={mapTab} aria-pressed={tab === "map"} onClick={() => showTab("map")}>Peta</button>}
     {team && <button type="button" class="secondary" ref={cardsTab} aria-pressed={tab === "cards"} onClick={() => showTab("cards")}>
       Kartu{pendingRewards > 0 && <span class="claim-player-tab-count"> ({pendingRewards})</span>}
+      {pendingRewards > 0 && resultFx.reward?.surface === "dock" && <ClaimResultSprite key={resultFx.reward.id} kind="reward-offer" />}
       {openHandActive && <span class="claim-tab-eye" data-augmented-ui="tl-clip br-clip border inlay" aria-hidden="true">◉</span>}
     </button>}
     <button type="button" class="secondary" aria-pressed={tab === "score" || (match.ended && tab !== "cards")} onClick={() => showTab("score")}>Skor</button>
@@ -1268,7 +1278,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     </>}
   </section>;
 
-  const challengeOpen = tab === "map" && Boolean(point && selection?.focusPlace);
+  const challengeOpen = Boolean(point && openLandmark);
   const recoveryPanel = challengeOpen && (connection !== "connected" || recoveryNotice) &&
     <RoomRecoveryStatus state={connection} notice={recoveryNotice} onRetry={retryConnection} />;
   const canOpenReward = team?.rewardOffers.some(offer =>
@@ -1294,6 +1304,8 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     </section>}
     {challengeOpen && point && !attempt && (discovery || cooldownText
       ? <ClaimChallengeResult confirmed={Boolean(discovery)}
+        effect={detailFx && <ClaimResultSprite kind={detailFx} />}
+        rewardEffect={resultFx.reward?.surface === "detail" && <ClaimResultSprite key={resultFx.reward.id} kind="reward-offer" />}
         title={discovery ? "Penemuan terkonfirmasi" : challengeFailure(cooldown?.reason, fieldMode)}
         message={discovery ? outcome ? claimQueueOutcomeLabel(outcome)
           : discovery.ownership === "acquired" ? "Klaim diperoleh." : "Penemuan dan hak hadiah tercatat."
@@ -1312,6 +1324,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
         {recoveryPanel}
       </ClaimChallengeResult>
       : <ClaimChallengeBrief subtitle={placeInfo?.district ? `Kecamatan ${placeInfo.district}` : undefined}
+        effect={detailFx && <ClaimResultSprite kind={detailFx} />}
         art={landmarkArt} mapArt={teamPoint?.imageUrl} ownership={ownership} owned={point.ownership.status !== "unclaimed"}
         ownershipState={(cooldown ? "cooldown"
           : playerBoard && firstClaim && point.ownership.status === "claimed" ? "locked"
@@ -1439,6 +1452,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       {fieldMode && canPlay && <ClaimCaptainLocation connected={connection === "connected"} share={shareCaptainPosition} />}
       <div class={`tabletop-map-layout${point && !playerBoard ? " tabletop-map-layout--selected" : ""}`}>
         <TabletopMapView board={board} teams={room.lobby.teams} now={now} selected={selected}
+          resultFx={mapFx}
           select={id => openPlace(id, true, mapView.current?.querySelector<HTMLElement>(`button[data-map-point="${CSS.escape(id)}"]`) ?? undefined)}
           fieldMode={fieldMode} playerBoard={playerBoard} hideStart={fieldMode && Boolean(room.info.briefing)}
           unavailable={mapUnavailable} onUnavailableChange={setMapUnavailable} />
@@ -1453,6 +1467,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
           return <button key={landmark.id} type="button" class="secondary" aria-pressed={selected === landmark.id}
             data-ownership={landmark.ownership.status}
             onClick={event => openPlace(landmark.id, true, event.currentTarget)}>
+            {mapFx?.landmarkId === landmark.id && <ClaimResultSprite kind={mapFx.kind} />}
             <strong>{landmark.name}</strong><span>{ownershipLabel(landmark, teamName, playerBoard && firstClaim)}</span>
             {playerBoard && detail?.eligibility === "available" && <span>Tersedia{detail.challengeTimeLimitMs !== undefined
               && ` · Tantangan ${duration(detail.challengeTimeLimitMs)}`}</span>}
@@ -1756,10 +1771,10 @@ function ClaimCaptainLocation({ connected, share }: {
   </div>;
 }
 
-function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, unavailable, onUnavailableChange }: {
+function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, unavailable, onUnavailableChange }: {
   board: TabletopMatch; teams: ClaimTeamLobbyView["teams"]; now: number;
   selected?: string; select: (id: string) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
-  unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
+  resultFx?: ClaimLandmarkFx; unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
 }) {
   const teamName = useContext(ClaimTeamNames);
   const handle = useRef<BoardMapHandle | null>(null);
@@ -1801,6 +1816,7 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
           ...(teamColor && { "data-claim-team-owned": "true" }),
           ...(cooldown && { "data-claim-cooldown": "true" }),
           ...(ownership?.status === "protected" && { "data-protected": "true" }),
+          ...(resultFx?.landmarkId === point.id && { "data-claim-fx": resultFx.kind }),
         },
         statusTag: playerBoard && match.ownershipPolicy === "first-claim" && ownership?.status === "claimed" ? "locked"
           : ownership?.status === "protected" ? "shielded" : ownership?.status,
@@ -1821,7 +1837,7 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
   };
   const currentOptions = useRef(options);
   currentOptions.current = options;
-  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected, teams, cooldownKey]);
+  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected, teams, cooldownKey, resultFx]);
   const mapNode = <MapHost key={mapVersion} className="tabletop-map" ariaLabel={fieldMode ? "Peta landmark" : "Peta virtual landmark"} testId="tabletop-map" hidden={unavailable}
     onMount={container => {
       const controller = new AbortController();

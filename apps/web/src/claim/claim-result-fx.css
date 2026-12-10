@@ -1,0 +1,52 @@
+[data-claim-fx="own-claim"] {
+  --claim-fx-sheet: url("./assets/result-fx/own-claim.webp");
+  --claim-fx-frames: 19;
+  --claim-fx-length: 600ms;
+}
+
+[data-claim-fx="rival-claim"] {
+  --claim-fx-sheet: url("./assets/result-fx/rival-claim.webp");
+  --claim-fx-frames: 16;
+  --claim-fx-length: 500ms;
+}
+
+[data-claim-fx="reward-offer"] {
+  --claim-fx-sheet: url("./assets/result-fx/reward-offer.webp");
+  --claim-fx-frames: 20;
+  --claim-fx-length: 633ms;
+  --claim-fx-delay: 140ms;
+}
+
+.claim-result-fx,
+.board-map-canvas--player .board-map-token[data-claim-fx]::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -57.3%;
+  width: 96px;
+  height: 96px;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--claim-fx-sheet) no-repeat;
+  background-size: calc(var(--claim-fx-frames) * 100%) 100%;
+  animation: claim-result-fx var(--claim-fx-length) steps(calc(var(--claim-fx-frames) - 1))
+    var(--claim-fx-delay, 0ms) both;
+}
+
+.claim-challenge-result-mark { position: relative; }
+.claim-challenge-ownership .claim-result-fx { inset-inline-start: auto; inset-inline-end: 0; translate: 14% -76%; }
+.tabletop-landmarks button:has(.claim-result-fx) { position: relative; }
+.tabletop-landmarks .claim-result-fx { inset-inline-start: auto; inset-inline-end: 0; translate: 0 -57.3%; }
+.tabletop-tabs .claim-result-fx { translate: -50% -88%; }
+.claim-challenge-primary:has(.claim-result-fx) { position: relative; }
+.claim-challenge-primary .claim-result-fx { inset-inline-start: auto; inset-inline-end: 0; translate: 0 -85%; }
+
+@keyframes claim-result-fx {
+  from { background-position: 0 0; }
+  to { background-position: 100% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claim-result-fx,
+  .board-map-canvas--player .board-map-token[data-claim-fx]::after { display: none; animation: none; }
+}

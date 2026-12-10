@@ -282,6 +282,71 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await assertFits(member);
 }
 
+export async function verifyJakartaClaimEffects(captain, rival, teammate, roomUrl, results) {
+  const url = new URL(roomUrl);
+  const pack = JSON.parse(await readFile(new URL("../../api/packs/official/jakarta-edition/v1/pack.json", import.meta.url)));
+  const [, detailPoint, mapPoint] = pack.geography.landmarks;
+  const room = { packId: pack.meta.packId, version: 1, publicRoom: url.searchParams.get("claimRoom"), roomMode: "real-gps" };
+  const { page } = captain;
+  const rivalPage = rival.page;
+  const reducedPage = teammate.page;
+  await Promise.all([page.emulateMedia({ reducedMotion: "no-preference" }), rivalPage.emulateMedia({ reducedMotion: "no-preference" })]);
+  const marker = (viewer, point) => viewer.getByTestId("tabletop-map").locator(`button[data-map-point="${point.id}"]`);
+  const selectors = '[data-claim-fx]';
+  for (const viewer of [page, rivalPage, reducedPage]) {
+    await tab(viewer, "Peta").press("Enter");
+    await viewer.evaluate(() => {
+      window.claimEffects = [];
+      document.addEventListener("animationstart", event => {
+        const target = event.target;
+        if (event.animationName === "claim-result-fx" && target instanceof HTMLElement) {
+          const style = getComputedStyle(target, event.pseudoElement || null);
+          window.claimEffects.push([target.dataset.claimFx, style.pointerEvents, style.backgroundImage]);
+        }
+      });
+    });
+  }
+  await Promise.all([marker(page, detailPoint).press("Enter"), marker(rivalPage, detailPoint).press("Enter")]);
+  async function claim(point) {
+    const before = (await send(captain.context, url.origin, { ...room, type: "read-claim-team-match" })).match;
+    const fix = { latitude: point.latitude, longitude: point.longitude, accuracy: 12, timestamp: before.now };
+    const act = action => send(captain.context, url.origin, { ...room, type: "claim-team-match-action", action });
+    const { attemptId } = await act({ type: "start", actionId: `fx-start-${point.id}`, landmarkId: point.id, fix });
+    const outcome = await act({ type: "submit", actionId: `fx-submit-${point.id}`, attemptId, fix,
+      responses: point.challenge.steps.map(step => ({ inputValue: step.acceptedAnswers[0] })) });
+    assert.equal(outcome.ownership, "acquired");
+  }
+  async function waitForEffects(viewer, types) {
+    await viewer.waitForFunction(count => window.claimEffects.length >= count, types.length);
+    const entries = await viewer.evaluate(() => window.claimEffects);
+    assert.deepEqual(entries.map(([kind]) => kind), types);
+    for (const [kind, pointerEvents, image] of entries) {
+      assert.equal(pointerEvents, "none");
+      assert.match(image, new RegExp(`/${kind}-[^/]+\\.webp`));
+    }
+    await assertFits(viewer);
+  }
+  await claim(detailPoint);
+  await Promise.all([waitForEffects(page, ["own-claim", "reward-offer"]), waitForEffects(rivalPage, ["rival-claim"])]);
+  await Promise.all([
+    page.screenshot({ path: join(results, "claim-effect-confirmed-390.png") }),
+    rivalPage.screenshot({ path: join(results, "claim-effect-rival-320.png") }),
+  ]);
+  await reducedPage.getByRole("button", { name: /Kartu.*1/ }).waitFor();
+  assert.equal(await reducedPage.locator(selectors).count(), 0);
+  assert.deepEqual(await reducedPage.evaluate(() => window.claimEffects), []);
+  await page.getByRole("button", { name: "Lanjut ke peta", exact: true }).click();
+  const canvas = page.getByTestId("tabletop-map").locator("canvas");
+  await canvas.evaluate(node => { window.claimEffectCanvas = node; });
+  await claim(mapPoint);
+  await waitForEffects(page, ["own-claim", "reward-offer", "own-claim", "reward-offer"]);
+  assert.ok(await canvas.evaluate(node => node === window.claimEffectCanvas));
+  await page.reload();
+  await boardVisible(page);
+  await tab(page, /Kartu.*2/).waitFor();
+  assert.equal(await page.locator(selectors).count(), 0);
+}
+
 async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head, teammate, tail, clock, advance, results }) {
   const [step] = point.challenge.steps;
   const read = async player => (await send(player.context, origin, { ...room, type: "read-claim-team-match" })).match;
