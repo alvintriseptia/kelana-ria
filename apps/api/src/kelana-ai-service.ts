@@ -425,13 +425,13 @@ export function createKelanaAiService(
     const startHint = body.startHint !== undefined ? parseCoord(body.startHint) : undefined;
     if (body.startHint !== undefined && !startHint) return { ok: false, status: 400, error: "invalid-request" };
 
-    let communitySlug: string | undefined;
-    if (body.communitySlug !== undefined && body.communitySlug !== "") {
-      if (!isId(body.communitySlug)) return { ok: false, status: 400, error: "invalid-request" };
-      if (store.communityRole(actor.cred, body.communitySlug) !== "owner") {
-        return { ok: false, status: 403, error: "community-owner-only" };
-      }
-      communitySlug = body.communitySlug;
+    const communitySlug = body.communitySlug;
+    if (communitySlug === undefined || communitySlug === "") {
+      return { ok: false, status: 400, error: "community-required", message: "Pilih komunitas sebelum memulai sesi Kelana AI." };
+    }
+    if (!isId(communitySlug)) return { ok: false, status: 400, error: "invalid-request" };
+    if (store.communityRole(actor.cred, communitySlug) !== "owner") {
+      return { ok: false, status: 403, error: "community-owner-only" };
     }
 
     const prompt = sanitize(actor, rawPrompt).slice(0, 1_200);
@@ -455,6 +455,9 @@ export function createKelanaAiService(
       );
       if (!parsed.ok) {
         return { ok: false, status: parsed.status, error: parsed.error, message: parsed.message };
+      }
+      if (store.communityRole(actor.cred, communitySlug) !== "owner") {
+        return { ok: false, status: 403, error: "community-owner-only" };
       }
       const docTitle = sanitize(actor, typeof body.guideTitle === "string" && body.guideTitle.trim() ? body.guideTitle : typeof body.fileName === "string" ? body.fileName : "Panduan awal").slice(0, 120);
       const saved = store.studioKnowledge.ingestStudioDoc(guideScope, {
@@ -515,6 +518,9 @@ export function createKelanaAiService(
           return reply && reply.length >= 12 ? { reply } : undefined;
         },
       });
+      if (store.communityRole(actor.cred, communitySlug) !== "owner") {
+        return { ok: false, status: 403, error: "community-owner-only" };
+      }
       if (gen.ok) {
         replyMode = ai.providerMode;
         fallbackReason = undefined;
@@ -545,7 +551,7 @@ export function createKelanaAiService(
 
     const session: KelanaCreationSession = {
       sessionId,
-      ...(communitySlug ? { communitySlug } : {}),
+      communitySlug,
       stage: "brief",
       initialPrompt: prompt,
       brief,
@@ -1887,7 +1893,7 @@ export function createKelanaAiService(
         }
 
         job.status = "completed";
-        pushEvent(ownerHash, job, "validate", "checkpoint", "Validasi selesai. Pilih kandidat dan terapkan ke draf pribadi.");
+        pushEvent(ownerHash, job, "validate", "checkpoint", "Validasi selesai. Pilih kandidat dan terapkan ke draf komunitas.");
       }
     } catch (error) {
       const running = job.stages.find((s) => s.status === "running")?.id ?? "discover";
@@ -2467,6 +2473,18 @@ export function createKelanaAiService(
           message: "Draf telah berubah sejak pratinjau dibuka. Muat ulang sebelum menerapkan.",
           extra: { currentRevision: linkedExisting.revision ?? 1 },
         };
+      }
+
+      if (session.linkedPackId && !linkedExisting) {
+        return { ok: false, status: 403, error: "draft-unavailable", message: "Draf yang ditautkan tidak dapat disunting." };
+      }
+      if (!linkedExisting) {
+        if (!session.communitySlug) {
+          return { ok: false, status: 400, error: "community-required", message: "Mulai sesi baru dari komunitas yang Anda miliki." };
+        }
+        if (store.communityRole(actor.cred, session.communitySlug) !== "owner") {
+          return { ok: false, status: 403, error: "community-owner-only", message: "Hanya pemilik komunitas yang dapat membuat draf." };
+        }
       }
 
       let targetPack: AnyRulebookPack;

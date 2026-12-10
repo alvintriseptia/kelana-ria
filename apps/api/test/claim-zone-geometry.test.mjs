@@ -5,7 +5,7 @@ import {
   loadOfficialClaimPacks, loadOfficialSeekPacks, validateClaimRulebook,
 } from "../dist/index.js";
 import { validateClaimZoneGeometry } from "../dist/claim-engine/claim-zone-geometry.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const coord = (longitude, latitude) => ({ longitude, latitude });
@@ -136,7 +136,8 @@ test("Hide & Seek room payloads expose public geometry and Studio keeps missing-
   }
   const draftId = "zone-polygon-draft";
   const draftFixture = buildSyntheticLegacyClaimFixture({ packId: draftId, title: "Zone Tester", byline: "Creator", priceIdr: 0, withZonePolygons: true });
-  const cloned = await creator.post(route, { type: "save-draft", pack: draftFixture.pack, snapshot: draftFixture.snapshot });
+  const cloned = await creator.post(route, {
+    communitySlug: await createTestCommunity(creator), type: "save-draft", pack: draftFixture.pack, snapshot: draftFixture.snapshot });
   assert.equal(cloned.status, 200);
   const original = cloned.body.record;
   const missing = { ...original.snapshot };

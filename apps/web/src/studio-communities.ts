@@ -38,6 +38,7 @@ export type MountStudioCommunitiesOptions = {
   onMemberships: (memberships: StudioCommunity[]) => void;
   onVersions?: (versions: StudioLibraryRecord[]) => void;
   onOpenDraft: (record: StudioLibraryRecord) => void;
+  onOwnedCommunityReady?: (slug: string) => boolean;
   onCreateDraft: (communitySlug: string) => void;
   onRefreshLibrary: () => Promise<{
     versions: StudioLibraryRecord[];
@@ -1023,6 +1024,8 @@ export function mountStudioCommunities(
         const community = result.community;
         memberships = [...memberships.filter(item => item.slug !== community.slug), community];
         options.onMemberships(memberships);
+        if ((body.type === "create" || body.type === "accept") && community.role === "owner" &&
+            options.onOwnedCommunityReady?.(community.slug)) return;
         if (body.type === "accept") {
           prefillInviteToken = "";
           inviteDisclosureOpen = false;

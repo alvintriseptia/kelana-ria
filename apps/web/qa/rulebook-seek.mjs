@@ -10,7 +10,7 @@ import { catalogUrl, openEdition } from "./catalog.mjs";
 import { contrastRatio } from "./contrast.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { buildCorruptPhotoFile, buildLargeTestPhotoFile } from "./photo-fixtures.mjs";
-import { buyPublishedDraft, moderateAdminPack, openAdminPanel, openDraft, signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { createQaCommunity, buyPublishedDraft, moderateAdminPack, openAdminPanel, openDraft, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = path.join(root, "dist");
@@ -84,6 +84,7 @@ try {
   // 1. Creator opens Studio from /catalog, selects Hide & Seek, clones Official pack, exercises 4-step stepper + JSON export/import + revision note + publish
   const ctxCreator = await browser.newContext({ viewport: { width: 390, height: 844 }, recordVideo });
   await signInQaContext(ctxCreator, baseUrl, "seek-creator@kelana.test", "Kreator Seek");
+  await createQaCommunity(ctxCreator, baseUrl);
   const pageCreator = await ctxCreator.newPage();
   pageCreator.setDefaultTimeout(20_000);
   await pageCreator.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });

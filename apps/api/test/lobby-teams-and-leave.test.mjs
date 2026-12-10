@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
 import { claimMatchRecap } from "../dist/rulebook-recaps.js";
-import { TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, TEST_ADMIN } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const T0 = 1_800_100_000_000;
@@ -269,6 +269,7 @@ test("Host canceling paid-pack lobby via leave notifies guests over SSE and free
   const creator = makeClient(baseUrl);
   await signIn(creator, "creator-141@kelana.test", "Kreator 141");
   const cloned = await creator.post("/api/rulebooks", {
+    communitySlug: await createTestCommunity(creator),
     type: "clone-official",
     templatePackId: compactSeek.packId,
     packId: "pack-paid-cancel-141",

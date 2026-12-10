@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 test("Studio Claim invite rooms keep guest seats, mode boundaries and repeatable runs", async t => {
   const clock = { now: 1_800_000_000_000 };
@@ -153,7 +153,7 @@ test("Claim Studio validates authored drafts and launches private GPS and Sandbo
   const create = { type: "create-claim-studio-draft", title: "Jelajah Kota", byline: "Tim QA", cityLabel: "Kota Uji" };
   assert.equal((await client.post(endpoint, create)).status, 401);
   await signInWithSandboxOtp(client, "creator@kelana.test", "Kreator");
-  const created = await client.post(endpoint, create);
+  const created = await client.post(endpoint, { ...create, communitySlug: await createTestCommunity(client) });
   assert.equal(created.status, 200, JSON.stringify(created.body));
   const { pack, snapshot, packId, version } = created.body.record;
   assert.equal(pack.session.minTeams, 2);

@@ -65,3 +65,13 @@ export async function signInWithSandboxOtp(client, email, displayName) {
   assert.equal(ver.status, 200, JSON.stringify(ver.body));
   return ver;
 }
+
+export async function createTestCommunity(client, slug = "qa-community") {
+  const endpoint = "/api/rulebooks/communities";
+  const payload = { type: "create", slug, name: "Komunitas QA", isPublic: false };
+  const { status, body } = await (client.post
+    ? client.post(endpoint, payload)
+    : client.request("POST", endpoint, payload));
+  assert.equal(status, 200, JSON.stringify(body));
+  return slug;
+}

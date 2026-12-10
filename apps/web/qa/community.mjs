@@ -210,7 +210,7 @@ try {
   await ownerPage.getByRole("button", { name: "Buat draf komunitas", exact: true }).click();
   await ownerPage.locator('button[data-format="hide-and-seek"]').click();
   await ownerPage.locator("#st-title").waitFor();
-  assert.equal(await ownerPage.getByLabel("Pemilik draf").inputValue(), "jelajah-kota", "Community draft shortcut must pre-select Pemilik draf");
+  await ownerPage.getByText("Pemilik draf · Jelajah Kota", { exact: true }).waitFor();
   assert.equal(await ownerPage.locator("#st-price").evaluate(el => el.readOnly), false, "Community owner must be able to set paid price");
   await ownerPage.locator("#st-price").fill("25000");
   await ownerPage.locator("#st-title").fill("Jelajah Landmark Bersama");
@@ -313,7 +313,9 @@ try {
   const official = await openAccount(officialEmail, "Pengelola Resmi");
   const officialPage = await official.newPage();
   await officialPage.goto(`${origin}/?play=rulebook-studio`);
-  await officialPage.getByRole("button", { name: "Pencairan Komunitas", exact: true }).click();
+  assert.equal(await officialPage.getByTestId("studio-official-editions").getByRole("button", { name: /Pencairan/ }).count(), 0);
+  await officialPage.getByRole("region", { name: "Operasional Studio" })
+    .getByRole("button", { name: "Antrean Pencairan Komunitas", exact: true }).click();
   await officialPage.getByTestId("studio-payouts-panel").waitFor();
   await officialPage.getByText("Bendahara Jelajah Kota", { exact: false }).waitFor();
   await checkLayout(officialPage, "studio-payouts");

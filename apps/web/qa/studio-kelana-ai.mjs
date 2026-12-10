@@ -115,7 +115,14 @@ try {
   const startBtn = page.getByTestId("kelana-ai-start-btn");
   await startBtn.focus();
   await startBtn.press("Enter");
+  const chooser = page.getByRole("region", { name: "Pilih komunitas" });
+  await chooser.getByRole("button", { name: "Buat Komunitas", exact: true }).click();
+  await page.getByLabel("Nama komunitas", { exact: true }).fill("Jelajah AI");
+  await page.locator('form[data-community-form="create"] button[type="submit"]').click();
   await page.getByTestId("kelana-imagine-composer").waitFor();
+  await page.getByText("Pemilik draf · Jelajah AI", { exact: true }).waitFor();
+  const community = await context.request.get(`${origin}/api/rulebooks?role=writer`).then(response => response.json());
+  assert.equal(community.communities[0].isPublic, false);
 
   // Draft recovery in sessionStorage before submitting
   await page.fill("#kai-prompt-input", "Aku mau bikin game eksplorasi Blok M buat mahasiswa");

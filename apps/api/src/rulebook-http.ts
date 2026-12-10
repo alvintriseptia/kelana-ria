@@ -1412,6 +1412,9 @@ export function rulebookHandler(
         if (!signedIn) return;
         const communitySlug = body.communitySlug;
         if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" });
+        if (body.isOfficial !== true && !communitySlug) {
+          return json(response, 400, { ok: false, error: "community-required" }, privateResponse);
+        }
         const officialManager = Boolean(signedIn.user.isOfficialManager);
         const res = store.cloneOfficialTemplate(
           String(body.templatePackId ?? ""),
@@ -1488,6 +1491,9 @@ export function rulebookHandler(
         const field = (value: unknown) => typeof value === "string" ? value.trim() : "";
         const communitySlug = body.communitySlug;
         if (communitySlug !== undefined && !isId(communitySlug)) return json(response, 400, { error: "invalid-request" }, privateResponse);
+        if (body.isOfficial !== true && !communitySlug) {
+          return json(response, 400, { ok: false, error: "community-required" }, privateResponse);
+        }
         const priceIdr = body.priceIdr === undefined ? 0 : Number(body.priceIdr);
         const result = store.createClaimStudioDraft(signedIn.cred, {
           title: field(body.title), byline: field(body.byline), cityLabel: field(body.cityLabel),
@@ -1514,7 +1520,7 @@ export function rulebookHandler(
           body.pack as HideSeekRulebookPack | ClaimRulebookPack | ClaimTeamRulebookPack,
           body.snapshot as GeoSnapshot,
           ts,
-          { rehashSnapshot: Boolean(body.rehashSnapshot), communitySlug, asOfficial: body.isOfficial === true,
+          { rehashSnapshot: Boolean(body.rehashSnapshot), requireCommunity: true, communitySlug, asOfficial: body.isOfficial === true,
             studioEdit: body.intent === "studio-edit", ...(expectedRevision !== undefined ? { expectedRevision } : {}) },
         );
         const status = res.ok ? 200 : res.error === "community-owner-only" ? 403 : res.error === "stale-revision" ? 409 : 400;

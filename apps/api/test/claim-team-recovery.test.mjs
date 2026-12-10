@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { createSoloServer } from "../dist/index.js";
 import { createClaimTeamTacticalDeck } from "../dist/claim-engine/claim-team-tactical-deck.js";
 import { sampleTabletopChallenge } from "../dist/claim-engine/claim-tabletop-sampling.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 
 const minute = 60_000;
@@ -75,7 +75,7 @@ async function fixture(t, { photo = false, stageReal = true, secondOffset = 0.00
   const send = (actor, type, extra = {}) => accounts[actor].client.post(
     api, { type, packId, version, ...extra }, { connection: "close" },
   );
-  assert.equal((await send("host", "save-draft", { ...bundle, rehashSnapshot: true })).status, 200);
+  assert.equal((await send("host", "save-draft", { ...bundle, rehashSnapshot: true, communitySlug: await createTestCommunity(accounts.host.client) })).status, 200);
   if (stageReal) assert.equal((await send("host", "create-claim-team-lobby", { roster })).status, 200);
   const ready = actor => send(actor, "set-claim-team-ready", { ready: true });
   const lobby = actor => send(actor, "read-claim-team-lobby");
