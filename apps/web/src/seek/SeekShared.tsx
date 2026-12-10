@@ -234,7 +234,7 @@ export function SeekRoomMenu({
         <span aria-hidden="true">⋯</span>
       </summary>
       <div class="sg-room-menu-actions">
-        <GameFeedbackSettings />
+        <GameFeedbackSettings icons={payload.room.phase === "lobby"} />
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
         {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={
           payload.publicBoard.pois.map(({ id, name }) => ({ kind: "landmark", id, label: name }))

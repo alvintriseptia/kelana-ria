@@ -1,5 +1,6 @@
 import { useContext } from "preact/hooks";
 import { GameFeedbackContext, gameFeedbackCapabilities, gameFeedbackPreferences } from "../game-feedback";
+import "./game-feedback-settings.css";
 
 const settings = [["sound", "Suara permainan"], ["vibration", "Getaran"]] as const;
 
@@ -27,5 +28,5 @@ export function GameFeedbackSettings({ icons = false }: { icons?: boolean }) {
       </svg> : <>{label}{" "}<span aria-hidden="true">· {state}</span></>}
     </button>;
   });
-  return icons ? <div class="claim-feedback-settings" role="group" aria-label="Suara dan getaran">{controls}</div> : <>{controls}</>;
+  return icons ? <div class="game-feedback-settings" role="group" aria-label="Suara dan getaran">{controls}</div> : <>{controls}</>;
 }

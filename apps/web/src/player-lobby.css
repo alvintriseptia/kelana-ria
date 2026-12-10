@@ -280,7 +280,15 @@
   font-size: 1.3rem;
 }
 .player-lobby-menu > summary::-webkit-details-marker { display: none; }
-.player-lobby-menu .sg-room-menu-actions { inset: 100% 0 auto auto; }
+.player-lobby-menu .sg-room-menu-actions {
+  inset: 100% 0 auto auto;
+  box-sizing: border-box;
+  max-width: min(240px, calc(100vw - 40px));
+}
+.player-lobby-menu .sg-room-menu-actions > :is(button, a) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .player-lobby-menu-actions {
   position: absolute;
   right: 0;

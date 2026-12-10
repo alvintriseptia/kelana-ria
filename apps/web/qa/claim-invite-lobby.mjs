@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { verifyClaimPlayerMove } from "./claim-player-board.mjs";
 import { contrastRatio } from "./contrast.mjs";
+import { verifyLobbyFeedbackIcons } from "./game-feedback.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
 
 async function verifyLobbyMenu(page) {
   const menu = page.getByLabel("Menu permainan");
   await menu.press("Enter");
+  await verifyLobbyFeedbackIcons(page);
   for (const name of ["Panduan", "Perbarui ruang"]) {
     const item = page.getByRole("button", { name, exact: true });
     assert.ok(await contrastRatio(item) >= 4.5, `${name} must meet 4.5:1 contrast at rest`);

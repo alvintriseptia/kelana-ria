@@ -238,7 +238,7 @@ export function ClaimMoreMenu({
         ⋯
       </summary>
       <div class="sg-room-menu-actions">
-        <GameFeedbackSettings />
+        <GameFeedbackSettings icons={payload.room.phase === "lobby"} />
         {payload.fieldSafety && <FieldRoomSafety plan={payload.fieldSafety} />}
         {payload.fieldPlaytest && <FieldFeedbackButton roomCode={payload.room.code} targets={feedbackTargets} />}
         {isDraftPlaytest(payload) && !payload.fieldPlaytest && (

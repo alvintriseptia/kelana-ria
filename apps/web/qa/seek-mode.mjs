@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
+import { observeGameFeedback, verifyLobbyFeedbackIcons } from "./game-feedback.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const results = join(root, "qa-results");
@@ -48,6 +49,7 @@ try {
   });
   const opts = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
   const hostCtx = await browser.newContext(opts);
+  await observeGameFeedback(hostCtx);
   const guestCtx = await browser.newContext(opts);
   const host = await hostCtx.newPage();
   const guest = await guestCtx.newPage();
@@ -112,6 +114,26 @@ try {
   await host.keyboard.press("Escape").catch(() => {});
   await host.screenshot({ path: join(results, "seek-public-lobby-clean.png") });
   await assertCleanUiCopy(host, "seek-mode public lobby");
+
+  // More Options fits at 320px and the icons reflect and save each preference.
+  await host.setViewportSize({ width: 320, height: 640 });
+  const lobbyMenu = host.getByLabel("Menu permainan", { exact: true });
+  await lobbyMenu.press("Enter");
+  const { sound, vibration } = await verifyLobbyFeedbackIcons(host);
+  for (const [button, name, initiallyEnabled] of [[sound, "sound", true], [vibration, "vibration", false]]) {
+    const originalIcon = await button.locator("svg").innerHTML();
+    assert.equal(await button.getAttribute("aria-pressed"), String(initiallyEnabled));
+    await button.press("Space");
+    assert.equal(await button.getAttribute("aria-pressed"), String(!initiallyEnabled));
+    assert.notEqual(await button.locator("svg").innerHTML(), originalIcon);
+    assert.equal(await host.evaluate(key => localStorage.getItem(`kelana-game-${key}`), name), String(!initiallyEnabled));
+  }
+  await host.screenshot({ path: join(results, "seek-public-lobby-menu-320.png") });
+  await sound.press("Space");
+  await vibration.press("Space");
+  await host.keyboard.press("Escape");
+  assert.ok(await lobbyMenu.evaluate(element => element === document.activeElement));
+  await host.setViewportSize(opts.viewport);
 
   // Public room rejects virtual GPS and Sandbox controls
   const falseStep = { type: "seek-qa-advance", step: "minute", actionId: "disallowed" };
