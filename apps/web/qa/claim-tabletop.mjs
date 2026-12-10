@@ -988,6 +988,7 @@ async function verifyInformationCurses(fixture) {
   await foggedPin.waitFor({ state: "attached" });
   assert.match(await foggedPin.getAttribute("class"), /board-map-pin-shielded/);
   assert.doesNotMatch(await foggedPin.getAttribute("class"), /board-map-pin-(mine|rival)/);
+  assert.equal(await foggedPin.evaluate(el => el.style.getPropertyValue("--map-token-team")), "");
   await a.page.setViewportSize({ width: 390, height: 844 });
   await fit(a.page);
   await a.page.screenshot({ path: join(results, "claim-tabletop-fog-390.png"), fullPage: true });
@@ -1204,8 +1205,10 @@ async function verifyEspionage(fixture) {
   await start(a, challenge);
   const rivalList = b.page.getByLabel("Daftar landmark").getByRole("button", { name: /Pos Hadiah 2.*Tantangan aktif.*Tim Timur/ });
   const rivalMap = b.page.getByTestId("tabletop-map").getByRole("button", { name: /Pos Hadiah 2.*Tantangan aktif.*Tim Timur/ });
+  const rivalCaptain = b.page.getByTestId("tabletop-map").getByRole("img", { name: "Kapten · Tim Timur", exact: true });
   await rivalList.waitFor();
   await rivalMap.waitFor({ state: "attached" });
+  await rivalCaptain.waitFor({ state: "attached" });
   const canvas = await b.page.getByTestId("tabletop-map").locator("canvas").elementHandle();
   await a.page.setViewportSize({ width: 390, height: 844 });
   await cards(a.page);
@@ -1214,6 +1217,7 @@ async function verifyEspionage(fixture) {
   await status(a, "Undercover digunakan.").waitFor();
   await rivalList.waitFor({ state: "hidden" });
   await rivalMap.waitFor({ state: "detached" });
+  await rivalCaptain.waitFor({ state: "detached" });
   await b.page.getByLabel("Daftar landmark").getByRole("button", { name: /Pos Hadiah 2.*Belum dikuasai/ }).waitFor();
 
   await observer.page.reload();
@@ -1240,6 +1244,7 @@ async function verifyEspionage(fixture) {
   advance(5 * 60_000);
   await rivalList.waitFor();
   await rivalMap.waitFor({ state: "attached" });
+  await rivalCaptain.waitFor({ state: "attached" });
   assert.equal(await canvas.evaluate(node => node.isConnected), true);
   await a.page.getByText("Broken Signal memblokir penggunaan Espionage baru.", { exact: true }).waitFor({ state: "hidden" });
   await panel(a, "Undercover").locator("button:enabled").filter({ hasText: "Gunakan 1 Undercover" }).waitFor();

@@ -1804,6 +1804,7 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
         },
         statusTag: playerBoard && match.ownershipPolicy === "first-claim" && ownership?.status === "claimed" ? "locked"
           : ownership?.status === "protected" ? "shielded" : ownership?.status,
+        ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === teamView?.teamId ? "mine" : "rival") : undefined,
       };
     }),
     labels: captainPositions.map(position => {
