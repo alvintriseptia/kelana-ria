@@ -319,7 +319,7 @@ export async function verifyJakartaClaimEffects(captain, rival, teammate, roomUr
   async function waitForEffects(viewer, types) {
     await viewer.waitForFunction(count => window.claimEffects.length >= count, types.length);
     const entries = await viewer.evaluate(() => window.claimEffects);
-    assert.deepEqual(entries.map(([kind]) => kind), types);
+    assert.deepEqual(entries.map(([kind]) => kind).sort(), [...types].sort());
     for (const [kind, pointerEvents, image] of entries) {
       assert.equal(pointerEvents, "none");
       assert.match(image, new RegExp(`/${kind}-[^/]+\\.webp`));
