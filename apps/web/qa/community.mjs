@@ -313,7 +313,22 @@ try {
   const official = await openAccount(officialEmail, "Pengelola Resmi");
   const officialPage = await official.newPage();
   await officialPage.goto(`${origin}/?play=rulebook-studio`);
-  assert.equal(await officialPage.getByTestId("studio-official-editions").getByRole("button", { name: /Pencairan/ }).count(), 0);
+  const officialEditions = officialPage.getByTestId("studio-official-editions");
+  await officialEditions.getByRole("button", { name: "Buat Edisi Resmi", exact: true }).click();
+  await officialPage.reload();
+  await officialPage.getByText("Pemilik draf · Edisi Resmi", { exact: true }).waitFor();
+  await officialPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
+
+  await officialPage.getByRole("button", { name: "Buat Game", exact: true }).click();
+  await officialPage.getByRole("region", { name: "Pilih komunitas" })
+    .getByRole("button", { name: "Buat Komunitas", exact: true }).click();
+  await officialPage.getByLabel("Nama komunitas", { exact: true }).fill("Klub Penjelajah");
+  await officialPage.getByRole("button", { name: "Simpan komunitas", exact: true }).click();
+  await officialPage.getByText("Pemilik draf · Klub Penjelajah", { exact: true }).waitFor();
+  assert.ok(await officialPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await officialPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
+
+  assert.equal(await officialEditions.getByRole("button", { name: /Pencairan/ }).count(), 0);
   await officialPage.getByRole("region", { name: "Operasional Studio" })
     .getByRole("button", { name: "Antrean Pencairan Komunitas", exact: true }).click();
   await officialPage.getByTestId("studio-payouts-panel").waitFor();

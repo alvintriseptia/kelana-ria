@@ -151,9 +151,9 @@ try {
   const writerResponse = await ctxCreator.request.get(`${baseUrl}/api/rulebooks?role=writer`);
   assert.equal(writerResponse.status(), 200);
   const { versions } = await writerResponse.json();
-  const { pack: importedPack, snapshot: importedSnapshot } = versions.find(version => version.packId === "pack-senopati-seek");
-  assert.equal(importedPack.investigationBook.repeatCostMode, "escalating_multiplier");
-  const exportedJson = JSON.stringify({ pack: importedPack, snapshot: importedSnapshot });
+  const { pack: exportedPack, snapshot: importedSnapshot } = versions.find(version => version.packId === "pack-senopati-seek");
+  assert.equal(exportedPack.investigationBook.repeatCostMode, "escalating_multiplier");
+  const exportedJson = JSON.stringify({ pack: exportedPack, snapshot: importedSnapshot });
   await pageCreator.goto(`${baseUrl}/?play=rulebook-studio&studio=import&format=hide-and-seek&owner=studio-qa`);
   await pageCreator.fill("#st-json-text", "{broken-json");
   await pageCreator.click('button[data-action="import-json"]');

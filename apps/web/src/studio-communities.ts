@@ -35,6 +35,7 @@ export type MountStudioCommunitiesOptions = {
   initialMode?: CommunityEntryMode;
   initialTab?: "drafts" | "profile" | "members" | "finance";
   initialInviteToken?: string;
+  creatingGame?: boolean;
   onMemberships: (memberships: StudioCommunity[]) => void;
   onVersions?: (versions: StudioLibraryRecord[]) => void;
   onOpenDraft: (record: StudioLibraryRecord) => void;
@@ -247,6 +248,14 @@ function renderPublicPreviewMarkup(profile: {
   </div>`;
 }
 
+function renderNewCommunityFields(): string {
+  return `<div class="rb-grid-2">
+    <label class="rb-field"><span>Nama komunitas</span><input name="name" required maxlength="80" placeholder="Mis. Jelajah Kota" value=""></label>
+    <label class="rb-field"><span>Slug</span><input name="slug" required maxlength="48" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="jelajah-kota" value="" aria-describedby="community-slug-help"></label>
+  </div>
+  <p id="community-slug-help" class="studio-community-hint">Alamat tetap profil: <code data-community-slug-preview>/komunitas/alamat-komunitas</code>. Otomatis mengikuti nama, gunakan huruf kecil, angka, dan tanda hubung.</p>`;
+}
+
 function profileForm(profile?: ManagedCommunity["community"], options?: { canCancel?: boolean }): string {
   const isEdit = Boolean(profile);
   const slugVal = profile?.slug ?? "";
@@ -339,11 +348,7 @@ function profileForm(profile?: ManagedCommunity["community"], options?: { canCan
                </div>
                <small>Slug bersifat tetap setelah komunitas dibuat.</small>
              </div>`
-          : `<div class="rb-grid-2">
-               <label class="rb-field"><span>Nama komunitas</span><input name="name" required maxlength="80" placeholder="Mis. Jelajah Kota" value=""></label>
-               <label class="rb-field"><span>Slug</span><input name="slug" required maxlength="48" pattern="[a-z0-9]+(-[a-z0-9]+)*" placeholder="jelajah-kota" value="" aria-describedby="community-slug-help"></label>
-             </div>
-             <p id="community-slug-help" class="studio-community-hint">Alamat tetap profil: <code data-community-slug-preview>/komunitas/alamat-komunitas</code>. Otomatis mengikuti nama, gunakan huruf kecil, angka, dan tanda hubung.</p>`}
+          : renderNewCommunityFields()}
 
         <label class="rb-field"><span>Tentang komunitas</span><textarea name="description" maxlength="400" rows="3" placeholder="Ceritakan fokus jelajah atau rute kota komunitasmu.">${escapeText(profile?.description ?? "")}</textarea></label>
 
@@ -819,7 +824,14 @@ export function mountStudioCommunities(
     if (creating) {
       root.innerHTML = `<section class="rb-card studio-community">
         <p class="studio-community-status" data-community-status data-error="${errored}" role="status">${escapeText(notice)}</p>
-        ${profileForm(undefined, { canCancel: hasCommunities })}
+        ${options.creatingGame ? `<form data-community-form="create" class="studio-community-form" novalidate>
+          <h4>Buat komunitas</h4>
+          ${renderNewCommunityFields()}
+          <p class="studio-community-hint">Profil komunitas dimulai sebagai privat. Anda dapat melengkapi profil dari tab Profil.</p>
+          <div class="studio-community-form-actions">
+            <button type="submit" class="primary">Simpan komunitas</button>
+          </div>
+        </form>` : profileForm(undefined, { canCancel: hasCommunities })}
       </section>`;
       return;
     }

@@ -1760,18 +1760,11 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function renderHomeEarningsCard(): string {
-    const ownedCommunities = communities.filter(community => community.role === "owner");
     const summary = dashboard?.summary ?? {
-      totalEditions: versions.filter(v => !v.isOfficial).length,
-      publishedEditions: versions.filter(v => !v.isOfficial && v.status === "published").length,
       totalSales: earnings.length + communityEarnings.length,
       uniqueBuyers: earnings.length + communityEarnings.length,
       totalGrossIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.grossAmountIdr, 0),
       totalCreatorShareIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.creatorShareIdr, 0),
-      availableCommunityBalanceIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.availableBalanceIdr, 0),
-      pendingPayoutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.pendingPayoutIdr, 0),
-      paidOutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.paidOutIdr, 0),
-      roomsCreated: 0,
       activeRooms: 0,
       completedMatches: 0,
       totalParticipants: 0,
@@ -1784,7 +1777,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       <div class="studio-dashboard-head">
         <div>
           <h3>Dashboard Kreator</h3>
-          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain edisi pribadi &amp; komunitas.</p>
+          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain.</p>
         </div>
       </div>
       <div class="studio-dashboard-kpis" data-testid="studio-dashboard-kpis">
@@ -2728,6 +2721,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         onMemberships: memberships => {
           communities = memberships;
         },
+        creatingGame: Boolean(pendingCommunityCreation),
         onOwnedCommunityReady: slug => {
           if (!pendingCommunityCreation) return false;
           preferredCommunitySlug = slug;

@@ -511,6 +511,7 @@ async function exerciseAiStudio(page, adminStorageState) {
       diffList.locator("[data-apply-op]").first().click(),
     ]);
     assert.ok(committed.ok(), await committed.text());
+    await seekSidebar.getByRole("button", { name: "Sembunyikan Kelana AI" }).click();
   }
   await go(4);
   await checklist.getByText("Ide AI · 0/1 terverifikasi").waitFor();
@@ -1786,7 +1787,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#st-claim-team-fields [data-map-tab="start"]').click();
-  await page.getByLabel("Nama titik mulai").fill("Gerbang Uji");
+  await page.getByRole("textbox", { name: "Nama titik mulai", exact: true }).fill("Gerbang Uji");
   async function setNumber(field, value) {
     await field.fill(String(value));
     await field.press("Tab");
@@ -1794,7 +1795,7 @@ try {
   await page.locator('#st-claim-team-fields [data-testid="coord-advanced"] summary').click();
   await setNumber(page.getByLabel("Lintang", { exact: true }), -6.2);
   await setNumber(page.getByLabel("Bujur", { exact: true }), 106.8);
-  await page.getByLabel("Catatan akses").fill("Pintu depan");
+  await page.getByRole("textbox", { name: "Catatan akses", exact: true }).fill("Pintu depan");
   await page.locator('#st-claim-team-fields [data-map-tab="boundary"]').click();
   await page.getByTestId("studio-boundary-begin").click();
   for (const [lat, lng] of [[-6.21, 106.79], [-6.19, 106.79], [-6.19, 106.81], [-6.21, 106.81]]) {
@@ -1805,9 +1806,9 @@ try {
   await page.getByRole("button", { name: "Selesai sunting batas", exact: true }).click();
   await page.locator('#st-claim-team-fields [data-map-tab="primary"]').click();
   await page.getByRole("button", { name: "+ Tambah landmark", exact: true }).click();
-  await page.getByLabel("Nama landmark").fill("Galeri Uji");
-  await page.getByLabel("Catatan akses").fill("Akses umum");
-  await page.getByLabel("Jam buka").fill("09.00–17.00");
+  await page.getByRole("textbox", { name: "Nama landmark", exact: true }).fill("Galeri Uji");
+  await page.getByRole("textbox", { name: "Catatan akses", exact: true }).fill("Akses umum");
+  await page.getByRole("textbox", { name: "Jam buka", exact: true }).fill("09.00–17.00");
   assert.equal(await page.getByLabel("Terverifikasi di lapangan").count(), 0, "Manual field verification checkbox must be removed in Claim v2");
   assert.equal(await page.getByLabel("Catatan verifikasi lapangan").count(), 0, "Manual field verification note must be removed in Claim v2");
   // Place landmark temporarily outside boundary to verify red error badge on pinpoint
@@ -2007,7 +2008,7 @@ try {
     assert.equal(await officialSteps.getByRole("button").count(), 4);
     await officialSteps.locator('[data-step="2"]').click();
     await officialPage.locator('#st-claim-team-fields [data-map-tab="start"]').click();
-    await officialPage.getByLabel("Nama titik mulai").waitFor();
+    await officialPage.getByRole("textbox", { name: "Nama titik mulai", exact: true }).waitFor();
     await officialSteps.locator('[data-step="3"]').click();
     await officialPage.locator('#st-claim-team-fields [data-ct3-tab="challenges"]').click();
     await officialPage.getByLabel("Jenis langkah").first().waitFor();
