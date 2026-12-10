@@ -1668,8 +1668,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
       packId: defaultPackId,
       title: defaultTitle,
       byline: defaultOfficial ? "Kelana Ria" : (preferredCommunity?.name ?? defaultByline),
-      priceIdr: "0",
-      communitySlug: defaultOfficial ? "__official__" : preferredCommunity?.slug,
+      priceIdr: !defaultOfficial && format === "claim-the-city" ? "35000" : "0",
     };
     const activeTemplateId = officialTemplates.some(t => t.packId === fields.templatePackId)
       ? fields.templatePackId
@@ -1688,7 +1687,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         </label>
         <label class="rb-field"><span>Judul Paket</span><input id="st-title" value="${escapeText(fields.title)}"></label>
         <label class="rb-field"><span>Nama Kreator</span><input id="st-byline" value="${escapeText(fields.byline)}"></label>
-        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${priceLocked ? "readonly" : ""}><small id="st-price-help">${isOfficialSelection ? "Edisi resmi selalu gratis (Rp0)." : fields.communitySlug ? "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
+        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${priceLocked ? "readonly" : ""}><small id="st-price-help">${isOfficialSelection ? "Edisi resmi selalu gratis (Rp0)." : "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)."}</small></label>
       </div>
       <details class="rb-accordion studio-slug-accordion" data-testid="pack-id-advanced">
         <summary>ID Paket (Lanjutan) · <code data-testid="slug-preview">${escapeText(fields.packId)}</code></summary>
@@ -5783,7 +5782,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           title,
           byline: root.querySelector<HTMLInputElement>("#st-byline")?.value.trim() ?? "",
           priceIdr: isOfficialClone ? "0" : (root.querySelector<HTMLInputElement>("#st-price")?.value ?? ""),
-          communitySlug: rawOwner || undefined,
         };
         const res = await apiJson<{ ok?: boolean; record?: StudioLibraryRecord; error?: string }>("/api/rulebooks", {
           type: "clone-official",
@@ -5792,7 +5790,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           title: cloneFields.title,
           byline: cloneFields.byline,
           autoAllocatePackId: !packIdManual,
-          ...(isOfficialClone ? { isOfficial: true } : { communitySlug: cloneFields.communitySlug }),
+          ...(isOfficialClone ? { isOfficial: true } : { communitySlug: rawOwner }),
           priceIdr: isOfficialClone ? 0 : Number(cloneFields.priceIdr),
         });
         if (res.ok && res.record) {

@@ -363,6 +363,8 @@ async function exerciseAiStudio(page, adminStorageState) {
     return body;
   };
   const go = async step => {
+    const assistant = page.getByRole("button", { name: "Sembunyikan Kelana AI" });
+    if (await assistant.isVisible()) await assistant.click();
     await page.locator('[data-testid="studio-save-status"][data-save-state]:not([data-save-state="saving"])').waitFor();
     await page.locator(`button[data-step="${step}"]`).first().click();
   };
