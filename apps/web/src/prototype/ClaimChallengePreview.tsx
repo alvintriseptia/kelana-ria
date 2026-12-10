@@ -191,7 +191,7 @@ export function useClaimChallengePreview({
         error={!checkingId && locationErrorId === landmark.id ? "Izin lokasi ditolak. Izinkan akses lokasi lalu periksa posisi lagi." : undefined}
         onCheckIn={() => start(landmark)} />}
       {memberAttempt && <ClaimChallengeAttempt key={landmark.id} canAnswer={false}
-        seconds={Math.max(0, 142 - (initialRound.current - roundSeconds))} steps={[]}
+        seconds={Math.max(0, 142 - (initialRound.current - roundSeconds))} steps={stepsFor(landmark)}
         reducedMotion={reducedMotion} status="idle" onSubmit={() => {}} onCheckSubmission={() => {}} onAbandon={() => {}} />}
       {attempt && <ClaimChallengeAttempt key={attempt.id} hidden={!showsAttempt} steps={stepsFor(attempt.landmark)}
         seconds={seconds} canAnswer={captain} reducedMotion={reducedMotion} status={status}
