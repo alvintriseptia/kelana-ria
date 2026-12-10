@@ -89,7 +89,7 @@ Siapkan 2–3 profil browser (mis. Chrome Normal + Incognito, atau Laptop + Pons
    - **Tim 2**: ketuk **Blok M Plaza & Akses MRT** → klik **Simulasikan tiba di sini** → jawab isian `MRT`; lalu ketuk **Koridor Melawai (Little Tokyo)** → **Simulasikan tiba di sini** → unggah foto bukti untuk memamerkan tantangan foto D17.
    - *(Opsional)* Gunakan kartu taktis dari tab **Kartu** (mis. Curse / Espionage / Shield) atau **Token Kunci Permanen** di landmark yang dikuasai.
 5. Saat siap berpindah ke hasil akhir tanpa menunggu jam habis:
-   - Di **Browser B (Penyelenggara)**, buka menu **Lainnya** di pojok kanan atas → klik **Akhiri pertandingan (Staging)** → konfirmasi.
+   - Di **Browser B (Penyelenggara)**, buka menu **Lainnya** di pojok kanan atas → klik **Akhiri Pertandingan** → konfirmasi.
 
 ### Tahap 4 — Post-Game
 1. Kedua browser otomatis beralih ke layar **Hasil Akhir**:
