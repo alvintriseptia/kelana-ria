@@ -38,6 +38,7 @@ import {
 import type { StudioMapEditorHandle, StudioMapUpdate, StudioTransitMode, StudioTransitPin } from "./studio-map-editor";
 import { mountStudioPoiDrawer, studioPoiAlreadyAdded } from "./studio-poi-drawer";
 import { collectStudioPointErrors, formatStudioValidationMessage, type StudioPointErrorBadge, type StudioPointErrorMap } from "./studio-point-errors";
+import { showStudioRuleErrors } from "./studio-rule-errors";
 import {
   approxMeters,
   createNewPoi,
@@ -163,10 +164,11 @@ function TextField({ label, value, onValue, multiline = false, id, placeholder }
     : <input id={id} value={value} placeholder={placeholder} onInput={event => onValue(event.currentTarget.value)} />}</label>;
 }
 
-function NumberField({ label, value, onValue, step = "1", min, max, hint, id }: {
+function NumberField({ label, value, onValue, step = "1", min, max, hint, id, rulePath }: {
   label: string; value: number; onValue: (value: number) => void; step?: string; min?: number; max?: number; hint?: string; id?: string;
+  rulePath?: string;
 }) {
-  return <label class="rb-field"><span>{label}</span><input id={id} type="number" value={value} step={step} min={min} max={max} onChange={event => {
+  return <label class="rb-field"><span>{label}</span><input id={id} data-rule-path={rulePath} type="number" value={value} step={step} min={min} max={max} onChange={event => {
     const field = event.currentTarget;
     if (field.validity.valid && Number.isFinite(field.valueAsNumber)) onValue(field.valueAsNumber);
     else field.value = String(value);
@@ -1853,6 +1855,7 @@ function ChallengeStepFields({ value, onValue, showAnswers, editable }: {
 function ClaimTeamRules(props: Props) {
   const { editable, record, focusLandmark, focusTarget, validationErrors = [] } = props;
   const { geography, session } = record.pack;
+  const rulesRef = useRef<HTMLDivElement>(null);
   const [subTab, setSubTab] = useState<ClaimTeamStep3Tab>(focusTarget?.step3Tab ?? "session");
   const [target, select] = useState(focusTarget?.id ?? focusLandmark ?? "");
   const [challengeSearch, setChallengeSearch] = useState("");
@@ -1871,7 +1874,8 @@ function ClaimTeamRules(props: Props) {
 
   const pointErrors = useMemo(() => collectStudioPointErrors(record, validationErrors), [record, validationErrors]);
   const sessionErrors = useMemo(
-    () => validationErrors.filter((e) => e.path.startsWith("session") || e.path === "geography"),
+    () => validationErrors.filter(({ path }) => (path.startsWith("session") && path !== "session.tacticalDeckPreset") ||
+      path === "geography" || path === "geography.checkInRadiusMeters"),
     [validationErrors],
   );
   const challengeErrorCount = pointErrors.challengeByLandmark.size;
@@ -1882,8 +1886,15 @@ function ClaimTeamRules(props: Props) {
   }, [landmark?.id]);
 
   const challenge = landmark?.challenge;
-  const selectedChallengeErrors = landmark ? pointErrors.challengeByLandmark.get(landmark.id) : undefined;
+  const challengePath = landmark ? `geography.landmarks[${geography.landmarks.indexOf(landmark)}].challenge` : undefined;
   const withChallengeCount = geography.landmarks.filter((lm) => Boolean(lm.challenge)).length;
+
+  useLayoutEffect(() => {
+    if (rulesRef.current) {
+      const issues = subTab === "session" ? sessionErrors : validationErrors;
+      return showStudioRuleErrors(rulesRef.current, issues, issue => formatStudioValidationMessage(issue, "Aturan & Kartu", record));
+    }
+  }, [record, validationErrors, sessionErrors, subTab, challengePath]);
 
   function updateChallenge(value: ClaimTeamChallenge) {
     updateRecord(props, (draft) => {
@@ -1912,7 +1923,7 @@ function ClaimTeamRules(props: Props) {
     : geography.landmarks;
 
   return (
-    <div class="studio-step-frame">
+    <div class="studio-step-frame" ref={rulesRef}>
       <div class="studio-step-scroll">
         <div class="rb-card" data-studio-slot="rules-builder">
           <div class="studio-section-tabs" role="group" aria-label="Bagian aturan">
@@ -1932,8 +1943,7 @@ function ClaimTeamRules(props: Props) {
           {subTab === "session" && (
             <section class="studio-rule-panel" id="st-team-rules" tabIndex={-1} data-testid="claim-team-session-panel" aria-label="Sesi & Aturan">
               <h4>Sesi &amp; Aturan</h4>
-              <InspectorErrorBox messages={sessionErrors.map((issue) => formatStudioValidationMessage(issue, "Aturan & Kartu", record))} />
-              <fieldset disabled={!editable} class="studio-inspector-fieldset">
+              <fieldset disabled={!editable} class="studio-inspector-fieldset" data-rule-path="session">
                 <fieldset class="rb-grid-2 studio-field-group">
                   <legend>Tim dan pemain</legend>
                   {([
@@ -1945,6 +1955,7 @@ function ClaimTeamRules(props: Props) {
                     <NumberField
                       key={key}
                       label={label}
+                      rulePath={`session.${key}`}
                       min={min}
                       value={session[key]}
                       onValue={(value) => updateRecord(props, (draft) => { draft.pack.session[key] = value; })}
@@ -1955,12 +1966,14 @@ function ClaimTeamRules(props: Props) {
                   <legend>Waktu dan area</legend>
                   <NumberField
                     label="Durasi permainan (menit)"
+                    rulePath="session.durationMs"
                     min={1}
                     value={Math.round(session.durationMs / 60_000)}
                     onValue={(duration) => updateRecord(props, (draft) => { draft.pack.session.durationMs = duration * 60_000; })}
                   />
                   <NumberField
                     label="Radius check-in default (m)"
+                    rulePath="geography.checkInRadiusMeters geography"
                     min={10}
                     max={500}
                     value={geography.checkInRadiusMeters}
@@ -1970,6 +1983,7 @@ function ClaimTeamRules(props: Props) {
                   <label class="rb-field">
                     <span>Titik mulai tim</span>
                     <select
+                      data-rule-path="session.startPolicy"
                       value={session.startPolicy ?? "shared"}
                       onChange={(event) => {
                         const value = event.currentTarget.value;
@@ -1989,6 +2003,7 @@ function ClaimTeamRules(props: Props) {
                   <label class="rb-field">
                     <span>Kepemilikan landmark</span>
                     <select
+                      data-rule-path="session.ownershipPolicy"
                       value={session.ownershipPolicy ?? "contestable"}
                       onChange={(event) => {
                         const value = event.currentTarget.value;
@@ -2004,6 +2019,7 @@ function ClaimTeamRules(props: Props) {
                   <label class="rb-field">
                     <span>Hadiah tantangan</span>
                     <select
+                      data-rule-path="session.rewardPolicy"
                       value={session.rewardPolicy ?? "standard"}
                       onChange={(event) => {
                         const value = event.currentTarget.value;
@@ -2153,9 +2169,8 @@ function ClaimTeamRules(props: Props) {
                           Lihat di Peta →
                         </button>
                       </div>
-                      <InspectorErrorBox messages={selectedChallengeErrors} />
                       {challenge ? (
-                        <fieldset disabled={!editable} key={landmark.id} class="studio-inspector-fieldset">
+                        <fieldset disabled={!editable} key={landmark.id} class="studio-inspector-fieldset" data-rule-path={challengePath}>
                           <TextField
                             label="Pengantar tantangan"
                             value={challenge.narrativeHook ?? ""}
@@ -2247,6 +2262,7 @@ function ClaimTeamRules(props: Props) {
                         <button
                           type="button"
                           class="primary"
+                          data-rule-path={challengePath}
                           onClick={() =>
                             updateChallenge({
                               timeLimitMs: 180_000,
@@ -2258,7 +2274,7 @@ function ClaimTeamRules(props: Props) {
                           Tambah tantangan
                         </button>
                       ) : (
-                        <p>Belum ada tantangan.</p>
+                        <p data-rule-path={challengePath}>Belum ada tantangan.</p>
                       )}
                     </div>
                   )}
@@ -2300,6 +2316,7 @@ function ClaimTeamRules(props: Props) {
               <label class="rb-field">
                 <span>Paket kartu</span>
                 <select
+                  data-rule-path="session.tacticalDeckPreset"
                   value={preset}
                   disabled={!editable}
                   onChange={(event) => {

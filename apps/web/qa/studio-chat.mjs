@@ -199,7 +199,7 @@ try {
 
       // Verify Step 4 hard field-check gate still blocks submission
       await step(4).press("Enter");
-      await page.getByRole("region", { name: "Checklist Verifikasi Lapangan" }).getByText(museum, { exact: true }).waitFor();
+      assert.equal(await page.getByRole("region", { name: "Checklist Verifikasi Lapangan" }).count(), 0);
       const [submission] = await Promise.all([submitted(page, "submit-draft"), page.getByRole("button", { name: "Ajukan untuk Tinjauan" }).click()]);
       assert.equal(submission.ok(), false);
 

@@ -78,34 +78,34 @@ export function renderClaimStep3(
 }
 
 function renderClaimSession(pack: ClaimRulebookPack, dis: string, editable: boolean, saving: boolean): string {
-  return `<section class="studio-rule-panel" data-testid="claim-session-panel" aria-label="Sesi &amp; Skor">
+  return `<section class="studio-rule-panel" data-testid="claim-session-panel" data-rule-path="session claiming" aria-label="Sesi &amp; Skor">
     <h4>Sesi &amp; Skor</h4>
     <fieldset class="rb-grid-2 studio-field-group">
       <legend>Pemain dan ronde</legend>
-      <label class="rb-field"><span>Min Pemain (1–12)</span><input id="ed-claim-minp" type="number" min="1" max="12" value="${pack.session.minPlayers}" ${dis}></label>
-      <label class="rb-field"><span>Maks Pemain (1–12)</span><input id="ed-claim-maxp" type="number" min="1" max="12" value="${pack.session.maxPlayers}" ${dis}></label>
+      <label class="rb-field"><span>Min Pemain (1–12)</span><input id="ed-claim-minp" data-rule-path="session.minPlayers" type="number" min="1" max="12" value="${pack.session.minPlayers}" ${dis}></label>
+      <label class="rb-field"><span>Maks Pemain (1–12)</span><input id="ed-claim-maxp" data-rule-path="session.maxPlayers" type="number" min="1" max="12" value="${pack.session.maxPlayers}" ${dis}></label>
       <label class="rb-field"><span>Susunan Awal Tim</span>
-        <select id="ed-claim-team" ${dis}>
+        <select id="ed-claim-team" data-rule-path="session.teamMode" ${dis}>
           <option value="ffa" ${pack.session.teamMode === "ffa" ? "selected" : ""}>Individu (FFA)</option>
           <option value="teams" ${pack.session.teamMode === "teams" ? "selected" : ""}>Tim</option>
         </select>
         <small>Pemain tetap bisa membuat, bergabung, atau memisahkan tim secara dinamis di ruang tunggu grup.</small>
       </label>
-      <label class="rb-field"><span>Durasi Sesi (menit)</span><input id="ed-claim-duration" type="number" value="${Math.round(pack.session.durationMs / 60_000)}" ${dis}></label>
+      <label class="rb-field"><span>Durasi Sesi (menit)</span><input id="ed-claim-duration" data-rule-path="session.durationMs" type="number" value="${Math.round(pack.session.durationMs / 60_000)}" ${dis}></label>
     </fieldset>
     <fieldset class="rb-grid-2 studio-field-group">
       <legend>Target dan penalti</legend>
-      <label class="rb-field"><span>Target Kunci Solo</span><input id="ed-claim-solo-locks" type="number" value="${pack.session.soloTargets?.lockedLandmarks ?? 4}" ${dis}></label>
-      <label class="rb-field"><span>Target Zona Solo</span><input id="ed-claim-solo-zones" type="number" value="${pack.session.soloTargets?.distinctZones ?? 2}" ${dis}></label>
+      <label class="rb-field"><span>Target Kunci Solo</span><input id="ed-claim-solo-locks" data-rule-path="session.soloTargets.lockedLandmarks" type="number" value="${pack.session.soloTargets?.lockedLandmarks ?? 4}" ${dis}></label>
+      <label class="rb-field"><span>Target Zona Solo</span><input id="ed-claim-solo-zones" data-rule-path="session.soloTargets.distinctZones" type="number" value="${pack.session.soloTargets?.distinctZones ?? 2}" ${dis}></label>
       <label class="rb-field"><span>Aturan Gagal (Grup)</span>
-        <select id="ed-claim-fail-policy" ${dis}>
+        <select id="ed-claim-fail-policy" data-rule-path="claiming.multiplayerFailPolicy" ${dis}>
           <option value="cooldown_ms" ${pack.claiming.multiplayerFailPolicy === "cooldown_ms" ? "selected" : ""}>Jeda Waktu</option>
           <option value="burned_for_player" ${pack.claiming.multiplayerFailPolicy === "burned_for_player" ? "selected" : ""}>Hangus</option>
         </select>
       </label>
-      <label class="rb-field"><span>Jeda Gagal (menit)</span><input id="ed-claim-cooldown" type="number" min="0" max="30" value="${Math.round((pack.claiming.failCooldownMs ?? 300_000) / 60_000)}" ${dis}></label>
-      <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-claim-hand" type="number" min="1" max="4" value="${pack.tacticalDeck.maxHandSize}" ${dis}></label>
-      <label class="rb-field"><span>Pilihan Kartu Hadiah Klaim</span><input id="ed-claim-reward-draw" type="number" min="1" max="6" value="${pack.tacticalDeck.claimRewardDrawCount ?? ""}" ${dis}><small>Kosongkan untuk memberi satu kartu langsung.</small></label>
+      <label class="rb-field"><span>Jeda Gagal (menit)</span><input id="ed-claim-cooldown" data-rule-path="claiming.failCooldownMs" type="number" min="0" max="30" value="${Math.round((pack.claiming.failCooldownMs ?? 300_000) / 60_000)}" ${dis}></label>
+      <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-claim-hand" data-rule-path="tacticalDeck.maxHandSize" type="number" min="1" max="4" value="${pack.tacticalDeck.maxHandSize}" ${dis}></label>
+      <label class="rb-field"><span>Pilihan Kartu Hadiah Klaim</span><input id="ed-claim-reward-draw" data-rule-path="tacticalDeck.claimRewardDrawCount" type="number" min="1" max="6" value="${pack.tacticalDeck.claimRewardDrawCount ?? ""}" ${dis}><small>Kosongkan untuk memberi satu kartu langsung.</small></label>
     </fieldset>
     ${editable ? `<div class="studio-form-save-row"><button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button></div>` : ""}
   </section>`;
@@ -427,23 +427,24 @@ function renderClaimDeck(
   const prim = state.cardPrimitive;
   const editing = state.editingCardIndex !== null ? state.editingCardDraft : null;
   const vals = claimCardEditorValues(prim, editing);
+  const cardPath = state.editingCardIndex === null ? "" : `tacticalDeck.cards[${state.editingCardIndex}]`;
   const initialPreview = editing && editing.effect.primitive === prim ? editing : previewClaimCardFromState(state, editing);
 
-  return `<section class="studio-rule-panel" data-testid="claim-deck-panel" aria-label="Kartu">
+  return `<section class="studio-rule-panel" data-testid="claim-deck-panel" data-rule-path="tacticalDeck" aria-label="Kartu">
     <h4>Kartu</h4>
     <div class="rb-grid-2">
       <label class="rb-field"><span>Status Dek Kartu</span>
-        <select id="ed-cdeck-enabled" ${dis}>
+        <select id="ed-cdeck-enabled" data-rule-path="tacticalDeck.enabled" ${dis}>
           <option value="true" ${pack.tacticalDeck.enabled ? "selected" : ""}>Aktif</option>
           <option value="false" ${!pack.tacticalDeck.enabled ? "selected" : ""}>Nonaktif</option>
         </select>
       </label>
-      <label class="rb-field"><span>Maks. Kutukan per Pemain</span><input id="ed-cdeck-maxc" type="number" min="1" max="3" value="${pack.tacticalDeck.maxActiveCursesPerTarget}" ${dis}></label>
+      <label class="rb-field"><span>Maks. Kutukan per Pemain</span><input id="ed-cdeck-maxc" data-rule-path="tacticalDeck.maxActiveCursesPerTarget" type="number" min="1" max="3" value="${pack.tacticalDeck.maxActiveCursesPerTarget}" ${dis}></label>
     </div>
     ${editable ? `<button type="button" class="secondary" data-c3-action="save-deck-cfg">Simpan Pengaturan Dek</button>` : ""}
 
     <div class="studio-content-workbench" data-has-editor="${editable}">
-    <details class="rb-accordion studio-content-list" data-studio-accordion="claim-deck">
+    <details class="rb-accordion studio-content-list" data-studio-accordion="claim-deck" data-rule-path="tacticalDeck.cards">
       <summary>Daftar Kartu (${pack.tacticalDeck.cards.length} jenis)</summary>
       <div class="st-card-stack">
         ${pack.tacticalDeck.cards
@@ -451,7 +452,7 @@ function renderClaimDeck(
             renderClaimCardTile(
               card,
               editable
-                ? `<div class="st-copy-stepper" role="group" aria-label="Jumlah salinan ${escapeText(card.title)}">
+                ? `<div class="st-copy-stepper" ${state.editingCardIndex === idx ? "" : `data-rule-path="tacticalDeck.cards[${idx}]"`} role="group" aria-label="Jumlah salinan ${escapeText(card.title)}">
                      <button type="button" class="secondary st-step-btn" data-c3-action="step-claim-card-copies" data-index="${idx}" data-delta="-1" aria-label="Kurangi salinan ${escapeText(card.title)}" ${card.copies <= CLAIM_CARD_MIN_COPIES ? "disabled" : ""}>−</button>
                      <span class="st-step-count" data-testid="claim-card-copies-${idx}">${card.copies}×</span>
                      <button type="button" class="secondary st-step-btn" data-c3-action="step-claim-card-copies" data-index="${idx}" data-delta="1" aria-label="Tambah salinan ${escapeText(card.title)}" ${card.copies >= CLAIM_CARD_MAX_COPIES ? "disabled" : ""}>+</button>
@@ -467,34 +468,34 @@ function renderClaimDeck(
 
     ${
       editable
-        ? `<div class="rb-card" data-testid="claim-card-composer">
+        ? `<div class="rb-card" data-testid="claim-card-composer" data-rule-path="${cardPath}">
             <h4>${editing ? "Sunting Kartu" : "+ Tambah Kartu"}</h4>
             <div data-testid="live-card-preview">${renderClaimCardTile(initialPreview)}</div>
             <div class="rb-grid-2">
               <label class="rb-field"><span>Jenis Kartu</span>
-                <select id="ed-ccard-prim">
+                <select id="ed-ccard-prim" ${cardPath ? `data-rule-path="${cardPath}.effect.primitive"` : ""}>
                   ${CLAIM_CARD_PRIMITIVES.map(
                     (p) => `<option value="${p.id}" ${prim === p.id ? "selected" : ""}>${p.label}</option>`,
                   ).join("")}
                 </select>
               </label>
-              <label class="rb-field"><span>Salinan</span><input id="ed-ccard-copies" type="number" min="${CLAIM_CARD_MIN_COPIES}" max="${CLAIM_CARD_MAX_COPIES}" value="${vals.copies}"></label>
-              <label class="rb-field"><span>Judul Kartu</span><input id="ed-ccard-title" placeholder="Mis. Kutukan Lampu Merah" value="${escapeText(vals.title)}"></label>
-              <label class="rb-field"><span>Deskripsi</span><input id="ed-ccard-desc" value="${escapeText(vals.description)}"></label>
+              <label class="rb-field"><span>Salinan</span><input id="ed-ccard-copies" ${cardPath ? `data-rule-path="${cardPath}.copies"` : ""} type="number" min="${CLAIM_CARD_MIN_COPIES}" max="${CLAIM_CARD_MAX_COPIES}" value="${vals.copies}"></label>
+              <label class="rb-field"><span>Judul Kartu</span><input id="ed-ccard-title" ${cardPath ? `data-rule-path="${cardPath}.title"` : ""} placeholder="Mis. Kutukan Lampu Merah" value="${escapeText(vals.title)}"></label>
+              <label class="rb-field"><span>Deskripsi</span><input id="ed-ccard-desc" ${cardPath ? `data-rule-path="${cardPath}.description"` : ""} value="${escapeText(vals.description)}"></label>
             </div>
             ${
               prim === "shield_claim"
-                ? `<label class="rb-field"><span>Durasi Perisai (menit)</span><input id="ed-ccard-mins" type="number" min="1" max="30" value="${vals.shieldMins}"></label>`
+                ? `<label class="rb-field"><span>Durasi Perisai (menit)</span><input id="ed-ccard-mins" ${cardPath ? `data-rule-path="${cardPath}.effect.durationMs"` : ""} type="number" min="1" max="30" value="${vals.shieldMins}"></label>`
                 : prim === "sabotage_curse"
                   ? `<div class="rb-grid-2">
                       <label class="rb-field"><span>Blokir</span>
-                        <select id="ed-ccard-blocker">
+                        <select id="ed-ccard-blocker" ${cardPath ? `data-rule-path="${cardPath}.effect.blockerType"` : ""}>
                           <option value="block_steals" ${vals.blocker === "block_steals" ? "selected" : ""}>Blokir Rebut</option>
                           <option value="block_claims" ${vals.blocker === "block_claims" ? "selected" : ""}>Blokir Klaim</option>
                           <option value="block_both" ${vals.blocker === "block_both" ? "selected" : ""}>Blokir Klaim &amp; Rebut</option>
                         </select>
                       </label>
-                      <label class="rb-field"><span>Durasi Kutukan (menit, maks. 10)</span><input id="ed-ccard-mins" type="number" min="1" max="10" value="${vals.curseMins}"></label>
+                      <label class="rb-field"><span>Durasi Kutukan (menit, maks. 10)</span><input id="ed-ccard-mins" ${cardPath ? `data-rule-path="${cardPath}.effect.clearCondition.durationMs"` : ""} type="number" min="1" max="10" value="${vals.curseMins}"></label>
                     </div>`
                   : ""
             }

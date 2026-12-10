@@ -72,32 +72,6 @@ export function studioFieldEvidence({ pack, snapshot }: StudioVersionRecord): Fi
   return evidence;
 }
 
-function progress(items: FieldEvidence[], label: string) {
-  return `${label} · ${items.filter(item => item.verified).length}/${items.length} terverifikasi`;
-}
-
-export function StudioFieldChecklist({ record }: { record: StudioVersionRecord }) {
-  const evidence = studioFieldEvidence(record);
-  const pending = evidence.filter(item => !item.verified);
-  return <section class="studio-evidence" aria-label="Checklist Verifikasi Lapangan">
-    <h4>Checklist Verifikasi Lapangan</h4>
-    <div class="rb-badges">
-      <span class="rb-badge">{progress(evidence.filter(item => item.group === "osm"), "Lokasi OSM")}</span>
-      <span class="rb-badge">{progress(evidence.filter(item => item.group === "ai"), "Ide AI")}</span>
-      {evidence.some(item => item.group === "challenge") &&
-        <span class="rb-badge">{progress(evidence.filter(item => item.group === "challenge"), "Tantangan lainnya")}</span>}
-    </div>
-    {pending.length ? <>
-      <p>Selesaikan pemeriksaan berikut sebelum mengajukan paket untuk tinjauan.</p>
-      <ul class="rb-list">{pending.map(item => <li key={item.path}>
-        <strong>{item.name}</strong>
-        <button type="button" class="secondary" data-jump-path={item.path} data-field-verification
-          aria-label={`Cek & Verifikasi ${item.name}`}>Cek &amp; Verifikasi →</button>
-      </li>)}</ul>
-    </> : <p>{evidence.length ? "Semua pemeriksaan lapangan selesai." : "Belum ada item yang memerlukan cek lapangan."}</p>}
-  </section>;
-}
-
 export function StudioReviewerProvenance({ record }: { record: StudioVersionRecord }) {
   const items = studioFieldEvidence(record).filter(item => item.group !== "challenge");
   const osmCount = items.filter(item => item.group === "osm").length;
@@ -118,5 +92,4 @@ export function StudioReviewerProvenance({ record }: { record: StudioVersionReco
   </details>;
 }
 
-export const renderStudioChecklist = (record: StudioVersionRecord) => <StudioFieldChecklist record={record} />;
 export const renderStudioProvenance = (record: StudioVersionRecord) => <StudioReviewerProvenance record={record} />;

@@ -1313,6 +1313,17 @@ main:has(.studio-shell.studio-shell-editor) > #play {
 }
 
 /* ==================== Step 3: Aturan & Kartu ==================== */
+.studio-rule-error {
+  display: block;
+  margin-block: 0.25rem;
+  color: #912d21;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.studio-rule-panel [aria-invalid="true"] {
+  border-color: #912d21;
+}
 
 .studio-shell [data-studio-slot="rules-builder"] {
   max-width: 1220px;
@@ -1416,8 +1427,7 @@ main:has(.studio-shell.studio-shell-editor) > #play {
   align-items: start;
 }
 
-.studio-release-readiness .studio-validation-feedback,
-.studio-release-readiness section[data-testid="studio-field-checklist"] {
+.studio-release-readiness .studio-validation-feedback {
   margin: 0;
 }
 

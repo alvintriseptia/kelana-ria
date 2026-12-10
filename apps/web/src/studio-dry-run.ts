@@ -55,8 +55,26 @@ export function resolveValidationJump(path: string, format: RulebookFormat, fiel
   if (p.startsWith("meta")) {
     return { step: 1, label: "Tahap 1 · Info Paket", focusSelector: "#ed-meta-title" };
   }
-  if (p.includes("hidingzoneradius") && format === "hide-and-seek") {
-    return { step: 3, label: "Tahap 3 · Timer & Radius", seekSubTab: "timers", focusSelector: "#ed-zone" };
+  if (format === "hide-and-seek") {
+    if (p === "geography.hidingzoneradiusmeters") {
+      return { step: 3, label: "Tahap 3 · Timer & Radius", seekSubTab: "timers", focusSelector: "#ed-zone" };
+    }
+    if (["deck.basehandlimit", "deck.maxactiveblockingcurses", "investigationbook.repeatcostmode"].includes(p)) {
+      return { step: 3, label: "Tahap 3 · Timer & Sesi", seekSubTab: "timers" };
+    }
+    if (p.startsWith("investigationbook")) {
+      return { step: 3, label: "Tahap 3 · Buku Petunjuk", seekSubTab: "book" };
+    }
+    if (p.startsWith("deck")) {
+      return { step: 3, label: "Tahap 3 · Dek & Kutukan", seekSubTab: "deck" };
+    }
+  } else {
+    if (p.startsWith("session") || p.startsWith("claiming") || ["tacticaldeck.maxhandsize", "tacticaldeck.claimrewarddrawcount"].includes(p)) {
+      return { step: 3, label: "Tahap 3 · Sesi & Skor", claimSubTab: "session", focusSelector: "#ed-claim-duration" };
+    }
+    if (p.startsWith("tacticaldeck")) {
+      return { step: 3, label: "Tahap 3 · Dek Kartu", claimSubTab: "deck" };
+    }
   }
   if (p.includes("boundary")) {
     return { step: 2, label: "Tahap 2 · Batas Area", step2Tab: "boundary" };

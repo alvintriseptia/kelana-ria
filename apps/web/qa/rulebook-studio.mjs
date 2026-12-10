@@ -287,7 +287,7 @@ async function checkAutomaticValidation(page, state, result, { source = "main", 
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 320, height: 640 });
   const trigger = page.locator(`[data-validate-from="${source}"]`);
-  const feedback = page.getByRole("region", { name: "Hasil validasi" });
+  const feedback = page.getByRole("region", { name: "Hasil Validasi" });
   const waitForFeedbackInViewport = async () => page.waitForFunction(el => {
     const { top, bottom } = el.getBoundingClientRect();
     return top >= 0 && bottom <= innerHeight;
@@ -367,6 +367,7 @@ async function exerciseAiStudio(page, adminStorageState) {
     await page.locator(`button[data-step="${step}"]`).first().click();
   };
   const checklist = page.getByRole("region", { name: "Checklist Verifikasi Lapangan" });
+  const verificationJumps = page.locator("[data-validation-issues] button[data-field-verification]");
   const note = "Penanda terlihat jelas dari trotoar dan pintu masuk publik.";
   const setup = async (suffix, format) => {
     const packId = `pack-field-ai-${suffix}`;
@@ -453,11 +454,11 @@ async function exerciseAiStudio(page, adminStorageState) {
   ]);
   assert.ok(saved2.ok(), await saved2.text());
   await go(4);
-  assert.match(await checklist.innerText(), /Lokasi OSM · 0\/1 terverifikasi.*Ide AI · 0\/2 terverifikasi/s);
+  assert.equal(await checklist.count(), 0);
   const rejectedClaim = await submit(400);
   assert.ok(rejectedClaim.validation.errors.some(error => error.code === "unverified-ai-challenge"));
   assert.ok(rejectedClaim.validation.errors.some(error => error.code === "unverified-osm-landmark"));
-  await checklist.getByRole("button", { name: `Cek & Verifikasi ${imported.name}`, exact: true }).press("Enter");
+  await verificationJumps.and(page.locator('button[data-jump-path^="geography.landmarks["]')).first().press("Enter");
   await page.locator("#ed-field-note:focus").waitFor();
   await page.evaluate(({ latitude, longitude }) => {
     Object.defineProperty(navigator, "geolocation", {
@@ -481,7 +482,8 @@ async function exerciseAiStudio(page, adminStorageState) {
   assert.ok(verifiedPoint.gpsVerifiedProximityMeters <= 100);
   await go(4);
   for (let remaining = 2; remaining > 0; remaining--) {
-    const jump = checklist.locator('button[data-jump-path^="challenges."]').first();
+    await submit(400);
+    const jump = verificationJumps.and(page.locator('button[data-jump-path^="challenges."]')).first();
     await jump.press("Enter");
     await page.locator("#ed-chal-notes:focus").waitFor();
     await page.locator("#ed-chal-notes").fill(note);
@@ -490,7 +492,6 @@ async function exerciseAiStudio(page, adminStorageState) {
     assert.ok(response.ok(), await response.text());
     await go(4);
   }
-  await checklist.getByText("Semua pemeriksaan lapangan selesai.").waitFor();
   await submit(200);
 
   const seek = await setup("seek", "hide-and-seek");
@@ -511,10 +512,10 @@ async function exerciseAiStudio(page, adminStorageState) {
     assert.ok(committed.ok(), await committed.text());
   }
   await go(4);
-  await checklist.getByText("Ide AI · 0/1 terverifikasi").waitFor();
+  assert.equal(await checklist.count(), 0);
   const rejectedSeek = await submit(400);
   assert.ok(rejectedSeek.validation.errors.some(error => error.code === "unverified-ai-photo-prompt"));
-  await checklist.getByRole("button", { name: /Cek & Verifikasi/ }).press("Enter");
+  await verificationJumps.and(page.locator('button[data-jump-path^="investigationBook.families.photo."]')).first().press("Enter");
   await page.locator("#ed-photo-field-note:focus").waitFor();
   await page.locator("#ed-photo-field-note").fill(note);
   await page.locator("#ed-photo-field-verified").check();
@@ -522,7 +523,6 @@ async function exerciseAiStudio(page, adminStorageState) {
     page.locator('button[data-s3-action="save-book-item"]').click()]);
   assert.ok((await photoSaved.json()).validation.ok);
   await go(4);
-  await checklist.getByText("Semua pemeriksaan lapangan selesai.").waitFor();
   await submit(200);
 
   const adminCtx = await browser.newContext({ viewport: { width: 320, height: 640 }, storageState: adminStorageState });
@@ -1115,9 +1115,12 @@ try {
   await checkCompactForm(page, '[data-testid="seek-timers-panel"]', "Hide & Seek session rules", '.studio-save');
   await page.fill("#ed-zone", "10");
   await clickAndWaitStudioSave(page, 'button[data-action="save-draft"]');
-  await page.waitForSelector('button[data-jump-path]');
-  await assertNoHorizontalOverflow(page, "Validator errors banner on 390px");
-  await assertCleanUiCopy(page, "Hide & Seek Step 3 validator banner");
+  const radiusError = page.locator('#ed-zone[aria-invalid="true"] + .studio-rule-error');
+  await radiusError.waitFor();
+  assert.match(await radiusError.textContent(), /radius zona sembunyi antara 100 dan 5\.000 meter/i);
+  assert.equal(await page.locator("[data-validation-feedback]").count(), 0);
+  await assertNoHorizontalOverflow(page, "Inline rule validation on 390px");
+  await assertCleanUiCopy(page, "Hide & Seek Step 3 rule validation");
   await checkCompactForm(page, '[data-testid="seek-timers-panel"]', "Hide & Seek rule validation");
 
   await page.click('button[data-step="4"]');
@@ -1130,10 +1133,11 @@ try {
   await checkAutomaticValidation(page, "failed", /Draf belum bisa diperiksa/);
   assert.equal(await validationIssues.count(), previousIssueCount);
   await checkAutomaticValidation(page, "findings", /Validator menemukan \d+ masalah/);
-  assert.match(await page.getByRole("region", { name: "Hasil validasi" }).innerText(), /radius zona sembunyi antara 100 dan 5\.000 meter/i);
+  assert.match(await page.getByRole("region", { name: "Hasil Validasi" }).innerText(), /radius zona sembunyi antara 100 dan 5\.000 meter/i);
   await validationIssues.first().press("Enter");
   await page.waitForSelector("#ed-zone:focus");
   assert.equal(await page.inputValue("#ed-zone"), "10");
+  assert.equal(await radiusError.count(), 1);
 
   // #146: Edit Head Start timer without clicking Simpan -> switching to Pertanyaan sub-tab auto-saves without data loss
   const nextHeadStart = String(Number(await page.inputValue("#ed-head")) + 2);
@@ -1847,6 +1851,21 @@ try {
   await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
   assert.equal(await teamSteps.getByRole("button").count(), 4);
   await goToTeamStep(3);
+  const minTeams = page.getByLabel("Tim minimum", { exact: true });
+  await minTeams.fill(String(bundle.pack.session.maxTeams + 1));
+  await minTeams.press("Tab");
+  await clickAndWaitStudioSave(page, '[data-action="save-claim-editor"]');
+  const teamRangeError = page.locator('[data-rule-path="session.minTeams"][aria-invalid="true"] + .studio-rule-error');
+  await teamRangeError.waitFor();
+  assert.equal(await page.locator("[data-validation-feedback]").count(), 0);
+  await goToTeamStep(4);
+  const teamRangeJump = page.locator('[data-validation-feedback] [data-jump-path="session.minTeams"]');
+  await teamRangeJump.press("Enter");
+  await page.locator('[data-rule-path="session.minTeams"]:focus').waitFor();
+  await minTeams.fill(String(bundle.pack.session.minTeams));
+  await minTeams.press("Tab");
+  await clickAndWaitStudioSave(page, '[data-action="save-claim-editor"]');
+  await teamRangeError.waitFor({ state: "detached" });
   await page.locator('#st-claim-team-fields [data-ct3-tab="deck"]').click();
   assert.equal(await page.getByLabel("Paket kartu").inputValue(), "standard");
   assert.equal(await page.getByTestId("claim-team-card-list").locator(".st-game-card").count(), 22);
