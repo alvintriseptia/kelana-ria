@@ -1848,7 +1848,7 @@ try {
   assert.equal(await teamSteps.getByRole("button").count(), 4);
   await goToTeamStep(3);
   await page.locator('#st-claim-team-fields [data-ct3-tab="deck"]').click();
-  assert.equal(await page.getByLabel("Paket kartu").inputValue(), "standard");
+  assert.equal(await page.getByRole("combobox", { name: /^Paket kartu/ }).inputValue(), "standard");
   assert.equal(await page.getByTestId("claim-team-card-list").locator(".st-game-card").count(), 22);
   assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
   await assertCleanUiCopy(page, "Studio team draft 390x844");
