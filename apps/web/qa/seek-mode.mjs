@@ -190,7 +190,37 @@ try {
   await host.getByRole("button", { name: "Kontrol Sandbox" }).click();
   await host.getByLabel("Lokasi simulasi kamu").selectOption("mrt-blok-m");
   await host.locator('[data-panel="board"]').click();
-  await host.locator('[data-action="verify-anchor"]').click();
+  await host.locator("[data-map-ready=true]").waitFor();
+  const anchor = host.locator('[data-action="verify-anchor"][data-station="mrt-blok-m"]');
+  const otherAnchor = host.locator('[data-action="verify-anchor"][data-station="mrt-senayan"]');
+  const fallback = host.getByRole("group", { name: "Pilih titik", exact: true });
+  assert.equal(await host.getByRole("button", { name: "Pilih titik dari daftar" }).count(), 0);
+  assert.equal(await fallback.count(), 0);
+  await host.locator('button[data-map-point="mrt-senayan"]').press("Enter");
+  await otherAnchor.waitFor();
+  await host.locator('button[data-map-point="mrt-blok-m"]').press("Enter");
+  await anchor.waitFor();
+  assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await host.screenshot({ path: join(results, "seek-qa-point-map.png") });
+
+  // The point list becomes available if the map cannot load.
+  await host.route("**/api/map/config", route => route.fulfill({ json: { mode: "geoapify-vector", styleUrl: "/qa-tiles/style.json" } }));
+  await host.route("**/qa-tiles/style.json", route => route.abort());
+  await host.reload();
+  const retryMap = host.getByRole("button", { name: "Muat ulang peta", exact: true });
+  await retryMap.waitFor();
+  await fallback.locator('button[data-station="mrt-senayan"]').press("Enter");
+  await otherAnchor.waitFor();
+  await fallback.locator('button[data-station="mrt-blok-m"]').press("Enter");
+  await anchor.waitFor();
+  await host.screenshot({ path: join(results, "seek-qa-map-list-fallback.png") });
+  await host.unroute("**/api/map/config");
+  await host.unroute("**/qa-tiles/style.json");
+  await retryMap.click();
+  await host.locator("[data-map-ready=true]").waitFor();
+  assert.equal(await fallback.count(), 0);
+
+  await anchor.click();
   await clickAction(host, '[data-action="lock-anchor"]');
   const anchorBanner = host.getByTestId("game-fx-overlay").locator('[data-fx-kind="banner"]');
   await anchorBanner.filter({ hasText: "Titik Sembunyi Terkunci!" }).waitFor({ state: "attached" });
