@@ -364,6 +364,16 @@ try {
   assert.equal(next.turnStartPoint.id, "mrt-blok-a");
   assert.equal(next.releaseAt - next.now, 25 * 60_000);
 
+  // Open the guest's More menu while the board is still active.
+  await guest.locator('summary[aria-label="Menu permainan"]').click();
+  await guest.getByRole("button", { name: "Kembali ke Katalog" }).click();
+  await guest.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
+  await assertCleanUiCopy(guest, "seek-mode catalog");
+  const guestExitUrl = new URL(guest.url());
+  assert.equal(guestExitUrl.pathname, "/catalog");
+  assert.equal(guestExitUrl.searchParams.has("play"), false);
+  assert.equal(guestExitUrl.searchParams.has("room"), false);
+
   // End sandbox session and inspect Laporan uji privat in Studio
   assert.equal((await post(host, {
     type: "room-action",
@@ -378,15 +388,6 @@ try {
   assert.equal(await host.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
   await host.screenshot({ path: join(results, "seek-studio-playtest-report.png") });
   await assertCleanUiCopy(host, "Studio Seek playtest report");
-
-  await guest.locator('summary[aria-label="Menu permainan"]').click();
-  await guest.getByRole("button", { name: "Kembali ke Katalog" }).click();
-  await guest.getByRole("heading", { name: "Arena", level: 1, exact: true }).waitFor();
-  await assertCleanUiCopy(guest, "seek-mode catalog");
-  const guestExitUrl = new URL(guest.url());
-  assert.equal(guestExitUrl.pathname, "/catalog");
-  assert.equal(guestExitUrl.searchParams.has("play"), false);
-  assert.equal(guestExitUrl.searchParams.has("room"), false);
   console.log("Hide & Seek unified Studio Playtest QA passed (clean public lobby, Uji Meja 2x, Sandbox overrides/audit/report, Thermometer, role swap, More menu).");
 } finally {
   await browser?.close();
