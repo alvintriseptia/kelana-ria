@@ -333,10 +333,9 @@ async function refreshSeekRoom(page) {
   assert.equal(await pageCreator.locator(".sg-time-band time").textContent(), await pageG2.locator(".sg-time-band time").textContent());
   assert.match(await pageCreator.locator(".sg-timer").innerText(), /^(25:00|24:[0-5]\d)$/);
   assert.equal(await pageCreator.locator('button[data-action="select-station"]').count(), 0);
-  await pageCreator.getByRole("button", { name: "Pilih titik dari daftar" }).press("Enter");
-  await pageCreator.locator('[data-action="select-station"][data-station="mrt-blok-m"]').press("Enter");
+  assert.equal(await pageCreator.getByRole("button", { name: "Pilih titik dari daftar" }).count(), 0);
+  await pageCreator.locator('button[data-map-point="mrt-blok-m"]').press("Enter");
   await pageCreator.locator('[data-action="verify-anchor"][data-station="mrt-blok-m"]').waitFor();
-  await pageCreator.click('button[data-map-point="mrt-blok-m"]');
   await pageCreator.locator('[data-action="verify-anchor"]').click();
   await clickAndWaitPost(pageCreator, 'button[data-action="lock-anchor"]');
   const afterLock = await pageG2.request.get(`${baseUrl}/api/rulebooks/rooms/${roomCode}`).then(r => r.json());

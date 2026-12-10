@@ -1,6 +1,5 @@
 import type { LocationFix } from "@kelana-ria/contracts";
 import type { Signal } from "@preact/signals";
-import { useState } from "preact/hooks";
 import {
   evaluateCheckInProximity,
   formatDistanceShort,
@@ -87,7 +86,6 @@ export function SeekBoardPanel({
   onReviewCursePhoto: (curseId: string, approve: boolean) => void;
 }) {
   const { room, publicBoard } = payload;
-  const [showList, setShowList] = useState(false);
   const isHider = room.role === "hider";
   const headStart = room.phase === "head_start";
   const canHide =
@@ -129,7 +127,7 @@ export function SeekBoardPanel({
         <span>Pencarian mulai</span> <time dateTime={new Date(room.releaseAt).toISOString()}>{seekTimeWib(room.releaseAt)}</time>
       </p>}
       {headStart && !isHider && <p>Lihat titik publik sambil menunggu. Tanya tersedia saat pencarian dimulai.</p>}
-      {canHide && !selected && <p>Pilih titik di peta atau daftar, lalu verifikasi kedatangan sebelum menguncinya.</p>}
+      {canHide && !selected && <p>Pilih titik {mapFailed ? "di bawah" : "di peta"}, lalu verifikasi kedatangan sebelum menguncinya.</p>}
       {isHider && (canHide || ownAnchor) && <dl class="sg-distance-rules">
         {canHide && <div><dt>Radius check-in</dt><dd>{publicBoard.checkInRadiusMeters.toLocaleString("id-ID")} m</dd></div>}
         {room.ownHidingZoneRadiusMeters !== undefined && <div><dt>Zona sembunyi privat</dt>
@@ -155,7 +153,7 @@ export function SeekBoardPanel({
 
       {mapFailed && (
         <>
-          <p role="status">Peta tidak tersedia. Pilih titik dari daftar.</p>
+          <p role="status">Peta tidak tersedia.</p>
           <button
             type="button"
             class="sg-quiet"
@@ -168,12 +166,8 @@ export function SeekBoardPanel({
         </>
       )}
 
-      {canHide && !mapFailed && <button type="button" class={selected ? "sg-quiet" : "sg-main"}
-        aria-expanded={showList} aria-controls={showList ? "sg-checkpoint-list" : undefined} disabled={busy || checkingAnchor}
-        onClick={() => setShowList(!showList)}>{showList ? "Tutup daftar titik" : "Pilih titik dari daftar"}</button>}
-
-      {(mapFailed || (canHide && showList)) && (canHide || !isHider) && (
-        <div id="sg-checkpoint-list" class="sg-picks" role="group" aria-label="Pilih titik">
+      {mapFailed && (canHide || !isHider) && (
+        <div class="sg-picks" role="group" aria-label="Pilih titik">
           {checkpoints.map((station) => {
             const dist = selfFix
               ? ` · ${formatDistanceShort(haversineMeters(selfFix, station))}`
@@ -187,7 +181,7 @@ export function SeekBoardPanel({
                 data-station={station.id}
                 aria-pressed={station.id === selected?.id ? "true" : "false"}
                 disabled={busy || checkingAnchor}
-                onClick={() => { onSelectStation(station.id); setShowList(false); }}
+                onClick={() => onSelectStation(station.id)}
               >
                 {station.name}
                 {dist}
