@@ -1210,9 +1210,10 @@ try {
   await assertCleanUiCopy(page, "Hide & Seek Step 3 deck composer");
   await checkCompactForm(page, '[data-testid="seek-card-composer"]', "Hide & Seek cards");
 
-  // Navigate away to Step 1, then click Validator Jump Link -> returns to Step 3 #ed-zone and confirms auto-saved #ed-head persisted!
+  // Revisit the timer settings and verify that the auto-saved Head Start persisted.
   await page.click('button[data-step="1"]');
-  await page.click('button[data-jump-path]');
+  await page.click('button[data-step="3"]');
+  await page.getByRole("button", { name: "Sesi & Waktu", exact: true }).click();
   await page.waitForSelector("#ed-zone");
   assert.equal(await page.inputValue("#ed-head"), nextHeadStart, "Auto-saved Head Start edit must persist across sub-tab & step navigation");
   await page.fill("#ed-zone", "400");
@@ -1851,10 +1852,11 @@ try {
   await page.getByRole("status").filter({ hasText: "lolos validator otomatis" }).waitFor();
   assert.equal(await teamSteps.getByRole("button").count(), 4);
   await goToTeamStep(3);
-  const minTeams = page.getByLabel("Tim minimum", { exact: true });
+  const minTeams = page.locator('[data-rule-path="session.minTeams"]');
+  const saveTeamSession = page.getByRole("button", { name: "Simpan aturan sesi", exact: true });
   await minTeams.fill(String(bundle.pack.session.maxTeams + 1));
   await minTeams.press("Tab");
-  await clickAndWaitStudioSave(page, '[data-action="save-claim-editor"]');
+  await saveTeamSession.click();
   const teamRangeError = page.locator('[data-rule-path="session.minTeams"][aria-invalid="true"] + .studio-rule-error');
   await teamRangeError.waitFor();
   assert.equal(await page.locator("[data-validation-feedback]").count(), 0);
@@ -1864,7 +1866,7 @@ try {
   await page.locator('[data-rule-path="session.minTeams"]:focus').waitFor();
   await minTeams.fill(String(bundle.pack.session.minTeams));
   await minTeams.press("Tab");
-  await clickAndWaitStudioSave(page, '[data-action="save-claim-editor"]');
+  await saveTeamSession.click();
   await teamRangeError.waitFor({ state: "detached" });
   await page.locator('#st-claim-team-fields [data-ct3-tab="deck"]').click();
   assert.equal(await page.getByRole("combobox", { name: /^Paket kartu/ }).inputValue(), "standard");

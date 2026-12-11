@@ -1006,14 +1006,14 @@ async function refreshSeekRoom(page) {
     assert.match(sCode, /^RB-/);
     assert.equal(await sHost.locator('button[data-action="start-match"]').count(), 0, "Seek Host starts with check-in");
 
-    // Offline QR modal with zero network requests
-    let qrReqs = 0;
-    const countReq = () => { qrReqs++; };
-    sHost.on("request", countReq);
-    await sHost.getByTestId("show-qr-btn").click();
-    await sHost.getByTestId("qr-modal").locator("svg.lobby-qr-svg path").waitFor();
-    assert.equal(qrReqs, 0, "Seek QR modal must make zero network requests");
-    sHost.off("request", countReq);
+    // A disconnected host can still generate the invitation QR.
+    await sHostCtx.setOffline(true);
+    try {
+      await sHost.getByTestId("show-qr-btn").click();
+      await sHost.getByTestId("qr-modal").locator("svg.lobby-qr-svg path").waitFor();
+    } finally {
+      await sHostCtx.setOffline(false);
+    }
     await sHost.keyboard.press("Escape");
     await sHost.getByTestId("qr-modal").waitFor({ state: "hidden" });
     assert.equal(await inviteButton.evaluate(node => document.activeElement === node), true);

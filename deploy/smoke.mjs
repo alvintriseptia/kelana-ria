@@ -7,6 +7,7 @@ const [image, previous] = process.argv.slice(2);
 if (!image) throw new Error("Usage: node deploy/smoke.mjs IMAGE [PREVIOUS_IMAGE]");
 const name = "kelana-smoke-" + randomUUID().slice(0, 12);
 const volumes = [name + "-data", name + "-snapshot"];
+const jsonHeaders = { "content-type": "application/json" };
 let active;
 
 function docker(...args) {
@@ -30,6 +31,7 @@ async function start(tag, volume) {
   active = docker("run", "--detach", "--init", "--read-only", "--tmpfs", "/tmp", "--cap-drop", "ALL",
     "--security-opt", "no-new-privileges", "--publish", "127.0.0.1::8787",
     "--volume", volume + ":/var/lib/kelana", "--env", "KELANA_ENV=test",
+    "--env", "ALLOW_SANDBOX_AUTH_OTP=1",
     "--env", "KELANA_DATABASE_PATH=/var/lib/kelana/game.sqlite", tag);
   const origin = "http://" + docker("port", active, "8787/tcp");
   const health = await ready(origin);
@@ -39,6 +41,25 @@ async function start(tag, volume) {
   assert.notEqual(docker("exec", active, "id", "-u"), "0");
   docker("exec", active, "/bin/sh", "-c", "test ! -e /app/.env && test ! -e /run/secrets/proxy_ca");
   return origin;
+}
+
+async function signIn(origin) {
+  const challenge = await fetch(origin + "/api/auth/request-otp", {
+    method: "POST", headers: jsonHeaders,
+    body: JSON.stringify({ email: "release-smoke@example.test" }),
+  });
+  assert.equal(challenge.status, 200, "Request the organizer's sandbox OTP");
+  const { challengeId, sandboxCode } = await challenge.json();
+  assert.ok(challengeId && sandboxCode, "Sandbox OTP challenge must include a code");
+
+  const verified = await fetch(origin + "/api/auth/verify-otp", {
+    method: "POST", headers: jsonHeaders,
+    body: JSON.stringify({ challengeId, code: sandboxCode }),
+  });
+  assert.equal(verified.status, 200, "Verify the organizer's sandbox OTP");
+  const session = verified.headers.getSetCookie().find(cookie => cookie.startsWith("kelana_session="));
+  assert.ok(session, "Sign-in must issue a session cookie");
+  return session.split(";", 1)[0];
 }
 
 function stop(legacyImage = false) {
@@ -79,13 +100,13 @@ try {
   assert.equal((await manifest.json()).start_url, "/catalog");
   assert.match(await (await fetch(origin + "/sw.js")).text(), /kelana-ria-shell-/);
   assert.match(await (await fetch(origin + "/catalog")).text(), /Kelana Ria/);
+  const cookie = await signIn(origin);
   const begin = await fetch(origin + "/api/rulebooks", {
-    method: "POST", headers: { "content-type": "application/json" },
+    method: "POST", headers: { ...jsonHeaders, Cookie: cookie },
     body: JSON.stringify({ type: "create-free-room", packId: "official-jakarta-compact-seek", version: 3, mode: "group" }),
   });
-  assert.equal(begin.status, 200);
+  assert.equal(begin.status, 200, "The signed-in organizer can create a room");
   const room = (await begin.json()).roomCode;
-  const cookie = begin.headers.get("set-cookie").split(";")[0];
   const stream = await waitForRevision(origin, room, cookie);
   const nodeRssKiB = Number(docker("exec", active, "node", "-e", `
     const fs = require("node:fs");
