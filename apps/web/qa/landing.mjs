@@ -68,7 +68,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
       assert.equal(response.status(), 200);
       await page.getByRole("heading", { name: "Arena", level: 1 }).waitFor();
       assert.equal(await page.evaluate(() => performance.getEntriesByType("resource").some(
-        ({ name }) => /\/assets\/(landing-(page|gsap)|monas-detail|jakarta-diorama|jakarta-print|blok-m-print)-/.test(name),
+        ({ name }) => /\/assets\/(landing-(page|gsap)|monas-detail|jakarta-adventure|jakarta-trail|jakarta-seek|jakarta-claim)-/.test(name),
       )), false, "Catalog entry must not request landing code or art");
       await page.locator('header.mast a.brand[href="/"]').click();
       await page.getByRole("heading", { name: "Kota ini punya petunjuk.", level: 1 }).waitFor();

@@ -174,8 +174,10 @@ async function showRoute(focusHeading = false) {
             .catch(() => {});
         }
       } else {
-        const poster = new URL("./urban-journey/art/monas-detail.webp", import.meta.url);
         if (!document.head.querySelector('link[data-landing-poster]')) {
+          const poster = window.matchMedia("(max-width: 640px)").matches
+            ? new URL("./urban-journey/art/jakarta-adventure-980.webp", import.meta.url)
+            : new URL("./urban-journey/art/jakarta-adventure-1774.webp", import.meta.url);
           const preload = document.createElement("link");
           preload.rel = "preload";
           preload.as = "image";
