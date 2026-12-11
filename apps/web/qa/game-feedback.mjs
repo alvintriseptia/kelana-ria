@@ -22,7 +22,7 @@ export async function observeGameFeedback(target) {
   });
 }
 
-const firstNote = { press: 290, draw: 180, reveal: 270, card: 170, notice: 390, confirm: 310, warn: 235, result: 150 };
+const firstNote = { press: 290, draw: 180, reveal: 270, card: 170, notice: 390, confirm: 310, warn: 235, result: 150, claimEast: 440, claimWest: 523.25 };
 
 export function feedbackTrace(page) {
   return page.evaluate(() => window.gameFeedbackTrace);

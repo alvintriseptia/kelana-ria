@@ -974,8 +974,6 @@ export type ClaimTeamChallengeView = {
   }[];
   discoveries: ClaimTeamDiscovery[];
   highFives?: { landmarkId: string; count: number; total: number; sent: boolean }[];
-  /** Private, optional call and response. Each phrase has three notes in [0, 2]. */
-  chants?: { landmarkId: string; notes: number[]; canAnswer: boolean }[];
 };
 
 export type ClaimPlaytestReport = {

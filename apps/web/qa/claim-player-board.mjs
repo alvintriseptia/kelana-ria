@@ -240,7 +240,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
     assert.equal(requests[0].actionId, requests[1].actionId);
     assert.deepEqual(requests[0].responses, requests[1].responses);
   }
-  await expectGameCue(page, "result", firstClaim ? 0 : 1);
+  await expectGameCue(page, "claimEast", firstClaim ? 0 : 1);
   await send(captain.context, url.origin, { ...room, type: "claim-team-match-action", action: requests.at(-1) });
   const confirmed = (await readMatch()).match;
   assert.equal(confirmed.discoveries.length, 1);
@@ -248,7 +248,7 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   assert.equal(confirmed.standings.find(item => item.teamId === confirmed.teamId).ownedLandmarks, 1);
   await page.unroute(apiPath);
   await member.waitForFunction(() => document.querySelector(".claim-player-standings [data-own] td:nth-of-type(2)")?.textContent === "1");
-  await expectGameCue(page, "result", firstClaim ? 0 : 1);
+  await expectGameCue(page, "claimEast", firstClaim ? 0 : 1);
   const muted = await feedbackTrace(member);
   assert.deepEqual(muted.audio, []);
   assert.ok(muted.vibration.some(pattern => pattern === 24), "Muted teammate receives independent vibration and visible updates");
@@ -256,30 +256,16 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await page.screenshot({ path: join(results, `claim-player-${edition}-confirmed.png`), animations: "disabled" });
 
   if (!firstClaim) {
-    const compose = async (screen, notes, label) => {
-      const panel = screen.getByRole("region", { name: "Sahut Kota" });
-      for (const note of notes) await panel.getByRole("button", { name: note, exact: true }).click();
-      await panel.getByRole("button", { name: label }).click();
-    };
+    assert.equal(await detail.getByRole("button", { name: /^(Do|Mi|Sol)$/ }).count(), 0);
     await detail.getByRole("button", { name: "Tos tim" }).click();
     await detail.getByText("1/2 tos").waitFor();
-    await compose(page, ["Do", "Mi", "Sol"], "Kirim seruan");
-    await page.getByText("Menunggu balasan rekan satu tim.", { exact: true }).waitFor();
-    const selfReply = await captain.context.request.post(url.origin + "/api/rulebooks", { data: {
-      ...room, type: "add-claim-chant", landmarkId: point.id, part: "answer", notes: [1, 1, 1],
-    } });
-    assert.equal(selfReply.status(), 409);
     await tab(member, "Skor").click();
-    await member.getByRole("button", { name: /Balas seruan/ }).click();
+    await member.getByRole("button", { name: /Balas tos ·/ }).click();
     await member.getByRole("button", { name: "Balas tos", exact: true }).click();
     await page.getByText(/Tim kompak/).waitFor();
-    await compose(member, ["Sol", "Mi", "Do"], "Kirim balasan");
-    await page.getByText("Seruan tim lengkap!", { exact: true }).waitFor();
-    await member.getByText(/Seruan tim lengkap!/).waitFor();
-    await page.screenshot({ path: join(results, "claim-sahut-kota-390.png"), animations: "disabled" });
+    await page.screenshot({ path: join(results, "claim-high-five-390.png"), animations: "disabled" });
     await member.getByRole("button", { name: "Kembali ke peta" }).click();
     const after = (await readMatch()).match;
-    assert.deepEqual(after.chants, [{ landmarkId: point.id, notes: [0,1,2,2,1,0], canAnswer: false }]);
     assert.deepEqual(after.standings, confirmed.standings);
   }
   await detail.getByRole("button", { name: "Lihat hadiah tim" }).press("Enter");
@@ -392,6 +378,7 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
       responses: [{ choiceId: step.correctChoiceId }] });
     assert.equal(outcome.ownership, "conditional-right");
   }
+  await observeGameFeedback(page);
   await memberPage.setViewportSize(tablet);
   await Promise.all([page.goto(roomUrl), memberPage.goto(roomUrl), tailPage.goto(roomUrl)]);
   for (const player of [head, tail]) {
@@ -419,6 +406,7 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   await dialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.id === "claim-queue-title");
   await queue(head).getByRole("heading", { name: "Penemuan tercatat" }).waitFor();
+  await expectGameCue(page, "claimWest", 0);
   await queue(head).getByText(/Dilindungi · Tim Timur · Perlindungan/).waitFor();
   await queue(head).getByText(/Penemuan dan hak hadiah tetap tercatat/).waitFor();
   await queue(teammate).getByText("Kapten memilih langkah tim.").waitFor();
@@ -507,6 +495,8 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   await setMode("valid");
   await queue(head).getByRole("button", { name: "Periksa lokasi", exact: true }).click();
   await queue(head).getByRole("heading", { name: "Klaim berpindah ke timmu" }).waitFor();
+  await expectGameCue(page, "claimWest");
+  await expectGameCue(owner.page, "claimWest");
   await page.screenshot({ path: join(results, "claim-queue-transfer-320.png"), animations: "disabled" });
   await position(tail, 1);
   const transfer = await read(head);
@@ -533,6 +523,7 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   await detail.getByText(/Dikunci permanen · Tim Barat/).waitFor();
   await detail.getByRole("button", { name: "Kembali ke peta" }).click();
   await queue(tail).getByRole("heading", { name: "Pemilik mengunci landmark" }).waitFor();
+  await expectGameCue(page, "claimWest");
   assert.equal((await read(head)).permanentLockToken.status, "spent");
   assert.equal((await read(tail)).discoveries.length, 1);
   assert.ok((await read(tail)).rewardOffers.some(reward => reward.status === "pending"));
@@ -664,7 +655,7 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     await verifyProtectedQueue({ room, origin, roomUrl, point: pack.geography.landmarks[0], owner: captain,
       head: rival, teammate: rivalMember, tail: north, clock: () => clock, advance: next => { clock = next; }, results });
     const rivalView = await send(rival.context, origin, { ...room, type: "read-claim-team-match" });
-    assert.equal(rivalView.match.chants, undefined);
+    assert.equal(rivalView.match.highFives, undefined);
     const next = pack.geography.landmarks.slice(1).find(point =>
       point.challenge?.steps.every(step => step.primitive === "observation_mcq"));
     const fixForWrong = { latitude: next.latitude, longitude: next.longitude, accuracy: 12, timestamp: clock };
@@ -733,8 +724,7 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     const passport = recap.getByRole("region", { name: "Paspor tim" });
     await passport.getByRole("button", { name: /Taman Literasi/ }).click();
     await passport.getByText("Penemuan tercatat", { exact: true }).waitFor();
-    await passport.getByRole("button", { name: "Putar nada" }).click();
-    await passport.getByText("Seruan tim lengkap!", { exact: true }).waitFor();
+    assert.equal(await passport.getByRole("button", { name: "Putar nada" }).count(), 0);
     await assertFits(recap);
     await recap.setViewportSize({ width: viewport.width, height: 1350 });
     await passport.screenshot({ path: join(results, "claim-passport-390.png"), animations: "disabled" });
@@ -756,7 +746,7 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     await openResult("Buat lobi baru");
     await recap.waitForURL(url => url.searchParams.get("invite") === "1" && url.searchParams.get("claimRoom") !== publicRoom);
     const afterEnd = await captain.context.request.post(origin + "/api/rulebooks", { data: {
-      ...room, type: "add-claim-chant", landmarkId: next.id, part: "call", notes: [1, 2, 1],
+      ...room, type: "claim-high-five", landmarkId: point.id,
     } });
     assert.equal(afterEnd.status(), 409);
   } finally {

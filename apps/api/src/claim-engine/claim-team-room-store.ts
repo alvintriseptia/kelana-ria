@@ -61,7 +61,6 @@ type Snapshot = Edition & {
   match: ClaimTeamMatchState | null;
   history: ClaimTeamHistoryEvent[];
   highFives?: { teamId: string; landmarkId: string; participants: number[] }[];
-  chants?: { teamId: string; landmarkId: string; caller: number; notes: number[] }[];
   receipts?: { actor: string; actionId: string }[];
   tabletop?: Tabletop;
   sandbox?: Sandbox;
@@ -552,20 +551,13 @@ export function createClaimTeamRoomStore({
   type OpenRoom = ReturnType<typeof open>;
   function matchView(match: Match, actor: string, room: OpenRoom, organizer: boolean) {
     const team = match.view(actor);
-    // A chant belongs to a discovery, even if another team takes the landmark.
-    if (team && (room.state.chants || room.state.highFives)) {
+    if (team && room.state.highFives) {
       const members = room.state.lobby.find(row => row.teamId === team.teamId)!.memberIds;
-      const chants = room.state.chants?.filter(chant => chant.teamId === team.teamId)
-        .map(({ landmarkId, caller, notes }) => ({
-          landmarkId, notes: [...notes],
-          canAnswer: !team.ended && notes.length === 3 && (members.length === 1 || members[caller] !== actor),
-        }));
-      if (chants?.length) team.chants = chants;
-      const highFives = room.state.highFives?.filter(item => item.teamId === team.teamId)
+      const highFives = room.state.highFives.filter(item => item.teamId === team.teamId)
         .map(({ landmarkId, participants }) => ({
           landmarkId, count: participants.length, total: members.length, sent: participants.includes(members.indexOf(actor)),
         }));
-      if (highFives?.length) team.highFives = highFives;
+      if (highFives.length) team.highFives = highFives;
     }
     const projection = team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
     const sandbox: ClaimSandboxView | undefined = room.state.sandbox && {
@@ -1103,45 +1095,24 @@ export function createClaimTeamRoomStore({
                 receipt.actor === actor && receipt.actionId === input.receiptActionId) ?? false }),
             }) : reject("claim-team-match-not-started");
             break;
-          case "claim-high-five":
-          case "add-claim-chant": {
+          case "claim-high-five": {
             // Cosmetic only. The room transaction serializes replies from different phones.
             const team = match?.view(actor);
-            const { landmarkId, notes, part } = input;
+            const { landmarkId } = input;
             if (!team || team.ended || typeof landmarkId !== "string" || !team.discoveries.some(item => item.landmarkId === landmarkId)) {
-              reply = reject("chant-unavailable", 409);
+              reply = reject("high-five-unavailable", 409);
               break;
             }
             const members = room.state.lobby.find(row => row.teamId === team.teamId)!.memberIds;
             const index = members.indexOf(actor);
-            if (input.type === "claim-high-five") {
-              const groups = room.state.highFives ??= [];
-              let group = groups.find(row => row.teamId === team.teamId && row.landmarkId === landmarkId);
-              if (!group) {
-                group = { teamId: team.teamId, landmarkId, participants: [] };
-                groups.push(group);
-              }
-              if (!group.participants.includes(index)) group.participants.push(index);
-              reply = accept({});
-              break;
+            const groups = room.state.highFives ??= [];
+            let group = groups.find(row => row.teamId === team.teamId && row.landmarkId === landmarkId);
+            if (!group) {
+              group = { teamId: team.teamId, landmarkId, participants: [] };
+              groups.push(group);
             }
-            if (!Array.isArray(notes) || notes.length !== 3 ||
-                !notes.every(n => Number.isInteger(n) && n >= 0 && n <= 2) ||
-                (part !== "call" && part !== "answer")) {
-              reply = reject("invalid-request");
-              break;
-            }
-            const existing = room.state.chants?.find(row => row.teamId === team.teamId && row.landmarkId === landmarkId);
-            if (part === "call" && !existing) {
-              (room.state.chants ??= []).push({ teamId: team.teamId, landmarkId, caller: index, notes: [...notes] });
-              reply = accept({});
-            } else if (part === "answer" && existing?.notes.length === 3 &&
-                (members.length === 1 || members[existing.caller] !== actor)) {
-              existing.notes.push(...notes);
-              reply = accept({});
-            } else {
-              reply = reject("chant-unavailable", 409);
-            }
+            if (!group.participants.includes(index)) group.participants.push(index);
+            reply = accept({});
             break;
           }
           case "read-claim-team-history": {

@@ -11,20 +11,26 @@ export function claimLobbyCues(before: ClaimTeamLobbyView, next: ClaimTeamLobbyV
   return cues;
 }
 
-export function claimBoardCues(before: TabletopMatch, next: TabletopMatch) {
+export function claimBoardCues(before: TabletopMatch, next: TabletopMatch, teams: ClaimTeamLobbyView["teams"]) {
   const cues = new Set<GameCue>();
   if (next.match.ended) {
     if (!before.match.ended) cues.add("result");
     return cues;
   }
 
+  let claimed = false;
   const places = new Map(before.match.landmarks.map(place => [place.id, place.ownership]));
   for (const { id, ownership } of next.match.landmarks) {
     const old = places.get(id);
     if (!old) continue;
-    if ((old.status === "unclaimed" && ownership.status !== "unclaimed") ||
-        (old.status !== "locked" && ownership.status === "locked") ||
-        ("ownerTeamId" in old && "ownerTeamId" in ownership && old.ownerTeamId !== ownership.ownerTeamId)) {
+    // A newly visible owner after Fog is not a new claim.
+    if ("ownerTeamId" in ownership && (old.status === "unclaimed" ||
+        ("ownerTeamId" in old && old.ownerTeamId !== ownership.ownerTeamId))) {
+      const slot = teams.findIndex(team => team.teamId === ownership.ownerTeamId);
+      cues.add(slot < 0 ? "result" : `claim-${slot}`);
+      if (slot >= 0) claimed = true;
+    } else if ((old.status === "unclaimed" && ownership.status !== "unclaimed") ||
+        (old.status !== "locked" && ownership.status === "locked")) {
       cues.add("result");
     } else if (old.status === "protected" && ownership.status === "protected" && old.protectedUntil !== ownership.protectedUntil) {
       cues.add("ownerTeamId" in old && "ownerTeamId" in ownership ? "card" : "notice");
@@ -40,14 +46,19 @@ export function claimBoardCues(before: TabletopMatch, next: TabletopMatch) {
   if (before.scope === "team" && next.scope === "team" && before.match.teamId === next.match.teamId) {
     addTeamCues(cues, before.match, next.match);
   }
+  // Keep concurrent warnings and card actions audible without stacking reward and rank sounds.
+  if (claimed) {
+    cues.delete("result");
+    cues.delete("confirm");
+    cues.delete("draw");
+    cues.delete("notice");
+  }
   return cues;
 }
 
 function addTeamCues(cues: Set<GameCue>, before: ClaimTeamChallengeView, next: ClaimTeamChallengeView) {
   if (next.highFives?.some(item => !before.highFives?.some(old =>
     old.landmarkId === item.landmarkId && old.count === item.count))) cues.add("confirm");
-  if (next.chants?.some(item => !before.chants?.some(old =>
-    old.landmarkId === item.landmarkId && old.notes.length === item.notes.length))) cues.add("notice");
   if (next.attempt && next.attempt.id !== before.attempt?.id) cues.add("confirm");
   if (next.discoveries.length > before.discoveries.length) cues.add("confirm");
   if (next.lastAttemptCancellation?.attemptId && next.lastAttemptCancellation.attemptId !== before.lastAttemptCancellation?.attemptId) {

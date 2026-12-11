@@ -1,6 +1,5 @@
 import type { ClaimTeamChallengeView } from "@kelana-ria/contracts";
 import { useState } from "preact/hooks";
-import { CityChant } from "./CityChant";
 import { cityArt, cityScene } from "./city-art";
 
 export function CityPassport({ team, packId, name }: {
@@ -8,7 +7,6 @@ export function CityPassport({ team, packId, name }: {
 }) {
   const [place, open] = useState("");
   const found = team.discoveries.find(item => item.landmarkId === place);
-  const chant = team.chants?.find(item => item.landmarkId === place);
   const scene = cityScene(packId, place);
   const owner = team.landmarks.find(item => item.id === place)?.ownership;
   const held = owner && "ownerTeamId" in owner && owner.ownerTeamId === team.teamId;
@@ -27,7 +25,6 @@ export function CityPassport({ team, packId, name }: {
       <p>{new Date(found.discoveredAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta" })} WIB</p>
       <strong>{held ? "Dikuasai saat ronde berakhir" : "Penemuan tercatat"}</strong>
       {found.learningExplanation && <p>{found.learningExplanation}</p>}
-      {chant && <CityChant key={place} chant={chant} landmarkId={place} />}
     </article>}
   </>;
 }
