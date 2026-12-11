@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon, Wordmark, type ProductActions } from "./shared";
 import { Navigation } from "./Navigation";
 import { Crossroads, World } from "./Explore";
-import { Opening } from "./Opening";
+import { Opening, type MissionPhase } from "./Opening";
 import { useJourneyMotion } from "./journey-motion";
 import "./journey.css";
 
@@ -54,9 +54,10 @@ function DemoVideo({ id, online }: { id: string; online: boolean }) {
 
 export function Journey({ actions }: { actions: ProductActions }) {
   const root = useJourneyMotion();
+  const [phase, setPhase] = useState<MissionPhase>("brief");
   return (
     <div ref={root} class="uj">
-      <Navigation actions={actions} />
+      <Navigation actions={actions} onClue={() => { if (phase === "brief") setPhase("question"); }} />
       <main>
         {actions.resume && (
           <aside class="uj-resume uj-container" aria-label="Sesi yang sedang berlangsung" data-testid="resume-room-banner">
@@ -67,7 +68,7 @@ export function Journey({ actions }: { actions: ProductActions }) {
             </button>
           </aside>
         )}
-        <Opening />
+        <Opening phase={phase} setPhase={setPhase} />
         <World />
         <Crossroads actions={actions} />
       </main>

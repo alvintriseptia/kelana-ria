@@ -226,6 +226,8 @@ export async function exerciseCinematicLanding(browser, origin) {
     await context.setOffline(true);
     await page.locator(".uj-video iframe").waitFor({ state: "detached" });
     await jump(page, "Coba petunjuk", "misi");
+    await button(clue(page), "Tutup petunjuk").click();
+    await focused(page, "#misi button.uj-btn");
     await button(clue(page), "Buka petunjuk").click();
     await button(clue(page), "Lidah api").click();
     assert.match(await clue(page).textContent(), /semangat perjuangan/);
@@ -322,7 +324,7 @@ export async function exerciseCinematicLanding(browser, origin) {
     assert.doesNotMatch(await readFile(join(root, "dist", file), "utf8"), excluded, file);
   }
   assert.doesNotMatch(await readFile(join(root, "dist/sw.js"), "utf8"),
-    /landing-page|landing-gsap|monas-detail|jakarta-diorama|jakarta-print|blok-m-print/);
+    /landing-page|landing-gsap|monas-detail|jakarta-adventure|jakarta-trail|jakarta-seek|jakarta-claim/);
   assert.equal((await fetch(origin + "/landing/")).status, 404);
   report.passed.push("Native scroll progress, live motion preference changes, route cleanup, legacy fragments, and service-worker isolation");
   console.log(JSON.stringify(report, null, 2));

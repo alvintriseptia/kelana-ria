@@ -89,9 +89,11 @@ try {
       }));
       assert.ok(transferredJsBytes > 0);
       assert.ok(
-        run.artwork.some((path) => /monas-detail-/.test(path)),
-        "The Monas hero should load on entry",
+        run.artwork.some((path) => /jakarta-adventure-980-/.test(path)),
+        "The phone panorama should load on entry",
       );
+      assert.ok(!run.artwork.some((path) => /monas-detail-|jakarta-adventure-1774-/.test(path)),
+        "Avoid downloading the old artwork or desktop panorama on phones");
       assert.equal(
         await page.evaluate(() => performance.getEntriesByType("resource").some(
           (entry) => /\/landing-gsap-/.test(entry.name),

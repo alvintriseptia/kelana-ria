@@ -5,7 +5,7 @@ The homepage at `/` is a short introduction for first-time players. The first sc
 ## Review walk
 
 1. Select **Buka petunjuk**. Try **Bunga** or **Bintang**, read the hint, then choose **Lidah api**. Read the answer, replay the clue, or choose **Pilih edisi**. The [Monas explanation](https://enjoy.jakarta.go.id/article/monumen-nasional-monas) is sourced from Jakarta Tourism. Try the same steps with images blocked and after going offline.
-2. Scroll to **Kota yang sama. Petualangan baru.** The route draws as the diorama comes into view. Try Kota Tua, Monas, and Jalur transit with touch and keyboard. In reduced motion the route is fully visible.
+2. Scroll to **Kota yang sama. Petualangan baru.** The route draws as the illustrated city comes into view. Try Kota Tua, Monas, and Jalur transit with touch and keyboard. In reduced motion the route is fully visible.
 3. Compare Hide & Seek and Claim the City. Follow a published edition into Arena, or open the full catalog. Rediscover Blok M displays its field-verification status while it is unavailable.
 4. Use **Punya kode?** to join a room. Return with an active room to check **Lanjutkan sesi**. Open the menu or footer to check account, Studio, history, about, the configured demo video, and installation when the device offers it.
 
@@ -13,8 +13,8 @@ The homepage at `/` is a short introduction for first-time players. The first sc
 
 | Surface | Decision |
 | --- | --- |
-| Opening | Warm Cream and Forest frame the Monas illustration. Lime highlights the path into the sample. The clue opens in place with three answers, a retry hint, and a result. The [shared vocabulary](../../../CONTEXT.md) distinguishes the sample from edition practice. |
-| City scene | A dark atlas surface frames a single GSAP ScrollTrigger timeline for the route trace and diorama. Landmarks use the existing illustrated map, with stable labels and independent selection. The route appears when motion is reduced or the GSAP chunk fails to load. |
+| Opening | **Mulai main** leads to the catalog. **Buka petunjuk** and the **Coba petunjuk** navigation link open the same question in place. The scene zooms in on Monas, instantly when reduced motion is enabled. **Tutup petunjuk** returns to the opening. See the [visual guide](DESIGN.md) and [shared vocabulary](../../../CONTEXT.md). |
+| City scene | The illustrated skyline sits on warm paper above a forest green caption. A single GSAP ScrollTrigger timeline draws the route. Landmarks have stable labels and independent selection. The route appears when motion is reduced or the GSAP chunk fails to load. |
 | Editions | Hide & Seek is selected initially. Links use the catalog's pack IDs and versions. The selector retains its catalog destination during loading, empty and failed responses. |
 | Route and motion | `#pembuka`, `#misi`, `#dunia`, `#jalur`, and `#studio` target visible content. Legacy `#jurnal` and `#cakrawala` open the city and editions respectively. The city timeline loads on viewport approach, respects live motion settings, and reverts on unmount. The catalog and shell precache exclude the landing assets and GSAP. |
 

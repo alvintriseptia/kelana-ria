@@ -1,7 +1,12 @@
-import diorama from "./art/jakarta-diorama.webp";
-import dioramaMobile from "./art/jakarta-diorama-mobile.webp";
-import monument from "./art/monas-detail.webp";
-import transit from "./art/jakarta-print.webp";
-import landmarks from "./art/blok-m-print.webp";
+import city from "./art/jakarta-trail.webp";
+import cityMobile from "./art/jakarta-trail-mobile.webp";
+import panorama from "./art/jakarta-adventure-1774.webp";
+import panoramaMobile from "./art/jakarta-adventure-980.webp";
+import seek from "./art/jakarta-seek.webp";
+import seekMobile from "./art/jakarta-seek-mobile.webp";
+import claim from "./art/jakarta-claim.webp";
+import claimMobile from "./art/jakarta-claim-mobile.webp";
 
-export const landingArt = { diorama, dioramaMobile, monument, transit, landmarks };
+export const landingArt = {
+  city, cityMobile, panorama, panoramaMobile, seek, seekMobile, claim, claimMobile,
+};

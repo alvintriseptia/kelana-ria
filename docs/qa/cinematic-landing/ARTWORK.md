@@ -6,9 +6,10 @@ The creative owner is the Kelana Ria design team. Sources below distinguish comm
 
 | Surface | Artwork and crop |
 | --- | --- |
-| Misi contoh | `monas-detail.webp` is a generated detail of the diorama. Use a top-centered crop so the gold shape stays in view on desktop and phones. The question and observation remain live text. |
-| City scene | `jakarta-diorama.webp` and `jakarta-diorama-mobile.webp` are desktop and mobile versions of the same generated maquette. Keep the route and landmark controls above the picture. The illustrated scene compresses real geography. |
-| Format choice | `jakarta-print.webp` and `blok-m-print.webp` reuse the generated Festival Poster screen prints. Keep the playable edition title and availability in live text. |
+| Monas clue | `jakarta-adventure-1774.webp` and `jakarta-adventure-980.webp` are optimized exports of the same original ImageGen illustration generated for Kelana Ria. The left sky holds the desktop text. Phones frame the friends and Monas below the text. Keep the flame visible at the question zoom level. The question and fallback observation remain live text. |
+| Opening graphics | The torn edge in `paper-edge.svg`, route, pin, brush stroke, rays and control icons are original SVG artwork created for this interface. |
+| City scene | `jakarta-trail.webp` and `jakarta-trail-mobile.webp` are exports of an original ImageGen panorama for this page. The scene compresses Jakarta geography. Buttons sit over Fatahillah Square, the base of Monas and the curving railway. Keep the route and buttons aligned when changing the crop. |
+| Format choice | `jakarta-seek.webp` and `jakarta-claim.webp` and their `-mobile` versions are original ImageGen illustrations for these controls. Hide & Seek shows one player hiding from a friend. Claim the City shows a group studying a building. Keep faces visible in phone crops and keep the titles and selection indicators in HTML. |
 
 ## Festival Poster archive
 
