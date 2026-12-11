@@ -400,7 +400,7 @@ export async function exerciseArenaJourney(browser, origin, results) {
         await context.request.post(`${origin}/api/auth/logout`, { data: {} });
       }
       await exerciseStandardPageHeaders(page, origin, results, width, arenaTypography);
-      // The final catalog header can render while its intercepted response is still being read.
+      // The final return to Arena can render its heading before the catalog fixture finishes.
       await page.unrouteAll({ behavior: "wait" });
     } catch (error) {
       await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });

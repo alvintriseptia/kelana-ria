@@ -838,7 +838,6 @@
   gap: 0.55rem;
 }
 
-.st-format-card,
 .st-visual-tile {
   display: grid;
   gap: 0.3rem;
@@ -856,7 +855,6 @@
   box-shadow: 0 2px #52716833;
 }
 
-.st-format-card[aria-pressed="true"],
 .st-visual-tile[aria-pressed="true"] {
   border-color: var(--rb-forest);
   background: var(--rb-lime);

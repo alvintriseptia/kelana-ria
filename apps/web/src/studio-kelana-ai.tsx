@@ -632,7 +632,6 @@ export function StudioKelanaAiWorkspace(props: {
   community?: StudioCommunity;
   communities: StudioCommunity[];
   onSessionUrlChange: (sessionId: string | null) => void;
-  onExitHome: () => void;
   onFallbackManual: (slug?: string) => void;
   onFallbackImport: (slug?: string) => void;
   onAppliedDraft: (info: {
@@ -650,7 +649,6 @@ export function StudioKelanaAiWorkspace(props: {
     community,
     communities,
     onSessionUrlChange,
-    onExitHome,
     onFallbackManual,
     onFallbackImport,
     onAppliedDraft,
@@ -1227,7 +1225,6 @@ export function StudioKelanaAiWorkspace(props: {
   return (
     <div class="kai-workspace" data-testid="kelana-ai-workspace" aria-busy={busy ? "true" : undefined}>
       <div class="kai-brief-field-head">
-        <button type="button" class="studio-tool" onClick={onExitHome}>← Kembali ke Studio</button>
         <div class="kai-ev-badges">
           <span class="rb-badge" data-testid="kelana-workspace-mode">
             {kelanaModeLabel(session?.mode ?? aiMode, session?.fallbackReason)}
@@ -1288,10 +1285,9 @@ export function StudioKelanaAiWorkspace(props: {
       {stage === "imagine" && !(pendingAction?.kind === "load-session" && !session) && (
         <>
           <section class="kai-stage-hero">
-            <p class="kai-eyebrow">KELANA AI · 01 IDE</p>
             <h2>Petualangan apa yang ingin kamu ciptakan?</h2>
             <p>
-              Mulai dari ide singkat, kawasan, atau panduan PDF/TXT/MD milikmu. Judul, batas detail, dan format tidak wajib di awal — tidak ada draf yang diubah sebelum kamu menyetujui rencana.
+              Mulai dengan ide, kawasan, atau panduan lokal. Kamu bisa memilih judul dan format nanti. Draf baru berubah setelah kamu menyetujui rencana.
             </p>
           </section>
 

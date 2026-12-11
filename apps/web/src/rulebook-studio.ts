@@ -190,6 +190,53 @@ type ValidationFeedback = {
 
 const formatLabels = { "claim-the-city": "Claim the City", "hide-and-seek": "Hide & Seek" };
 
+function renderFormatChoices(quickStart = false): string {
+  return (Object.keys(formatLabels) as RulebookFormat[]).map(item => {
+    const claim = item === "claim-the-city";
+    const action = quickStart
+      ? `data-quickstart-format="${item}" data-testid="studio-quickstart-${claim ? "claim" : "seek"}"`
+      : `data-format="${item}"`;
+    return `<button type="button" class="studio-format-choice" ${action}>
+      <span class="studio-cover" data-cover="${item}" aria-hidden="true"></span>
+      <span class="studio-format-copy">
+        <strong>${escapeText(formatLabels[item])}</strong>
+        <small>${claim ? "Draf tim · Sandbox dan Uji Lapangan" : "Stasiun transit, radar &amp; kartu"}</small>
+      </span>
+      ${studioUiIconSvg("arrow")}
+    </button>`;
+  }).join("");
+}
+
+function renderCreationSteps(): string {
+  return `<section class="studio-guide" aria-label="Cara Buat Game">
+    <h3>Cara Buat Game</h3>
+    <ol class="studio-empty-steps" data-testid="studio-empty-steps">
+      <li>${stepIconSvg(1)}<span><strong>Pilih templat</strong><small>Mulai dari edisi resmi</small></span></li>
+      <li>${stepIconSvg(2)}<span><strong>Tandai peta</strong><small>Pilih lokasi bermain</small></span></li>
+      <li>${stepIconSvg(3)}<span><strong>Atur kartu</strong><small>Susun tantangan</small></span></li>
+      <li>${stepIconSvg(4)}<span><strong>Uji &amp; ajukan</strong><small>Minta tinjauan</small></span></li>
+    </ol>
+  </section>`;
+}
+
+function renderStudioIntro(guest: boolean, compact = false): string {
+  return `<section class="kai-home-hero" data-testid="${guest ? "studio-auth-gate" : "kelana-ai-entry-hero"}"
+    data-compact="${compact}" aria-label="${guest ? "Masuk ke Studio" : "Kelana AI"}">
+    <div class="kai-hero-copy">
+      <h2>Rancang petualangan <em>di kotamu.</em></h2>
+      <p>${guest
+        ? "Masuk untuk membuat game, menyimpan draf, dan mengelola pendapatan kreator di semua perangkat."
+        : "Ceritakan idemu pada Kelana AI untuk mulai menyusun peta, aturan, dan tantangan. Atau mulai sendiri dari templat."}</p>
+      <div class="kai-hero-actions">
+        ${guest ? `<button type="button" class="kai-cta-lime" data-auth-action="open-studio-auth">${studioUiIconSvg("mail")}Masuk dengan Email</button>`
+          : `<button type="button" class="kai-cta-lime" data-action="open-kelana-ai" data-testid="kelana-ai-start-btn">${studioUiIconSvg("sparkle")}Buat game dengan AI</button>
+          <button type="button" class="kai-cta-ghost" data-studio-view="format">${studioUiIconSvg("layout")}Templat &amp; manual</button>
+          <button type="button" class="kai-cta-ghost" data-studio-view="import">${studioUiIconSvg("upload")}Impor JSON</button>`}
+      </div>
+    </div>
+  </section>`;
+}
+
 const SEEK_FAMILY_LABELS: Record<HideSeekQuestionFamily, string> = {
   radar: "Radar",
   thermometer: "Termometer",
@@ -269,6 +316,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   let preferredCommunitySlug = params.get("owner") ?? "";
   let pendingCommunityCreation: CreationView | undefined;
   let homeOwnerFilter = "all";
+  let draftSearch = "";
   let format: RulebookFormat = params.get("format") === "hide-and-seek" ? "hide-and-seek" : "claim-the-city";
   const requestedView = params.get("studio");
   let kelanaSessionId: string | null = params.get("session");
@@ -510,6 +558,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   function go(next: StudioView, draft?: StudioLibraryRecord, message = "", errors: RulebookValidationIssue[] = [], firstStep: StudioStep = 1) {
     if (signal.aborted) return;
     refreshSeq++;
+    if (next !== "home") draftSearch = "";
     if (next !== "review") closeReviewDialog();
     closeOfficialLifecycleDialog();
     if (!isCreationView(next)) {
@@ -1418,6 +1467,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     preferredCommunitySlug = "";
     communityEntryIntent = undefined;
     homeOwnerFilter = "all";
+    draftSearch = "";
     refreshSeq++;
     authRequired = true;
     authState = {
@@ -1738,7 +1788,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           <section class="studio-catalog-preview" data-testid="step1-catalog-preview" aria-label="Pratinjau Kartu Katalog">
             <div class="studio-preview-eyebrow">Pratinjau Kartu Katalog</div>
             <article class="studio-preview-card">
-              <div class="studio-preview-art">${formatHeroCardSvg(active.format)}</div>
+              <div class="studio-preview-art studio-cover" data-cover="${active.format}" aria-hidden="true"></div>
               <div class="studio-preview-body">
                 <div class="studio-preview-top">
                   <span class="rb-badge">${shapeBadge}</span>
@@ -1777,8 +1827,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     return `<section class="rb-card studio-earnings-card studio-creator-dashboard" data-testid="studio-home-earnings" aria-label="Dashboard Kreator">
       <div class="studio-dashboard-head">
         <div>
-          <h3>Dashboard Kreator</h3>
-          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain.</p>
+          <h3>${studioUiIconSvg("chart")}Dashboard Kreator</h3>
         </div>
       </div>
       <div class="studio-dashboard-kpis" data-testid="studio-dashboard-kpis">
@@ -2093,6 +2142,22 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
   }
 
+  function filterDraftRows() {
+    const search = root.querySelector<HTMLInputElement>("#st-draft-search");
+    if (!search) return;
+    const query = search.value.trim().toLocaleLowerCase("id");
+    const rows = root.querySelectorAll<HTMLElement>("#st-my-drafts .studio-draft-item");
+    let matches = 0;
+    for (const row of rows) {
+      const text = row.querySelector(".studio-draft-copy")?.textContent ?? "";
+      row.hidden = !text.toLocaleLowerCase("id").includes(query);
+      if (!row.hidden) matches++;
+    }
+    const message = root.querySelector<HTMLElement>("#st-draft-results");
+    if (message) message.textContent = !query || !rows.length ? ""
+      : matches ? `${matches} draf ditemukan.` : "Tidak ada draf yang cocok. Coba kata lain.";
+  }
+
   function renderHomeDraftItem(record: StudioLibraryRecord): string {
     const canDelete = isEditable(record) && canManageDraft(record) && !isVirtualOfficialBundle(record);
     const canArchive = !record.isOfficial && record.status === "published" && canManageDraft(record);
@@ -2107,7 +2172,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }`;
     return `<li class="studio-draft-item" data-pack-id="${escapeText(record.packId)}" data-version="${record.version}">
       <button type="button" class="secondary studio-draft" data-draft="${escapeText(record.packId)}@${record.version}">
-        <span class="studio-draft-art">${formatHeroCardSvg(record.format)}</span>
+        <span class="studio-draft-art studio-cover" data-cover="${record.format}" aria-hidden="true"></span>
         <span class="studio-draft-copy"><strong>${escapeText(record.pack.meta.title)}</strong>
         <small>${escapeText(subtitle)}</small>
         <span class="studio-version-badge" data-version-state="${escapeText(record.status)}">${escapeText(statusLabel(record.status))}</span></span>
@@ -2136,12 +2201,12 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     const roleLabels = { owner: "Pemilik", editor: "Penyunting" } as const;
     return `<section class="rb-card studio-home-community-card" data-testid="studio-home-community" aria-label="Profil Komunitas">
       <div class="studio-home-community-head">
-        <h3>${count ? `Profil Komunitas (${count})` : "Profil Komunitas"}</h3>
+        <h3>${studioUiIconSvg("people")}${count ? `Profil Komunitas (${count})` : "Profil Komunitas"}</h3>
       </div>
       ${loading
         ? '<p role="status">Memuat komunitas…</p>'
         : count
-          ? `<p class="studio-context">Identitas penerbit publik di katalog, ruang Uji Lapangan, dan pengelolaan draf komunitas secara bergantian.</p>
+          ? `<p class="studio-context">Kelola draf, penerbitan, dan Uji Lapangan bersama komunitasmu.</p>
              <ul class="studio-home-community-list" aria-label="Daftar komunitas saya">${communities.map(community => `<li>
                <button type="button" class="studio-home-community-item" data-community-entry-slug="${escapeText(community.slug)}">
                  <span class="studio-home-community-item-copy"><strong>${escapeText(community.name)}</strong><small>${roleLabels[community.role]} · ${community.isPublic ? "Publik" : "Privat"}</small></span>
@@ -2150,8 +2215,9 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
              </li>`).join("")}</ul>
              <div class="studio-home-community-actions">
                <button type="button" class="secondary" data-studio-view="community">Kelola Komunitas</button>
+               <button type="button" class="studio-tool" data-community-entry="invite">Terima undangan</button>
              </div>`
-          : `<p class="studio-context">Terbitkan edisi gratis maupun berbayar atas nama komunitas di <code>/komunitas/...</code>, kelola pencairan saldo, dan jalankan Uji Lapangan privat.</p>
+          : `<p class="studio-context">Buat komunitas untuk menerbitkan game, mengelola pendapatan, dan menjalankan Uji Lapangan privat.</p>
              <div class="studio-home-community-actions">
                <button type="button" class="secondary" data-community-entry="create">Buat Komunitas</button>
                <button type="button" class="studio-tool" data-community-entry="invite">Terima undangan</button>
@@ -2202,9 +2268,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       return '<div data-studio-kelana-workspace></div>';
     }
     if (view === "format") return `<div class="st-format-grid" role="group" aria-label="Pilih format permainan">
-      ${(Object.keys(formatLabels) as RulebookFormat[]).map(item => `<button type="button" class="st-format-card" data-format="${item}">
-        ${formatHeroCardSvg(item)}<strong>${escapeText(formatLabels[item])}</strong>
-      </button>`).join("")}
+      ${renderFormatChoices()}
     </div>`;
     if (view === "template") {
       const formatTemplates = templates.filter(item => item.format === format);
@@ -2231,48 +2295,26 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         ? creatorVersions.filter(v => !v.communitySlug)
         : creatorVersions.filter(v => v.communitySlug === homeOwnerFilter);
     const personalDraftCount = creatorVersions.filter(v => !v.communitySlug).length;
+    if (!loading && creatorVersions.length < 2) draftSearch = "";
     const showScopeFilter = !loading && communities.length > 0 && creatorVersions.length > 0;
     const isReturningCreator = creatorVersions.length > 0 || officialVersions.length > 0;
     const recoverableSessions = kelanaSessions.filter(s => s.stage !== "applied" || s.activeJobStatus === "running" || s.activeJobStatus === "partial" || s.activeJobStatus === "cancelled").slice(0, 3);
-    const kelanaHeroHtml = `<section class="kai-home-hero" data-testid="kelana-ai-entry-hero" data-compact="${isReturningCreator ? "true" : "false"}" aria-label="Kelana AI">
-      <div class="kai-hero-copy">
-        <p class="kai-eyebrow">STUDIO KREATOR · KELANA AI</p>
-        <h2>${isReturningCreator ? "Rancang petualangan baru dengan Kelana AI" : "Petualangan apa yang ingin kamu ciptakan?"}</h2>
-        <p>${isReturningCreator
-          ? "Mulai dari ide, kawasan, atau panduan lokal — susun brief, setujui rencana, lalu bangun peta secara bertahap."
-          : "Ubah ide tentang sebuah kota menjadi draf gamepack yang terpetakan, terstruktur, dan siap disunting — tanpa wajib memilih format atau aturan di awal."}</p>
-        <div class="kai-hero-steps">
-          <span class="kai-hero-pill">01 Ide · area · panduan</span>
-          <span class="kai-hero-pill">02 Living Brief</span>
-          <span class="kai-hero-pill">03 Rencana Desain</span>
-          <span class="kai-hero-pill">04 Peta Bertahap</span>
-        </div>
-        <div class="kai-hero-actions">
-          <button type="button" class="kai-cta-lime" data-action="open-kelana-ai" data-testid="kelana-ai-start-btn"><span aria-hidden="true">✦</span> Buat game dengan AI</button>
-          <button type="button" class="kai-cta-ghost" data-studio-view="format">Templat &amp; manual</button>
-          <button type="button" class="kai-cta-ghost" data-studio-view="import">Impor JSON</button>
-        </div>
-      </div>
-      <div class="kai-hero-art" aria-hidden="true">
-        <svg viewBox="0 0 280 176"><rect width="280" height="176" fill="#0c3a32" rx="10"/><g fill="#19594d" stroke="#246e60" stroke-width="1"><rect x="14" y="16" width="54" height="36" rx="4"/><rect x="78" y="16" width="66" height="36" rx="4"/><rect x="154" y="16" width="52" height="36" rx="4"/><rect x="216" y="16" width="50" height="36" rx="4"/><rect x="14" y="64" width="76" height="44" rx="4"/><rect x="102" y="64" width="64" height="44" rx="4" fill="#216a52"/><rect x="178" y="64" width="88" height="44" rx="4"/><rect x="14" y="120" width="96" height="40" rx="4"/><rect x="122" y="120" width="62" height="40" rx="4"/><rect x="196" y="120" width="70" height="40" rx="4"/></g><rect x="26" y="24" width="228" height="128" rx="8" fill="none" stroke="#d9f181" stroke-width="1.5" stroke-dasharray="6 4" opacity="0.7"/><path d="M52 132 L134 86 L208 42 L228 118" fill="none" stroke="#d9f181" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="52" cy="132" r="9" fill="#d9f181" stroke="#0c3a32" stroke-width="2.5"/><circle cx="134" cy="86" r="10" fill="#efc16c" stroke="#0c3a32" stroke-width="2.5"/><circle cx="208" cy="42" r="9" fill="#d9f181" stroke="#0c3a32" stroke-width="2.5"/><circle cx="228" cy="118" r="8" fill="#f5f2e9" stroke="#0c3a32" stroke-width="2.5"/></svg>
-      </div>
-    </section>
-    ${recoverableSessions.length ? `<section class="kai-resume-bar" data-testid="kelana-ai-resume-bar" aria-label="Lanjutkan sesi Kelana AI">
-      <small><strong>Lanjutkan sesi pra-draf Kelana AI (${recoverableSessions.length})</strong></small>
-      ${recoverableSessions.map(s => `<div class="kai-resume-row">
-        <div class="kai-resume-meta">
-          <strong>${escapeText(s.title)}</strong>
-          <small>${escapeText(s.areaLabel)} · Tahap ${escapeText(s.stage)}${s.guideCount > 0 ? ` · ${s.guideCount} panduan lokal` : ""}</small>
-        </div>
-        <div class="kai-resume-actions">
-          <button type="button" class="secondary" data-action="resume-kelana-session" data-session-id="${escapeText(s.sessionId)}">Lanjutkan</button>
-          <button type="button" class="studio-tool" data-action="delete-kelana-session" data-session-id="${escapeText(s.sessionId)}">Hapus</button>
-        </div>
-      </div>`).join("")}
-    </section>` : ""}`;
     return `<div class="studio-home-stack">
+      ${renderStudioIntro(false, isReturningCreator)}
       <div class="studio-home-main">
-        ${kelanaHeroHtml}
+        ${recoverableSessions.length ? `<section class="kai-resume-bar" data-testid="kelana-ai-resume-bar" aria-label="Lanjutkan sesi Kelana AI">
+          <small><strong>Lanjutkan sesi pra-draf Kelana AI (${recoverableSessions.length})</strong></small>
+          ${recoverableSessions.map(s => `<div class="kai-resume-row">
+            <div class="kai-resume-meta">
+              <strong>${escapeText(s.title)}</strong>
+              <small>${escapeText(s.areaLabel)} · Tahap ${escapeText(s.stage)}${s.guideCount > 0 ? ` · ${s.guideCount} panduan lokal` : ""}</small>
+            </div>
+            <div class="kai-resume-actions">
+              <button type="button" class="secondary" data-action="resume-kelana-session" data-session-id="${escapeText(s.sessionId)}">Lanjutkan</button>
+              <button type="button" class="studio-tool" data-action="delete-kelana-session" data-session-id="${escapeText(s.sessionId)}">Hapus</button>
+            </div>
+          </div>`).join("")}
+        </section>` : ""}
         ${officialAccess ? `<section class="rb-card studio-home studio-official-card" data-testid="studio-official-editions" aria-label="Edisi Resmi">
           <div class="studio-library-heading">
             <div>
@@ -2289,11 +2331,15 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         </section>` : ""}
         <div class="rb-card studio-home">
           <div class="studio-library-heading">
-            <h3>Draf Saya</h3>
+            <h3>${studioUiIconSvg("folder")}Draf Saya</h3>
             <div class="rb-actions">
-              <button type="button" class="primary" data-studio-view="format">Buat Game</button>
+              <button type="button" class="primary" data-studio-view="format">${studioUiIconSvg("plus")}Buat Game</button>
             </div>
           </div>
+          ${!loading && creatorVersions.length > 1 ? `<label class="studio-draft-search">
+            ${studioUiIconSvg("search")}
+            <input type="search" id="st-draft-search" aria-label="Cari draf" placeholder="Cari judul atau format" value="${escapeText(draftSearch)}">
+          </label>` : ""}
           ${showScopeFilter ? `<div class="studio-scope-filter" role="group" aria-label="Filter pemilik draf">
             <button type="button" class="studio-tool" data-home-owner-filter="all" aria-pressed="${homeOwnerFilter === "all"}">Semua (${creatorVersions.length})</button>
             <button type="button" class="studio-tool" data-home-owner-filter="personal" aria-pressed="${homeOwnerFilter === "personal"}">Pribadi (${personalDraftCount})</button>
@@ -2304,33 +2350,16 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           </div>` : ""}
           ${loading ? '<p role="status">Memuat draf…</p>' : creatorVersions.length
             ? filteredCreatorVersions.length
-              ? `<ul class="studio-drafts">
+              ? `<p id="st-draft-results" class="studio-context" role="status"></p>
+                <ul class="studio-drafts" id="st-my-drafts">
                   ${filteredCreatorVersions.map(renderHomeDraftItem).join("")}
                 </ul>`
               : `<p class="studio-context">Belum ada draf pada filter ini.</p>`
-            : `<section class="studio-empty-onboarding" data-testid="studio-empty-onboarding" aria-label="Cara Buat Game">
-            <div class="studio-empty-head">
-              <span class="studio-preview-eyebrow">Cara Buat Game</span>
-              <p class="studio-empty-sub">Empat tahap singkat untuk mengubah rute kotamu menjadi permainan nyata.</p>
-            </div>
-            <ol class="studio-empty-steps" data-testid="studio-empty-steps">
-              <li class="studio-empty-step">${stepIconSvg(1)}<span><strong>1. Pilih Templat</strong><small>Kloning paket resmi</small></span></li>
-              <li class="studio-empty-step">${stepIconSvg(2)}<span><strong>2. Tandai Peta</strong><small>Pin landmark &amp; stasiun</small></span></li>
-              <li class="studio-empty-step">${stepIconSvg(3)}<span><strong>3. Atur Kartu</strong><small>Timer, tantangan &amp; dek</small></span></li>
-              <li class="studio-empty-step">${stepIconSvg(4)}<span><strong>4. Uji &amp; Terbitkan</strong><small>Uji draf lalu ajukan</small></span></li>
-            </ol>
-            <div class="studio-empty-quickstarts">
-              <button type="button" class="studio-quickstart-btn" data-quickstart-format="claim-the-city" data-testid="studio-quickstart-claim">
-                <span class="studio-quickstart-art">${formatHeroCardSvg("claim-the-city")}</span>
-                <span class="studio-quickstart-copy"><strong>Mulai Claim the City</strong><small>Draf tim · Sandbox dan Uji Lapangan</small></span>
-              </button>
-              <button type="button" class="studio-quickstart-btn" data-quickstart-format="hide-and-seek" data-testid="studio-quickstart-seek">
-                <span class="studio-quickstart-art">${formatHeroCardSvg("hide-and-seek")}</span>
-                <span class="studio-quickstart-copy"><strong>Mulai Hide &amp; Seek</strong><small>Stasiun transit, radar &amp; kartu</small></span>
-              </button>
-            </div>
-            ${loading ? "" : '<p class="studio-empty-community-hint">Diundang bergabung ke komunitas? <button type="button" class="studio-inline-link" data-community-entry="invite">Masukkan kode undangan</button></p>'}
-          </section>`}
+            : `<section class="studio-empty-onboarding" data-testid="studio-empty-onboarding" aria-label="Mulai dari format permainan">
+              <p>Belum ada draf. Pilih format untuk membuat game pertamamu.</p>
+              <div class="studio-empty-quickstarts">${renderFormatChoices(true)}</div>
+              ${renderCreationSteps()}
+            </section>`}
         </div>
         ${hasReviewAccess() || officialAccess ? `<section class="rb-card" aria-label="Operasional Studio">
           <h3>Operasional Studio</h3>
@@ -2796,11 +2825,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
               if (sid) query.set("session", sid);
               if (community) query.set("owner", community.slug);
               history.replaceState(null, "", `/?${query}`);
-            },
-            onExitHome: () => {
-              kelanaSessionId = null;
-              go("home");
-              void refresh();
             },
             onFallbackManual: slug => {
               preferredCommunitySlug = slug ?? "";
@@ -3718,7 +3742,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       <div class="rb-actions studio-header-bar">
         ${editorRecord ? `<div class="studio-version-state">${editorRecord.isOfficial ? '<span class="rb-badge" data-testid="studio-official-badge">Edisi Resmi</span>' : ""}<span class="studio-version-badge" data-version-state="${escapeText(editorRecord.status)}">${escapeText(statusLabel(editorRecord.status))}</span>
         ${(teamDraft ? canEditTeamDraft(teamDraft) : isEditable(editorRecord)) ? `<span class="studio-save-pill" data-testid="studio-save-status" data-save-state="${saveInfo.state}" role="status">${saveInfo.text}</span>` : '<span class="studio-readonly">Hanya lihat</span>'}</div>` : ""}
-        ${editor && editorRecord && authState?.user ? '<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false"><span aria-hidden="true">✦</span> Kelana AI</button>' : ""}
+        ${editor && editorRecord && authState?.user ? `<button type="button" class="secondary studio-ai-trigger" data-action="studio-assistant" aria-controls="st-ai-dock" aria-expanded="false">${studioUiIconSvg("sparkle")} Kelana AI</button>` : ""}
         ${renderAccountChip(authState)}
       </div>
       ${feedback}
@@ -3741,20 +3765,14 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
 
     if (authRequired && view !== "review") {
-      bodySlot.innerHTML = `<div class="rb-card" data-testid="studio-auth-gate">
-        <h3>Masuk untuk membuka Studio Kreator</h3>
-        <p>Masuk dengan email untuk menyimpan draf, publikasi, dan pendapatan kreator di semua perangkat.</p>
-        <div class="rb-actions">
-          <button type="button" class="primary" data-auth-action="open-studio-auth">Masuk dengan Email</button>
-          <button type="button" class="secondary" data-nav="back">‹ Kembali ke Katalog</button>
-        </div>
-      </div>`;
+      bodySlot.innerHTML = `<div class="studio-guest">${renderStudioIntro(true)}${renderCreationSteps()}</div>`;
       return;
     }
 
     if (!editor || !editorRecord) {
       bodySlot.innerHTML = view === "review" ? renderReview() : view !== "editor" ? renderEntry()
         : loading ? '<p role="status">Memuat draf…</p>' : '<p role="status">Versi draf ini tidak tersedia. Buka Draf Saya untuk memilih versi lain.</p>';
+      if (view === "home" && draftSearch) filterDraftRows();
       return;
     }
 
@@ -4009,6 +4027,11 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   root.addEventListener("input", (event) => {
     const target = event.target as HTMLElement | null;
     if (!target || !target.id) return;
+    if (target instanceof HTMLInputElement && target.id === "st-draft-search") {
+      draftSearch = target.value;
+      filterDraftRows();
+      return;
+    }
     const selected = currentLibraryRecord();
     if (view === "editor" && step === 1 && target.id.startsWith("ed-meta-") &&
         selected && isTeamDraft(selected) && canEditTeamDraft(selected)) {
@@ -4234,6 +4257,12 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
     if (btn.dataset.studioView) {
       const nextView = btn.dataset.studioView as StudioView;
+      if (view === "ai-create" && nextView === "home") {
+        kelanaSessionId = null;
+        go("home");
+        void refresh();
+        return;
+      }
       if (view === "editor" && formDirty) {
         void (async () => {
           if (!(await flushDirtyFormIfNeeded())) return;
