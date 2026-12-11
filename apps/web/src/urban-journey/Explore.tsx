@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import { landingArt } from "./art";
 import { Icon, Picture, type ProductActions } from "./shared";
@@ -18,8 +18,11 @@ const places = [
   },
 ];
 
+const cityRoute = "M210 332 C410 398 340 205 510 187 S575 374 755 350";
+
 export function World() {
   const [selected, select] = useState(1);
+  const detail = useRef<HTMLDivElement>(null);
   return (
     <section id="dunia" class="uj-world" tabIndex={-1} aria-labelledby="uj-world-title">
       <div class="uj-container">
@@ -29,9 +32,9 @@ export function World() {
         </div>
         <div class="uj-world-model">
           <Picture
-            src={landingArt.diorama}
-            mobile={landingArt.dioramaMobile}
-            alt="Miniatur Jakarta dengan Kota Tua, Monas, dan jalur kereta."
+            src={landingArt.city}
+            mobile={landingArt.cityMobile}
+            alt="Ilustrasi Jakarta dengan Kota Tua, Monas, dan jalur kereta."
           />
           <svg
             class="uj-model-route"
@@ -39,8 +42,8 @@ export function World() {
             preserveAspectRatio="none"
             aria-hidden="true"
           >
-            <path d="M275 306C393 363 380 171 558 143S720 217 843 224" class="uj-route-guide" />
-            <path d="M275 306C393 363 380 171 558 143S720 217 843 224" pathLength="1" class="uj-route-trace" />
+            <path d={cityRoute} class="uj-route-guide" />
+            <path d={cityRoute} pathLength="1" class="uj-route-trace" />
           </svg>
           {places.map(({ name }, index) => (
             <button
@@ -48,13 +51,16 @@ export function World() {
               class={`uj-pin uj-pin-${index}`}
               type="button"
               aria-pressed={selected === index}
-              onClick={() => select(index)}
+              onClick={() => {
+                select(index);
+                requestAnimationFrame(() => detail.current?.scrollIntoView({ block: "nearest" }));
+              }}
             >
-              <span>{name}</span>
+              <span><Icon name="pin" />{name}</span>
             </button>
           ))}
         </div>
-        <div class="uj-place-detail" aria-live="polite" aria-atomic="true">
+        <div ref={detail} class="uj-place-detail" aria-live="polite" aria-atomic="true">
           <Icon name="pin" />
           <h3>{places[selected].name}</h3>
           <p>{places[selected].story}</p>
@@ -69,13 +75,15 @@ const formats = [
     id: "hide-and-seek",
     name: "Hide & Seek",
     copy: "Satu orang bersembunyi, satu lagi menyusuri kota dan mencari lewat petunjuk. Setelah ketemu, tukar peran.",
-    artwork: landingArt.transit,
+    artwork: landingArt.seek,
+    mobile: landingArt.seekMobile,
   },
   {
     id: "claim-the-city",
     name: "Claim the City",
     copy: "Susuri landmark bersama tim, pecahkan misi pengamatan, dan ungkap cerita di balik setiap tempat.",
-    artwork: landingArt.landmarks,
+    artwork: landingArt.claim,
+    mobile: landingArt.claimMobile,
   },
 ] as const;
 
@@ -84,22 +92,29 @@ export function Crossroads({ actions }: { actions: ProductActions }) {
   const selected = formats.find(({ id }) => id === format)!;
   const editions = actions.editions?.filter((edition) => edition.format === format);
   return (
-    <section id="jalur" class="uj-crossroads uj-container" tabIndex={-1} aria-labelledby="uj-path-title">
-      <div class="uj-path-heading">
-        <h2 id="uj-path-title">Mau main yang mana?</h2>
-        <p>Pilih cara bermain, lalu buka edisi yang ingin kamu coba.</p>
-      </div>
-      <div class="uj-paths" role="group" aria-label="Pilih format permainan">
-        {formats.map(({ id, name }) => (
-          <button key={id} type="button" aria-pressed={format === id} onClick={() => setFormat(id)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      <div class="uj-format-panel">
-        <div class="uj-path-detail">
+    <section id="jalur" class="uj-crossroads" tabIndex={-1} aria-labelledby="uj-path-title">
+      <div class="uj-container">
+        <div class="uj-path-heading">
+          <h2 id="uj-path-title">Mau main yang mana?</h2>
+          <p>Pilih cara bermain, lalu buka edisi yang ingin kamu coba.</p>
+        </div>
+        <div class="uj-paths" role="group" aria-label="Pilih format permainan">
+          {formats.map(({ id, name, artwork, mobile }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={format === id}
+              aria-controls="uj-format-detail"
+              onClick={() => setFormat(id)}
+            >
+              <Picture className="uj-format-art" src={artwork} mobile={mobile} />
+              <span class="uj-format-name">{name}</span>
+              {format === id && <span class="uj-selected"><Icon name="check" /></span>}
+            </button>
+          ))}
+        </div>
+        <div id="uj-format-detail" class="uj-path-detail">
           <div aria-live="polite" aria-atomic="true">
-            <h3>{selected.name}</h3>
             <p>{selected.copy}</p>
             {!actions.catalogFailed && !editions && <p class="uj-fine">Memuat edisi…</p>}
             {!actions.catalogFailed && editions?.length === 0 && (
@@ -109,24 +124,25 @@ export function Crossroads({ actions }: { actions: ProductActions }) {
               <p class="uj-fine">Rediscover Blok M sedang dalam verifikasi lapangan.</p>
             )}
           </div>
-          {actions.catalogFailed && (
-            <div class="uj-catalog-retry">
-              <p role="status">Katalog belum dapat dimuat.</p>
-              <button type="button" class="uj-text-link" onClick={actions.retryCatalog}>Coba lagi</button>
-            </div>
-          )}
-          {!!editions?.length && (
-            <ul class="uj-edition-links">
-              {editions.map((edition) => (
-                <li key={edition.href}>
-                  <a href={edition.href}>{edition.title} <Icon name="northeast" /></a>
-                </li>
-              ))}
-            </ul>
-          )}
-          <a class="uj-text-link" href="/catalog">Lihat semua edisi <Icon name="northeast" /></a>
+          <div>
+            {actions.catalogFailed && (
+              <div class="uj-catalog-retry">
+                <p role="status">Katalog belum dapat dimuat.</p>
+                <button type="button" class="uj-text-link" onClick={actions.retryCatalog}>Coba lagi</button>
+              </div>
+            )}
+            {!!editions?.length && (
+              <ul class="uj-edition-links">
+                {editions.map((edition) => (
+                  <li key={edition.href}>
+                    <a href={edition.href}>{edition.title} <Icon name="northeast" /></a>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <a class="uj-text-link" href="/catalog">Lihat semua edisi <Icon name="northeast" /></a>
+          </div>
         </div>
-        <Picture key={format} className="uj-format-art" src={selected.artwork} />
       </div>
     </section>
   );

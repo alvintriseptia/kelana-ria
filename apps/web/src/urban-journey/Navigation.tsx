@@ -7,12 +7,18 @@ const navigation = [
   ["#jalur", "Pilih edisi"],
 ] as const;
 
-export function Navigation({ actions }: { actions: ProductActions }) {
+export function Navigation({ actions, onClue }: { actions: ProductActions; onClue: () => void }) {
   const menu = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
 
   function close() {
     menu.current?.close();
+  }
+
+  function follow(event: MouseEvent) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    close();
+    if ((event.currentTarget as HTMLAnchorElement).hash === "#misi") onClue();
   }
 
   function act(callback: () => void) {
@@ -27,10 +33,10 @@ export function Navigation({ actions }: { actions: ProductActions }) {
         <div class="uj-container uj-mast-inner">
           <a href="#pembuka" class="uj-brand" aria-label="Kelana Ria, kembali ke pembuka"><Wordmark /></a>
           <nav class="uj-nav-links" aria-label="Navigasi utama">
-            {navigation.map(([href, label]) => <a key={href} href={href}>{label}</a>)}
+            {navigation.map(([href, label]) => <a key={href} href={href} onClick={follow}>{label}</a>)}
           </nav>
           <div class="uj-nav-tools">
-            <button type="button" class="uj-join" onClick={actions.join}>Punya kode?</button>
+            <button type="button" class="uj-join" onClick={actions.join}><Icon name="ticket" /> Punya kode?</button>
             <button
               type="button"
               class="uj-menu-toggle"
@@ -60,7 +66,7 @@ export function Navigation({ actions }: { actions: ProductActions }) {
             <button type="button" autoFocus aria-label="Tutup menu" onClick={close}><Icon name="close" /></button>
           </div>
           <nav aria-label="Jelajahi halaman">
-            {navigation.map(([href, label]) => <a key={href} href={href} onClick={close}>{label}<Icon name="arrow" /></a>)}
+            {navigation.map(([href, label]) => <a key={href} href={href} onClick={follow}>{label}<Icon name="arrow" /></a>)}
           </nav>
           <nav class="uj-menu-products" aria-label="Kelana Ria">
             {actions.resume && <a href={actions.resume.href}>Lanjutkan sesi</a>}

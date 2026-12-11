@@ -27,7 +27,9 @@ const paths = {
   menu: "M3 8h18M3 15h18",
   close: "m5 5 14 14M19 5 5 19",
   pin: "M20 10c0 5-8 10-8 10S4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0Z",
-  compass: "m19 5-4 10-10 4 4-10 10-4ZM9 9l6 6",
+  search: "M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0Zm-2 5.5 5 5",
+  ticket: "M3 5h18v5a2 2 0 0 0 0 4v5H3v-5a2 2 0 0 0 0-4V5Zm12 0v2m0 4v2m0 4v2",
+  check: "m5 12 4.5 4.5L19 7",
 };
 
 export function Icon({ name }: { name: keyof typeof paths }) {
@@ -61,7 +63,7 @@ export function Picture({
 }) {
   const [failed, setFailed] = useState(false);
   return (
-    <div class={`uj-picture ${className}`} data-failed={failed}>
+    <span class={`uj-picture ${className}`} data-failed={failed}>
       <picture>
         {mobile && <source media="(max-width: 640px)" srcSet={mobile} />}
         <img
@@ -74,7 +76,7 @@ export function Picture({
           onError={() => setFailed(true)}
         />
       </picture>
-      {failed && fallback && <p class="uj-art-fallback">{fallback}</p>}
-    </div>
+      {failed && fallback && <span class="uj-art-fallback">{fallback}</span>}
+    </span>
   );
 }
