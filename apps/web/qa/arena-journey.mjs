@@ -400,6 +400,8 @@ export async function exerciseArenaJourney(browser, origin, results) {
         await context.request.post(`${origin}/api/auth/logout`, { data: {} });
       }
       await exerciseStandardPageHeaders(page, origin, results, width, arenaTypography);
+      // The final catalog header can render while its intercepted response is still being read.
+      await page.unrouteAll({ behavior: "wait" });
     } catch (error) {
       await page.screenshot({ path: join(results, `arena-failure-${width}.png`), fullPage: true });
       throw new Error(`Arena journey failed at ${width}px on ${new URL(page.url()).pathname}${new URL(page.url()).search}`, { cause: error });
