@@ -98,3 +98,11 @@ export async function placeQaLandmarkInZone(page, zoneId) {
   await page.locator('[data-zone-edit="begin"]').waitFor();
   await page.locator('[data-map-tab="primary"]').click();
 }
+
+export async function createQaCommunity(context, origin, slug = "studio-qa") {
+  const response = await context.request.post(`${origin}/api/rulebooks/communities`, {
+    data: { type: "create", slug, name: "Komunitas Studio QA", isPublic: false },
+  });
+  if (!response.ok()) throw new Error(`Could not create QA community: ${await response.text()}`);
+  return slug;
+}

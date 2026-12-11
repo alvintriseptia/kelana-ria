@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
-import { addQaZoneVertex, signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { createQaCommunity, addQaZoneVertex, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = path.join(root, "qa-results", "studio-zones");
@@ -27,11 +27,12 @@ try {
   const context = await browser.newContext({ viewport: viewports[0], reducedMotion: "reduce" });
   const page = await context.newPage();
   await signInQaContext(context, origin, "zones-creator@kelana.test");
+  const communitySlug = await createQaCommunity(context, origin);
   const fixture = buildSyntheticLegacyClaimFixture({
     packId: "uji-batas-zona", title: "Uji batas zona", byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
   });
   const seeded = await context.request.post(`${origin}/api/rulebooks`, {
-    data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot },
+    data: { type: "save-draft", communitySlug, pack: fixture.pack, snapshot: fixture.snapshot },
   });
   assert.equal(seeded.status(), 200, await seeded.text());
   const initial = (await seeded.json()).record;

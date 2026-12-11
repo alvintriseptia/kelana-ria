@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const adminEmail = "admin-review@kelana.test";
@@ -33,6 +33,7 @@ test("Studio geo reload requires access to an editable Seek draft and checks the
   await signInWithSandboxOtp(writer, creatorEmail);
   await signInWithSandboxOtp(outsider, "outside-geo@kelana.test");
   const draft = await writer.post(rulebooks, {
+    communitySlug: await createTestCommunity(writer),
     type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId: "reload-geo-test",
     title: "Studio map fixture", byline: "Kreator QA", priceIdr: 0,
   });
@@ -134,6 +135,7 @@ test("moderation requires OTP admin and keeps the review trail and playtest priv
   const packId = "qa-admin-review";
   const target = { packId, version: 1 };
   const draft = await creator.post(rulebooks, {
+    communitySlug: await createTestCommunity(creator),
     type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId,
     title: "QA Admin Review", byline: "Kreator QA", priceIdr: 30_000,
   });
@@ -213,7 +215,7 @@ test("submitted Claim drafts remain reviewable while admin playtest admission is
     packId, title: "Claim Authoring Review", byline: "Kreator QA", priceIdr: 0,
   });
   const draft = await creator.post(rulebooks, {
-    type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
+    communitySlug: await createTestCommunity(creator), type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   });
   assert.equal(draft.status, 200);
   assert.equal((await creator.post(rulebooks, { type: "submit-draft", ...target })).status, 200);

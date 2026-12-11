@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createSoloServer } from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { claimTeamDraft } from "./fixtures/claim-team-draft.mjs";
 
 test("E01a draft validation and authenticated lobby stay outside Claim gameplay admission", async t => {
@@ -26,7 +26,8 @@ test("E01a draft validation and authenticated lobby stay outside Claim gameplay 
   const packId = "team-foundation-test";
   const version = 1;
   const send = (actor, type, data = {}) => actor.client.post(api, { type, packId, version, ...data });
-  const save = (bundle) => organizer.client.post(api, { type: "save-draft", ...bundle, rehashSnapshot: true });
+  const communitySlug = await createTestCommunity(organizer.client);
+  const save = (bundle) => organizer.client.post(api, { type: "save-draft", ...bundle, rehashSnapshot: true, communitySlug });
 
   for (const [badValue, code] of [
     [draft => { draft.pack.session.minTeams = 1; }, "invalid-team-range"],

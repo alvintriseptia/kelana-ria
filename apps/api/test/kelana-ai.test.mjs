@@ -1,3 +1,4 @@
+import { createTestCommunity } from "./auth-client.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createSoloServer } from "../dist/index.js";
@@ -49,9 +50,20 @@ async function signIn(origin, email, displayName = "Kreator Uji") {
   const setCookie = ver.headers.getSetCookie?.() ?? [ver.headers.get("set-cookie") ?? ""];
   const cookie = setCookie.map((c) => c.split(";")[0]).filter(Boolean).join("; ");
   const user = JSON.parse(verText).user;
+  const communitySlug = await createTestCommunity({
+    async post(path, body) {
+      const response = await fetch(origin + path, {
+        method: "POST",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json() };
+    },
+  }, 'qa-' + email.split("@")[0].toLowerCase().replace(/[^a-z0-9]+/g, "-"));
   return {
     cookie,
     user,
+    communitySlug,
     req: async (path, init = {}) => {
       const headers = { cookie, ...(init.body ? { "content-type": "application/json" } : {}), ...(init.headers ?? {}) };
       const res = await fetch(`${origin}${path}`, { ...init, headers });
@@ -97,10 +109,15 @@ test("Kelana AI requires auth, isolates pre-draft sessions, handles short vs com
   const alice = await signIn(srv.origin, "alice@kelana.test", "Alice");
   const bob = await signIn(srv.origin, "bob@kelana.test", "Bob");
 
+  const noCommunity = await alice.req("/api/rulebooks/studio/kelana/sessions", {
+    method: "POST", body: JSON.stringify({ prompt: "Jelajah Jakarta" }),
+  });
+  assert.equal(noCommunity.json.error, "community-required");
+
   // Complete prompt fast-track (no private guide -> allows live provider call)
   const complete = await alice.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: alice.communitySlug,
       prompt: "Lintas Masa di Blok M untuk mahasiswa: sejarah arsitektur, 120 menit, 4 tim, format Claim the City, tanpa pembelian wajib, tanpa berlari.",
     }),
   });
@@ -114,7 +131,7 @@ test("Kelana AI requires auth, isolates pre-draft sessions, handles short vs com
   const guideSecret = "RAHASIA-KUNCI-JAWABAN-42";
   const shortRes = await alice.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: alice.communitySlug,
       prompt: "Aku mau bikin game eksplorasi Blok M buat mahasiswa",
       guideTitle: "Panduan Rahasia Blok M",
       guideText: `# Daftar Lokasi\n- Taman Literasi Blok M: plaza terbuka\n- M Bloc Space: ruang kreatif\n- Monas Utara: di luar area\n- Tempat Fiktif Rahasia: tidak ada di peta\nkunci jawaban: ${guideSecret}\nemail: alice@kelana.test`,
@@ -181,7 +198,7 @@ test("Kelana AI versioned plan approval, progressive generation, unresolved/outs
 
   const created = await creator.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       prompt: "Lintas Masa di Blok M untuk mahasiswa, 120 menit, 4 tim, format Claim the City, tanpa pembelian wajib.",
       guideTitle: "Catatan Blok M",
       guideText: "- Taman Literasi Blok M\n- M Bloc Space\n- Monas Utara\n- Tempat Fiktif Rahasia",
@@ -302,6 +319,24 @@ test("Kelana AI versioned plan approval, progressive generation, unresolved/outs
     403,
   );
 
+  const membership = (client, data) => client.req("/api/rulebooks/communities", {
+    method: "POST", body: JSON.stringify({ slug: creator.communitySlug, ...data }),
+  });
+  const invite = await membership(creator, { type: "invite", email: other.user.email, role: "owner" });
+  assert.equal(invite.status, 200, invite.text);
+  assert.equal((await membership(other, { type: "accept", token: invite.json.invite.token })).status, 200);
+  assert.equal((await membership(other, { type: "revoke-member", userId: creator.user.userId })).status, 200);
+
+  const revoked = await creator.req(`/api/rulebooks/studio/kelana/jobs/${jobId}/apply`, {
+    method: "POST", body: JSON.stringify({ selectedOpIds: selectedIds }),
+  });
+  assert.equal(revoked.status, 403, revoked.text);
+  assert.equal(revoked.json.error, "community-owner-only");
+
+  const restore = await membership(other, { type: "invite", email: creator.user.email, role: "owner" });
+  assert.equal(restore.status, 200, restore.text);
+  assert.equal((await membership(creator, { type: "accept", token: restore.json.invite.token })).status, 200);
+
   const applied = await creator.req(`/api/rulebooks/studio/kelana/jobs/${jobId}/apply`, {
     method: "POST",
     body: JSON.stringify({ selectedOpIds: selectedIds, idempotencyKey: "apply-once-key" }),
@@ -319,6 +354,8 @@ test("Kelana AI versioned plan approval, progressive generation, unresolved/outs
   assert.equal(replayed.status, 200);
   assert.equal(replayed.json.replayed, true);
   assert.equal(replayed.json.packId, applied.json.packId);
+
+  assert.equal(applied.json.record.communitySlug, creator.communitySlug);
 
   // Verify zone-free Foundation v1.1 Claim v2 invariants and unverified field check gate
   const pack = applied.json.record.pack;
@@ -385,7 +422,7 @@ test("Kelana AI real cancel, partial failure, stage-scoped retry cap, malformed 
   const user = await signIn(srv.origin, "recovery@kelana.test", "Recovery QA");
   const s = await user.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({ prompt: "Lintas Masa di Blok M untuk mahasiswa 120 menit 4 tim format Claim" }),
+    body: JSON.stringify({ communitySlug: user.communitySlug, prompt: "Lintas Masa di Blok M untuk mahasiswa 120 menit 4 tim format Claim" }),
   });
   assert.equal(s.status, 201);
   // First call got malformed JSON -> consumed dailyAttempt=1 -> fell back cleanly to template-fallback!
@@ -453,7 +490,7 @@ test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidati
   // Clone demo Blok M Claim v2 draft
   const cloned = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "clone-official",
       templatePackId: "demo-blok-m-claim",
       packId: "uji-blok-m-kelana",
@@ -474,7 +511,7 @@ test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidati
   lmA.challenge.steps[0].prompt = "Sebutkan tahun berapa bangunan ini dibangun dan siapa arsitek utamanya?";
   const saved = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "save-draft",
       pack: record.pack,
       snapshot: record.snapshot,
@@ -490,7 +527,7 @@ test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidati
   // Manual save-draft rejects wrong expectedRevision with 409
   const badManualRev = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "save-draft",
       pack: record.pack,
       snapshot: record.snapshot,
@@ -599,7 +636,7 @@ test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidati
   freshPack.geography.landmarks[0].osmId = "node/555";
   const saveManualB = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "save-draft",
       pack: {
         ...applied.json.record.pack,
@@ -652,7 +689,7 @@ test("Kelana AI Flow 05 contextual/batch edits, stale revision, proof invalidati
   // Creator manually edits lmA
   const conflictSave = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "save-draft",
       pack: {
         ...app2.json.record.pack,
@@ -700,7 +737,7 @@ test("Kelana AI supports Hide & Seek end-to-end, legacy Claim v1 edits, and reco
   // Hide & Seek prompt-to-gamepack
   const s = await creator.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       prompt: "Game Hide & Seek di koridor transit Jakarta untuk 2 tim, 90 menit, fokus pengamatan stasiun MRT.",
       areaPresetId: "jakarta-koridor-selatan",
       format: "hide-and-seek",
@@ -727,7 +764,7 @@ test("Kelana AI supports Hide & Seek end-to-end, legacy Claim v1 edits, and reco
   const legacy = buildSyntheticLegacyClaimFixture({ packId: "legacy-kelana-qa", title: "Legacy QA", byline: "QA", priceIdr: 0, withZonePolygons: true });
   const savedLegacy = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({ type: "save-draft", pack: legacy.pack, snapshot: legacy.snapshot, rehashSnapshot: true }),
+    body: JSON.stringify({ communitySlug: creator.communitySlug, type: "save-draft", pack: legacy.pack, snapshot: legacy.snapshot, rehashSnapshot: true }),
   });
   assert.equal(savedLegacy.status, 200);
   const legProp = await creator.req("/api/rulebooks/studio/kelana/edit/propose", {
@@ -748,7 +785,7 @@ test("Kelana AI supports Hide & Seek end-to-end, legacy Claim v1 edits, and reco
   // Reconciled /api/rulebooks/studio/ai-chat on Claim v2 never emits add_zones
   const v2 = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({ type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "v2-chat-test", title: "V2 Chat", byline: "QA", priceIdr: 0 }),
+    body: JSON.stringify({ communitySlug: creator.communitySlug, type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "v2-chat-test", title: "V2 Chat", byline: "QA", priceIdr: 0 }),
   });
   assert.equal(v2.status, 200);
   const chatRes = await creator.req("/api/rulebooks/studio/ai-chat", {
@@ -822,7 +859,7 @@ test("Kelana AI enforces community owner-only creation and explicit docIds:[] sk
   // Explicit docIds: [] in /studio/ai-chat should NOT trigger private-guide lockdown even when a doc exists on draft
   const draft = await owner.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({ type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "doc-optout-v2", title: "Doc Optout", byline: "Owner", priceIdr: 0 }),
+    body: JSON.stringify({ communitySlug: owner.communitySlug, type: "clone-official", templatePackId: "demo-blok-m-claim", packId: "doc-optout-v2", title: "Doc Optout", byline: "Owner", priceIdr: 0 }),
   });
   assert.equal(draft.status, 200);
   const ingest = await owner.req("/api/rulebooks/studio/knowledge/ingest", {
@@ -881,7 +918,7 @@ test("Kelana AI live draft chat: SQLite thread isolation, SSE stages, supersede,
 
   const cloned = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "clone-official",
       templatePackId: "demo-blok-m-claim",
       packId: "live-chat-v2",
@@ -1031,7 +1068,7 @@ test("Kelana AI live draft chat: SQLite thread isolation, SSE stages, supersede,
   prunedPack.geography.landmarks = prunedPack.geography.landmarks.filter((l) => l.id !== firstLandmark.id);
   const savedPruned = await creator.req("/api/rulebooks", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: creator.communitySlug,
       type: "save-draft",
       pack: prunedPack,
       snapshot: latestRec.snapshot,
@@ -1177,7 +1214,7 @@ test("Kelana AI usage endpoint tracks quota + elevated admin tier, listChatThrea
   // Admin: Hide & Seek session -> Stage 4 should only call AI with photo-index candidates and apply prompt
   const seekSess = await admin.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: admin.communitySlug,
       prompt: "Petualangan Hide & Seek di Blok M selama 90 menit untuk 3 tim mahasiswa, santai tanpa berlari, akses publik.",
       areaPresetId: "blok-m",
       format: "hide-and-seek",
@@ -1209,7 +1246,7 @@ test("Kelana AI usage endpoint tracks quota + elevated admin tier, listChatThrea
   // Admin: Claim v2 session -> Stage 4 attaches deduplicated provisional choices marked (konfirmasi di lokasi)
   const claimSess = await admin.req("/api/rulebooks/studio/kelana/sessions", {
     method: "POST",
-    body: JSON.stringify({
+    body: JSON.stringify({ communitySlug: admin.communitySlug,
       prompt: "Jelajah sejarah Blok M selama 120 menit untuk 4 tim mahasiswa, fokus arsitektur publik, tanpa belanja wajib.",
       areaPresetId: "blok-m",
       format: "claim-the-city",

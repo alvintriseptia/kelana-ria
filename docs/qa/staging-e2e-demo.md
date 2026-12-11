@@ -57,10 +57,10 @@ Siapkan 2–3 profil browser (mis. Chrome Normal + Incognito, atau Laptop + Pons
 
 ### Tahap 1 — Creator Build Game (Studio Kreator)
 1. Di **Browser A**, buka `/?play=rulebook-studio` lalu masuk dengan Email OTP.
-2. *(Opsional untuk demo saldo & pencairan)* Klik **Buat Komunitas** di kartu **Profil Komunitas** (mis. nama *Komunitas Blok M*, slug `komunitas-blok-m`).
+2. Pilih komunitas yang Anda miliki atau klik **Buat Komunitas** (mis. nama *Komunitas Blok M*, slug `komunitas-blok-m`).
 3. Klik **Buat Game** → pilih **Claim the City**.
 4. Pada kartu **Mulai dari Templat**, pastikan templat **`Blok M Cepat (Templat Claim the City)`** terpilih (`6 landmark Blok M siap pakai · 10 menit · 2+ tim (1+ pemain/tim)`):
-   - Pilih **Pemilik draf**: Komunitas yang dibuat (atau *Pribadi*).
+   - Periksa nama komunitas yang tercantum sebagai **Pemilik draf**.
    - Isi **Judul Paket** (mis. `Jelajah Blok M Demo`), **Harga Paket**: `35000`.
    - Klik **Buat draf**.
 5. Tunjukkan singkat 4 tahap Studio:
@@ -103,4 +103,4 @@ Siapkan 2–3 profil browser (mis. Chrome Normal + Incognito, atau Laptop + Pons
    - **Bagian Kreator (85%)** (`Rp 29.750` dari Bruto `Rp 35.000`)
    - **Pertandingan Selesai** (`1 · 2 pemain`)
    - **Performa Edisi** (menampilkan statistik per edisi) & **Riwayat Penjualan**.
-3. *(Jika menggunakan Komunitas)* Klik **Kelola Saldo & Pencairan** (langsung membuka tab **Saldo** komunitas) → isi form **Ajukan pencairan saldo** → kembali ke Beranda Studio → buka **Antrean Pencairan Komunitas** → klik **Tandai Ditransfer** dengan referensi transfer → saldo berpindah dari *Menunggu Transfer* ke *Sudah Dicairkan*.
+3. Buka **Komunitas → [nama komunitas] → Saldo** → isi form **Ajukan pencairan saldo** → kembali ke Beranda Studio → buka **Operasional Studio → Antrean Pencairan Komunitas** → klik **Tandai Ditransfer** dengan referensi transfer → saldo berpindah dari *Menunggu Transfer* ke *Sudah Dicairkan*.

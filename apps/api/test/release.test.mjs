@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as api from "../dist/index.js";
-import { TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, TEST_ADMIN } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const initialTime = 1_800_000_000_000;
@@ -232,6 +232,7 @@ test("Midtrans webhook signature, amount/currency mismatch, TTL expiry, and idem
   const creator = makeClient(url);
   await creator.signIn("creator-checkout@kelana.test", "Kreator Checkout");
   const cloned = await creator.request("POST", "/api/rulebooks", {
+    communitySlug: await createTestCommunity(creator),
     type: "clone-official",
     templatePackId: "official-jakarta-compact-seek",
     packId: "pack-checkout-security",
@@ -369,8 +370,8 @@ test("Midtrans webhook signature, amount/currency mismatch, TTL expiry, and idem
   const afterCatalog = await buyer.request("GET", "/api/rulebooks/catalog");
   assert.equal(afterCatalog.data.ownedPackIds.includes("pack-checkout-security"), true);
   const creatorAfter = await creator.request("GET", "/api/rulebooks?role=writer");
-  assert.equal(creatorAfter.data.earnings.length, 1, "Duplicate settlement webhook must never duplicate creator earnings");
-  assert.equal(creatorAfter.data.earnings[0].grossAmountIdr, 25_000);
+  assert.equal(creatorAfter.data.communityEarnings.length, 1, "Duplicate settlement webhook must never duplicate creator earnings");
+  assert.equal(creatorAfter.data.communityEarnings[0].grossAmountIdr, 25_000);
 
   // 6. Expired order by 15-minute clock TTL grants no access
   const buyer2 = makeClient(url);

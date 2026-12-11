@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { OTP_RESEND_COOLDOWN_MS } from "../../api/dist/auth-store.js";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
 import { catalogUrl, openEdition } from "./catalog.mjs";
-import { signInQaContext } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = path.join(root, "dist");
@@ -144,8 +144,9 @@ try {
   try {
     const { user } = await signInQaContext(admin, baseUrl, "errors-admin@kelana.test", "Admin QA");
     assert.equal(user.role, "admin");
+    const communitySlug = await createQaCommunity(admin, baseUrl);
     const { record } = await post(admin, {
-      type: "clone-official",
+      type: "clone-official", communitySlug,
       templatePackId: "official-jakarta-compact-seek",
       packId,
       title: "QA Paid Errors · Hide & Seek",

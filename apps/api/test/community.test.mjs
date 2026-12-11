@@ -357,7 +357,7 @@ test("community drafts keep ownership, enforce owner-only paid pricing, settle s
   const unbrandedEdition = (await guest.get(`${rulebooks}/catalog`)).body.editions.find(item => item.packId === record.packId);
   assert.equal(unbrandedEdition.community, undefined);
   assert.equal(unbrandedEdition.byline, clone.byline);
-  assert.equal((await editor.post(rulebooks, { ...clone, communitySlug: undefined })).body.error, "pack-unavailable");
+  assert.equal((await editor.post(rulebooks, { ...clone, communitySlug: undefined })).body.error, "community-required");
 });
 
 test("community image uploads sanitize to WebP, enforce privacy, reject spoofing, and clean up on removal", async t => {

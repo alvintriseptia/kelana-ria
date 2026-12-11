@@ -1770,6 +1770,7 @@ export function rulebookStore(
     now: number,
     options?: {
       rehashSnapshot?: boolean;
+      requireCommunity?: boolean;
       communitySlug?: string;
       asOfficial?: boolean;
       studioEdit?: boolean;
@@ -1825,8 +1826,14 @@ export function rulebookStore(
         return { ok: false, error: "invalid-schema-change" };
       }
       const requestedCommunity = !wantsOfficial && !previous ? options?.communitySlug : undefined;
+      if (options?.requireCommunity && !wantsOfficial && !previous && !requestedCommunity) {
+        return { ok: false, error: "community-required" };
+      }
       if (requestedCommunity && communityRole(creatorCredential, requestedCommunity) !== "owner") {
         return { ok: false, error: "community-owner-only" };
+      }
+      if (previous && options?.communitySlug && previous.communitySlug !== options.communitySlug) {
+        return { ok: false, error: "pack-unavailable" };
       }
       const communitySlug = wantsOfficial ? undefined : (previous?.communitySlug ?? requestedCommunity);
       if (communitySlug) {

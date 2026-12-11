@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
 import { OTP_RATE_WINDOW_MS } from "../dist/auth-store.js";
-import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
 const compactSeek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
@@ -413,6 +413,7 @@ test("Signed-in hosting, guest recap migration, and cross-device ownership acros
       const creatorVer = await signInWithSandboxOtp(creator, "creator@kelana.test", "Studio Selatan");
       creatorUserId = creatorVer.body.user.userId;
       const cloned = await creator.post("/api/rulebooks", {
+        communitySlug: await createTestCommunity(creator),
         type: "clone-official",
         templatePackId: compactSeek.packId,
         packId,
@@ -544,8 +545,8 @@ test("Signed-in hosting, guest recap migration, and cross-device ownership acros
       assert.equal(studioB.status, 200);
       assert.equal(studioB.body.versions.length, 1);
       assert.equal(studioB.body.versions[0].packId, packId);
-      assert.equal(studioB.body.earnings.length, 1);
-      assert.equal(studioB.body.earnings[0].grossAmountIdr, 30_000);
+      assert.equal(studioB.body.communityEarnings.length, 1);
+      assert.equal(studioB.body.communityEarnings[0].grossAmountIdr, 30_000);
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }

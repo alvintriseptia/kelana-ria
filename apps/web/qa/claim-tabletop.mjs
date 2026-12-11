@@ -7,7 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { createClaimTeamTacticalDeck } from "../../api/dist/claim-engine/claim-team-tactical-deck.js";
 import { createSoloServer } from "../../api/dist/index.js";
-import { signInQaContext } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext } from "./studio-navigation.mjs";
 
 const latestDiscovery = (page, name) => page.getByRole("button", { name: "Lihat penemuan terakhir" })
   .and(page.getByTitle(name, { exact: true }));
@@ -113,7 +113,8 @@ export async function verifyClaimTabletop(browser, staticDir, results) {
     }
 
     // Set up the walking-room fixture through the API and exercise the stored session in the browser.
-    await east.send("save-draft", { ...draft, rehashSnapshot: true });
+    east.communitySlug = await createQaCommunity(east.context, origin);
+    await east.send("save-draft", { ...draft, rehashSnapshot: true, communitySlug: east.communitySlug });
     await east.send("create-claim-team-lobby", {
       speed: 4,
       roster: [
@@ -498,7 +499,7 @@ async function verifyPlaytestReports({ origin, version, draft, routes, east, wes
   const bundle = structuredClone(draft);
   const packId = "qa-studio-playtest-report";
   bundle.pack.meta.packId = packId;
-  await east.send("save-draft", { ...bundle, rehashSnapshot: true });
+  await east.send("save-draft", { ...bundle, rehashSnapshot: true, communitySlug: east.communitySlug });
   await openStudio(packId);
   await east.page.getByText("Laporan privat · Sandbox", { exact: true }).click();
   await east.page.getByRole("status").getByText("Belum ada sesi Sandbox baru.").waitFor();
@@ -721,7 +722,7 @@ async function openTacticalTestRoom({
     ...actor, send: (type, fields, expected) => actor.send(type, { ...fields, packId }, expected),
   });
   const [a, b, observer] = [east, west, member].map(inRoom);
-  await a.send("save-draft", { ...bundle, rehashSnapshot: true });
+  await a.send("save-draft", { ...bundle, rehashSnapshot: true, communitySlug: a.communitySlug });
   await a.send("create-claim-team-lobby", {
     speed: 4,
     roster: [

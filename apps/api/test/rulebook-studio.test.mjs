@@ -18,7 +18,7 @@ async function studioServer(t, adminEmails = []) {
   const get = (query = "", headers) => fetch(endpoint + query, { headers });
   const post = (body, headers) => fetch(endpoint, {
     method: "POST",
-    headers: { ...headers, "content-type": "application/json" },
+    headers: { cookie: headers?.cookie ?? "", "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   const signIn = async (email) => {
@@ -35,7 +35,15 @@ async function studioServer(t, adminEmails = []) {
       body: JSON.stringify({ challengeId, code: sandboxCode }),
     });
     assert.equal(ver.status, 200);
-    return { cookie: ver.headers.get("set-cookie").split(";")[0] };
+    const cookie = ver.headers.get("set-cookie").split(";")[0];
+    const communitySlug = 'qa-' + email.split("@")[0].toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    const community = await fetch(endpoint + "/communities", {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json" },
+      body: JSON.stringify({ type: "create", slug: communitySlug, name: "Komunitas QA", isPublic: false }),
+    });
+    assert.equal(community.status, 200, await community.text());
+    return { cookie, communitySlug };
   };
   return { get, post, signIn };
 }
@@ -50,10 +58,32 @@ test("rulebook Studio scopes draft ownership and independently authorizes editor
     type: "clone-official", templatePackId: "official-jakarta-compact-seek",
     packId: "test-creator-owned", title: "Studio private draft", byline: "Test Creator", priceIdr: 0,
   };
+  const denied = await post(clone, owner);
+  assert.equal((await denied.json()).error, "community-required");
+  clone.communitySlug = owner.communitySlug;
   const creation = await post(clone, owner);
   assert.equal(creation.status, 200);
   const { record } = await creation.json();
   assert.equal(record.ownerHash, undefined);
+  assert.equal(record.communitySlug, owner.communitySlug);
+  const manual = await post({
+    type: "create-claim-studio-draft", title: "Jelajah", byline: "QA", cityLabel: "Jakarta",
+  }, owner);
+  assert.equal((await manual.json()).error, "community-required");
+
+  const newPack = structuredClone(record.pack);
+  newPack.meta.packId = "unassigned-json-import";
+  const missingOwner = await post({ type: "save-draft", pack: newPack, snapshot: record.snapshot }, owner);
+  assert.equal((await missingOwner.json()).error, "community-required");
+  const wrongOwner = await post({
+    type: "save-draft", pack: newPack, snapshot: record.snapshot, communitySlug: owner.communitySlug,
+  }, outsider);
+  assert.equal((await wrongOwner.json()).error, "community-owner-only");
+
+  const ownershipConflict = await post({
+    type: "save-draft", pack: record.pack, snapshot: record.snapshot, communitySlug: outsider.communitySlug,
+  }, owner);
+  assert.equal((await ownershipConflict.json()).error, "pack-unavailable");
   assert.equal((await post(clone, outsider)).status, 400);
   assert.equal((await post({ ...clone, packId: clone.templatePackId }, owner)).status, 400);
 
@@ -93,7 +123,7 @@ test("automatic Studio clones reserve distinct IDs across accounts while manual 
     packId: "pack-kopi-senopati", title: "Kopi Senopati", byline: "Kreator QA", priceIdr: 0,
   };
   const responses = await Promise.all(creators.map(creator =>
-    post({ ...clone, autoAllocatePackId: true }, creator)));
+    post({ ...clone, communitySlug: creator.communitySlug, autoAllocatePackId: true }, creator)));
   const records = await Promise.all(responses.map(async response => {
     assert.equal(response.status, 200);
     const { record } = await response.json();
@@ -108,10 +138,10 @@ test("automatic Studio clones reserve distinct IDs across accounts while manual 
     assert.deepEqual(versions.map(version => version.packId), [records[index].packId]);
   }
   const owner = records.findIndex(record => record.packId === clone.packId);
-  const collision = await post(clone, creators[1 - owner]);
+  const collision = await post({ ...clone, communitySlug: creators[1 - owner].communitySlug }, creators[1 - owner]);
   assert.equal(collision.status, 400);
   assert.equal((await collision.json()).error, "pack-unavailable");
-  const ownerVersion = await post(clone, creators[owner]);
+  const ownerVersion = await post({ ...clone, communitySlug: creators[owner].communitySlug }, creators[owner]);
   assert.equal(ownerVersion.status, 200);
   assert.equal((await ownerVersion.json()).record.version, 2);
 });
@@ -132,6 +162,7 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
 
   // Draft #1: draft status + open playtest room -> deleted cleanly & playtest room invalidated
   const draft1Res = await post({
+    communitySlug: owner.communitySlug,
     type: "clone-official",
     templatePackId: "official-jakarta-compact-seek",
     packId: "pack-delete-draft-1",
@@ -165,6 +196,7 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
 
   // Draft #2: submitted -> reject delete (400), request-changes -> allow delete (200)
   assert.equal((await post({
+    communitySlug: owner.communitySlug,
     type: "clone-official",
     templatePackId: "official-jakarta-compact-seek",
     packId: "pack-delete-draft-2",
@@ -183,6 +215,7 @@ test("delete-draft removes owner draft and changes-requested versions, closes dr
 
   // Draft #3: published and paused -> reject delete (400 invalid-status)
   assert.equal((await post({
+    communitySlug: owner.communitySlug,
     type: "clone-official",
     templatePackId: "official-jakarta-compact-seek",
     packId: "pack-delete-draft-3",
@@ -208,6 +241,7 @@ test("draft playtests validate Seek drafts and keep simulated results private", 
   const outsider = await signIn("playtest-outsider@kelana.test");
   const packId = "pack-playtest-seek";
   const clone = await post({
+    communitySlug: owner.communitySlug,
     type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId,
     title: "Playtest Seek Draft", byline: "Kreator Uji", priceIdr: 30000,
   }, owner);
@@ -308,6 +342,7 @@ test("valid Claim drafts stay editable while creator playtest admission is unava
     packId, title: "Claim Authoring Fixture", byline: "Creator", priceIdr: 25000,
   });
   const clone = await post({
+    communitySlug: owner.communitySlug,
     type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   }, owner);
   assert.equal(clone.status, 200);
@@ -339,6 +374,7 @@ test("Studio saves unverified content and gates submission and publication on cu
     packId, title: "Field Verification Demo", byline: "Test creator", priceIdr: 0,
   });
   const clone = await post({
+    communitySlug: owner.communitySlug,
     type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot,
   }, owner);
   assert.equal(clone.status, 200);

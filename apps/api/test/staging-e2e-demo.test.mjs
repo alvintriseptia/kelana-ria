@@ -101,6 +101,7 @@ test("staging E2E demo flow: Blok M template -> admin publish -> buy -> 2x1 live
   const clonedOfficial = await creator.client.post("/api/rulebooks", {
     type: "clone-official",
     templatePackId: "official-rediscover-blok-m",
+    communitySlug: "komunitas-blok-m",
     packId: "blok-m-full-clone",
     title: "Blok M Full Clone",
     byline: "Kreator Demo",

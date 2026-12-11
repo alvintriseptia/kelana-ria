@@ -4,7 +4,7 @@ import test from "node:test";
 import { deflateSync } from "node:zlib";
 import { createSoloServer } from "../dist/index.js";
 import { chunkStudioGuide, createStudioRagStore } from "../dist/studio-rag-store.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const now = Date.parse("2026-11-28T08:10:00Z");
 const scope = { ownerHash: "creator-a", packId: "rute-uji", version: 1 };
@@ -125,8 +125,9 @@ const photoRequest = {
   targetFamily: "photo", count: 1,
 };
 
-async function cloneDraft(client) {
+async function cloneDraft(client, communitySlug) {
   const response = await client.post("/api/rulebooks", {
+    communitySlug,
     type: "clone-official", templatePackId: "official-jakarta-compact-seek",
     packId: draft.packId, title: "Rute Uji Panduan", byline: "Kreator Uji", priceIdr: 0,
   });
@@ -160,7 +161,8 @@ test("Studio guides require draft ownership, redact private text, support text/M
 
   const auth = await signInWithSandboxOtp(creator, ownerEmail);
   await signInWithSandboxOtp(other, "guide-other@kelana.test");
-  await cloneDraft(creator);
+  const communitySlug = await createTestCommunity(creator);
+  await cloneDraft(creator, communitySlug);
   const privateRoom = "RB-25D17D";
   const privateFix = "-6.193429, 106.821129";
   const session = creator.cookies.get("kelana_session");
@@ -222,7 +224,7 @@ test("Studio guides require draft ownership, redact private text, support text/M
   assert.equal((await creator.get(listPath)).body.docs.length, 3);
   assert.equal((await creator.post("/api/rulebooks", { ...draft, type: "delete-draft" })).status, 200);
   assert.equal((await creator.get(listPath)).status, 403);
-  await cloneDraft(creator);
+  await cloneDraft(creator, communitySlug);
   assert.deepEqual((await creator.get(listPath)).body.docs, []);
   assert.equal((await creator.post(aiSuggest, photoRequest)).body.ragMetrics.docChunks, 0);
 });

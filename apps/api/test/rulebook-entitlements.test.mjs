@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
-import { TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
 
@@ -118,6 +118,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable Hi
       await buyer.signIn("buyer-ent@kelana.test", "Pembeli Satu");
 
       const cloned = await creator.post("/api/rulebooks", {
+        communitySlug: await createTestCommunity(creator),
         type: "clone-official",
         templatePackId: "official-jakarta-compact-seek",
         packId,
@@ -332,7 +333,7 @@ test("Paid pack settlement grants durable account-bound ownership, replayable Hi
 
       // Creator's earnings history remained 1 (no extra charge for replay!)
       const writerAfter = await creator.get("/api/rulebooks?role=writer");
-      assert.equal(writerAfter.body.earnings.length, 1);
+      assert.equal(writerAfter.body.communityEarnings.length, 1);
 
       // Exit room #2 so a brand-new phone signing in with the same email can launch room #3 cleanly
       await buyer.post("/api/rulebooks", {

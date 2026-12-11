@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createSoloServer } from "../../api/dist/index.js";
 import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
 import { buildLargeTestPhotoFile } from "./photo-fixtures.mjs";
-import { signInQaContext } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext } from "./studio-navigation.mjs";
 
 export async function verifyClaimFieldPreview(browser, staticDir, results) {
   const contexts = [];
@@ -55,7 +55,8 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     const actors = [];
     for (const name of ["host", "east", "east-member", "west", "west-member", "outsider"]) actors.push(await makeActor(name));
     const [host, east, eastMember, west, westMember, outsider] = actors;
-    await host.send("save-draft", { ...bundle, rehashSnapshot: true });
+    const communitySlug = await createQaCommunity(host.context, origin);
+    await host.send("save-draft", { ...bundle, rehashSnapshot: true, communitySlug });
     const eastTeam = { teamId: "east", captainId: east.id, memberIds: [east.id, eastMember.id] };
     const westTeam = { teamId: "west", captainId: west.id, memberIds: [west.id, westMember.id] };
     for (const roster of [[eastTeam], [eastTeam, { ...westTeam, memberIds: [west.id] }],
