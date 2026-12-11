@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
-import { signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const out = path.join(root, "qa-results", "studio-chat");
@@ -62,13 +62,14 @@ try {
         }
       }
       await signInQaContext(context, base, `assistant-${tag}@kelana.test`);
+      const communitySlug = await createQaCommunity(context, base, `studio-qa${tag}`);
       let initial;
       if (tag === "claim") {
         const fixture = buildSyntheticLegacyClaimFixture({
           packId: `assistant-${tag}-pack`, title: `Assistant ${tag}`, byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
         });
         const saved = await context.request.post(`${base}/api/rulebooks`, {
-          data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot },
+          data: { type: "save-draft", communitySlug, pack: fixture.pack, snapshot: fixture.snapshot },
         });
         assert.equal(saved.status(), 200, await saved.text());
         initial = (await saved.json()).record;

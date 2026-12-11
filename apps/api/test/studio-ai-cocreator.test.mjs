@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { createSoloServer, createStudioAiCoCreator, parseWorkersAiUsage, studioAiOptionsFromEnv } from "../dist/index.js";
 import { createStudioAiBudget } from "../dist/studio-ai-budget.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 import { buildSyntheticLegacyClaimFixture } from "./fixtures/legacy-claim-fixture.mjs";
 
 const time = Date.parse("2026-11-28T12:00:00Z");
@@ -413,15 +413,16 @@ test("fallback health and actual Studio submission keep generated Claim and phot
   assert.equal((await creator.get("/api/health")).body.studioAiMode, "template-fallback");
   const endpoint = "/api/rulebooks/studio/ai-suggest";
   const studio = "/api/rulebooks";
+  const communitySlug = await createTestCommunity(creator);
   for (const board of ["claim", "seek"]) {
     const packId = `pack-ai-draft-${board}`;
     const cloned = board === "claim"
       ? (() => {
           const fixture = buildSyntheticLegacyClaimFixture({ packId, title: `Edisi Uji ${board}`, byline: "Kreator Uji", priceIdr: 0 });
-          return creator.post(studio, { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot });
+          return creator.post(studio, { type: "save-draft", communitySlug, pack: fixture.pack, snapshot: fixture.snapshot });
         })()
       : creator.post(studio, {
-          type: "clone-official", templatePackId: `official-jakarta-compact-${board}`,
+          type: "clone-official", communitySlug, templatePackId: `official-jakarta-compact-${board}`,
           packId, title: `Edisi Uji ${board}`, byline: "Kreator Uji",
         });
     const res = await cloned;

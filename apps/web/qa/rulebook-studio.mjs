@@ -8,7 +8,7 @@ import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
 import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import {
-  adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, placeQaLandmarkInZone, signInQaContext, startDraft,
+  createQaCommunity, adminPack, buyPublishedDraft, moderateAdminPack, openAdminAction, openAdminPanel, openDraft, placeQaLandmarkInZone, signInQaContext, startDraft,
 } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -363,6 +363,8 @@ async function exerciseAiStudio(page, adminStorageState) {
     return body;
   };
   const go = async step => {
+    const assistant = page.getByRole("button", { name: "Sembunyikan Kelana AI" });
+    if (await assistant.isVisible()) await assistant.click();
     await page.locator('[data-testid="studio-save-status"][data-save-state]:not([data-save-state="saving"])').waitFor();
     await page.locator(`button[data-step="${step}"]`).first().click();
   };
@@ -376,10 +378,10 @@ async function exerciseAiStudio(page, adminStorageState) {
           const fixture = buildSyntheticLegacyClaimFixture({
             packId, title: `Racik Ide ${suffix}`, byline: "Kreator Uji", priceIdr: 0, withZonePolygons: true,
           });
-          return page.request.post(endpoint, { data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot } });
+          return page.request.post(endpoint, { data: { type: "save-draft", communitySlug: "studio-qa", pack: fixture.pack, snapshot: fixture.snapshot } });
         })()
       : page.request.post(endpoint, { data: {
-          type: "clone-official", templatePackId: `official-jakarta-compact-${suffix}`,
+          type: "clone-official", communitySlug: "studio-qa", templatePackId: `official-jakarta-compact-${suffix}`,
           packId, title: `Racik Ide ${suffix}`, byline: "Kreator Uji",
         } });
     const cloneRes = await clone;
@@ -510,6 +512,7 @@ async function exerciseAiStudio(page, adminStorageState) {
       diffList.locator("[data-apply-op]").first().click(),
     ]);
     assert.ok(committed.ok(), await committed.text());
+    await seekSidebar.getByRole("button", { name: "Sembunyikan Kelana AI" }).click();
   }
   await go(4);
   assert.equal(await checklist.count(), 0);
@@ -586,7 +589,7 @@ async function exerciseAdminConsole(creator, creatorContext) {
 
   const clone = await creatorContext.request.post(`${baseUrl}/api/rulebooks`, {
     data: {
-      type: "clone-official", templatePackId: "official-jakarta-compact-seek",
+      type: "clone-official", communitySlug: "studio-qa", templatePackId: "official-jakarta-compact-seek",
       packId: seekId, title: seekTitle, byline: "Kreator Studio", priceIdr: 25_000,
     },
   });
@@ -826,6 +829,8 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await assertCleanUiCopy(page, "Studio Home empty onboarding");
   await page.screenshot({ path: path.join(results, "studio-home-app-bar-390.png") });
+  await createQaCommunity(ctx, baseUrl);
+  await page.reload({ waitUntil: "networkidle" });
   await page.getByTestId("studio-quickstart-seek").click();
   await page.waitForSelector('button[data-action="clone"]');
   await page.click('button[data-studio-view="format"]');
@@ -845,7 +850,7 @@ try {
   await assertCleanUiCopy(page, "Studio template setup");
 
   // #148: Signed-in creator displayName prefill, auto-slug from Title, manual ID tucked under collapsed <details>
-  assert.equal(await page.inputValue("#st-byline"), "Kreator Studio", "Byline must prefill signed-in displayName");
+  assert.equal(await page.inputValue("#st-byline"), "Komunitas Studio QA", "Byline must prefill the selected community name");
   assert.equal(await page.getByTestId("pack-id-advanced").getAttribute("open"), null, "ID Paket (Lanjutan) must be collapsed by default");
   await page.fill("#st-title", "Kopi Senopati Baru");
   assert.equal((await page.getByTestId("slug-preview").innerText()).trim(), "pack-kopi-senopati-baru", "Slug must auto-generate from Title");
@@ -860,11 +865,6 @@ try {
   assert.equal(await page.locator('button[data-format], #st-template, button[data-draft]').count(), 0);
   // #148: Step 1 live Catalog card preview updates immediately on input, Unduh JSON removed from Step 1 sticky footer & tucked into header overflow menu
   assert.equal(await page.locator('.rb-sticky-footer button[data-action="export-json"]').count(), 0, "Unduh JSON must not appear in Step 1 sticky footer");
-  const moreMenu = page.getByTestId("studio-more-menu");
-  await moreMenu.locator("summary").click();
-  await moreMenu.locator('button[data-action="export-json"]').waitFor();
-  await moreMenu.locator('button[data-studio-view="import"]').waitFor();
-  await moreMenu.locator("summary").click();
   const preview = page.getByTestId("step1-catalog-preview");
   await preview.waitFor();
   const origAlphaTitle = await page.inputValue("#ed-meta-title");
@@ -1291,7 +1291,7 @@ try {
     acceptedAnswers: ["2"],
   };
   const savedClaimDraft = await page.request.post(`${baseUrl}/api/rulebooks`, {
-    data: { type: "save-draft", pack: claimFixture.pack, snapshot: claimFixture.snapshot },
+    data: { type: "save-draft", communitySlug: "studio-qa", pack: claimFixture.pack, snapshot: claimFixture.snapshot },
   });
   assert.equal(savedClaimDraft.status(), 200, await savedClaimDraft.text());
   await page.goto(`${baseUrl}${studioUrl}&studio=editor&format=claim-the-city&draft=${claimId}&version=1`, { waitUntil: "networkidle" });
@@ -1729,6 +1729,7 @@ try {
   try {
     const other = await otherCreator.newPage();
     await signInQaContext(otherCreator, baseUrl, "duplicate-title@kelana.test");
+    await createQaCommunity(otherCreator, baseUrl, "duplicate-qa");
     for (const creatorPage of [page, other]) {
       await creatorPage.goto(`${baseUrl}${studioUrl}`);
       await startDraft(creatorPage, "hide-and-seek");
@@ -1790,7 +1791,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('#st-claim-team-fields [data-map-tab="start"]').click();
-  await page.getByLabel("Nama titik mulai").fill("Gerbang Uji");
+  await page.getByRole("textbox", { name: "Nama titik mulai", exact: true }).fill("Gerbang Uji");
   async function setNumber(field, value) {
     await field.fill(String(value));
     await field.press("Tab");
@@ -1798,7 +1799,7 @@ try {
   await page.locator('#st-claim-team-fields [data-testid="coord-advanced"] summary').click();
   await setNumber(page.getByLabel("Lintang", { exact: true }), -6.2);
   await setNumber(page.getByLabel("Bujur", { exact: true }), 106.8);
-  await page.getByLabel("Catatan akses").fill("Pintu depan");
+  await page.getByRole("textbox", { name: "Catatan akses", exact: true }).fill("Pintu depan");
   await page.locator('#st-claim-team-fields [data-map-tab="boundary"]').click();
   await page.getByTestId("studio-boundary-begin").click();
   for (const [lat, lng] of [[-6.21, 106.79], [-6.19, 106.79], [-6.19, 106.81], [-6.21, 106.81]]) {
@@ -1809,9 +1810,9 @@ try {
   await page.getByRole("button", { name: "Selesai sunting batas", exact: true }).click();
   await page.locator('#st-claim-team-fields [data-map-tab="primary"]').click();
   await page.getByRole("button", { name: "+ Tambah landmark", exact: true }).click();
-  await page.getByLabel("Nama landmark").fill("Galeri Uji");
-  await page.getByLabel("Catatan akses").fill("Akses umum");
-  await page.getByLabel("Jam buka").fill("09.00–17.00");
+  await page.getByRole("textbox", { name: "Nama landmark", exact: true }).fill("Galeri Uji");
+  await page.getByRole("textbox", { name: "Catatan akses", exact: true }).fill("Akses umum");
+  await page.getByRole("textbox", { name: "Jam buka", exact: true }).fill("09.00–17.00");
   assert.equal(await page.getByLabel("Terverifikasi di lapangan").count(), 0, "Manual field verification checkbox must be removed in Claim v2");
   assert.equal(await page.getByLabel("Catatan verifikasi lapangan").count(), 0, "Manual field verification note must be removed in Claim v2");
   // Place landmark temporarily outside boundary to verify red error badge on pinpoint
@@ -1836,8 +1837,7 @@ try {
 
   await page.goto(`${baseUrl}${studioUrl}`);
   await startDraft(page, "claim-the-city");
-  await page.getByTestId("studio-more-menu").locator("summary").click();
-  await page.getByRole("menuitem", { name: "Impor JSON" }).click();
+  await page.goto(`${baseUrl}${studioUrl}&studio=import&format=claim-the-city&owner=studio-qa`);
   const bundle = claimTeamDraft();
   const ffa = structuredClone(bundle);
   ffa.pack.session.teamMode = "ffa";
@@ -1867,7 +1867,7 @@ try {
   await clickAndWaitStudioSave(page, '[data-action="save-claim-editor"]');
   await teamRangeError.waitFor({ state: "detached" });
   await page.locator('#st-claim-team-fields [data-ct3-tab="deck"]').click();
-  assert.equal(await page.getByLabel("Paket kartu").inputValue(), "standard");
+  assert.equal(await page.getByRole("combobox", { name: /^Paket kartu/ }).inputValue(), "standard");
   assert.equal(await page.getByTestId("claim-team-card-list").locator(".st-game-card").count(), 22);
   assert.equal(await page.locator('[data-action="start-draft-playtest"], [data-action="submit-draft"], #ed-claim-team, #ed-claim-solo-zones').count(), 0);
   await assertCleanUiCopy(page, "Studio team draft 390x844");
@@ -1893,15 +1893,15 @@ try {
   const commBundle = claimTeamDraft("pack-comm-team-qa");
   commBundle.pack.meta.priceIdr = 30_000;
   await page.goto(`${baseUrl}${studioUrl}&studio=import&format=claim-the-city`, { waitUntil: "networkidle" });
-  const importOwner = page.getByLabel("Pemilik draf");
-  await importOwner.selectOption(commSlug);
+  await page.getByRole("button", { name: "Tim Komunitas QA", exact: true }).click();
+  const importOwner = page.getByText("Pemilik draf · Tim Komunitas QA", { exact: true });
   await page.getByLabel("Pilih Berkas JSON").setInputFiles({
     name: "paid-team-draft.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(commBundle)),
   });
   await page.getByRole("status").filter({ hasText: "Berkas paid-team-draft.json dimuat" }).waitFor();
-  assert.equal(await importOwner.inputValue(), commSlug, "Loading a file preserves the selected community");
+  assert.equal(await importOwner.isVisible(), true, "Loading a file preserves the selected community");
   await page.getByRole("button", { name: "Impor & Validasi JSON" }).click();
   await page.getByTestId("studio-claim-team-draft").waitFor();
   assert.match(await page.locator(".studio-context").innerText(), /Tim Komunitas QA/);
@@ -1938,6 +1938,11 @@ try {
     await signInQaContext(officialCtx, baseUrl, "official@kelana.test", "Pengelola Resmi");
     await officialPage.goto(`${baseUrl}${studioUrl}`, { waitUntil: "networkidle" });
     const officialSection = officialPage.getByTestId("studio-official-editions");
+    await officialSection.waitFor();
+    await officialSection.getByRole("button", { name: "Buat Edisi Resmi" }).click();
+    await officialPage.reload({ waitUntil: "networkidle" });
+    await officialPage.getByText("Pemilik draf · Edisi Resmi", { exact: true }).waitFor();
+    await officialPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
     await officialSection.waitFor();
     assert.match(await officialSection.innerText(), /Jakarta Selatan Starter/);
     assert.match(await officialSection.innerText(), /Rediscover Blok M/);
@@ -2022,7 +2027,7 @@ try {
     assert.equal(await officialSteps.getByRole("button").count(), 4);
     await officialSteps.locator('[data-step="2"]').click();
     await officialPage.locator('#st-claim-team-fields [data-map-tab="start"]').click();
-    await officialPage.getByLabel("Nama titik mulai").waitFor();
+    await officialPage.getByRole("textbox", { name: "Nama titik mulai", exact: true }).waitFor();
     await officialSteps.locator('[data-step="3"]').click();
     await officialPage.locator('#st-claim-team-fields [data-ct3-tab="challenges"]').click();
     await officialPage.getByLabel("Jenis langkah").first().waitFor();

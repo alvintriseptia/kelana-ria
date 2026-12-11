@@ -214,7 +214,7 @@ export const kelanaApi = {
       boundaryPolygon?: GeoCoordinate[];
       startHint?: GeoCoordinate;
       format?: KelanaFormatChoice;
-      communitySlug?: string;
+      communitySlug: string;
       guideTitle?: string;
       guideText?: string;
       fileName?: string;

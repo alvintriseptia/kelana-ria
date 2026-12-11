@@ -12,7 +12,7 @@ import { verifyClaimFieldPreview } from "./claim-field-preview.mjs";
 import { verifyClaimInviteLobby } from "./claim-invite-lobby.mjs";
 import { verifyBlokMPlayerBoard } from "./claim-player-board.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
-import { signInQaContext } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const results = join(root, "qa-results");
@@ -66,8 +66,9 @@ try {
     const fixture = buildSyntheticLegacyClaimFixture({
       packId, title, byline: "Kelana QA", priceIdr: 30_000,
     });
+    const communitySlug = await createQaCommunity(creator, origin);
     await writeVersion(creator, {
-      type: "save-draft",
+      type: "save-draft", communitySlug,
       pack: fixture.pack,
       snapshot: fixture.snapshot,
     });

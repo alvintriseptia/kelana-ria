@@ -210,7 +210,7 @@ try {
   await ownerPage.getByRole("button", { name: "Buat draf komunitas", exact: true }).click();
   await ownerPage.locator('button[data-format="hide-and-seek"]').click();
   await ownerPage.locator("#st-title").waitFor();
-  assert.equal(await ownerPage.getByLabel("Pemilik draf").inputValue(), "jelajah-kota", "Community draft shortcut must pre-select Pemilik draf");
+  await ownerPage.getByText("Pemilik draf · Jelajah Kota", { exact: true }).waitFor();
   assert.equal(await ownerPage.locator("#st-price").evaluate(el => el.readOnly), false, "Community owner must be able to set paid price");
   await ownerPage.locator("#st-price").fill("25000");
   await ownerPage.locator("#st-title").fill("Jelajah Landmark Bersama");
@@ -313,7 +313,24 @@ try {
   const official = await openAccount(officialEmail, "Pengelola Resmi");
   const officialPage = await official.newPage();
   await officialPage.goto(`${origin}/?play=rulebook-studio`);
-  await officialPage.getByRole("button", { name: "Pencairan Komunitas", exact: true }).click();
+  const officialEditions = officialPage.getByTestId("studio-official-editions");
+  await officialEditions.getByRole("button", { name: "Buat Edisi Resmi", exact: true }).click();
+  await officialPage.reload();
+  await officialPage.getByText("Pemilik draf · Edisi Resmi", { exact: true }).waitFor();
+  await officialPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
+
+  await officialPage.getByRole("button", { name: "Buat Game", exact: true }).click();
+  await officialPage.getByRole("region", { name: "Pilih komunitas" })
+    .getByRole("button", { name: "Buat Komunitas", exact: true }).click();
+  await officialPage.getByLabel("Nama komunitas", { exact: true }).fill("Klub Penjelajah");
+  await officialPage.getByRole("button", { name: "Simpan komunitas", exact: true }).click();
+  await officialPage.getByText("Pemilik draf · Klub Penjelajah", { exact: true }).waitFor();
+  assert.ok(await officialPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await officialPage.getByRole("button", { name: "‹ Studio", exact: true }).click();
+
+  assert.equal(await officialEditions.getByRole("button", { name: /Pencairan/ }).count(), 0);
+  await officialPage.getByRole("region", { name: "Operasional Studio" })
+    .getByRole("button", { name: "Antrean Pencairan Komunitas", exact: true }).click();
   await officialPage.getByTestId("studio-payouts-panel").waitFor();
   await officialPage.getByText("Bendahara Jelajah Kota", { exact: false }).waitFor();
   await checkLayout(officialPage, "studio-payouts");

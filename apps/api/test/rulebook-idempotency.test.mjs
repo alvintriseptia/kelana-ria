@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as api from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_000_000_000;
 const compactSeek = api.loadOfficialSeekPacks().find(({ pack }) => pack.meta.packId === "official-jakarta-compact-seek").pack.meta;
@@ -48,6 +48,7 @@ test("POST /api/rulebooks create-free-room and create-order deduplicate retries 
 
     // Publish a paid pack and confirm create-order deduplicates by requestId
     const cloned = await client.post("/api/rulebooks", {
+      communitySlug: await createTestCommunity(client),
       type: "clone-official",
       templatePackId: compactSeek.packId,
       packId: "paid-retry-seek",

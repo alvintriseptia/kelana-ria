@@ -573,11 +573,12 @@ function LivingBriefEditor(props: {
 export function StudioKelanaAiWorkspace(props: {
   userId: string;
   initialSessionId?: string | null;
-  ownedCommunities: StudioCommunity[];
+  community?: StudioCommunity;
+  communities: StudioCommunity[];
   onSessionUrlChange: (sessionId: string | null) => void;
   onExitHome: () => void;
-  onFallbackManual: () => void;
-  onFallbackImport: () => void;
+  onFallbackManual: (slug?: string) => void;
+  onFallbackImport: (slug?: string) => void;
   onAppliedDraft: (info: {
     record: StudioLibraryRecord;
     applyId: string;
@@ -590,7 +591,8 @@ export function StudioKelanaAiWorkspace(props: {
   const {
     userId,
     initialSessionId,
-    ownedCommunities,
+    community,
+    communities,
     onSessionUrlChange,
     onExitHome,
     onFallbackManual,
@@ -657,7 +659,8 @@ export function StudioKelanaAiWorkspace(props: {
   const [areaPresetId, setAreaPresetId] = useState(() => (typeof initialComposer.areaPresetId === "string" ? initialComposer.areaPresetId : ""));
   const [areaLabel, setAreaLabel] = useState(() => (typeof initialComposer.areaLabel === "string" ? initialComposer.areaLabel : ""));
   const [format, setFormat] = useState<KelanaFormatChoice>(() => initialComposer.format ?? "undecided");
-  const [communitySlug, setCommunitySlug] = useState("");
+  const communitySlug = session ? session.communitySlug : community?.slug;
+  const communityName = communities.find(item => item.slug === communitySlug)?.name;
   const [stagedFile, setStagedFile] = useState<File | null>(null);
   const [guidePasteOpen, setGuidePasteOpen] = useState(false);
   const [guideTitle, setGuideTitle] = useState("");
@@ -906,13 +909,17 @@ export function StudioKelanaAiWorkspace(props: {
           cancellable: true,
         });
       }
+      if (!communitySlug) {
+        setError("Pilih komunitas sebelum memulai sesi Kelana AI.");
+        return;
+      }
       const created = await kelanaApi.createSession(
         {
           prompt,
           ...(areaPresetId ? { areaPresetId } : {}),
           ...(areaLabel.trim() ? { areaLabel: areaLabel.trim() } : {}),
           format,
-          ...(communitySlug ? { communitySlug } : {}),
+          communitySlug,
           ...(guideText.trim() ? { guideTitle: guideTitle.trim() || "Panduan awal", guideText: guideText.trim() } : {}),
           ...(filePayload ?? {}),
         },
@@ -1185,7 +1192,7 @@ export function StudioKelanaAiWorkspace(props: {
     if (!job || !session || !job.stagedChangeset || checkedOps.size === 0) return;
     const controller = beginPending({
       kind: "apply-job",
-      label: "Menyimpan pilihan ke draf pribadi…",
+      label: "Menyimpan pilihan ke draf komunitas…",
     });
     setError(null);
     try {
@@ -1265,11 +1272,12 @@ export function StudioKelanaAiWorkspace(props: {
           {session?.privateGuideLocalOnly && (
             <span class="kai-ev-pill" data-tone="warn">Panduan diproses lokal</span>
           )}
-          <button type="button" class="studio-tool" onClick={onFallbackManual}>Buat manual / templat</button>
-          <button type="button" class="studio-tool" onClick={onFallbackImport}>Impor JSON</button>
+          <button type="button" class="studio-tool" onClick={() => onFallbackManual(communitySlug)}>Buat manual / templat</button>
+          <button type="button" class="studio-tool" onClick={() => onFallbackImport(communitySlug)}>Impor JSON</button>
         </div>
       </div>
 
+      {communityName && <p class="studio-context">Pemilik draf · {communityName}</p>}
       <nav class="kai-stage-rail" aria-label="Tahap Kelana AI">
         {([
           ["imagine", "01", "Ide", true, Boolean(session)],
@@ -1407,18 +1415,6 @@ export function StudioKelanaAiWorkspace(props: {
                 ))}
               </div>
             </div>
-
-            {ownedCommunities.length > 0 && (
-              <label class="rb-field">
-                <span>Kepemilikan draf (opsional)</span>
-                <select value={communitySlug} disabled={busy} onChange={(e) => setCommunitySlug(e.currentTarget.value)}>
-                  <option value="">Pribadi</option>
-                  {ownedCommunities.map((c) => (
-                    <option key={c.slug} value={c.slug}>{c.name} (Komunitas)</option>
-                  ))}
-                </select>
-              </label>
-            )}
 
             <div style="display:grid; gap:0.4rem;">
               <div class="kai-chip-row">
@@ -2324,7 +2320,7 @@ export function StudioKelanaAiWorkspace(props: {
                   {pendingAction?.kind === "apply-job" ? (
                     <><span class="kai-spinner" aria-hidden="true" />Menyimpan ke draf…</>
                   ) : (
-                    `Terapkan ${checkedOps.size} Pilihan ke Draf Pribadi`
+                    `Terapkan ${checkedOps.size} Pilihan ke Draf Komunitas`
                   )}
                 </button>
               </section>

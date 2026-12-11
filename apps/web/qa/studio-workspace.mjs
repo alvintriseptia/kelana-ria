@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { buildSyntheticLegacyClaimFixture } from "../../api/test/fixtures/legacy-claim-fixture.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
-import { signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const baseline = process.env.STUDIO_BASELINE_DIST;
@@ -59,6 +59,7 @@ try {
     try {
       const email = `workspace-${tag}@kelana.test`;
       await signInQaContext(context, origin, email, "Kreator QA");
+      const communitySlug = await createQaCommunity(context, origin, `studio-qa${tag}`);
       if (tag === "claim") {
         const fixture = buildSyntheticLegacyClaimFixture({
           packId: "workspace-qa-claim", title: "Jelajah Landmark Jakarta", byline: "Kreator QA", priceIdr: 0, withZonePolygons: true,
@@ -70,7 +71,7 @@ try {
           { latitude: -6.16, longitude: 106.75 },
         ];
         const saved = await context.request.post(`${origin}/api/rulebooks`, {
-          data: { type: "save-draft", pack: fixture.pack, snapshot: fixture.snapshot, rehashSnapshot: true },
+          data: { type: "save-draft", communitySlug, pack: fixture.pack, snapshot: fixture.snapshot, rehashSnapshot: true },
         });
         assert.equal(saved.status(), 200, await saved.text());
         await page.goto(`${origin}/?play=rulebook-studio&studio=editor&format=claim-the-city&draft=workspace-qa-claim&version=1`, { waitUntil: "networkidle" });
@@ -234,7 +235,7 @@ try {
       const summary = "Ringkasan yang tetap ada jika penyimpanan gagal.\n\nParagraf kedua.";
       const priceHelp = page.getByText("Panduan harga paket", { exact: true });
       await priceHelp.press("Enter");
-      assert.ok(await page.getByText("Setelah terbit, paket bisa dijual sekali beli di katalog.").isVisible());
+      assert.ok(await page.getByText("Setelah terbit, edisi komunitas dapat gratis (Rp0) atau dijual sekali beli. Kredit 85% masuk saldo komunitas untuk dicairkan pemilik.").isVisible());
       await page.fill("#ed-meta-summary", summary);
       assert.equal(await page.locator('[data-preview-field="summary"]').textContent(), summary);
       await page.route("**/api/rulebooks", route => route.fulfill({ status: 503, json: { error: "simulated" } }), { times: 1 });

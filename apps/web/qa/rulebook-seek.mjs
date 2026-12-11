@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { exerciseInviteConfirmation, exerciseUnavailableInvite } from "./rulebook-invite.mjs";
 import path from "node:path";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createRecordedMidtransAdapter, createSoloServer } from "../../api/dist/index.js";
@@ -10,7 +10,7 @@ import { catalogUrl, openEdition } from "./catalog.mjs";
 import { contrastRatio } from "./contrast.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 import { buildCorruptPhotoFile, buildLargeTestPhotoFile } from "./photo-fixtures.mjs";
-import { buyPublishedDraft, moderateAdminPack, openAdminPanel, openDraft, signInQaContext, startDraft } from "./studio-navigation.mjs";
+import { createQaCommunity, buyPublishedDraft, moderateAdminPack, openAdminPanel, openDraft, signInQaContext, startDraft } from "./studio-navigation.mjs";
 
 const root = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const distDir = path.join(root, "dist");
@@ -84,12 +84,14 @@ try {
   // 1. Creator opens Studio from /catalog, selects Hide & Seek, clones Official pack, exercises 4-step stepper + JSON export/import + revision note + publish
   const ctxCreator = await browser.newContext({ viewport: { width: 390, height: 844 }, recordVideo });
   await signInQaContext(ctxCreator, baseUrl, "seek-creator@kelana.test", "Kreator Seek");
+  await createQaCommunity(ctxCreator, baseUrl);
   const pageCreator = await ctxCreator.newPage();
   pageCreator.setDefaultTimeout(20_000);
   await pageCreator.goto(catalogUrl(baseUrl), { waitUntil: "networkidle" });
   await pageCreator.click("#chooser-studio");
   await startDraft(pageCreator, "hide-and-seek");
   await pageCreator.waitForSelector('button[data-action="clone"]');
+  await pageCreator.fill("#st-price", "30000");
   await pageCreator.click('button[data-action="clone"]');
   await pageCreator.waitForSelector("#ed-meta-title");
 
@@ -145,20 +147,14 @@ try {
   await openDraft(pageCreator, "pack-senopati-seek");
   await pageCreator.getByTestId("revision-note-banner").getByText(revisionNote, { exact: true }).waitFor();
 
-  // Verify JSON export + malformed JSON guard + valid JSON import round-trip via quiet header overflow menu
-  await pageCreator.click('[data-testid="studio-more-menu"] summary');
-  const [download] = await Promise.all([
-    pageCreator.waitForEvent("download"),
-    pageCreator.click('button[data-action="export-json"]'),
-  ]);
-  const exportedJson = await readFile(await download.path(), "utf8");
-  const exportedPack = JSON.parse(exportedJson).pack;
-  assert.equal(exportedPack.meta.packId, "pack-senopati-seek");
+  // Verify malformed JSON handling and import a saved bundle into the same community.
+  const writerResponse = await ctxCreator.request.get(`${baseUrl}/api/rulebooks?role=writer`);
+  assert.equal(writerResponse.status(), 200);
+  const { versions } = await writerResponse.json();
+  const { pack: exportedPack, snapshot: importedSnapshot } = versions.find(version => version.packId === "pack-senopati-seek");
   assert.equal(exportedPack.investigationBook.repeatCostMode, "escalating_multiplier");
-  await pageCreator.click('button[data-studio-view="home"]');
-  await startDraft(pageCreator, "hide-and-seek");
-  await pageCreator.click('[data-testid="studio-more-menu"] summary');
-  await pageCreator.click('button[data-studio-view="import"]');
+  const exportedJson = JSON.stringify({ pack: exportedPack, snapshot: importedSnapshot });
+  await pageCreator.goto(`${baseUrl}/?play=rulebook-studio&studio=import&format=hide-and-seek&owner=studio-qa`);
   await pageCreator.fill("#st-json-text", "{broken-json");
   await pageCreator.click('button[data-action="import-json"]');
   await pageCreator.waitForFunction(() => document.body.textContent.includes("JSON tidak valid"));

@@ -85,7 +85,7 @@ export function mountStudioPayouts(root: HTMLElement): () => void {
     root.innerHTML = `<section class="rb-card studio-payouts" data-testid="studio-payouts-panel">
       <div class="studio-payouts-head">
         <div>
-          <h3>Pencairan Komunitas</h3>
+          <h3>Antrean Pencairan Komunitas</h3>
           <p class="studio-payouts-lead">Semua pembayaran pembeli masuk ke akun merchant Kelana Ria. Proses transfer manual ke rekening/tujuan penerima komunitas, lalu tandai selesai bersama referensi transfer.</p>
         </div>
         <button type="button" class="secondary" data-payout-action="refresh" ${busy || loading ? "disabled" : ""}>Muat ulang</button>

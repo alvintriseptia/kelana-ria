@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as api from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp, TEST_ADMIN } from "./auth-client.mjs";
 
 const T0 = 1_800_200_000_000;
 
@@ -73,6 +73,7 @@ test("Hide & Seek public boards expose the published pack thresholds while Claim
     await signInWithSandboxOtp(creator, "creator143@example.com", "Creator143");
 
     const cloned = await creator.post("/api/rulebooks", {
+      communitySlug: await createTestCommunity(creator),
       type: "clone-official",
       templatePackId: seekEdition.packId,
       packId: "custom-thresholds-143",

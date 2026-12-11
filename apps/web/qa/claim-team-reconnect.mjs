@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSoloServer } from "../../api/dist/index.js";
 import { claimTeamDraft } from "../../api/test/fixtures/claim-team-draft.mjs";
-import { signInQaContext } from "./studio-navigation.mjs";
+import { createQaCommunity, signInQaContext } from "./studio-navigation.mjs";
 
 export async function verifyClaimTeamReconnect(browser, staticDir) {
   const directory = await mkdtemp(join(tmpdir(), "kelana-browser-claim-"));
@@ -52,7 +52,8 @@ export async function verifyClaimTeamReconnect(browser, staticDir) {
       effortMinutes: 4, timeLimitMs: 3 * 60_000,
       steps: [{ primitive: "observation_input", prompt: "Private browser QA task.", inputMode: "text", acceptedAnswers: ["taman"] }],
     };
-    await send("host", "save-draft", { ...bundle, rehashSnapshot: true });
+    const communitySlug = await createQaCommunity(accounts.host.context, origin);
+    await send("host", "save-draft", { ...bundle, rehashSnapshot: true, communitySlug });
     await send("host", "create-claim-team-lobby", { roster: ["east", "west"].map(team => ({
       teamId: team, captainId: accounts[team].id,
       memberIds: [accounts[team].id, accounts[`${team}-member`].id],

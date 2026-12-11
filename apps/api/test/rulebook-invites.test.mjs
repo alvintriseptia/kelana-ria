@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createSoloServer, loadOfficialSeekPacks } from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const rulebooks = "/api/rulebooks";
 const seekEditions = loadOfficialSeekPacks().map(({ pack }) => pack.meta);
@@ -98,6 +98,7 @@ test("Draft playtest invite previews withhold the title until the caller has a s
   const packId = "draft-invite-seek";
   const title = "Unpublished playtest title";
   const draft = await creator.post(rulebooks, {
+    communitySlug: await createTestCommunity(creator),
     type: "clone-official", templatePackId: "official-jakarta-compact-seek", packId,
     title, byline: "Creator", priceIdr: 0,
   });

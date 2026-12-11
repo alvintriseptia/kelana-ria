@@ -171,6 +171,12 @@ import { mountSeekPlaytestSetup } from "./seek/SeekPlaytestSetup";
 import { mountStudioCommunities, type CommunityEntryMode } from "./studio-communities";
 import { mountStudioPayouts } from "./studio-payouts";
 
+type CreationView = "ai-create" | "format" | "template" | "import";
+
+function isCreationView(view: string): view is CreationView {
+  return view === "ai-create" || view === "format" || view === "template" || view === "import";
+}
+
 type StudioView = "home" | "ai-create" | "format" | "template" | "import" | "editor" | "review" | "community" | "payouts";
 type StudioTemplate = StudioTemplateSummary;
 type CloneFields = {
@@ -260,7 +266,8 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   const params = new URLSearchParams(location.search);
   let pendingCommunityInvite = extractCommunityInviteHash();
   let communityEntryIntent: { mode: CommunityEntryMode; slug?: string; tab?: "drafts" | "profile" | "members" | "finance" } | undefined;
-  let preferredCommunitySlug = "";
+  let preferredCommunitySlug = params.get("owner") ?? "";
+  let pendingCommunityCreation: CreationView | undefined;
   let homeOwnerFilter = "all";
   let format: RulebookFormat = params.get("format") === "hide-and-seek" ? "hide-and-seek" : "claim-the-city";
   const requestedView = params.get("studio");
@@ -308,7 +315,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   let deleteConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let archiveConfirm: { packId: string; version: number; title: string; dialog: HTMLDialogElement } | null = null;
   let jsonBuffer = "";
-  let importCommunitySlug = "";
   let versions: StudioLibraryRecord[] = [];
   let templates: StudioTemplate[] = [];
   let earnings: StudioEarningsRecord[] = [];
@@ -321,7 +327,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
   let seekPlaytest: { key: string; element: HTMLElement; unmount?: () => void } | undefined;
   let isAdmin = false;
   let isOfficialManager = false;
-  let createAsOfficial = false;
+  let createAsOfficial = params.get("owner") === "__official__";
   let pendingOfficialLifecycle: {
     action: "publish" | "pause" | "resume";
     record: StudioLibraryRecord;
@@ -506,10 +512,11 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     refreshSeq++;
     if (next !== "review") closeReviewDialog();
     closeOfficialLifecycleDialog();
-    if (next !== "format" && next !== "template" && next !== "import") {
+    if (!isCreationView(next)) {
       createAsOfficial = false;
       preferredCommunitySlug = "";
     }
+    if (next !== "community") pendingCommunityCreation = undefined;
     if (selectedKey) {
       if (mapEdits.size) mapEditsByDraft.set(selectedKey, mapEdits);
       else mapEditsByDraft.delete(selectedKey);
@@ -566,9 +573,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     packIdManual = false;
     closeDeleteDraftDialog();
     jsonBuffer = "";
-    importCommunitySlug = next === "import"
-      ? (createAsOfficial && hasOfficialAccess() ? "__official__" : preferredCommunitySlug)
-      : "";
     validationErrors = errors;
     validationWarnings = [];
     saveFailed = false;
@@ -583,6 +587,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         query.set("format", format);
       }
     }
+    if (isCreationView(next) && creationOwner()) query.set("owner", creationOwner());
     if (draft) {
       query.set("draft", draft.packId);
       query.set("version", String(draft.version));
@@ -1409,7 +1414,6 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     closeOfficialLifecycleDialog();
     destroySeekPlaytest();
     clearStagedMapEdits();
-    importCommunitySlug = "";
     createAsOfficial = false;
     preferredCommunitySlug = "";
     communityEntryIntent = undefined;
@@ -1528,6 +1532,31 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     render();
   }
 
+  function creationCommunity() {
+    const owned = communities.filter(community => community.role === "owner");
+    return preferredCommunitySlug
+      ? owned.find(community => community.slug === preferredCommunitySlug)
+      : owned.length === 1 ? owned[0] : undefined;
+  }
+
+  function creationOwner() {
+    return createAsOfficial && hasOfficialAccess() ? "__official__" : creationCommunity()?.slug ?? "";
+  }
+
+  function renderCreationCommunity(): string {
+    const owned = communities.filter(community => community.role === "owner");
+    return `<section class="rb-card" aria-label="Pilih komunitas">
+      <h3>Pilih komunitas untuk game ini</h3>
+      ${owned.length ? `<div class="rb-actions">${owned.map(community =>
+        `<button type="button" class="secondary" data-creation-community="${escapeText(community.slug)}">${escapeText(community.name)}</button>`
+      ).join("")}</div>` : `<p>Komunitas akan memiliki draf game ini. Anda bisa mulai sendiri dengan profil privat.</p>
+        <div class="rb-actions">
+          <button type="button" class="primary" data-community-entry="create">Buat Komunitas</button>
+          <button type="button" class="secondary" data-community-entry="invite">Terima undangan</button>
+        </div>`}
+    </section>`;
+  }
+
   function currentLibraryRecord() {
     return versions.find(v => v.format === format && `${v.packId}@${v.version}` === selectedKey);
   }
@@ -1634,33 +1663,22 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     const defaultByline = authState?.user?.displayName?.trim() || "Kreator Kelana";
     const defaultPackId = slugifyPackTitle(defaultTitle);
     const defaultOfficial = createAsOfficial && hasOfficialAccess();
-    const ownedCommunities = communities.filter(community => community.role === "owner");
-    const preferredCommunity = !defaultOfficial && preferredCommunitySlug
-      ? ownedCommunities.find(community => community.slug === preferredCommunitySlug)
-      : undefined;
+    const preferredCommunity = creationCommunity();
     const fields: CloneFields = cloneFields ?? {
       templatePackId: officialTemplates[0]?.packId ?? "",
       packId: defaultPackId,
       title: defaultTitle,
       byline: defaultOfficial ? "Kelana Ria" : (preferredCommunity?.name ?? defaultByline),
-      priceIdr: defaultOfficial ? "0" : format === "claim-the-city" ? "35000" : preferredCommunity ? "0" : "30000",
-      communitySlug: defaultOfficial ? "__official__" : preferredCommunity?.slug,
+      priceIdr: !defaultOfficial && format === "claim-the-city" ? "35000" : "0",
     };
     const activeTemplateId = officialTemplates.some(t => t.packId === fields.templatePackId)
       ? fields.templatePackId
       : (officialTemplates[0]?.packId ?? "");
     const activeTemplate = officialTemplates.find(t => t.packId === activeTemplateId);
-    const showOwnerSelect = ownedCommunities.length > 0 || hasOfficialAccess();
-    const isOfficialSelection = hasOfficialAccess() && fields.communitySlug === "__official__";
+    const isOfficialSelection = defaultOfficial;
     const priceLocked = isOfficialSelection;
     return `<div class="rb-card" data-testid="clone-template-card">
       <h3>Mulai dari Templat</h3>
-      ${showOwnerSelect ? `<label class="rb-field"><span>Pemilik draf</span>
-        <select id="st-community"><option value="">Pribadi</option>
-          ${hasOfficialAccess() ? `<option value="__official__" ${isOfficialSelection ? "selected" : ""}>Edisi Resmi (Gratis · Rp0)</option>` : ""}
-          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}" ${fields.communitySlug === community.slug ? "selected" : ""}>${escapeText(community.name)}</option>`).join("")}
-        </select>
-      </label>` : ""}
       <div class="rb-grid-2">
         <label class="rb-field"><span>Templat Edisi</span>
           <select id="st-template">
@@ -1670,7 +1688,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
         </label>
         <label class="rb-field"><span>Judul Paket</span><input id="st-title" value="${escapeText(fields.title)}"></label>
         <label class="rb-field"><span>Nama Kreator</span><input id="st-byline" value="${escapeText(fields.byline)}"></label>
-        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${priceLocked ? "readonly" : ""}><small id="st-price-help">${isOfficialSelection ? "Edisi resmi selalu gratis (Rp0)." : fields.communitySlug ? "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)." : "Setelah terbit, paket bisa dijual sekali beli di katalog."}</small></label>
+        <label class="rb-field"><span>Harga Paket (IDR)</span><input id="st-price" type="number" value="${escapeText(fields.priceIdr)}" min="0" step="1000" ${priceLocked ? "readonly" : ""}><small id="st-price-help">${isOfficialSelection ? "Edisi resmi selalu gratis (Rp0)." : "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)."}</small></label>
       </div>
       <details class="rb-accordion studio-slug-accordion" data-testid="pack-id-advanced">
         <summary>ID Paket (Lanjutan) · <code data-testid="slug-preview">${escapeText(fields.packId)}</code></summary>
@@ -1743,18 +1761,11 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function renderHomeEarningsCard(): string {
-    const ownedCommunities = communities.filter(community => community.role === "owner");
     const summary = dashboard?.summary ?? {
-      totalEditions: versions.filter(v => !v.isOfficial).length,
-      publishedEditions: versions.filter(v => !v.isOfficial && v.status === "published").length,
       totalSales: earnings.length + communityEarnings.length,
       uniqueBuyers: earnings.length + communityEarnings.length,
       totalGrossIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.grossAmountIdr, 0),
       totalCreatorShareIdr: [...earnings, ...communityEarnings].reduce((sum, item) => sum + item.creatorShareIdr, 0),
-      availableCommunityBalanceIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.availableBalanceIdr, 0),
-      pendingPayoutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.pendingPayoutIdr, 0),
-      paidOutIdr: communityLedgers.reduce((sum, ledger) => sum + ledger.paidOutIdr, 0),
-      roomsCreated: 0,
       activeRooms: 0,
       completedMatches: 0,
       totalParticipants: 0,
@@ -1763,15 +1774,11 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       .sort((a, b) => (b.settledAt ?? 0) - (a.settledAt ?? 0))
       .slice(0, 12);
     const editionMetrics = dashboard?.editions ?? [];
-    const primaryFinanceCommunity = ownedCommunities.find(c =>
-      (communityLedgers.find(l => l.communitySlug === c.slug)?.availableBalanceIdr ?? 0) > 0,
-    ) ?? ownedCommunities[0];
-
     return `<section class="rb-card studio-earnings-card studio-creator-dashboard" data-testid="studio-home-earnings" aria-label="Dashboard Kreator">
       <div class="studio-dashboard-head">
         <div>
           <h3>Dashboard Kreator</h3>
-          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain edisi pribadi &amp; komunitas.</p>
+          <p class="studio-context">Ringkasan penjualan, pendapatan, dan sesi bermain.</p>
         </div>
       </div>
       <div class="studio-dashboard-kpis" data-testid="studio-dashboard-kpis">
@@ -1790,16 +1797,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           <strong>${summary.completedMatches}</strong>
           <small>${summary.activeRooms} ruang aktif · ${summary.totalParticipants} pemain</small>
         </div>
-        ${ownedCommunities.length > 0 ? `<div class="studio-stat-box">
-          <small>Saldo Komunitas Siap Cair</small>
-          <strong>Rp ${summary.availableCommunityBalanceIdr.toLocaleString("id-ID")}</strong>
-          <small>${summary.pendingPayoutIdr > 0 ? `Menunggu Rp ${summary.pendingPayoutIdr.toLocaleString("id-ID")}` : summary.paidOutIdr > 0 ? `Dicairkan Rp ${summary.paidOutIdr.toLocaleString("id-ID")}` : "Siap diajukan"}</small>
-        </div>` : ""}
       </div>
-      ${primaryFinanceCommunity ? `<div class="studio-dashboard-actions">
-        <button type="button" class="secondary" data-community-finance-slug="${escapeText(primaryFinanceCommunity.slug)}">Kelola Saldo &amp; Pencairan</button>
-        ${hasReviewAccess() || hasOfficialAccess() ? `<button type="button" class="secondary" data-studio-view="payouts">Antrean Pencairan Komunitas</button>` : ""}
-      </div>` : ""}
       ${editionMetrics.length > 0 ? `<div class="studio-dashboard-section" data-testid="studio-dashboard-editions">
         <h4>Performa Edisi (${editionMetrics.length})</h4>
         <ul class="studio-dashboard-edition-list">
@@ -2162,12 +2160,8 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function renderClaimStarter() {
-    const owners = communities.filter(community => community.role === "owner");
-    const showOwnerSelect = owners.length > 0 || hasOfficialAccess();
-    const defaultOfficial = createAsOfficial && hasOfficialAccess();
-    const preferredCommunity = !defaultOfficial && preferredCommunitySlug
-      ? owners.find(owner => owner.slug === preferredCommunitySlug)
-      : undefined;
+    const defaultOfficial = creationOwner() === "__official__";
+    const preferredCommunity = creationCommunity();
     const defaultByline = defaultOfficial
       ? "Kelana Ria"
       : (preferredCommunity?.name ?? authState?.user?.displayName ?? "");
@@ -2179,11 +2173,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           value="${escapeText(defaultByline)}"></label>
         <label class="rb-field">Kota / Wilayah<input id="st-team-city" required minlength="2"></label>
         <label class="rb-field">Harga Paket (IDR)<input id="st-team-price" type="number" min="0" step="1000" value="0" ${defaultOfficial ? "readonly" : ""}><small id="st-team-price-help">${defaultOfficial ? "Edisi resmi selalu gratis (Rp0)." : "Isi 0 untuk gratis atau tentukan harga sekali beli di katalog."}</small></label>
-        ${showOwnerSelect ? `<label class="rb-field">Pemilik draf<select id="st-team-owner">
-          <option value="">Pribadi</option>
-          ${hasOfficialAccess() ? `<option value="__official__" ${defaultOfficial ? "selected" : ""}>Edisi Resmi</option>` : ""}
-          ${owners.map(owner => `<option value="${escapeText(owner.slug)}" ${preferredCommunity?.slug === owner.slug ? "selected" : ""}>${escapeText(owner.name)}</option>`).join("")}
-        </select></label>` : ""}
       </div>
       <div class="rb-actions">
         <button type="button" class="primary" data-action="create-claim-starter">Buat draf Claim</button>
@@ -2193,6 +2182,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }
 
   function renderEntry(): string {
+    if (isCreationView(view) && !(view === "ai-create" && kelanaSessionId)) {
+      if (loading) return '<p role="status">Memuat komunitas…</p>';
+      if (!creationOwner()) return renderCreationCommunity();
+    }
     if (view === "community") return loading || !authState?.user
       ? '<p role="status">Memuat komunitas…</p>' : '<div data-studio-communities></div>';
     if (view === "payouts") {
@@ -2220,16 +2213,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         : renderCloneCard(formatTemplates);
     }
     if (view === "import") {
-      const ownedCommunities = communities.filter(community => community.role === "owner");
-      const showImportOwner = ownedCommunities.length > 0 || hasOfficialAccess();
       return `<div class="rb-card" data-testid="json-tools-card">
-      ${showImportOwner ? `<label class="rb-field"><span>Pemilik draf</span>
-        <select id="st-import-community"><option value="">Pribadi</option>
-          ${hasOfficialAccess() ? `<option value="__official__"${importCommunitySlug === "__official__" ? " selected" : ""}>Edisi Resmi (Gratis · Rp0)</option>` : ""}
-          ${ownedCommunities.map(community => `<option value="${escapeText(community.slug)}"${community.slug === importCommunitySlug ? " selected" : ""}>${escapeText(community.name)}</option>`).join("")}
-        </select>
-        <small>Pilihan pemilik berlaku untuk ID paket baru. Edisi Resmi selalu gratis (Rp0); edisi komunitas dapat gratis atau berbayar.</small>
-      </label>` : ""}
       <label class="rb-field"><span>Pilih Berkas JSON</span><input id="st-json-file" type="file" accept="application/json,.json"></label>
       <label class="rb-field"><span>JSON Bundel</span><textarea id="st-json-text" class="rb-json-area" placeholder='{"pack": {}, "snapshot": {}}'>${escapeText(jsonBuffer)}</textarea></label>
       <button type="button" class="primary" data-action="import-json" ${busy ? "disabled" : ""}>Impor &amp; Validasi JSON</button>
@@ -2296,7 +2280,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
               <p class="studio-context">Kelola, versi ulang, terbitkan, dan uji edisi resmi di ruang uji privat.</p>
             </div>
             <div class="rb-actions">
-              <button type="button" class="secondary" data-studio-view="payouts">Pencairan Komunitas</button>
               <button type="button" class="primary" data-action="create-official">Buat Edisi Resmi</button>
             </div>
           </div>
@@ -2348,8 +2331,14 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
             </div>
             ${loading ? "" : '<p class="studio-empty-community-hint">Diundang bergabung ke komunitas? <button type="button" class="studio-inline-link" data-community-entry="invite">Masukkan kode undangan</button></p>'}
           </section>`}
-          ${hasReviewAccess() ? `<div class="rb-actions"><button type="button" class="secondary st-admin-entry" data-studio-view="review"><span aria-hidden="true">◆</span> Panel Admin</button>${officialAccess ? "" : '<button type="button" class="secondary st-admin-entry" data-studio-view="payouts">Pencairan Komunitas</button>'}</div>` : ""}
         </div>
+        ${hasReviewAccess() || officialAccess ? `<section class="rb-card" aria-label="Operasional Studio">
+          <h3>Operasional Studio</h3>
+          <div class="rb-actions">
+            ${hasReviewAccess() ? '<button type="button" class="secondary st-admin-entry" data-studio-view="review">Panel Admin</button>' : ""}
+            <button type="button" class="secondary" data-studio-view="payouts">Antrean Pencairan Komunitas</button>
+          </div>
+        </section>` : ""}
       </div>
       <aside class="studio-home-aside" aria-label="Komunitas dan pendapatan">
         ${renderHomeCommunityCard()}
@@ -2737,6 +2726,13 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         onMemberships: memberships => {
           communities = memberships;
         },
+        creatingGame: Boolean(pendingCommunityCreation),
+        onOwnedCommunityReady: slug => {
+          if (!pendingCommunityCreation) return false;
+          preferredCommunitySlug = slug;
+          go(pendingCommunityCreation);
+          return true;
+        },
         onVersions: nextVersions => {
           versions = nextVersions;
         },
@@ -2781,7 +2777,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     }
     const kelanaHost = root.querySelector<HTMLElement>("[data-studio-kelana-workspace]");
     if (kelanaHost && authState?.user) {
-      const ownedCommunities = communities.filter(c => c.role === "owner");
+      const community = creationCommunity();
       const userId = authState.user.userId;
       let disposed = false;
       let unmountInner: (() => void) | undefined;
@@ -2792,11 +2788,13 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           h(Workspace, {
             userId,
             initialSessionId: kelanaSessionId,
-            ownedCommunities,
+            community,
+            communities,
             onSessionUrlChange: (sid) => {
               kelanaSessionId = sid;
               const query = new URLSearchParams({ play: "rulebook-studio", studio: "ai-create" });
               if (sid) query.set("session", sid);
+              if (community) query.set("owner", community.slug);
               history.replaceState(null, "", `/?${query}`);
             },
             onExitHome: () => {
@@ -2804,11 +2802,13 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
               go("home");
               void refresh();
             },
-            onFallbackManual: () => {
+            onFallbackManual: slug => {
+              preferredCommunitySlug = slug ?? "";
               kelanaSessionId = null;
               go("format");
             },
-            onFallbackImport: () => {
+            onFallbackImport: slug => {
+              preferredCommunitySlug = slug ?? "";
               kelanaSessionId = null;
               go("import");
             },
@@ -2817,7 +2817,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
               selectedKey = `${createdRecord.packId}@${createdRecord.version}`;
               await refresh();
               const fresh = versions.find(r => r.packId === createdRecord.packId && r.version === createdRecord.version) ?? createdRecord;
-              const summaryText = `${appliedCount} perubahan diterapkan ke draf pribadi${excludedCount ? ` (${excludedCount} dependensi dikecualikan)` : ""}.${unresolvedNames.length ? ` Belum terpetakan: ${unresolvedNames.join(", ")}.` : ""}`;
+              const summaryText = `${appliedCount} perubahan diterapkan ke draf${excludedCount ? ` (${excludedCount} dependensi dikecualikan)` : ""}.${unresolvedNames.length ? ` Belum terpetakan: ${unresolvedNames.join(", ")}.` : ""}`;
               go("editor", fresh, summaryText, [], 3);
               if (isTeamDraft(fresh)) {
                 const firstLmId = fresh.pack.geography.landmarks[0]?.id;
@@ -3702,6 +3702,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
     const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
       ${view === "import" ? '<section class="studio-validation-feedback" data-import-feedback aria-label="Masalah impor" hidden><p></p><div data-validation-issues></div></section>' : ""}` : "";
+    const ownerLabel = isCreationView(view) && view !== "ai-create"
+      ? (creationOwner() === "__official__" ? "Edisi Resmi" : creationCommunity()?.name)
+      : undefined;
+    const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
 
     headerSlot.innerHTML = editorShell ? `<header class="studio-heading">
       <div class="studio-titlebar">
@@ -3726,6 +3730,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         ${view === "review" ? '<button type="button" class="secondary" data-nav="catalog">Katalog Publik</button>' : ""}
       </div>
     </header>
+    ${ownerLabel ? `<p class="studio-context">Pemilik draf · ${escapeText(ownerLabel)}</p>` : ""}
     ${view === "template" || view === "import" ? `<p class="studio-context">${escapeText(formatLabels[format])}</p>` : ""}
     ${feedback}`;
 
@@ -4069,10 +4074,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }, { signal });
 
   root.addEventListener("change", (event) => {
-    if (event.target instanceof HTMLSelectElement && event.target.id === "st-import-community") {
-      importCommunitySlug = event.target.value;
-      return;
-    }
     if (event.target instanceof HTMLSelectElement && event.target.matches("[data-zone-vertex]")) {
       selectZoneVertex(event.target.value === "" ? null : Number(event.target.value));
       return;
@@ -4100,47 +4101,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       const selected = templates.find(item => item.packId === target.value);
       const help = root.querySelector("#st-template-help");
       if (help) help.textContent = selected?.description ?? "";
-    }
-    if (target instanceof HTMLSelectElement && target.id === "st-community") {
-      const isOfficialChoice = hasOfficialAccess() && target.value === "__official__";
-      const community = isOfficialChoice ? undefined : communities.find(item => item.slug === target.value && item.role === "owner");
-      const lockedFree = isOfficialChoice;
-      const price = root.querySelector<HTMLInputElement>("#st-price");
-      const byline = root.querySelector<HTMLInputElement>("#st-byline");
-      if (price) {
-        if (lockedFree && !price.readOnly) price.dataset.individualPrice = price.value;
-        price.value = lockedFree ? "0" : (price.readOnly ? (price.dataset.individualPrice ?? "30000") : price.value);
-        price.readOnly = lockedFree;
-      }
-      if (byline) byline.value = isOfficialChoice ? "Kelana Ria" : community?.name ?? authState?.user?.displayName ?? "Kreator Kelana";
-      const help = root.querySelector("#st-price-help");
-      if (help) {
-        help.textContent = isOfficialChoice
-          ? "Edisi resmi selalu gratis (Rp0)."
-          : community
-            ? "Setelah terbit, edisi komunitas bisa gratis (Rp0) atau dijual sekali beli (kredit 85% masuk saldo komunitas)."
-            : "Setelah terbit, paket bisa dijual sekali beli di katalog.";
-      }
-    }
-    if (target instanceof HTMLSelectElement && target.id === "st-team-owner") {
-      const isOfficialChoice = hasOfficialAccess() && target.value === "__official__";
-      const community = isOfficialChoice ? undefined : communities.find(item => item.slug === target.value && item.role === "owner");
-      const price = root.querySelector<HTMLInputElement>("#st-team-price");
-      const byline = root.querySelector<HTMLInputElement>("#st-team-byline");
-      if (price) {
-        if (isOfficialChoice && !price.readOnly) price.dataset.individualPrice = price.value;
-        price.value = isOfficialChoice ? "0" : (price.readOnly ? (price.dataset.individualPrice ?? "0") : price.value);
-        price.readOnly = isOfficialChoice;
-      }
-      if (byline) byline.value = isOfficialChoice ? "Kelana Ria" : community?.name ?? authState?.user?.displayName ?? "";
-      const help = root.querySelector("#st-team-price-help");
-      if (help) {
-        help.textContent = isOfficialChoice
-          ? "Edisi resmi selalu gratis (Rp0)."
-          : community
-            ? "Isi 0 untuk gratis atau tentukan harga sekali beli (kredit 85% masuk saldo komunitas)."
-            : "Isi 0 untuk gratis atau tentukan harga sekali beli di katalog.";
-      }
     }
     if (target instanceof HTMLSelectElement && target.id === "st-transit-filter") {
       step2.transitFilter = target.value as Step2State["transitFilter"];
@@ -4251,13 +4211,14 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       go("template");
       return;
     }
-    if (btn.dataset.communityEntry === "create" || btn.dataset.communityEntry === "invite") {
-      communityEntryIntent = { mode: btn.dataset.communityEntry };
-      go("community");
+    if (btn.dataset.creationCommunity && isCreationView(view)) {
+      preferredCommunitySlug = btn.dataset.creationCommunity;
+      go(view);
       return;
     }
-    if (btn.dataset.communityFinanceSlug) {
-      communityEntryIntent = { mode: "overview", slug: btn.dataset.communityFinanceSlug, tab: "finance" };
+    if (btn.dataset.communityEntry === "create" || btn.dataset.communityEntry === "invite") {
+      pendingCommunityCreation = isCreationView(view) ? view : undefined;
+      communityEntryIntent = { mode: btn.dataset.communityEntry };
       go("community");
       return;
     }
@@ -5440,7 +5401,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       const fields = ["title", "byline", "city"].map(key => root.querySelector<HTMLInputElement>(`#st-team-${key}`));
       if (btn.disabled || fields.some(field => !field?.reportValidity())) return;
       const [title, byline, cityLabel] = fields.map(field => field!.value.trim());
-      const owner = root.querySelector<HTMLSelectElement>("#st-team-owner")?.value;
+      const owner = creationOwner();
       const priceIdr = owner === "__official__" ? 0 : Number(root.querySelector<HTMLInputElement>("#st-team-price")?.value || 0);
       btn.disabled = true;
       void (async () => {
@@ -5454,7 +5415,9 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
             go("editor", result.record, "Draf siap disunting.");
             return;
           }
-          errorMsg = result.error === "invalid-metadata" ? "Isi judul, nama kreator, dan wilayah." : "Draf belum bisa dibuat. Coba lagi.";
+          errorMsg = result.error === "invalid-metadata" ? "Isi judul, nama kreator, dan wilayah."
+            : result.error === "community-owner-only" || result.error === "community-required" ? "Akses pemilik komunitas diperlukan untuk membuat draf ini."
+            : "Draf belum bisa dibuat. Coba lagi.";
         } catch {
           if (signal.aborted || view !== "template") return;
           errorMsg = "Draf belum bisa dibuat. Periksa koneksi, lalu coba lagi.";
@@ -5464,8 +5427,8 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           const replacement = field && root.querySelector<HTMLInputElement>(`#${field.id}`);
           if (replacement) replacement.value = [title, byline, cityLabel][index];
         });
-        const selection = root.querySelector<HTMLSelectElement>("#st-team-owner");
-        if (selection && owner) selection.value = owner;
+        const price = root.querySelector<HTMLInputElement>("#st-team-price");
+        if (price) price.value = String(priceIdr);
       })();
       return;
     }
@@ -5758,7 +5721,8 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       if (action === "import-json") {
         const raw = root.querySelector<HTMLTextAreaElement>("#st-json-text")?.value ?? jsonBuffer;
         jsonBuffer = raw;
-        const isOfficialImport = hasOfficialAccess() && importCommunitySlug === "__official__";
+        const owner = creationOwner();
+        const isOfficialImport = owner === "__official__";
         const parsed = parseStudioBundleJson(raw, format, { preserveOfficial: isOfficialImport });
         if (!parsed.ok) {
           errorMsg = parsed.error;
@@ -5786,7 +5750,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           pack: parsed.bundle.pack,
           snapshot: parsed.bundle.snapshot,
           rehashSnapshot: true,
-          ...(isOfficialImport ? { isOfficial: true } : importCommunitySlug ? { communitySlug: importCommunitySlug } : {}),
+          ...(isOfficialImport ? { isOfficial: true } : owner ? { communitySlug: owner } : {}),
         });
         if (res.ok && res.record) {
           const message = res.validation?.ok
@@ -5795,6 +5759,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           go("editor", res.record, message, res.validation?.errors ?? []);
         } else {
           errorMsg = res.error === "validation-failed" ? "Aturan tim atau landmark belum valid."
+            : res.error === "pack-unavailable" ? "ID paket tidak tersedia untuk pemilik ini. Gunakan ID paket lain."
             : res.error === "claim-team-lobby-exists" ? "Tutup lobi tim sebelum mengubah draf."
             : res.error === "community-paid-disabled" ? "Edisi komunitas saat ini hanya tersedia gratis (harga Rp0)."
             : res.error === "community-owner-only" ? "Hanya pemilik komunitas yang dapat membuat draf atas nama komunitas."
@@ -5811,7 +5776,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       if (action === "clone") {
         const title = root.querySelector<HTMLInputElement>("#st-title")?.value.trim() ?? "";
         const rawPackId = root.querySelector<HTMLInputElement>("#st-pack-id")?.value.trim() ?? "";
-        const rawOwner = root.querySelector<HTMLSelectElement>("#st-community")?.value ?? "";
+        const rawOwner = creationOwner();
         const isOfficialClone = hasOfficialAccess() && rawOwner === "__official__";
         cloneFields = {
           templatePackId: root.querySelector<HTMLSelectElement>("#st-template")?.value ?? "",
@@ -5819,7 +5784,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           title,
           byline: root.querySelector<HTMLInputElement>("#st-byline")?.value.trim() ?? "",
           priceIdr: isOfficialClone ? "0" : (root.querySelector<HTMLInputElement>("#st-price")?.value ?? ""),
-          communitySlug: rawOwner || undefined,
         };
         const res = await apiJson<{ ok?: boolean; record?: StudioLibraryRecord; error?: string }>("/api/rulebooks", {
           type: "clone-official",
@@ -5828,7 +5792,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           title: cloneFields.title,
           byline: cloneFields.byline,
           autoAllocatePackId: !packIdManual,
-          ...(isOfficialClone ? { isOfficial: true } : { communitySlug: cloneFields.communitySlug }),
+          ...(isOfficialClone ? { isOfficial: true } : { communitySlug: rawOwner }),
           priceIdr: isOfficialClone ? 0 : Number(cloneFields.priceIdr),
         });
         if (res.ok && res.record) {
@@ -6099,14 +6063,15 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
   }, { signal });
 
   onAuthChange((next) => {
-    const accountChanged = next.user?.userId !== authState?.user?.userId;
+    const accountChanged = Boolean(authState?.user && next.user?.userId !== authState.user.userId);
     if (accountChanged) {
       closeDeleteDraftDialog();
       closeOfficialLifecycleDialog();
       destroySeekPlaytest();
       clearStagedMapEdits();
-      importCommunitySlug = "";
       createAsOfficial = false;
+      preferredCommunitySlug = "";
+      pendingCommunityCreation = undefined;
     }
     if (accountChanged || next.user?.role !== "admin") {
       isAdmin = false;

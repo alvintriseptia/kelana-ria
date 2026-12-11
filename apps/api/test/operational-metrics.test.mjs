@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createSoloServer } from "../dist/index.js";
-import { makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
+import { createTestCommunity, makeClient, signInWithSandboxOtp } from "./auth-client.mjs";
 
 const token = "synthetic-operator-credential-for-rehearsal";
 const metricsPath = "/api/ops/metrics";
@@ -147,6 +147,7 @@ test("operational metrics report aggregate Studio AI tokens without PII and coun
   await signInWithSandboxOtp(creator, secretEmail);
 
   const created = await creator.post("/api/rulebooks/studio/kelana/sessions", {
+    communitySlug: await createTestCommunity(creator),
     prompt: "Tur sejarah Blok M santai 120 menit untuk 4 tim mahasiswa tanpa belanja wajib.",
     areaPresetId: "blok-m",
     format: "claim-the-city",
