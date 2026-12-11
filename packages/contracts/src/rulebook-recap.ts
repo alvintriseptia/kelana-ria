@@ -43,6 +43,7 @@ export type RecapPublicShareState = {
 export type RulebookRecapSummary = RecapEdition & {
   format: RulebookMatchRecap["format"];
   shared?: { shareId: string; publishedAt: number };
+  cityStamps?: { rank: number; places: string[]; total: number };
   claimTeamRoom?: { publicRoom?: string; playtestRoom?: string; roomMode: ClaimTeamRoomMode };
 };
 

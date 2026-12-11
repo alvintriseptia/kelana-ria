@@ -973,6 +973,7 @@ export type ClaimTeamChallengeView = {
     cooldown?: { reason: ClaimTeamChallengeFailure; until: number };
   }[];
   discoveries: ClaimTeamDiscovery[];
+  highFives?: { landmarkId: string; count: number; total: number; sent: boolean }[];
 };
 
 export type ClaimPlaytestReport = {

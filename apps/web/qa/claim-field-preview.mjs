@@ -172,6 +172,12 @@ export async function verifyClaimFieldPreview(browser, staticDir, results) {
     await eastMember.page.getByRole("button", { name: "Lihat foto yang tersedia" }).click();
     const photo = eastMember.page.getByRole("link", { name: /^Buka foto 1/ });
     await photo.waitFor();
+    const preview = eastMember.page.locator("img.city-print");
+    assert.equal(await preview.count(), 0);
+    await eastMember.page.getByRole("button", { name: "Pratinjau foto" }).click();
+    await preview.evaluate(image => image.decode());
+    await eastMember.page.getByRole("button", { name: "Tutup pratinjau" }).click();
+    await preview.waitFor({ state: "detached" });
     const photoUrl = origin + await photo.getAttribute("href");
     const authorized = await eastMember.context.request.get(photoUrl);
     assert.equal(authorized.status(), 200);

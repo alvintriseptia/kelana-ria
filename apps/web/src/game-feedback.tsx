@@ -13,7 +13,18 @@ const tones = {
   result: [[150, 75, 0.09], [370, 475, 0.105], [540, 680, 0.17]],
 } satisfies Record<string, [startHz: number, endHz: number, seconds: number][]>;
 
-export type GameCue = keyof typeof tones;
+export type GameCue = keyof typeof tones | `claim-${number}`;
+
+function cueTones(cue: GameCue) {
+  if (!cue.startsWith("claim-")) return tones[cue as keyof typeof tones];
+  // Each lobby slot has a stable two-tone signature, independent of score or rank.
+  const slot = Number(cue.slice(6));
+  const roots = [440, 523.25, 659.25, 783.99];
+  const intervals = [1.5, .75, 1.25, 2];
+  const root = roots[slot % roots.length];
+  const end = root * intervals[(slot + Math.floor(slot / roots.length)) % intervals.length];
+  return [[root, root, .15], [end, end, .32]];
+}
 type Preference = "sound" | "vibration";
 type AudioWindow = Window & { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
 
@@ -66,7 +77,7 @@ export function createGameFeedback(root: HTMLElement, signal: AbortSignal) {
     const local = cue === "press";
     let start = local ? now : Math.max(now, nextOnset);
     if (!local) nextOnset = Math.min(start + 0.13, now + 0.3);
-    for (const [from, to, duration] of tones[cue]) {
+    for (const [from, to, duration] of cueTones(cue)) {
       const note = context.createOscillator();
       const envelope = context.createGain();
       const end = start + duration;

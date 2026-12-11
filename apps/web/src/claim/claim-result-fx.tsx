@@ -47,10 +47,19 @@ export function useClaimResultFx({
     }
     if (!motionAllowed()) return;
 
-    const unclaimed = new Set(before.team.landmarks.filter(place => place.ownership.status === "unclaimed").map(place => place.id));
-    const claims = team.landmarks.filter(place => place.ownership.status === "claimed" && unclaimed.has(place.id));
+    const owners = new Map(before.team.landmarks.map(place => [place.id, place.ownership]));
+    const claims = team.landmarks.filter(({ id, ownership }) => {
+      const old = owners.get(id);
+      // Do not replay on visibility changes, Shield, protection expiry or a lock.
+      return old && "ownerTeamId" in ownership && (old.status === "unclaimed" ||
+        ("ownerTeamId" in old && old.ownerTeamId !== ownership.ownerTeamId));
+    });
     const own = claims.find(place => "ownerTeamId" in place.ownership && place.ownership.ownerTeamId === team.teamId);
-    const rival = claims.find(place => place.id === selected || place.id === before.team?.attempt?.landmarkId || place.id === before.travel);
+    const rival = claims.find(place => {
+      const prior = owners.get(place.id);
+      return (prior && "ownerTeamId" in prior && prior.ownerTeamId === team.teamId) ||
+        place.id === selected || place.id === before.team?.attempt?.landmarkId || place.id === before.travel;
+    });
     const claim = own ?? rival;
     const landmark = claim && mapVisible ? {
       landmarkId: claim.id,

@@ -60,6 +60,7 @@ type Snapshot = Edition & {
   lobby: ClaimTeamLobbyState;
   match: ClaimTeamMatchState | null;
   history: ClaimTeamHistoryEvent[];
+  highFives?: { teamId: string; landmarkId: string; participants: number[] }[];
   receipts?: { actor: string; actionId: string }[];
   tabletop?: Tabletop;
   sandbox?: Sandbox;
@@ -550,6 +551,14 @@ export function createClaimTeamRoomStore({
   type OpenRoom = ReturnType<typeof open>;
   function matchView(match: Match, actor: string, room: OpenRoom, organizer: boolean) {
     const team = match.view(actor);
+    if (team && room.state.highFives) {
+      const members = room.state.lobby.find(row => row.teamId === team.teamId)!.memberIds;
+      const highFives = room.state.highFives.filter(item => item.teamId === team.teamId)
+        .map(({ landmarkId, participants }) => ({
+          landmarkId, count: participants.length, total: members.length, sent: participants.includes(members.indexOf(actor)),
+        }));
+      if (highFives.length) team.highFives = highFives;
+    }
     const projection = team ? { scope: "team" as const, match: team } : { scope: "organizer" as const, match: match.overview() };
     const sandbox: ClaimSandboxView | undefined = room.state.sandbox && {
       paused: room.state.sandbox.clock?.paused ?? false,
@@ -867,7 +876,15 @@ export function createClaimTeamRoomStore({
       if (!access) continue;
       const actor = roomActor(row.room_key, credential, state);
       if (!actor || (!access.organizer && !state.lobby.some(team => team.memberIds.includes(actor)))) continue;
+      const participant = publicRoom && state.lobby.find(team => team.memberIds.includes(actor));
+      const own = participant && state.match?.teams.find(team => team.id === participant.teamId);
+      const rank = own && result.standings.find(row => row.teamId === own.id)?.rank;
       matches.push({
+        ...(own && rank && { cityStamps: {
+          rank,
+          places: own.discoveries.map(([id]) => id),
+          total: state.pack.geography.landmarks.length,
+        } }),
         matchId: publicRoom ?? playtestRoom ?? row.room_key,
         format: "claim-the-city", packId, editionVersion: version,
         title: state.pack.meta.title, completedAt: result.endedAt, simulated: Boolean(state.tabletop),
@@ -1078,6 +1095,26 @@ export function createClaimTeamRoomStore({
                 receipt.actor === actor && receipt.actionId === input.receiptActionId) ?? false }),
             }) : reject("claim-team-match-not-started");
             break;
+          case "claim-high-five": {
+            // Cosmetic only. The room transaction serializes replies from different phones.
+            const team = match?.view(actor);
+            const { landmarkId } = input;
+            if (!team || team.ended || typeof landmarkId !== "string" || !team.discoveries.some(item => item.landmarkId === landmarkId)) {
+              reply = reject("high-five-unavailable", 409);
+              break;
+            }
+            const members = room.state.lobby.find(row => row.teamId === team.teamId)!.memberIds;
+            const index = members.indexOf(actor);
+            const groups = room.state.highFives ??= [];
+            let group = groups.find(row => row.teamId === team.teamId && row.landmarkId === landmarkId);
+            if (!group) {
+              group = { teamId: team.teamId, landmarkId, participants: [] };
+              groups.push(group);
+            }
+            if (!group.participants.includes(index)) group.participants.push(index);
+            reply = accept({});
+            break;
+          }
           case "read-claim-team-history": {
             const { activity, teamId } = input;
             if ((activity !== undefined && (typeof activity !== "string" || !activityTypes.has(activity))) ||

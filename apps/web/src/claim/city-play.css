@@ -1,0 +1,65 @@
+.claim-player-queue[data-queue="decision"] > .tabletop-actions {
+  display: grid;
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  position: sticky;
+  bottom: 0;
+  background: var(--claim-surface);
+  padding-block: .25rem;
+}
+.claim-player-queue[data-queue="decision"] > .tabletop-actions button { min-height: 48px; padding: .25rem; font-size: .88rem; }
+@media (max-height: 740px) {
+  .claim-tabletop[data-player-board] .claim-player-queue[data-queue="decision"] {
+    padding: .6rem;
+    font-size: .86rem;
+    line-height: 1.32;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .claim-player-queue[data-outcome="acquired"] { animation: city-transfer .48s ease-out; }
+  @keyframes city-transfer { from { transform: translateY(6px); filter: brightness(1.2); } }
+}
+.city-curse > summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: .7rem;
+  color: #fffbee;
+  background: #6a3145;
+  font-weight: 750;
+  border-radius: .45rem;
+}
+.city-curse[data-effect="fog"] > summary {
+  background: radial-gradient(ellipse at 98% 80%, #7f8c97 0, transparent 42%), #233844;
+}
+.city-curse[data-effect="broken-signal"] > summary {
+  background: repeating-linear-gradient(107deg, #3b2b5d 0 10px, #503270 10px 12px);
+}
+.city-card-art { width: 100%; height: 44px; align-self: center; color: #173638; }
+@media (prefers-reduced-motion:no-preference) {
+  .city-curse[open] > p { animation: city-reveal .3s ease-out; }
+  .tabletop-card[aria-pressed="true"] .city-card-art { animation: city-reveal .24s ease-out; }
+  @keyframes city-reveal { from { transform: translateY(4px) scale(.92); opacity: .45; } }
+  .claim-tabletop .board-map-canvas--player .board-map-token[data-claim-fx]::before {
+    animation: city-ripple .66s ease-out;
+  }
+  @keyframes city-ripple {
+    0% { box-shadow: 0 0 0 0 var(--map-token-team); }
+    100% { box-shadow: 0 0 0 38px transparent; }
+  }
+}
+.city-five {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding: .35rem;
+  background: #eff2d6;
+  border-radius: .45rem;
+  color: #123d39;
+  font-size: .84rem;
+  font-weight: 750;
+}
+.city-five button { min-height: 44px; background: #104a40; color: white; border-radius: .35rem; border: none; padding-inline: .75rem; }
+.city-five[data-complete] { background: #d9f181; }
+@media (prefers-reduced-motion:no-preference) {
+  .city-five[data-complete] span { animation: city-reveal .4s ease-out; }
+}

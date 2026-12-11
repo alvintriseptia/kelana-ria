@@ -15,13 +15,14 @@ const covers = new Map([
   ["official-rediscover-blok-m", blokM],
 ]);
 
-export type ResultTab = "result" | "history";
+export type ResultTab = "result" | "history" | "replay" | "passport";
 
-export function PlayerResults({ format, title, packId, tab, onTab, headingRef, children }: {
+export function PlayerResults({ format, title, packId, tab, onTab, headingRef, passport, children }: {
   format: RulebookFormat;
   title: string;
   packId: string;
   tab: ResultTab;
+  passport?: boolean;
   onTab: (tab: ResultTab) => void;
   headingRef: RefObject<HTMLHeadingElement | null>;
   children: ComponentChildren;
@@ -48,6 +49,10 @@ export function PlayerResults({ format, title, packId, tab, onTab, headingRef, c
       <div class="player-results-content">{children}</div>
       <nav class="player-result-tabs" aria-label="Tampilan setelah pertandingan">
         <button type="button" class="secondary" aria-pressed={tab === "result"} onClick={() => select("result")}>Hasil</button>
+        {format === "claim-the-city" && <button type="button" class="secondary"
+          aria-pressed={tab === "replay"} onClick={() => select("replay")}>Replay</button>}
+        {passport && <button type="button" class="secondary"
+          aria-pressed={tab === "passport"} onClick={() => select("passport")}>Paspor</button>}
         <button type="button" class="secondary" aria-pressed={tab === "history"} onClick={() => select("history")}>Riwayat</button>
       </nav>
     </div>

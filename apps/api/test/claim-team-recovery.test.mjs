@@ -2291,3 +2291,26 @@ test("C28 organizer analytics read only retained, finished records from the sele
   f.database(db => db.prepare("DELETE FROM claim_team_rooms").run());
   assert.equal((await f.send("host", reportType)).body.report.state, "no-data");
 });
+
+test("C04/C13 high-fives require a discovery and stay private across restart", async t => {
+  const f = await fixture(t);
+  for (const actor of ["a", "b", "c"]) await f.ready(actor);
+  await f.begin();
+  const tap = actor => f.send(actor, "claim-high-five", { landmarkId: "L1" });
+  assert.equal((await tap("a")).status, 409);
+  await f.discover("a");
+  const before = (await f.view("a")).body.match;
+  assert.equal((await tap("outsider")).status, 404);
+  assert.equal((await tap("host")).status, 409);
+  assert.equal((await tap("b")).status, 409);
+  await Promise.all([tap("a"), tap("a")]);
+  assert.deepEqual((await f.view("a2")).body.match.highFives, [{ landmarkId: "L1", count: 1, total: 2, sent: false }]);
+  assert.equal((await tap("a2")).status, 200);
+  assert.equal((await f.view("b")).body.match.highFives, undefined);
+  await f.restart();
+  const final = (await f.view("a2")).body.match;
+  assert.deepEqual(final.highFives, [{ landmarkId: "L1", count: 2, total: 2, sent: true }]);
+  assert.deepEqual(final.standings, before.standings);
+  assert.deepEqual(final.discoveries, before.discoveries);
+  assert.deepEqual(final.rewardOffers, before.rewardOffers);
+});
