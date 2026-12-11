@@ -103,8 +103,9 @@ export function ClaimChallengeScreen({ open, name, view, reducedMotion, restoreF
   );
 }
 
-function Primary({ children, disabled, pending, reducedMotion, type = "button", onClick }: {
+function Primary({ children, decoration, disabled, pending, reducedMotion, type = "button", onClick }: {
   children: ComponentChildren;
+  decoration?: ComponentChildren;
   disabled?: boolean;
   pending?: boolean;
   reducedMotion?: boolean;
@@ -123,6 +124,7 @@ function Primary({ children, disabled, pending, reducedMotion, type = "button", 
       <span ref={faceRef} class="kr-aug-cta" data-augmented-ui={frame} data-pending={pending || undefined}>
         {children}<span aria-hidden="true">›</span>
       </span>
+      {decoration}
     </button>
   );
 }
@@ -130,7 +132,7 @@ function Primary({ children, disabled, pending, reducedMotion, type = "button", 
 export function ClaimChallengeBrief({
   subtitle, art, mapArt, ownership, owned, ownershipState, detoured, reducedMotion, description, duration, stepCount,
   canCheckIn, checking, checkInDisabled, checkInLabel = "Periksa posisi", checkingLabel = "Memverifikasi kedatangan…",
-  error, onCheckIn, children,
+  error, onCheckIn, effect, children,
 }: {
   subtitle?: string;
   art?: string;
@@ -150,6 +152,7 @@ export function ClaimChallengeBrief({
   checkingLabel?: string;
   error?: string;
   onCheckIn: () => void;
+  effect?: ComponentChildren;
   children?: ComponentChildren;
 }) {
   const reticleRef = useRef<HTMLSpanElement>(null);
@@ -182,6 +185,7 @@ export function ClaimChallengeBrief({
           {art && <div class="claim-challenge-token"><img src={art} alt="" /></div>}
           <span class="claim-challenge-ownership" data-owned={owned || undefined} data-state={resolvedState}>
             <span aria-hidden="true">{resolvedState === "locked" ? "⬢" : resolvedState === "protected" ? "⬟" : owned ? "✓" : "◇"}</span> {ownership}
+            {effect}
           </span>
         </div>
         {subtitle && <p class="claim-challenge-subtitle">{subtitle}</p>}
@@ -423,11 +427,13 @@ export function ClaimChallengeAttempt({
   );
 }
 
-export function ClaimChallengeResult({ confirmed, title, message, reducedMotion, children, onReward, onReturn }: {
+export function ClaimChallengeResult({ confirmed, title, message, reducedMotion, effect, rewardEffect, children, onReward, onReturn }: {
   confirmed: boolean;
   title: string;
   message: string;
   reducedMotion?: boolean;
+  effect?: ComponentChildren;
+  rewardEffect?: ComponentChildren;
   children?: ComponentChildren;
   onReward?: () => void;
   onReturn: () => void;
@@ -461,14 +467,14 @@ export function ClaimChallengeResult({ confirmed, title, message, reducedMotion,
           role="status"
         >
           {confirmed && <span ref={sweepRef} class="kr-light-sweep" aria-hidden="true" />}
-          <span class="claim-challenge-result-mark" aria-hidden="true">{confirmed ? "✓" : "⧖"}</span>
+          <span class="claim-challenge-result-mark" aria-hidden="true">{confirmed ? "✓" : "⧖"}{effect}</span>
           <h2 tabIndex={-1}>{title}</h2>
           <p>{message}</p>
         </section>
         {children}
       </div>
       <footer class="claim-challenge-footer">
-        {onReward && <Primary reducedMotion={reducedMotion} onClick={onReward}>Lihat hadiah tim</Primary>}
+        {onReward && <Primary reducedMotion={reducedMotion} decoration={rewardEffect} onClick={onReward}>Lihat hadiah tim</Primary>}
         <button class="claim-challenge-quiet claim-challenge-outline" type="button" onClick={onReturn}>Lanjut ke peta</button>
       </footer>
     </div>

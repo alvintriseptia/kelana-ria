@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { verifyClaimPlayerMove } from "./claim-player-board.mjs";
+import { verifyClaimPlayerMove, verifyJakartaClaimEffects } from "./claim-player-board.mjs";
 import { contrastRatio } from "./contrast.mjs";
 import { verifyLobbyFeedbackIcons } from "./game-feedback.mjs";
 import { signInQaContext } from "./studio-navigation.mjs";
@@ -370,6 +370,7 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
     await late.page.goto(inviteUrl);
     await late.page.getByRole("alert").filter({ hasText: "Undangan sudah ditutup" }).waitFor();
     await verifyClaimPlayerMove(host, teammate, inviteUrl, "jakarta-edition", results);
+    await verifyJakartaClaimEffects(host, guest, teammate, inviteUrl, results);
 
     const blokM = await open(mobile);
     await signInQaContext(blokM.context, origin, "blok-m-room-host@kelana.test", "Host Blok M");
