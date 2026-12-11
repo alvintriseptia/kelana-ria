@@ -61,10 +61,12 @@ import {
   isBoardPhase,
   isPlaytestSandbox,
   isPlaytestVirtual,
+  isSeekSimulated,
   orderedSeekSeats,
   qaPoint,
   questionNames,
   readSessionId,
+  roomPoints,
   writeSessionId,
   type CapturedLocation,
   type DraftFixState,
@@ -581,6 +583,13 @@ class SeekController {
       const { id, latitude, longitude } = qaPoint(current!, this.qaStationIdSig.peek());
       return { latitude, longitude, accuracy: 10, timestamp: current!.room.now, qaLocationId: id };
     }
+    if (isSeekSimulated(current)) {
+      const pinnedId = this.qaStationIdSig.peek();
+      const pinned = pinnedId ? roomPoints(current!).find((item) => item.id === pinnedId) : undefined;
+      if (pinned) {
+        return { latitude: pinned.latitude, longitude: pinned.longitude, accuracy: 10, timestamp: current!.room.now, qaLocationId: pinned.id };
+      }
+    }
     if (!current?.fieldPlaytest && room && point && (await isSimulatedLocationAllowed(this.lifecycle.signal))) {
       return { latitude: point.latitude, longitude: point.longitude, accuracy: 10, timestamp: room.now };
     }
@@ -620,11 +629,12 @@ class SeekController {
     ) {
       return undefined;
     }
+    const pinnedSimId = isSeekSimulated(current) ? this.qaStationIdSig.peek() : "";
     const referenceKey = JSON.stringify([
       room.code,
       room.turnNumber,
       room.phase,
-      isPlaytestVirtual(current) ? qaPoint(current, this.qaStationIdSig.peek()).id : stationId,
+      isPlaytestVirtual(current) ? qaPoint(current, this.qaStationIdSig.peek()).id : pinnedSimId || stationId,
     ]);
     const query = { family, itemId: option, customRadiusMeters };
     return { query, referenceKey, key: JSON.stringify([referenceKey, query]) };
@@ -948,9 +958,10 @@ class SeekController {
         clearActiveRoom(payload.room.code);
       }
       if (previous?.room.code !== payload.room.code) {
-        this.qaStationIdSig.value = isPlaytestVirtual(payload)
-          ? sessionStorage.getItem(`seek-qa-location:${payload.room.code}`) ?? ""
-          : "";
+        this.qaStationIdSig.value =
+          isPlaytestVirtual(payload) || isSeekSimulated(payload)
+            ? sessionStorage.getItem(`seek-qa-location:${payload.room.code}`) ?? ""
+            : "";
         this.qaAdvanceRetry = undefined;
       }
       this.syncRoomUrl(this.roomCode);
@@ -1816,17 +1827,26 @@ class SeekController {
 
   handleSelectQaLocation = (nextId: string) => {
     const current = this.liveSig.peek();
-    if (!isPlaytestVirtual(current)) return;
+    const simulated = isSeekSimulated(current);
+    if (!isPlaytestVirtual(current) && !simulated) return;
     batch(() => {
       this.qaStationIdSig.value = nextId;
       this.stationIdSig.value = "";
+      this.anchorCheckSig.value = undefined;
     });
-    sessionStorage.setItem(`seek-qa-location:${current!.room.code}`, nextId);
+    const storageKey = `seek-qa-location:${current!.room.code}`;
+    if (simulated && !nextId) {
+      sessionStorage.removeItem(storageKey);
+    } else {
+      sessionStorage.setItem(storageKey, nextId);
+    }
+    void this.updateDraftPreview();
   };
 
   handleSandboxControl = (action: SeekSandboxAction) => {
     const current = this.liveSig.peek();
-    if (!isPlaytestSandbox(current)) return;
+    const allowedClockSkip = isSeekSimulated(current) && (action.type === "advance" || action.type === "phase-end");
+    if (!isPlaytestSandbox(current) && !allowedClockSkip) return;
     const expectedDeadline = action.type === "phase-end" ? current!.room.phaseEndsAt : undefined;
     void this.runGuardedAction("qa-advance", "board-checkin", action.type, async () => {
       ++this.seq;
@@ -1869,7 +1889,7 @@ class SeekController {
 
   handleAdvanceQaClock = (step: "minute" | "five-minutes" | "phase-end") => {
     const current = this.liveSig.peek();
-    if (!isPlaytestSandbox(current)) return;
+    if (!isPlaytestSandbox(current) && !isSeekSimulated(current)) return;
     const expectedDeadline = current!.room.phaseEndsAt;
     void this.runGuardedAction("qa-advance", "board-checkin", step, async () => {
       if (
@@ -2567,7 +2587,7 @@ function SeekActiveGame({
               {panel === "activity" && (
                 <SeekActivityPanel feed={payload.activity} clockNowSig={ctrl.clockNowSig} />
               )}
-              {panel === "qa" && isPlaytestVirtual(payload) && (
+              {panel === "qa" && (isPlaytestVirtual(payload) || isSeekSimulated(payload)) && (
                 <SeekQaPanel
                   payload={payload}
                   qaStationId={qaStationId}

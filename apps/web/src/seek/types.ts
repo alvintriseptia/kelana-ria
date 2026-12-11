@@ -25,6 +25,7 @@ export type SeekRoomPayload = {
   qa?: true;
   draftPlaytest?: true;
   playtest?: SeekPlaytestView;
+  simulatedControls?: true;
   fieldPlaytest?: true;
   metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;
@@ -257,6 +258,10 @@ export function isPlaytestVirtual(payload: SeekRoomPayload | null): boolean {
 export function isPlaytestSandbox(payload: SeekRoomPayload | null): boolean {
   if (!isPlaytestVirtual(payload)) return false;
   return payload?.playtest ? payload.playtest.mode === "sandbox" : Boolean(payload?.qa);
+}
+
+export function isSeekSimulated(payload: SeekRoomPayload | null): boolean {
+  return Boolean(payload && !isDraftPlaytest(payload) && !payload.fieldPlaytest && payload.simulatedControls);
 }
 
 export function roomPoints({ room, publicBoard }: SeekRoomPayload): SeekBoardPoint[] {

@@ -8,7 +8,7 @@ import {
 } from "../live-location";
 import { DirectionsLink, DistanceMeter } from "../ui/LocationWidgets";
 import { SeekCursesCard, SeekSlotAlert } from "./SeekShared";
-import { isPlaytestVirtual, qaPoint, seekTimeWib, type SeekInlineError, type SeekRoomPayload } from "./types";
+import { isPlaytestVirtual, isSeekSimulated, qaPoint, seekTimeWib, type SeekInlineError, type SeekRoomPayload } from "./types";
 
 function AnchorLockAction({ stationId, check, checking, busy, clockNowSig, onVerify, onLock }: {
   stationId: string;
@@ -98,7 +98,8 @@ export function SeekBoardPanel({
         room.turnStartPoint,
         ...publicBoard.stations.filter((point) => point.id !== room.turnStartPoint.id),
       ];
-  const selectedId = stationId || (isPlaytestVirtual(payload) ? qaPoint(payload, qaStationId).id : "");
+  const selectedId =
+    stationId || (isPlaytestVirtual(payload) || (isSeekSimulated(payload) && Boolean(qaStationId)) ? qaPoint(payload, qaStationId).id : "");
   const selected = checkpoints.find((station) => station.id === selectedId);
   const ownAnchor =
     isHider && room.ownAnchorStationId

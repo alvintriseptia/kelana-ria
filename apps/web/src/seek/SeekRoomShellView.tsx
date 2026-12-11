@@ -25,6 +25,7 @@ import {
   isDraftPlaytest,
   isPlaytestSandbox,
   isPlaytestVirtual,
+  isSeekSimulated,
   orderedSeekSeats,
   phaseLabels,
   questionRepeatRules,
@@ -123,7 +124,7 @@ export function SeekRoomShellView({
   onJoinNewRoom: () => void;
 }) {
   const { room, pass } = payload;
-  const [sheet, setSheet] = useState<"roster" | "invite" | "start">();
+  const [sheet, setSheet] = useState<"roster" | "invite" | "start" | "sim">();
   const [selectedSeat, selectSeat] = useState<string>();
   const [checkingIn, setCheckingIn] = useState(false);
   const renameInputRef = useRef<HTMLInputElement | null>(null);
@@ -387,9 +388,10 @@ export function SeekRoomShellView({
   </button>;
   const virtualPlaytest = isPlaytestVirtual(payload);
   const sandbox = isPlaytestSandbox(payload);
+  const simulated = isSeekSimulated(payload);
   const paused = Boolean(payload.playtest?.paused);
   const speed = payload.playtest?.speed ?? 1;
-  const qaPanel = virtualPlaytest && !room.outcome && <section class="rb-card" aria-label={sandbox ? "Kontrol Sandbox" : "Lokasi Virtual Uji Meja"}>
+  const qaPanel = (virtualPlaytest || simulated) && !room.outcome && <section class="rb-card" aria-label={sandbox ? "Kontrol Sandbox" : simulated ? "Kontrol Simulasi" : "Lokasi Virtual Uji Meja"}>
     <SeekQaPanel payload={payload} qaStationId={qaStationId} busy={busy}
       onSelectQaLocation={onSelectQaLocation} onAdvanceClock={onAdvanceQaClock} onSandboxControl={onSandboxControl} />
   </section>;
@@ -422,6 +424,11 @@ export function SeekRoomShellView({
           onClick={() => setSheet("invite")}>Undang</button>
         <button type="button" class="player-lobby-text-button" aria-haspopup="dialog" aria-controls="seek-start-sheet"
           onClick={() => setSheet("start")}>Titik Awal</button>
+        {simulated && !room.outcome && (
+          <button type="button" class="player-lobby-text-button" data-testid="seek-sim-controls-badge"
+            aria-haspopup="dialog" aria-controls="seek-sim-sheet"
+            onClick={() => setSheet("sim")}>Simulasi</button>
+        )}
       </div>
       <LobbyInviteSheet id="seek-invite-sheet" open={sheet === "invite"} onClose={closeSheet} {...invite}>
         {sheet === "invite" && statusMsg && <p role="status">{statusMsg}</p>}
@@ -438,6 +445,12 @@ export function SeekRoomShellView({
         {requiresCheckIn && !selfNeedsCheckIn && checkIn("secondary")}
         {sheet === "start" && <SeekSlotAlert error={inlineError} slot="lobby-checkin" />}
       </LobbySheet>
+      {simulated && !room.outcome && (
+        <LobbySheet id="seek-sim-sheet" title="Kontrol Simulasi" open={sheet === "sim"} onClose={closeSheet}>
+          <SeekQaPanel payload={payload} qaStationId={qaStationId} busy={busy} showTitle={false}
+            onSelectQaLocation={onSelectQaLocation} onAdvanceClock={onAdvanceQaClock} onSandboxControl={onSandboxControl} />
+        </LobbySheet>
+      )}
     </PlayerLobby>;
   }
 
@@ -456,6 +469,10 @@ export function SeekRoomShellView({
             ) : virtualPlaytest ? (
               <span class="rb-badge sg-qa-badge" data-testid="draft-playtest-badge">
                 {sandbox ? (paused ? "Sandbox · Dijeda" : "Sandbox") : `Uji Meja · ${speed}×`}
+              </span>
+            ) : simulated ? (
+              <span class="rb-badge sg-qa-badge" data-testid="seek-sim-controls-badge">
+                Simulasi
               </span>
             ) : null}
             {!isDraft &&

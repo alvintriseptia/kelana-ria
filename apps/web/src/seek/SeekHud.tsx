@@ -7,6 +7,7 @@ import {
   isDraftPlaytest,
   isPlaytestSandbox,
   isPlaytestVirtual,
+  isSeekSimulated,
   phaseLabels,
   type SeekPanel,
   type SeekRoomPayload,
@@ -49,6 +50,7 @@ export function SeekHud({
   const isDraft = isDraftPlaytest(payload);
   const virtualPlaytest = isPlaytestVirtual(payload);
   const sandbox = isPlaytestSandbox(payload);
+  const simulated = isSeekSimulated(payload);
   const paused = Boolean(payload.playtest?.paused);
   const speed = payload.playtest?.speed ?? 1;
   const station = [room.turnStartPoint, ...publicBoard.stations].find(
@@ -87,6 +89,20 @@ export function SeekHud({
               onClick={onToggleQaPanel}
             >
               {sandbox ? (paused ? "Sandbox · Dijeda" : "Sandbox") : `Uji Meja · ${speed}×`}
+            </button>
+          ) : simulated ? (
+            <button
+              type="button"
+              class="sg-quiet sg-qa-badge"
+              data-testid="seek-sim-controls-badge"
+              data-action="game-panel"
+              data-panel="qa"
+              aria-label="Kontrol Simulasi"
+              aria-expanded={panel === "qa"}
+              disabled={busy}
+              onClick={onToggleQaPanel}
+            >
+              Simulasi
             </button>
           ) : null}
           {room.phaseEndsAt !== null && (

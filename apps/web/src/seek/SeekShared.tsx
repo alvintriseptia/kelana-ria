@@ -18,6 +18,7 @@ import {
   isBoardPhase,
   isDraftPlaytest,
   isPlaytestSandbox,
+  isSeekSimulated,
   qaPoint,
   roomPoints,
   type SeekInlineError,
@@ -322,6 +323,7 @@ export function SeekQaPanel({
   payload,
   qaStationId,
   busy,
+  showTitle = true,
   onSelectQaLocation,
   onAdvanceClock,
   onSandboxControl,
@@ -329,6 +331,7 @@ export function SeekQaPanel({
   payload: SeekRoomPayload;
   qaStationId: string;
   busy: boolean;
+  showTitle?: boolean;
   onSelectQaLocation: (stationId: string) => void;
   onAdvanceClock: (step: "minute" | "five-minutes" | "phase-end") => void;
   onSandboxControl?: (action: SeekSandboxAction) => void;
@@ -338,6 +341,11 @@ export function SeekQaPanel({
   const point = qaPoint(payload, qaStationId);
   const points = roomPoints(payload);
   const sandbox = isPlaytestSandbox(payload);
+  const simulated = isSeekSimulated(payload);
+  const canSkipClock = sandbox || simulated;
+  const selectedLocationId = simulated
+    ? points.some((location) => location.id === qaStationId) ? qaStationId : ""
+    : point.id;
   const speed = playtest?.speed ?? 1;
   const paused = Boolean(playtest?.paused);
   const drawableCards = playtest?.facilitator?.drawableCards ?? [];
@@ -348,17 +356,20 @@ export function SeekQaPanel({
 
   return (
     <>
-      <h2 id="sg-panel-title" tabIndex={-1}>
-        {sandbox ? "Kontrol Sandbox" : `Uji Meja · ${speed}×`}
-      </h2>
+      {showTitle && (
+        <h2 id="sg-panel-title" tabIndex={-1}>
+          {sandbox ? "Kontrol Sandbox" : simulated ? "Kontrol Simulasi" : `Uji Meja · ${speed}×`}
+        </h2>
+      )}
       <label class="rb-field">
-        {sandbox ? "Lokasi simulasi kamu" : "Lokasi virtual kamu"}
+        {sandbox || simulated ? "Lokasi simulasi kamu" : "Lokasi virtual kamu"}
         <select
           id="sg-qa-location"
-          value={point.id}
+          value={selectedLocationId}
           disabled={busy}
           onChange={(event) => onSelectQaLocation(event.currentTarget.value)}
         >
+          {simulated && <option value="">Otomatis (sesuai aksi)</option>}
           {points.map((location) => (
             <option key={location.id} value={location.id}>
               {location.name}
@@ -369,12 +380,16 @@ export function SeekQaPanel({
       <p class="sg-qa-note">
         {sandbox
           ? "Aksi berbasis GPS memakai lokasi ini sampai kamu memilih titik lain."
-          : `Kecepatan jam ${speed}× tanpa kontrol fasilitator. Aksi berbasis GPS memakai titik virtual pilihanmu.`}
+          : simulated
+            ? selectedLocationId
+              ? "Aksi berbasis GPS memakai lokasi ini sampai kamu memilih titik lain atau kembali ke otomatis."
+              : "Aksi berbasis GPS mengikuti titik target otomatis. Pilih lokasi untuk mengunci posisi simulasi."
+            : `Kecepatan jam ${speed}× tanpa kontrol fasilitator. Aksi berbasis GPS memakai titik virtual pilihanmu.`}
       </p>
-      {sandbox && (
+      {canSkipClock && (
         host ? (
-          <div class="sg-qa-clock" data-testid="seek-sandbox-controls">
-            {onSandboxControl && (
+          <div class="sg-qa-clock" data-testid={sandbox ? "seek-sandbox-controls" : "seek-sim-clock-controls"}>
+            {sandbox && onSandboxControl && (
               <div class="rb-actions">
                 <button
                   type="button"
@@ -387,7 +402,7 @@ export function SeekQaPanel({
                 </button>
               </div>
             )}
-            {room.phaseEndsAt !== null && (
+            {room.phaseEndsAt !== null ? (
               <>
                 <p>Majukan waktu untuk semua pemain di ruang ini</p>
                 <div class="rb-actions">
@@ -454,8 +469,10 @@ export function SeekQaPanel({
                   </form>
                 )}
               </>
-            )}
-            {onSandboxControl && activeTurn && (
+            ) : simulated ? (
+              <p class="sg-qa-note">Kontrol lompat waktu aktif setelah permainan dimulai.</p>
+            ) : null}
+            {sandbox && onSandboxControl && activeTurn && (
               <form
                 class="rb-actions"
                 data-testid="seek-sandbox-grant-card"
@@ -494,7 +511,11 @@ export function SeekQaPanel({
             )}
           </div>
         ) : (
-          <p class="sg-qa-note">Host mengatur kontrol Sandbox untuk ruang ini.</p>
+          <p class="sg-qa-note">
+            {sandbox
+              ? "Host mengatur kontrol Sandbox untuk ruang ini."
+              : "Host mengatur kontrol lompat waktu untuk ruang ini."}
+          </p>
         )
       )}
       {sandbox && audit.length > 0 && (

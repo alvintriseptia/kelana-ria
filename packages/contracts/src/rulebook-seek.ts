@@ -407,6 +407,7 @@ export type SeekRoomPayloadResponse = {
   qa?: true;
   draftPlaytest?: true;
   playtest?: SeekPlaytestView;
+  simulatedControls?: true;
   fieldPlaytest?: true;
   metricsVersion?: 1;
   fieldSafety?: FieldTestSafety;

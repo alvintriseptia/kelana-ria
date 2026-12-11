@@ -237,7 +237,7 @@ export function rulebookHandler(
 
   function resolveQaFix(action: Record<string, unknown>, roomCode: string, cred: string, ts: number): boolean {
     if (!isObject(action.fix) || !("qaLocationId" in action.fix)) return true;
-    if (!store.isPlaytestVirtualRoom(roomCode) || typeof action.fix.qaLocationId !== "string") {
+    if ((!store.isPlaytestVirtualRoom(roomCode) && !store.isSeekSimulatedRoom(roomCode)) || typeof action.fix.qaLocationId !== "string") {
       return false;
     }
     const fix = store.qaLocation(roomCode, cred, action.fix.qaLocationId, ts);
@@ -1683,10 +1683,12 @@ export function rulebookHandler(
       const roomCode = type === "join-room" ? normalizeRoomCode(body.roomCode) : String(body.roomCode ?? "");
       const roomTs = store.roomTime(roomCode, ts);
       if (type === "seek-sandbox-control") {
-        if (!store.isPlaytestVirtualRoom(roomCode)) {
+        const virtualRoom = store.isPlaytestVirtualRoom(roomCode);
+        const simulatedRoom = !virtualRoom && store.isSeekSimulatedRoom(roomCode);
+        if (!virtualRoom && !simulatedRoom) {
           return json(response, 403, { error: "qa-playtest-only" });
         }
-        if (!store.isPlaytestSandboxRoom(roomCode)) {
+        if (virtualRoom && !store.isPlaytestSandboxRoom(roomCode)) {
           return json(response, 403, { error: "qa-sandbox-only" });
         }
         const actionId = body.actionId;
@@ -1694,14 +1696,19 @@ export function rulebookHandler(
         if (typeof actionId !== "string" || actionId.length < 1 || actionId.length > 100 || !parsedAction) {
           return json(response, 400, { error: "invalid-request" });
         }
+        if (simulatedRoom && parsedAction.type !== "advance" && parsedAction.type !== "phase-end") {
+          return json(response, 403, { error: "qa-sandbox-only" });
+        }
         const res = store.applySeekSandboxControl(roomCode, cred, actionId, parsedAction, body.expectedDeadline, ts);
         return json(response, "error" in res ? (res.error === "qa-host-only" || res.error === "qa-sandbox-only" ? 403 : 400) : 200, res);
       }
       if (type === "seek-qa-advance" || type === "qa-advance") {
-        if (!store.isPlaytestVirtualRoom(roomCode)) {
+        const virtualRoom = store.isPlaytestVirtualRoom(roomCode);
+        const simulatedRoom = !virtualRoom && store.isSeekSimulatedRoom(roomCode);
+        if (!virtualRoom && !simulatedRoom) {
           return json(response, 403, { error: "qa-playtest-only" });
         }
-        if (!store.isPlaytestSandboxRoom(roomCode)) {
+        if (virtualRoom && !store.isPlaytestSandboxRoom(roomCode)) {
           return json(response, 403, { error: "qa-sandbox-only" });
         }
         const { step, actionId, expectedDeadline } = body;

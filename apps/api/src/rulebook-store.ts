@@ -585,6 +585,7 @@ export function rulebookStore(
     productionPayments?: ProductionOrderPolicy;
     officialPacksDir?: string;
     publishBundledClaimEditions?: boolean;
+    allowSimulatedLocation?: boolean;
     now?: () => number;
     hasAccount?: (id: string) => boolean;
     isOfficialManager?: (credential: string) => boolean;
@@ -1369,7 +1370,7 @@ export function rulebookStore(
     const seenLiveRooms = new Set<string>();
     for (const session of liveRooms.values()) {
       const { pass } = session;
-      if (pass.draftPlaytest || session.qa || !creatorPackIds.has(pass.packId)) continue;
+      if (pass.draftPlaytest || session.qa || (session.format === "hide-and-seek" && session.playtest) || !creatorPackIds.has(pass.packId)) continue;
       seenLiveRooms.add(pass.roomCode);
       const bucket = ensurePlay(pass.packId);
       bucket.roomsCreated += 1;
@@ -3891,7 +3892,14 @@ export function rulebookStore(
     return Boolean(liveRooms.get(roomCode)?.pass.draftPlaytest);
   }
 
+  function isSeekSimulatedRoom(roomCode: string): boolean {
+    if (!options.allowSimulatedLocation) return false;
+    const session = liveRooms.get(roomCode);
+    return Boolean(session && session.format === "hide-and-seek" && !session.pass.draftPlaytest && !session.pass.fieldTestId);
+  }
+
   function isQaRoom(roomCode: string): boolean {
+    if (isSeekSimulatedRoom(roomCode)) return false;
     const session = liveRooms.get(roomCode);
     return Boolean(session?.qa || (session?.format === "hide-and-seek" && session.playtest));
   }
@@ -3913,7 +3921,7 @@ export function rulebookStore(
 
   function qaLocation(roomCode: string, credential: string, locationId: string, now: number): LocationFix | undefined {
     const session = liveRooms.get(roomCode);
-    if (!session || !isPlaytestVirtualRoom(roomCode)) return undefined;
+    if (!session || (!isPlaytestVirtualRoom(roomCode) && !isSeekSimulatedRoom(roomCode))) return undefined;
     const credHash = digest(credential);
     if (session.format === "claim-the-city") {
       if (!authorizedRoomSeat(session, credHash)) return undefined;
@@ -3954,8 +3962,13 @@ export function rulebookStore(
     now: number,
   ): { ok: true } | { error: string } {
     const session = liveRooms.get(roomCode);
-    if (!session || session.format !== "hide-and-seek" || !isPlaytestVirtualRoom(roomCode)) {
+    const virtualRoom = isPlaytestVirtualRoom(roomCode);
+    const clockSkipOnly = !virtualRoom && isSeekSimulatedRoom(roomCode);
+    if (!session || session.format !== "hide-and-seek" || (!virtualRoom && !clockSkipOnly)) {
       return { error: "qa-room-required" };
+    }
+    if (clockSkipOnly && action.type !== "advance" && action.type !== "phase-end") {
+      return { error: "qa-sandbox-only" };
     }
     const playtest = ensureSeekPlaytestState(session, now);
     if (playtest.mode !== "sandbox") return { error: "qa-sandbox-only" };
@@ -4054,7 +4067,9 @@ export function rulebookStore(
     now: number,
   ) {
     const session = liveRooms.get(roomCode);
-    if (!session || !isPlaytestVirtualRoom(roomCode)) return { error: "qa-room-required" };
+    if (!session || (!isPlaytestVirtualRoom(roomCode) && !isSeekSimulatedRoom(roomCode))) {
+      return { error: "qa-room-required" };
+    }
     if (session.format === "hide-and-seek") {
       const action: SeekSandboxAction = step === "phase-end"
         ? { type: "phase-end" }
@@ -4103,7 +4118,7 @@ export function rulebookStore(
     const recap = session.format === "claim-the-city"
       ? claimMatchRecap(viewClaimEngineMatch(session.match, first.seatId, match.outcome.at),
           new Map(session.match.pack.geography.landmarks.map(landmark => [landmark.id, landmark.name])))
-      : seekMatchRecap(viewSeekEngineMatch(session.match, first.seatId, match.outcome.at), Boolean(session.qa));
+      : seekMatchRecap(viewSeekEngineMatch(session.match, first.seatId, match.outcome.at), Boolean(session.qa || session.playtest));
     if (!recap) return false;
     recaps.save(recap, match.seats.map(seat => seat.credentialHash));
     session.recapSaved = true;
@@ -4514,6 +4529,7 @@ export function rulebookStore(
       ...(session.qa ? { qa: true as const } : {}),
       ...playtest,
       ...(seekPlaytestView ? { playtest: seekPlaytestView } : {}),
+      ...(isSeekSimulatedRoom(roomCode) ? { simulatedControls: true as const } : {}),
       stateRev: session.stateRev,
       room,
       deck,
@@ -5236,6 +5252,7 @@ export function rulebookStore(
     isQaRoom,
     isPlaytestVirtualRoom,
     isPlaytestSandboxRoom,
+    isSeekSimulatedRoom,
     migrateOwner,
     createOrder,
     viewCatalogOrder,
