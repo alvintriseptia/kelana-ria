@@ -3705,7 +3705,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     const ownerLabel = isCreationView(view) && view !== "ai-create"
       ? (creationOwner() === "__official__" ? "Edisi Resmi" : creationCommunity()?.name)
       : undefined;
-    const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}${renderValidationResult()}` : "";
 
     headerSlot.innerHTML = editorShell ? `<header class="studio-heading">
       <div class="studio-titlebar">
