@@ -33,7 +33,7 @@ import { SandboxAudit, SandboxControls } from "./ClaimSandboxControls";
 import { TabletopRewards } from "./TabletopRewards";
 import { claimBoardCues, claimLobbyCues } from "./claim-feedback";
 import { ClaimResultSprite, useClaimResultFx, type ClaimLandmarkFx } from "./claim-result-fx";
-import { ClaimInviteLobby, ClaimTeamColorPicker, JoinClaimTeam, lobbyTeamColor } from "./ClaimInviteLobby";
+import { ClaimCaptainSharingNotice, ClaimInviteLobby, ClaimTeamColorPicker, JoinClaimTeam, lobbyTeamColor } from "./ClaimInviteLobby";
 import { ClaimTeamNames } from "./claim-team-names";
 import { ClaimPlayerQueue, claimQueueOutcomeLabel, type QueuePresenceCheck } from "./ClaimPlayerQueue";
 import { ClaimPostGame, ClaimStandings } from "./ClaimPostGame";
@@ -145,12 +145,23 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     return getLocation();
   }
 
-  async function shareCaptainPosition(signal: AbortSignal, stop = false) {
+  async function shareCaptainPosition(signal: AbortSignal) {
     const session = AbortSignal.any([signal, lifetime]);
-    const fix = stop ? null : await resolveFieldFix();
-    if (session.aborted) return;
+    const epoch = accountEpoch;
+    const canShare = () => {
+      const board = room.peek()?.board;
+      return !session.aborted && epoch === accountEpoch && fieldMode && !document.hidden && navigator.onLine &&
+        connection.peek() === "connected" && board?.scope === "team" && board.match.isCaptain && !board.match.ended;
+    };
+    if (!canShare()) return false;
+    const fix = await resolveFieldFix();
+    if (!canShare()) return false;
     const reply = await sendTabletop(key, "share-claim-captain-position", { fix }, session);
-    if (!reply.ok) throw new Error(tabletopError(reply.data.error));
+    if (!reply.ok) {
+      if (reply.status === 401 || reply.status === 403 || reply.status === 409) void sync();
+      throw new Error(tabletopError(reply.data.error));
+    }
+    return true;
   }
   let uncertain: {
     type: string;
@@ -694,6 +705,7 @@ function Lobby({ room, act, busy, publicMode, startPending, startError }: {
       </li>)}
     </ul>
     {team && <p>{teamName(team.teamId)} · {lobby.isCaptain ? "Kapten" : "Anggota · hanya lihat"}</p>}
+    {room.info.mode === "real-gps" && lobby.isCaptain && <ClaimCaptainSharingNotice />}
     {team && lobby.isCaptain && <ClaimTeamColorPicker color={lobbyTeamColor(team, lobby.teams.indexOf(team))} busy={busy} act={act} />}
     {lobby.roster.length > 0 && <details class="tabletop-menu">
       <summary>Susunan tim</summary>
@@ -806,7 +818,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   returnToStudio?: string;
   verifyAttempt: (id: string) => Promise<boolean>;
   refreshTeam: () => Promise<ClaimTeamChallengeView | undefined>;
-  shareCaptainPosition: (signal: AbortSignal, stop?: boolean) => Promise<void>;
+  shareCaptainPosition: (signal: AbortSignal) => Promise<boolean>;
   renewQueuePresence: QueuePresenceCheck;
   fieldError?: FieldFeedback;
   queueError?: { rightId: string; message: string };
@@ -1449,7 +1461,8 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     {challengeScreen}
     <section ref={mapView} class={playerBoard ? "claim-player-map-view" : undefined} data-map-failed={mapUnavailable || undefined}
       hidden={tab !== "map" || match.ended} aria-label="Peta dan landmark">
-      {fieldMode && canPlay && <ClaimCaptainLocation connected={connection === "connected"} share={shareCaptainPosition} />}
+      {fieldMode && canPlay && <ClaimCaptainLocation connected={connection === "connected"}
+        locationSource={simulatedLocationId} share={shareCaptainPosition} />}
       <div class={`tabletop-map-layout${point && !playerBoard ? " tabletop-map-layout--selected" : ""}`}>
         <TabletopMapView board={board} teams={room.lobby.teams} now={now} selected={selected}
           resultFx={mapFx}
@@ -1731,44 +1744,87 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
   </aside>;
 }
 
-function ClaimCaptainLocation({ connected, share }: {
+function ClaimCaptainLocation({ connected, locationSource, share }: {
   connected: boolean;
-  share: (signal: AbortSignal, stop?: boolean) => Promise<void>;
+  locationSource: string;
+  share: (signal: AbortSignal) => Promise<boolean>;
 }) {
-  const [sharing, setSharing] = useState(false);
-  const [message, setMessage] = useState("");
+  const [message, setMessage] = useState("Mencari posisi kapten…");
   useEffect(() => {
-    if (!sharing || !connected) return;
-    const controller = new AbortController();
+    if (!connected) return;
+    const lifetime = new AbortController();
+    let active: AbortController | undefined;
     let timer: number | undefined;
-    async function publish() {
-      if (!document.hidden) {
-        try {
-          await share(controller.signal);
-          if (!controller.signal.aborted) setMessage("Posisi terlihat oleh pemain di ruang ini.");
-        } catch (error) {
-          if (!controller.signal.aborted) setMessage(error instanceof Error ? error.message : "Posisi belum bisa dibagikan.");
-        }
-      }
-      if (!controller.signal.aborted) timer = window.setTimeout(publish, 6_000);
-    }
-    void publish();
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [sharing, connected, share]);
+    let denied = false;
 
-  return <div class="claim-captain-location">
-    <button type="button" class="secondary" aria-pressed={sharing} disabled={!sharing && !connected}
-      aria-description="Posisi terlihat oleh pemain di ruang ini saat dibagikan."
-      onClick={() => {
-        setSharing(!sharing);
-        setMessage(sharing ? "" : "Mencari posisi GPS…");
-        if (sharing) void share(AbortSignal.timeout(8_000), true).catch(() => {});
-      }}>Bagikan posisi kapten</button>
-    <span role="status">{sharing && (connected ? message : "Berbagi posisi dijeda saat offline.")}</span>
-  </div>;
+    function pause() {
+      active?.abort();
+      active = undefined;
+      window.clearTimeout(timer);
+    }
+
+    function showDenied() {
+      denied = true;
+      setMessage("Izin lokasi ditolak. Aktifkan izin lokasi di pengaturan browser.");
+    }
+
+    function start() {
+      if (active || lifetime.signal.aborted || document.hidden || !navigator.onLine) return;
+      active = new AbortController();
+      const { signal } = active;
+      denied = false;
+      setMessage("Mencari posisi kapten…");
+
+      async function publish() {
+        try {
+          if (await share(signal) && !signal.aborted) setMessage("Posisi kapten terlihat di peta ruang.");
+        } catch (error) {
+          if (signal.aborted) return;
+          if (error instanceof LocationError && error.code === "gps-denied") {
+            showDenied();
+            return;
+          }
+          if (error instanceof LocationError && error.code === "gps-unsupported") {
+            setMessage("Lokasi kapten tidak tersedia di browser ini.");
+            return;
+          }
+          setMessage("Posisi kapten belum tersedia. GPS akan diperiksa lagi.");
+        }
+        if (!signal.aborted) timer = window.setTimeout(publish, 6_000);
+      }
+
+      void publish();
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) pause();
+      else start();
+    }, { signal: lifetime.signal });
+    window.addEventListener("offline", pause, { signal: lifetime.signal });
+    if (locationSource === "device") {
+      void navigator.permissions?.query({ name: "geolocation" }).then(permission => {
+        if (lifetime.signal.aborted) return;
+        permission.addEventListener("change", () => {
+          if (permission.state === "denied") {
+            pause();
+            showDenied();
+          } else if (permission.state === "granted" && denied) {
+            pause();
+            start();
+          }
+        }, { signal: lifetime.signal });
+      }).catch(() => { /* Resume on foreground entry where permission events are unavailable. */ });
+    }
+    start();
+    return () => {
+      lifetime.abort();
+      pause();
+    };
+  }, [connected, locationSource, share]);
+
+  return <p class="claim-captain-location" role="status">
+    {connected ? message : "Berbagi posisi dijeda saat ruang terputus."}
+  </p>;
 }
 
 function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, unavailable, onUnavailableChange }: {

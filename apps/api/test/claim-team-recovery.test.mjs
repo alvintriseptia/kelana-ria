@@ -1444,6 +1444,46 @@ test("C05/C13/C17/C21 Second Chance clears only its team's current cooldown once
   });
 });
 
+test("C02/C03/C13/C22 live captain positions expire and honor Undercover and captain transfer", async t => {
+  const f = await fixture(t);
+  for (const actor of ["a", "b", "c"]) assert.equal((await f.ready(actor)).status, 200);
+  assert.equal((await f.begin()).status, 200);
+  const { A: [instanceId] } = seedTacticalHands(f, { A: ["undercover"] });
+  const share = (actor, fix = f.fix()) => f.send(actor, "share-claim-captain-position", { fix });
+  const positions = async actor => (await f.view(actor)).body.captainPositions;
+  const { latitude, longitude } = f.fix();
+  const expected = [{ teamId: "A", latitude, longitude }];
+  assert.equal((await share("a2")).status, 403);
+  assert.equal((await share("a")).status, 200);
+  assert.deepEqual(await positions("b2"), expected);
+
+  const activatedAt = f.time();
+  assert.equal((await f.action("a", "activate-espionage-card", {
+    actionId: "hide-position", cardType: "undercover", instanceId,
+  })).status, 200);
+  assert.equal((await share("a")).status, 200);
+  assert.deepEqual(await positions("b2"), []);
+  assert.deepEqual(await positions("a2"), expected);
+  assert.deepEqual(await positions("host"), expected);
+  assert.equal((await f.view("outsider")).status, 404);
+
+  f.at(activatedAt + 5 * minute);
+  assert.equal((await share("a")).status, 200);
+  assert.deepEqual(await positions("b2"), expected);
+  f.at(f.time() + 15 * second);
+  assert.deepEqual(await positions("b2"), []);
+  assert.equal((await share("a")).status, 200);
+  assert.equal((await f.send("host", "transfer-claim-captain", { teamId: "A", memberId: f.accounts.a2.id })).status, 200);
+  assert.deepEqual(await positions("b2"), []);
+  assert.equal((await share("a")).status, 403);
+  assert.equal((await share("a2")).status, 200);
+  assert.deepEqual(await positions("b2"), expected);
+
+  assert.equal((await f.send("host", "finish-claim-team-match")).status, 200);
+  assert.equal((await share("a2")).status, 409);
+  assert.deepEqual(await positions("b2"), []);
+});
+
 test("C13/C19/C20/C22 Undercover and Broken Signal keep team and organizer projections distinct across SSE and recovery", async t => {
   for (const speed of [1, 2, 4]) await t.test(`${speed}×`, async t => {
     const f = await tabletopFixture(t, {

@@ -529,10 +529,6 @@
 }
 
 .claim-captain-location {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
   margin-block: 0.35rem;
   padding-inline: 0.55rem;
 }

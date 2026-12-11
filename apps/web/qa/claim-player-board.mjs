@@ -514,6 +514,24 @@ async function verifyProtectedQueue({ room, origin, roomUrl, point, owner, head,
   await assertFits(tailPage);
 }
 
+async function stubCaptainGps(page, fix, state = "granted") {
+  await page.addInitScript(({ fix, state }) => {
+    const permission = Object.assign(new EventTarget(), { state });
+    const browserQuery = navigator.permissions.query.bind(navigator.permissions);
+    navigator.permissions.query = descriptor =>
+      descriptor.name === "geolocation" ? Promise.resolve(permission) : browserQuery(descriptor);
+    const gps = window.captainGps = { fix, permission, reads: 0 };
+    Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
+      configurable: true,
+      value: (accept, reject) => {
+        gps.reads++;
+        if (permission.state === "denied") reject({ code: 1 });
+        else accept({ coords: gps.fix, timestamp: gps.fix.timestamp });
+      },
+    });
+  }, { fix, state });
+}
+
 export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
   const contexts = [];
   let clock = 1_800_000_000_000;
@@ -548,30 +566,72 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
       ],
     });
     const roomUrl = origin + "/?" + new URLSearchParams({ play: "claim-field", pack: packId, version, claimRoom: publicRoom });
-    await Promise.all([captain.page.goto(roomUrl), member.page.goto(roomUrl)]);
+    const pack = JSON.parse(await readFile(new URL("../../api/packs/official/rediscover-blok-m/v1/pack.json", import.meta.url)));
+    const point = pack.geography.landmarks[0];
+    const gpsFix = { latitude: point.latitude, longitude: point.longitude, accuracy: 12, timestamp: clock };
+    const memberFix = { ...gpsFix, longitude: gpsFix.longitude + 0.001 };
+    await Promise.all([
+      stubCaptainGps(captain.page, gpsFix),
+      stubCaptainGps(member.page, memberFix),
+      stubCaptainGps(rival.page, { ...gpsFix, longitude: gpsFix.longitude - 0.001 }, "denied"),
+    ]);
+    await Promise.all([captain.page.goto(roomUrl), member.page.goto(roomUrl), rival.page.goto(roomUrl)]);
     const room = { packId, version, publicRoom };
+    await captain.page.getByText(/posisi GPS kapten otomatis terlihat/).waitFor();
+    assert.equal(await captain.page.evaluate(() => window.captainGps.reads), 0);
     const colorPicker = captain.page.getByLabel("Warna tim");
     await colorPicker.selectOption({ label: "Ungu" });
     await captain.page.waitForFunction(() => document.querySelector(".claim-team-color-field select")?.value === "#684297");
     for (const other of [rival, north]) await send(other.context, origin, { type: "set-claim-team-ready", ...room, ready: true });
     await captain.page.getByRole("button", { name: "Tim siap", exact: true }).click();
     await captain.page.getByRole("button", { name: "Mulai pertandingan", exact: true }).click();
-    const pack = JSON.parse(await readFile(new URL("../../api/packs/official/rediscover-blok-m/v1/pack.json", import.meta.url)));
-    const point = pack.geography.landmarks[0];
-    await boardVisible(captain.page);
-    const fixForSharing = { latitude: point.latitude, longitude: point.longitude, accuracy: 12, timestamp: clock };
-    await captain.page.evaluate(fix => Object.defineProperty(navigator.geolocation, "getCurrentPosition", {
-      value: accept => accept({ coords: fix, timestamp: fix.timestamp }),
-    }), fixForSharing);
-    const share = captain.page.getByRole("button", { name: "Bagikan posisi kapten" });
-    await share.click();
-    await captain.page.getByText("Posisi terlihat oleh pemain di ruang ini.").waitFor();
-    await send(rival.context, origin, { ...room, type: "share-claim-captain-position", fix: fixForSharing });
-    const map = captain.page.getByTestId("tabletop-map");
-    await map.locator('[data-map-point="captain-east"]').waitFor();
-    await map.locator('[data-map-point="captain-west"]').waitFor();
-    await share.click();
-    await map.locator('[data-map-point="captain-east"]').waitFor({ state: "detached" });
+    await Promise.all([boardVisible(captain.page), boardVisible(member.page), boardVisible(rival.page)]);
+    assert.equal(await captain.page.getByRole("button", { name: "Bagikan posisi kapten" }).count(), 0);
+    assert.equal(await member.page.evaluate(() => window.captainGps.reads), 0);
+    await rival.page.getByText("Izin lokasi ditolak. Aktifkan izin lokasi di pengaturan browser.").waitFor();
+    const captainMap = captain.page.getByTestId("tabletop-map");
+    const rivalPin = captainMap.locator('[data-map-point="captain-west"]');
+    const remotePin = rival.page.getByTestId("tabletop-map").locator('[data-map-point="captain-east"]');
+    await remotePin.waitFor();
+    assert.equal(await rivalPin.count(), 0);
+    await rival.page.evaluate(() => {
+      const { permission } = window.captainGps;
+      permission.state = "granted";
+      permission.dispatchEvent(new Event("change"));
+    });
+    await rivalPin.waitFor();
+
+    const previousPin = await remotePin.evaluate(pin => pin.style.transform);
+    await tab(captain.page, "Kartu").click();
+    await captain.page.evaluate(() => { window.captainGps.fix.longitude += 0.0006; });
+    await rival.page.waitForFunction(transform => {
+      const pin = document.querySelector('[data-map-point="captain-east"]');
+      return pin && pin.style.transform !== transform;
+    }, previousPin);
+    await tab(captain.page, "Peta").click();
+    await assertFits(captain.page);
+    await captain.page.screenshot({ path: join(results, "claim-captain-positions-390.png"), animations: "disabled" });
+
+    await captain.context.setOffline(true);
+    await captain.page.getByText("Berbagi posisi dijeda saat ruang terputus.").waitFor();
+    clock += 15_000;
+    await remotePin.waitFor({ state: "detached" });
+    await captain.page.evaluate(timestamp => { window.captainGps.fix.timestamp = timestamp; }, clock);
+    await member.page.evaluate(timestamp => { window.captainGps.fix.timestamp = timestamp; }, clock);
+    await captain.context.setOffline(false);
+    await remotePin.waitFor();
+
+    const transfer = memberId => send(captain.context, origin, { ...room, type: "transfer-claim-captain", teamId: "east", memberId });
+    const publishedPosition = async (reader = rival) =>
+      (await send(reader.context, origin, { ...room, type: "read-claim-team-match" }))
+        .captainPositions.find(position => position.teamId === "east");
+    await transfer(member.id);
+    await member.page.getByText("Posisi kapten terlihat di peta ruang.").waitFor();
+    assert.equal((await publishedPosition()).longitude, memberFix.longitude);
+    await captain.page.getByText("Anggota", { exact: true }).waitFor();
+    await transfer(captain.id);
+    await captain.page.getByText("Posisi kapten terlihat di peta ruang.").waitFor();
+    assert.notEqual((await publishedPosition(member)).longitude, memberFix.longitude);
     await verifyClaimPlayerMove(captain, member, roomUrl, "rediscover-blok-m", results);
 
     await verifyProtectedQueue({ room, origin, roomUrl, point: pack.geography.landmarks[0], owner: captain,
@@ -608,7 +668,9 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     await captain.page.getByRole("button", { name: "Akhiri Pertandingan", exact: true }).click();
     await captain.page.getByRole("dialog").getByRole("button", { name: "Akhiri pertandingan", exact: true }).click();
     await captain.page.getByRole("region", { name: "Hasil akhir" }).waitFor();
-    const { result } = (await read()).match;
+    const finished = await read();
+    assert.deepEqual(finished.captainPositions, []);
+    const { result } = finished.match;
     assert.equal(result.endedAt, clock);
     assert.deepEqual(result.winnerTeamIds, ["east"]);
     assert.deepEqual(result.standings.map(row => [row.rank, row.ownedLandmarks, row.uniqueDiscoveries]),
