@@ -34,7 +34,9 @@ export function isCurseInteractionCard(type: ClaimTeamCardInstance["cardType"]):
   return Object.hasOwn(curseCardNames, type);
 }
 
-export function CurseStatus({ curse, now, duration, name }: {
+export function CurseStatus({ curse, now, duration, name, counter, onCards }: {
+  counter?: boolean;
+  onCards?: () => void;
   curse: ClaimTeamCurseView;
   now: number;
   duration: (ms: number) => string;
@@ -56,6 +58,12 @@ export function CurseStatus({ curse, now, duration, name }: {
         </span>}
       </div>
       {active && <p>{curseCardNames[active.cardType]} · {restriction} · <span aria-live="off">{duration(active.expiresAt - now)}</span> tersisa.</p>}
+      {active && <details class="city-curse" key={active.expiresAt} data-effect={active.cardType}>
+        <summary>Hadapi {curseCardNames[active.cardType]}</summary>
+        <p>{counter ? "Tim punya Counter. Kapten dapat memainkannya di Kartu."
+          : "Belum ada Counter di tangan tim. Pantau waktu efek dan hadiah berikutnya."}</p>
+        {onCards && <button class="secondary" type="button" onClick={onCards}>Buka Kartu</button>}
+      </details>}
       {safe && <p>Safe Passage · Terlindung dari Curse · <span aria-live="off">{duration(safe - now)}</span> tersisa.</p>}
     </section>}
   </div>;

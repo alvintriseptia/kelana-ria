@@ -44,6 +44,10 @@ export function claimBoardCues(before: TabletopMatch, next: TabletopMatch) {
 }
 
 function addTeamCues(cues: Set<GameCue>, before: ClaimTeamChallengeView, next: ClaimTeamChallengeView) {
+  if (next.highFives?.some(item => !before.highFives?.some(old =>
+    old.landmarkId === item.landmarkId && old.count === item.count))) cues.add("confirm");
+  if (next.chants?.some(item => !before.chants?.some(old =>
+    old.landmarkId === item.landmarkId && old.notes.length === item.notes.length))) cues.add("notice");
   if (next.attempt && next.attempt.id !== before.attempt?.id) cues.add("confirm");
   if (next.discoveries.length > before.discoveries.length) cues.add("confirm");
   if (next.lastAttemptCancellation?.attemptId && next.lastAttemptCancellation.attemptId !== before.lastAttemptCancellation?.attemptId) {

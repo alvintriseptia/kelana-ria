@@ -24,7 +24,8 @@ import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
 import { DirectionsLink } from "../ui/LocationWidgets";
 import { mountPreact } from "../ui/mount";
 import { RollingClock, RollingNumber } from "../ui/RollingNumber";
-import landmarkArt from "../assets/map-tokens/landmark.svg";
+import { cityArt, cityScene, cityToken } from "./city-art";
+import { CityChant, HighFive, type SendChant } from "./CityChant";
 import "../ui/game-frames.css";
 import { copyTabletopText, sendTabletop, submitClaimPlaytestAnswer, tabletopError, teamName, type TabletopMatch } from "./tabletop-api";
 import { CurseStatus } from "./TabletopCurseCards";
@@ -43,6 +44,7 @@ import {
 } from "./ClaimChallengeScreen";
 import "./claim-tabletop.css";
 import "./claim-player-board.css";
+import "./city-play.css";
 
 type Room = {
   lobby: ClaimTeamLobbyView;
@@ -441,6 +443,21 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
     return Boolean(team?.isCaptain && team.attempt?.id === id && team.attempt.deadline > team.now);
   }
 
+  const sendChant: SendChant = async (landmarkId, part, notes) => {
+    const epoch = accountEpoch;
+    try {
+      const reply = part === "high-five"
+        ? await sendTabletop(key, "claim-high-five", { landmarkId }, lifetime)
+        : await sendTabletop(key, "add-claim-chant", { landmarkId, part, notes }, lifetime);
+      return reply.ok;
+    } catch {
+      return false;
+    } finally {
+      await syncFlight;
+      if (!lifetime.aborted && epoch === accountEpoch) await sync();
+    }
+  };
+
   async function loadPostGameHistory() {
     const epoch = accountEpoch;
     try {
@@ -607,7 +624,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       {current && <ClaimTeamNames.Provider value={id => teamNames.get(id) ?? teamName(id)}>
         {current.board
           ? <Board key={accountEpoch} room={current} board={current.board} act={act} playerLayout={playerLayout} modeLabel={modeLabel}
-            title={lobbyTitle} packId={packId} loadPostGameHistory={loadPostGameHistory}
+            title={lobbyTitle} packId={packId} sendChant={sendChant} loadPostGameHistory={loadPostGameHistory}
             loadPostGamePhotos={loadPostGamePhotos} photoHref={postGamePhotoHref} refresh={sync}
             returnToStudio={modeLabel && isOrganizer ? studioHref : undefined} onExit={onExit}
             verifyAttempt={verifyAttempt} refreshTeam={refreshTeam} renewQueuePresence={renewQueuePresence}
@@ -802,13 +819,14 @@ function challengeActivityLabel(activities: ClaimTeamChallengeView["activeChalle
 }
 
 function Board({ room, board, act, connection, busy, cardBusy, events, audit, playerLayout, modeLabel, verifyAttempt, refreshTeam, shareCaptainPosition,
-  title, packId, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit, returnToStudio,
+  title, packId, sendChant, loadPostGameHistory, loadPostGamePhotos, photoHref, refresh, onExit, returnToStudio,
   renewQueuePresence, fieldError, queueError, cardError, recoveryNotice, retryConnection,
   simulatedLocationAllowed, simulatedLocationId, onSimulatedLocationChange }: {
   room: Room; board: TabletopMatch; act: Act; busy: boolean; cardBusy: boolean; events: ClaimTeamHistoryEvent[] | null;
   audit: ClaimSandboxAuditEntry[] | null; playerLayout: boolean; modeLabel?: string;
   title: string;
   packId: string;
+  sendChant: SendChant;
   loadPostGameHistory: () => Promise<boolean>;
   loadPostGamePhotos: () => Promise<ClaimTeamPhotoSummary[] | undefined>;
   photoHref: (photo: ClaimTeamPhotoSummary) => string;
@@ -848,7 +866,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   const selected = selection?.id;
   const openLandmark = tab === "map" && selection?.focusPlace ? selected : undefined;
   const resultFx = useClaimResultFx({
-    team, enabled: playerBoard && firstClaim, restored: room.restored || connection !== "connected",
+    team, enabled: playerBoard, restored: room.restored || connection !== "connected",
     selected, travel: movement?.travel?.landmarkId, mapVisible: tab === "map", openLandmark,
   });
   const mapFx = tab === "map" && !openLandmark && resultFx.landmark?.surface === "map" ? resultFx.landmark : undefined;
@@ -934,6 +952,8 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   const fxSeq = useRef(0);
   const cleanseWaveRef = useRef<HTMLDivElement>(null);
   const prevRewards = useRef<number | undefined>(undefined);
+  const name = (id: string) => match.landmarks.find(landmark => landmark.id === id)?.name ?? id;
+  const previousChants = useRef(team?.chants);
   const prevLockStatus = useRef(team?.permanentLockToken.status);
   const prevCurseKey = useRef<string | undefined>(team?.curse.active ? `${team.curse.active.cardType}:${team.curse.active.expiresAt}` : undefined);
   const prevOutcomeId = useRef<string | undefined>(team?.lastClaimRightOutcome?.rightId);
@@ -970,6 +990,16 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     const timer = setTimeout(() => setProgress(""), 3500);
     return () => clearTimeout(timer);
   }, [progress]);
+
+  useEffect(() => {
+    const prior = previousChants.current;
+    previousChants.current = team?.chants;
+    if (!team || !playerBoard || room.restored || team.attempt || team.claimRight || selection?.focusPlace) return;
+    const changed = team.chants?.find(item => !prior?.some(old =>
+      item.landmarkId === old.landmarkId && item.notes.length === old.notes.length));
+    if (changed?.canAnswer) showSingleBanner("Sahut Kota", "Balas seruan rekanmu di Skor", "♪", "role");
+    else if (changed?.notes.length === 6) showSingleBanner("Seruan tim lengkap!", name(changed.landmarkId), "♪", "claim");
+  }, [team?.chants]);
 
   // Synchronized single-message FX for Permanent Lock, Queue Handover, Curses, Counter Cleanse & Intel
   useEffect(() => {
@@ -1051,7 +1081,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
   const queue = team?.claimRight?.status === "queued" && team.claimRight.landmarkId === selected ? team.claimRight : null;
   const outcome = playerQueue && team?.lastClaimRightOutcome?.landmarkId === selected ? team?.lastClaimRightOutcome : undefined;
   const discovery = team?.discoveries.find(item => item.landmarkId === selected);
-  const name = (id: string) => match.landmarks.find(landmark => landmark.id === id)?.name ?? id;
+  const chant = team?.chants?.find(item => item.landmarkId === selected);
   const action = (type: string, fields: Record<string, unknown> = {}) => act("claim-team-match-action", {
     action: { type, ...(type === "abandon" ? {} : { actionId: fields.actionId ?? crypto.randomUUID() }), ...fields },
   });
@@ -1140,6 +1170,9 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
     </>;
     return <ClaimPostGame title={title} packId={packId} result={match.result} firstClaim={firstClaim} modeLabel={modeLabel}
       teamId={team?.teamId} teamName={teamName} history={history} loadHistory={loadPostGameHistory}
+      map={board.map} events={events} team={team}
+      colors={new Map(room.lobby.teams.map((row, i) => [row.teamId, lobbyTeamColor(row, i)]))}
+      editionVersion={playerLayout && !modeLabel ? room.lobby.version : undefined}
       refresh={refresh} connection={connection === "offline" ? "Sambungan terputus. Coba perbarui hasil." : undefined}
       onArena={onExit} studioHref={returnToStudio} loadPhotos={fieldMode ? loadPostGamePhotos : undefined} photoHref={photoHref}
       placeName={name} queueEnded={team?.lastClaimRightOutcome?.reason === "game-ended"} />;
@@ -1329,6 +1362,10 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
           requestAnimationFrame(() => cardsTab.current?.focus());
         } : undefined}>
         <p>{ownership}</p>
+        {discovery && team && <HighFive key={point.id} team={team} landmarkId={point.id}
+          send={sendChant} disabled={connection !== "connected"} />}
+        {discovery && <CityChant key={JSON.stringify([point.id, chant?.notes.length])} chant={chant}
+          landmarkId={point.id} send={sendChant} disabled={connection !== "connected"} />}
         {discovery?.learningExplanation && <p>{discovery.learningExplanation}</p>}
         {directions}
         {placeError && <p class="claim-challenge-alert" role="alert">{placeError}</p>}
@@ -1337,7 +1374,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       </ClaimChallengeResult>
       : <ClaimChallengeBrief subtitle={placeInfo?.district ? `Kecamatan ${placeInfo.district}` : undefined}
         effect={detailFx && <ClaimResultSprite kind={detailFx} />}
-        art={landmarkArt} mapArt={teamPoint?.imageUrl} ownership={ownership} owned={point.ownership.status !== "unclaimed"}
+        art={cityArt(point.name)} mapArt={teamPoint?.imageUrl ?? cityScene(packId, point.id)} ownership={ownership} owned={point.ownership.status !== "unclaimed"}
         ownershipState={(cooldown ? "cooldown"
           : playerBoard && firstClaim && point.ownership.status === "claimed" ? "locked"
           : point.ownership.status) as ChallengeOwnershipState}
@@ -1434,7 +1471,12 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       </select>
       {!challengeOpen && fieldError?.type === "select-location" && <span class="tabletop-error" role="alert">{fieldError.message}</span>}
     </label>}
-    {team && !match.ended && <Activity team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
+    {team && !match.ended && <Activity
+      onCards={playerBoard && tab !== "cards" ? () => {
+        showTab("cards");
+        requestAnimationFrame(() => cardsTab.current?.focus());
+      } : undefined}
+      team={team} travel={travel} name={name} now={now} currentLandmarkId={movement?.atLandmarkId}
       fieldMode={fieldMode} publicMode={playerBoard} attemptOpen={challengeOpen && Boolean(attempt)}
       playerQueue={playerQueue}
       discoveryOpen={playerBoard && challengeOpen && Boolean(discovery)}
@@ -1513,6 +1555,14 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       </ul>}
       <p>{match.ownershipPolicy === "first-claim" ? "Satu poin per landmark. Jika jumlah poin sama, peringkat dibagi."
         : "Penemuan memecah seri kepemilikan. Jika keduanya sama, peringkat dibagi."}</p>
+      {team?.highFives?.filter(item => !item.sent).map(item =>
+        <button key={"five-" + item.landmarkId} class="secondary" type="button" onClick={() => openPlace(item.landmarkId)}>
+          Balas tos · {name(item.landmarkId)}
+        </button>)}
+      {team?.chants?.filter(item => item.canAnswer).map(item =>
+        <button key={item.landmarkId} class="secondary" type="button" onClick={() => openPlace(item.landmarkId)}>
+          Balas seruan · {name(item.landmarkId)}
+        </button>)}
       {!match.ended && <CaptainTransfer lobby={room.lobby} act={act} busy={busy} />}
       {audit && <SandboxAudit audit={audit} deadline={match.deadline} name={name} />}
       {match.ended && (events
@@ -1634,8 +1684,9 @@ function challengeFailure(reason: string | undefined, fieldMode: boolean) {
     : reason === "departed" ? "Tim keluar dari radius landmark" : "Percobaan dihentikan";
 }
 
-function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publicMode, playerQueue, attemptOpen, discoveryOpen, busy, progress, onOpen, onCancel, onRight }: {
+function Activity({ team, onCards, travel, name, now, currentLandmarkId, fieldMode, publicMode, playerQueue, attemptOpen, discoveryOpen, busy, progress, onOpen, onCancel, onRight }: {
   team: ClaimTeamChallengeView;
+  onCards?: () => void;
   travel: NonNullable<TabletopMatch["movement"]>["travel"] | undefined;
   name: (id: string) => string;
   now: number;
@@ -1740,7 +1791,7 @@ function Activity({ team, travel, name, now, currentLandmarkId, fieldMode, publi
     {team.stakeoutSignal && <p role="status">
       Stakeout · Aktivitas {teamName(team.stakeoutSignal.teamId)} terlihat di {name(team.stakeoutSignal.landmarkId)}.
     </p>}
-    <CurseStatus curse={team.curse} now={now} duration={duration} name={name} />
+    <CurseStatus onCards={onCards} counter={team.hand.some(card => card.cardType === "counter")} curse={team.curse} now={now} duration={duration} name={name} />
   </aside>;
 }
 
@@ -1864,7 +1915,7 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
         ...indicators,
       ].join(" · ");
       return {
-        ...point, x: 0, y: 0, markerKind: "landmark", selectable: true,
+        ...point, x: 0, y: 0, markerKind: "landmark", landmarkArt: cityToken(point.name), selectable: true,
         label,
         markerText: ownership && ownership.status !== "unclaimed" ? [point.name, ...indicators].join(" · ") : undefined,
         colors: teamColor ? { foreground: teamColor, background: "#fffdf5" } : undefined,

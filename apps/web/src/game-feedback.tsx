@@ -3,6 +3,9 @@ import { createContext } from "preact";
 
 // Original synthesized cues, adapted from the Kelana Ria D12 audio sampler.
 const tones = {
+  low: [[392, 392, 0.26]],
+  mid: [[493.88, 493.88, 0.26]],
+  high: [[587.33, 587.33, 0.26]],
   press: [[290, 150, 0.052]],
   draw: [[180, 390, 0.135]],
   reveal: [[270, 560, 0.105], [580, 680, 0.08]],

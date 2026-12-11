@@ -1,9 +1,15 @@
 import type { ComponentChildren } from "preact";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { animate } from "motion";
-import type { ClaimTeamMatchResult, ClaimTeamPhotoSummary, ClaimTeamStanding } from "@kelana-ria/contracts";
+import type { ClaimTabletopMap, ClaimTeamHistoryEvent, ClaimTeamChallengeView, ClaimTeamMatchResult, ClaimTeamPhotoSummary, ClaimTeamStanding } from "@kelana-ria/contracts";
 import { motionAllowed, motionPresets } from "../game-motion";
 import { PlayerResults, ResultOutcome, type ResultTab } from "../player-results";
+
+import { CityRematch } from "./CityRematch";
+import { CityReplay } from "./CityReplay";
+import { CityPassport } from "./CityPassport";
+import { CitySouvenir } from "./CitySouvenir";
+import "./city-results.css";
 
 const list = new Intl.ListFormat("id", { type: "conjunction" });
 const finishedAt = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Jakarta", timeZoneName: "short" });
@@ -83,7 +89,12 @@ function explainResult(result: ClaimTeamMatchResult, firstClaim: boolean, teamNa
 }
 
 export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamName, history, loadHistory, refresh,
-  connection, onArena, studioHref, loadPhotos, photoHref, placeName, queueEnded, modeLabel }: {
+  connection, onArena, studioHref, loadPhotos, photoHref, placeName, queueEnded, modeLabel, map, colors, events, team, editionVersion }: {
+  map: ClaimTabletopMap;
+  colors: Map<string, string>;
+  events: ClaimTeamHistoryEvent[] | null;
+  team: ClaimTeamChallengeView | null;
+  editionVersion?: number;
   title: string;
   packId: string;
   result: ClaimTeamMatchResult | null;
@@ -106,6 +117,10 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
   const [historyState, setHistoryState] = useState<"idle" | "loading" | "error">("idle");
   const resultHeading = useRef<HTMLHeadingElement>(null);
   const historyHeading = useRef<HTMLHeadingElement>(null);
+  const replayHeading = useRef<HTMLHeadingElement>(null);
+  const passportHeading = useRef<HTMLHeadingElement>(null);
+  const headings = { result: resultHeading, history: historyHeading, replay: replayHeading, passport: passportHeading };
+  const own = result?.standings.find(row => row.teamId === teamId);
   const decision = result && explainResult(result, firstClaim, teamName);
   const exit = studioHref ? <a class="secondary" href={studioHref}>Kembali ke Studio</a>
     : <button type="button" class="secondary" onClick={onArena}>Kembali ke Arena</button>;
@@ -118,24 +133,40 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
     setHistoryState(await loadHistory() ? "idle" : "error");
   }
 
-  return <PlayerResults format="claim-the-city" title={title} packId={packId} tab={tab}
-    headingRef={tab === "history" ? historyHeading : resultHeading} onTab={next => {
+  const historyNotice = historyState === "loading" ? <p role="status">Memuat riwayat…</p>
+    : historyState === "error" && <>
+      <p role="alert">Riwayat belum dimuat. Hasil akhir tetap tersedia di Hasil.</p>
+      <div class="player-result-actions"><button type="button" class="secondary" onClick={() => void requestHistory()}>Coba muat ulang</button></div>
+    </>;
+
+  return <PlayerResults passport={Boolean(team)} format="claim-the-city" title={title} packId={packId} tab={tab}
+    headingRef={headings[tab]} onTab={next => {
       setTab(next);
-      if (next === "history" && history === null && historyState === "idle") void requestHistory();
+      if ((next === "history" || next === "replay") && history === null && historyState === "idle") void requestHistory();
     }}>
     <section hidden={tab !== "result"} aria-label="Hasil akhir">
       {result && decision ? <>
-        <ResultOutcome headingRef={resultHeading} label={modeLabel ? `Hasil akhir · ${modeLabel}` : "Hasil akhir · Waktu habis"}
+        <ResultOutcome headingRef={resultHeading} label={modeLabel ? `Hasil akhir · ${modeLabel}` : "Hasil akhir · Ronde selesai"}
           title={decision.title} description={decision.reason}>
           {decision.score && <strong>{decision.score}</strong>}
           <time dateTime={new Date(result.endedAt).toISOString()}>Selesai {finishedAt.format(result.endedAt)}</time>
         </ResultOutcome>
+        <div class="city-finish" aria-label="Bendera pemenang">
+          {result.winnerTeamIds.map(id => <span key={id} style={{ background: colors.get(id) }}>
+            <b aria-hidden="true">★</b> {teamName(id)}</span>)}
+        </div>
         <div class="player-result-panel">
           <h3>Klasemen akhir</h3>
           <ClaimStandings standings={result.standings} firstClaim={firstClaim} teamId={teamId} teamName={teamName}
             winners={result.winnerTeamIds} final />
           {queueEnded && <p>Antrean ditutup saat ronde berakhir. Penemuan dan hak hadiah tetap tercatat.</p>}
-          <div class="player-result-actions">{exit}</div>
+          {own && editionVersion && <CitySouvenir row={own} color={colors.get(own.teamId) ?? "#104a40"}
+            firstClaim={firstClaim} shared={result.winnerTeamIds.length > 1} />}
+          {editionVersion && <CityRematch packId={packId} version={editionVersion} />}
+          <div class="player-result-actions">
+            {editionVersion && <a class="secondary player-result-link" href="/?recaps=1">Koleksi paspor</a>}
+            {exit}
+          </div>
         </div>
       </> : <div class="player-result-panel" aria-busy={!connection}>
         <h2 ref={resultHeading} tabIndex={-1}>{connection ? "Hasil belum dimuat" : "Memuat hasil akhir…"}</h2>
@@ -146,20 +177,47 @@ export function ClaimPostGame({ title, packId, result, firstClaim, teamId, teamN
         </div>
       </div>}
     </section>
+    {tab === "replay" && <section class="player-result-panel city-replay" aria-label="Replay privat">
+      <h2 ref={replayHeading} tabIndex={-1}>Replay pertandingan</h2>
+      {historyNotice}
+      {events && result && <CityReplay map={map} events={events} result={result} colors={colors}
+        teamName={teamName} firstClaim={firstClaim} />}
+    </section>}
+    {tab === "passport" && team && <section class="player-result-panel" aria-label="Paspor tim">
+      <h2 ref={passportHeading} tabIndex={-1}>Paspor kota</h2>
+      <CityPassport packId={packId} team={team} name={placeName} />
+      {loadPhotos && <p>Foto privat yang masih tersedia bisa dibuka di Riwayat.</p>}
+    </section>}
     <section hidden={tab !== "history"} class="player-result-panel" aria-label="Riwayat privat">
       <h2 ref={historyHeading} tabIndex={-1}>Riwayat pertandingan</h2>
       <p>Privat · Waktu dihitung sejak pertandingan dimulai.</p>
-      <p role="status" class={historyState === "loading" ? "" : "sr-only"}>
-        {historyState === "loading" && "Memuat riwayat…"}
-      </p>
-      {historyState === "error" && <>
-        <p role="alert">Riwayat belum dimuat. Hasil akhir tetap tersedia di Hasil.</p>
-        <div class="player-result-actions"><button type="button" class="secondary" onClick={() => void requestHistory()}>Coba muat ulang</button></div>
-      </>}
+      {tab === "history" && historyNotice}
       {history}
-      {history !== null && loadPhotos && <ClaimPhotoArchive load={loadPhotos} photoHref={photoHref} placeName={placeName} />}
+      {tab === "history" && history !== null && loadPhotos && <ClaimPhotoArchive load={loadPhotos} photoHref={photoHref} placeName={placeName} />}
     </section>
   </PlayerResults>;
+}
+
+function PrivatePhoto({ href, alt, expiresAt }: { href: string; alt: string; expiresAt: number }) {
+  const [visible, setVisible] = useState(false);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    if (!visible) return;
+    const close = () => setVisible(false);
+    const timeout = setTimeout(close, Math.min(86_400_000, Math.max(0, expiresAt - Date.now())));
+    document.addEventListener("visibilitychange", close);
+    return () => {
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", close);
+    };
+  }, [visible, expiresAt]);
+  return <>
+    <button type="button" class="secondary" aria-expanded={visible} onClick={() => setVisible(!visible)}>
+      {visible ? "Tutup pratinjau" : "Pratinjau foto"}
+    </button>
+    {visible && (missing ? <p role="status">Foto tidak tersedia. Perbarui daftar foto.</p>
+      : <img class="city-print" src={href} alt={alt} referrerPolicy="no-referrer" onError={() => setMissing(true)} />)}
+  </>;
 }
 
 function ClaimPhotoArchive({ load, photoHref, placeName }: {
@@ -185,6 +243,7 @@ function ClaimPhotoArchive({ load, photoHref, placeName }: {
       {photos.map(photo => <li key={`${photo.attemptId}/${photo.photoIndex}`}>
         <strong>{placeName(photo.landmarkId)}</strong>
         <p>Hingga <time dateTime={new Date(photo.expiresAt).toISOString()}>{expiresAt.format(photo.expiresAt)}</time></p>
+        <PrivatePhoto href={photoHref(photo)} alt={placeName(photo.landmarkId)} expiresAt={photo.expiresAt} />
         <a class="secondary player-result-link" href={photoHref(photo)} target="_blank" rel="noopener"
           aria-label={`Buka foto ${photo.photoIndex + 1} · ${placeName(photo.landmarkId)} (tab baru)`}>Buka foto</a>
       </li>)}

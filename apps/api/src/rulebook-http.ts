@@ -1449,7 +1449,7 @@ export function rulebookHandler(
           type === "set-claim-team-ready" || type === "set-claim-team-color" || type === "set-claim-sandbox-speed" ||
           type === "transfer-claim-captain" || type === "close-claim-team-lobby" ||
           type === "start-claim-team-match" || type === "finish-claim-team-match" || type === "read-claim-team-match" ||
-          type === "claim-team-match-action" || type === "share-claim-captain-position" ||
+          type === "claim-team-match-action" || type === "share-claim-captain-position" || type === "add-claim-chant" || type === "claim-high-five" ||
           type === "claim-sandbox-control" || type === "read-claim-team-history" ||
           type === "read-claim-playtest-report" || type === "list-claim-team-photos" || type === "delete-claim-team-photos" ||
           type === "read-claim-invite" || type === "join-claim-invite" || type === "save-claim-invite-team" ||

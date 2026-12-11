@@ -255,6 +255,33 @@ export async function verifyClaimPlayerMove(captain, teammate, roomUrl, edition,
   await detail.scrollIntoViewIfNeeded();
   await page.screenshot({ path: join(results, `claim-player-${edition}-confirmed.png`), animations: "disabled" });
 
+  if (!firstClaim) {
+    const compose = async (screen, notes, label) => {
+      const panel = screen.getByRole("region", { name: "Sahut Kota" });
+      for (const note of notes) await panel.getByRole("button", { name: note, exact: true }).click();
+      await panel.getByRole("button", { name: label }).click();
+    };
+    await detail.getByRole("button", { name: "Tos tim" }).click();
+    await detail.getByText("1/2 tos").waitFor();
+    await compose(page, ["Do", "Mi", "Sol"], "Kirim seruan");
+    await page.getByText("Menunggu balasan rekan satu tim.", { exact: true }).waitFor();
+    const selfReply = await captain.context.request.post(url.origin + "/api/rulebooks", { data: {
+      ...room, type: "add-claim-chant", landmarkId: point.id, part: "answer", notes: [1, 1, 1],
+    } });
+    assert.equal(selfReply.status(), 409);
+    await tab(member, "Skor").click();
+    await member.getByRole("button", { name: /Balas seruan/ }).click();
+    await member.getByRole("button", { name: "Balas tos", exact: true }).click();
+    await page.getByText(/Tim kompak/).waitFor();
+    await compose(member, ["Sol", "Mi", "Do"], "Kirim balasan");
+    await page.getByText("Seruan tim lengkap!", { exact: true }).waitFor();
+    await member.getByText(/Seruan tim lengkap!/).waitFor();
+    await page.screenshot({ path: join(results, "claim-sahut-kota-390.png"), animations: "disabled" });
+    await member.getByRole("button", { name: "Kembali ke peta" }).click();
+    const after = (await readMatch()).match;
+    assert.deepEqual(after.chants, [{ landmarkId: point.id, notes: [0,1,2,2,1,0], canAnswer: false }]);
+    assert.deepEqual(after.standings, confirmed.standings);
+  }
   await detail.getByRole("button", { name: "Lihat hadiah tim" }).press("Enter");
   await tab(member, /Kartu.*1/).press("Enter");
   const offer = page.getByRole("region", { name: `Hadiah ${point.name}` });
@@ -636,6 +663,8 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
 
     await verifyProtectedQueue({ room, origin, roomUrl, point: pack.geography.landmarks[0], owner: captain,
       head: rival, teammate: rivalMember, tail: north, clock: () => clock, advance: next => { clock = next; }, results });
+    const rivalView = await send(rival.context, origin, { ...room, type: "read-claim-team-match" });
+    assert.equal(rivalView.match.chants, undefined);
     const next = pack.geography.landmarks.slice(1).find(point =>
       point.challenge?.steps.every(step => step.primitive === "observation_mcq"));
     const fixForWrong = { latitude: next.latitude, longitude: next.longitude, accuracy: 12, timestamp: clock };
@@ -676,6 +705,7 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     assert.deepEqual(result.standings.map(row => [row.rank, row.ownedLandmarks, row.uniqueDiscoveries]),
       [[1, 1, 2], [2, 1, 1], [3, 0, 1]]);
     await rival.page.goto(origin + "/?recaps=1");
+    await rival.page.getByRole("region", { name: "Koleksi paspor" }).getByText(/1\/16 cap unik/).waitFor();
     await rival.page.locator(`.recap-history a[href*="${publicRoom}"]`).click();
     await rival.page.getByRole("heading", { name: "Tim Timur menang", exact: true }).waitFor();
     await rival.page.getByText("2–1 penemuan", { exact: true }).waitFor();
@@ -683,6 +713,52 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     assert.equal(await rival.page.getByRole("table", { name: "Klasemen tim" }).locator("[data-winner]").count(), 1);
     await assertFits(rival.page);
     await rival.page.screenshot({ path: join(results, "claim-blok-m-result-320.png"), fullPage: true });
+    const recap = captain.page;
+    const openResult = name => recap.getByRole("button", { name, exact: true }).click();
+    await openResult("Replay");
+    const replay = recap.getByRole("region", { name: "Replay privat" });
+    const slider = replay.getByRole("slider");
+    await slider.waitFor();
+    await slider.press("End");
+    await replay.getByLabel("Riwayat landmark").selectOption(point.id);
+    const takeover = replay.getByRole("button", { name: /merebut.*dari Tim Timur/ });
+    await takeover.click();
+    await replay.getByText("Perebut wilayah", { exact: true }).waitFor();
+    await assertFits(recap);
+    const viewport = recap.viewportSize();
+    await recap.setViewportSize({ width: viewport.width, height: 1350 });
+    await replay.screenshot({ path: join(results, "claim-replay-390.png"), animations: "disabled" });
+    await recap.setViewportSize(viewport);
+    await openResult("Paspor");
+    const passport = recap.getByRole("region", { name: "Paspor tim" });
+    await passport.getByRole("button", { name: /Taman Literasi/ }).click();
+    await passport.getByText("Penemuan tercatat", { exact: true }).waitFor();
+    await passport.getByRole("button", { name: "Putar nada" }).click();
+    await passport.getByText("Seruan tim lengkap!", { exact: true }).waitFor();
+    await assertFits(recap);
+    await recap.setViewportSize({ width: viewport.width, height: 1350 });
+    await passport.screenshot({ path: join(results, "claim-passport-390.png"), animations: "disabled" });
+    await recap.setViewportSize(viewport);
+    await openResult("Hasil");
+    const download = recap.waitForEvent("download");
+    await openResult("Unduh poster");
+    const poster = await download;
+    assert.equal(poster.suggestedFilename(), "claim-the-city.png");
+    await poster.saveAs(join(results, "claim-poster.png"));
+    if (await recap.getByRole("button", { name: "Unduh video" }).count()) {
+      const video = recap.waitForEvent("download");
+      await openResult("Unduh video");
+      const clip = await video;
+      assert.match(clip.suggestedFilename(), /^claim-the-city\.(webm|mp4)$/);
+      await clip.saveAs(join(results, clip.suggestedFilename()));
+    }
+    await recap.getByText("Tanding ulang", { exact: true }).click();
+    await openResult("Buat lobi baru");
+    await recap.waitForURL(url => url.searchParams.get("invite") === "1" && url.searchParams.get("claimRoom") !== publicRoom);
+    const afterEnd = await captain.context.request.post(origin + "/api/rulebooks", { data: {
+      ...room, type: "add-claim-chant", landmarkId: next.id, part: "call", notes: [1, 2, 1],
+    } });
+    assert.equal(afterEnd.status(), 409);
   } finally {
     await Promise.all(contexts.map(context => context.close()));
     await new Promise(resolve => server.close(resolve));

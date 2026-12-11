@@ -1,0 +1,109 @@
+.player-results[data-result-format="claim-the-city"] {
+  --result-accent: #103e39;
+  --result-tint: #e5efe3;
+  --result-highlight: #e1f39a;
+  --result-gold: #efc16c;
+}
+.player-results[data-result-format="claim-the-city"] .player-result-tabs {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0,1fr);
+  gap: .2rem;
+  padding-inline: .35rem;
+  z-index: 2;
+}
+.player-results[data-result-format="claim-the-city"] .player-result-tabs button {
+  padding-inline: .1rem;
+  font-size: clamp(.75rem,3.5vw,.95rem);
+  min-width: 0;
+}
+.player-results[data-result-format="claim-the-city"] .player-result-outcome {
+  color: #fffbee;
+  background: #103e39;
+  border: none;
+}
+.player-results[data-result-format="claim-the-city"] .player-result-facts time { color: #f7f1e6; }
+.player-results[data-result-format="claim-the-city"] .player-result-facts strong { color: #192b35; }
+.player-results[data-result-format="claim-the-city"] .player-result-outcome h2 { color: #d9f181; }
+.city-finish {
+  display: flex;
+  align-items: start;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  min-height: 7.5rem;
+  padding: .4rem .6rem 2.5rem;
+  background: linear-gradient(#103e39,transparent 65%), url("../urban-journey/art/closing-merdeka.webp") center 55% / cover;
+  border-bottom: 4px solid #efc16c;
+}
+.city-finish span {
+  color: white;
+  font: italic 800 1.35rem/1.1 "Barlow Condensed",sans-serif;
+  padding: .4rem .85rem .8rem;
+  border-top: 3px solid #efc16c;
+  clip-path: polygon(0 0,100% 0,100% 100%,50% calc(100% - .38rem),0 100%);
+}
+.city-finish b { color: #fff3a6; }
+@media (prefers-reduced-motion: no-preference) {
+  .city-finish span { animation: city-raise .65s cubic-bezier(.2,.85,.3,1.3); }
+  @keyframes city-raise { from { transform: translateY(38px) scale(.86); opacity: 0; } }
+}
+.city-replay > *, .city-replay select, .city-transport > *, .city-stamps button, .city-memory {
+  min-width: 0;
+  max-width: 100%;
+}
+.city-replay select, .city-replay input { width: 100%; min-height: 44px; accent-color: #104a40; }
+.city-replay > p, .city-souvenir p { font-size: .85rem; color: #35485b; }
+.city-board {
+  background-color: #103e39;
+  background-image: radial-gradient(#337065 1px,transparent 1px);
+  background-size: 12px 12px;
+  border-radius: 1rem .25rem;
+  overflow: hidden;
+  color: #fffdf8;
+}
+.city-board svg { display: block; width: 100%; max-height: 38dvh; }
+.city-board g { cursor: pointer; }
+.city-callout { padding: .65rem; background: #102d33; font-weight: 700; min-height: 4.5rem; }
+.city-callout b { color: #d9f181; margin-right: .4rem; font-variant-numeric: tabular-nums; }
+.city-legend { display: flex; flex-wrap: wrap; gap: .25rem .75rem; font-size: .8rem; }
+.city-legend b { display: inline-grid; place-content: center; width: 1.4rem; height: 1.4rem; border-radius: 50%; color: white; }
+.city-transport { display: grid; grid-template-columns: 48px 1fr 48px; gap: .45rem; }
+.city-transport .secondary { font-size: 1.4rem; padding: .15rem; }
+.city-transport .primary { background: #104a40; color: white; padding: .3rem; }
+.city-stops, .city-awards, .city-memory, .city-souvenir { display: grid; gap: .55rem; }
+.city-stops button { text-align: left; }
+.city-awards > div, .city-memory, .city-souvenir {
+  background: #fffdf8;
+  border: 1px solid #b3bfb8;
+  border-radius: .5rem;
+  padding: .75rem;
+}
+.city-awards > div { border-left: 6px solid #efc16c; }
+.city-awards span { display: block; font-size: .85rem; }
+.city-awards p { color: #104a40; font-weight: 800; }
+.city-stamps { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap: .45rem; }
+.city-stamps button.secondary {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: .5rem;
+  background: #fffdf8;
+  border: 2px dashed #618579;
+  border-radius: .45rem;
+  padding: .6rem .35rem;
+  font-size: .85rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.city-stamps button[aria-pressed="true"] { background: #e0f3a0; color: #123d39; border: 2px solid #123d39; }
+.city-stamps span {
+  width: 4.1rem; aspect-ratio: 1; display: grid; place-content: center;
+  border: 4px double #236856; border-radius: 50%; color: #104a40; transform: rotate(-9deg);
+}
+.city-stamps img { width: 2rem; height: 2rem; }
+.city-print { width: 100%; height: auto; border-radius: .25rem; }
+.city-inspect { text-align: center; padding: .5rem; color: #d9f181; }
+.player-results[data-result-format="claim-the-city"] .page-title { font-size: clamp(2rem,8.5vw,3rem); text-wrap: balance; }
+.city-rematch summary { cursor: pointer; padding: .7rem .8rem; background: #104a40; color: #fff; font-weight: 800; border-radius: .55rem; }
+.city-rematch[open] { padding-bottom: .5rem; }

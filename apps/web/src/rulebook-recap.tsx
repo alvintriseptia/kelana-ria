@@ -594,6 +594,29 @@ type PrivateRecapOptions = {
   signal: AbortSignal;
 };
 
+function PassportCollection({ recaps }: { recaps: RulebookRecapSummary[] }) {
+  const editions = new Map<string, { title: string; places: Set<string>; total: number; rounds: number; wins: number }>();
+  for (const item of recaps) {
+    if (!item.cityStamps) continue;
+    const key = JSON.stringify([item.packId, item.editionVersion]);
+    const data = editions.get(key) ?? {
+      title: item.title, places: new Set<string>(), total: item.cityStamps.total, rounds: 0, wins: 0,
+    };
+    for (const id of item.cityStamps.places) data.places.add(id);
+    data.rounds++;
+    if (item.cityStamps.rank === 1) data.wins++;
+    editions.set(key, data);
+  }
+  return editions.size ? <section class="recap-panel" aria-label="Koleksi paspor">
+    <h2>Paspor kota</h2>
+    {[...editions].map(([id, data]) => <div key={id}>
+      <strong>{data.title}</strong>
+      <p>{data.places.size}/{data.total} cap unik · {data.rounds} ronde · {data.wins} kemenangan</p>
+      <progress aria-label={data.title} value={data.places.size} max={data.total} />
+    </div>)}
+  </section> : null;
+}
+
 function PrivateRecapApp({ mastSlot, matchId, signal }: PrivateRecapOptions) {
   const fromSeekResult = matchId && /^RB-[A-Z0-9-]+$/i.test(matchId)
     && new URLSearchParams(location.search).get("from") === "seek-result";
@@ -845,6 +868,7 @@ function PrivateRecapApp({ mastSlot, matchId, signal }: PrivateRecapOptions) {
           </button>
         </>
       )}
+      {current.kind === "list" && <PassportCollection recaps={current.recaps} />}
       {current.kind === "list" && (
         <ul class="recap-list recap-history">
           {current.recaps.map((item) => (

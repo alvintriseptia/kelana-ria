@@ -22,7 +22,7 @@ export type BoardMapPoint = SoloPoint & {
   label?: string;
   markerText?: string;
   markerKind?: "thermometer" | "seeker" | "station" | "landmark" | "zone" | "rival";
-  landmarkArt?: "museum" | "park";
+  landmarkArt?: "museum" | "park" | "station";
   ownerStyle?: "mine" | "rival";
   colors?: { foreground: string; background: string };
   freshness?: "fresh" | "aging" | "stale";

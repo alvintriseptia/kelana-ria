@@ -56,6 +56,17 @@ export function TabletopCardFace({ type, heading, descriptionId }: {
   const category = categories[face.category];
   return <span class="tabletop-card-face" data-category={face.category} data-augmented-ui={categoryFrames[face.category]}>
     <span class="tabletop-card-kind" id={descriptionId && `${descriptionId}-kind`}><span aria-hidden="true">{category.symbol}</span> {category.name}</span>
+    <svg aria-hidden="true" class="city-card-art" viewBox="0 0 128 48" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round">
+      <path d="M2 32h26V20h6v18h7M91 34h6V18h8v12h21M14 24h8M106 38h11" opacity=".45" />
+      <circle cx="64" cy="24" r="21" fill="currentColor" stroke="none" opacity=".13" />
+      {face.category === "power" && <path fill="#ffd85a" d="M67 4 49 28h12l-2 16 20-26H66Z" />}
+      {face.category === "defense" && <><path fill="#8cdbc0" d="m64 6 16 6v10q-1 12-16 20-15-8-16-20V12Z" />
+        <path d="m56 23 6 6 10-12" /></>}
+      {face.category === "curse" && <><path fill="#ff9076" d="M45 18 56 20 64 6 71 19 83 15 77 30 64 42 50 31Z" />
+        <path d="m54 24 6 4m14-4-6 4m-7 6h6" /></>}
+      {face.category === "espionage" && <><path fill="#bca9ef" d="M42 24q22-27 44 0-22 27-44 0Z" />
+        <circle cx="64" cy="24" r="7" fill="currentColor" /><path d="M64 4v6m0 28v6" /></>}
+    </svg>
     <strong>{heading ?? cardNames[type]}</strong>
     <small id={descriptionId}>{face.effect}</small>
   </span>;
