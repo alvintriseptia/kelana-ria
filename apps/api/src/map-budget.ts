@@ -4,7 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 const DAY_MS = 86_400_000;
 export const DEFAULT_MAP_DAILY_CREDITS = 3_000;
-export type MapRequestKind = "tile" | "metadata" | "routing";
+export type MapRequestKind = "tile" | "metadata" | "routing" | "geocoding";
 
 export function parseMapDailyCredits(value?: string): number {
   if (!value?.trim()) return DEFAULT_MAP_DAILY_CREDITS;
@@ -28,30 +28,36 @@ export function createMapBudget(databasePath: string, limit = DEFAULT_MAP_DAILY_
       slot INTEGER PRIMARY KEY CHECK (slot = 1),
       day INTEGER NOT NULL, units INTEGER NOT NULL DEFAULT 0,
       tiles INTEGER NOT NULL DEFAULT 0, tile_failures INTEGER NOT NULL DEFAULT 0,
-      metadata INTEGER NOT NULL DEFAULT 0, routes INTEGER NOT NULL DEFAULT 0
+      metadata INTEGER NOT NULL DEFAULT 0, routes INTEGER NOT NULL DEFAULT 0,
+      geocoding INTEGER NOT NULL DEFAULT 0
     );
   `);
+  const columns = db.prepare("PRAGMA table_info(map_provider_budget)").all() as { name?: string }[];
+  if (!columns.some(column => column.name === "geocoding")) {
+    db.exec("ALTER TABLE map_provider_budget ADD COLUMN geocoding INTEGER NOT NULL DEFAULT 0");
+  }
   const write = db.prepare(`
-    INSERT INTO map_provider_budget (slot, day, units, tiles, metadata, routes)
-    VALUES (1, $day, $units, $tiles, $metadata, $routes)
+    INSERT INTO map_provider_budget (slot, day, units, tiles, metadata, routes, geocoding)
+    VALUES (1, $day, $units, $tiles, $metadata, $routes, $geocoding)
     ON CONFLICT(slot) DO UPDATE SET
       day = excluded.day,
       units = CASE WHEN day = excluded.day THEN units ELSE 0 END + excluded.units,
       tiles = CASE WHEN day = excluded.day THEN tiles ELSE 0 END + excluded.tiles,
       tile_failures = CASE WHEN day = excluded.day THEN tile_failures ELSE 0 END,
       metadata = CASE WHEN day = excluded.day THEN metadata ELSE 0 END + excluded.metadata,
-      routes = CASE WHEN day = excluded.day THEN routes ELSE 0 END + excluded.routes
+      routes = CASE WHEN day = excluded.day THEN routes ELSE 0 END + excluded.routes,
+      geocoding = CASE WHEN day = excluded.day THEN geocoding ELSE 0 END + excluded.geocoding
     WHERE day <= excluded.day AND
       (CASE WHEN day = excluded.day THEN units ELSE 0 END) + excluded.units <= $capacity
     RETURNING day
   `);
-  const read = db.prepare("SELECT day, units, tiles, tile_failures, metadata, routes FROM map_provider_budget WHERE slot = 1");
+  const read = db.prepare("SELECT day, units, tiles, tile_failures, metadata, routes, geocoding FROM map_provider_budget WHERE slot = 1");
   const markTileFailure = db.prepare("UPDATE map_provider_budget SET tile_failures = tile_failures + 1 WHERE slot = 1 AND day = ?");
 
   return {
     limit,
     reserve(kind: MapRequestKind): number | undefined {
-      const units = kind === "routing" ? 4 : 1;
+      const units = kind === "routing" || kind === "geocoding" ? 4 : 1;
       const capacity = limit * 4;
       if (capacity < units) return;
       const day = Math.floor(now() / DAY_MS);
@@ -60,6 +66,7 @@ export function createMapBudget(databasePath: string, limit = DEFAULT_MAP_DAILY_
         tiles: Number(kind === "tile"),
         metadata: Number(kind === "metadata"),
         routes: Number(kind === "routing"),
+        geocoding: Number(kind === "geocoding"),
       });
       return row ? day : undefined;
     },
@@ -81,6 +88,7 @@ export function createMapBudget(databasePath: string, limit = DEFAULT_MAP_DAILY_
         tileFailures: Number(current?.tile_failures ?? 0),
         metadataRequests: Number(current?.metadata ?? 0),
         routingRequests: Number(current?.routes ?? 0),
+        geocodingRequests: Number(current?.geocoding ?? 0),
       };
     },
     close() { db.close(); },

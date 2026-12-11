@@ -578,7 +578,7 @@ function LivingBriefEditor(props: {
             }}
           />
         </div>
-        <p class="kai-privacy-note">Panduan pribadi diproses lokal di server aplikasi &amp; tidak dikirim ke penyedia AI.</p>
+        <p class="kai-privacy-note">Data sensitif (email, tautan, koordinat, kunci jawaban, dan token) disensor lokal di server sebelum ringkasan panduan dipakai Kelana AI.</p>
         {session.docs.map((doc) => (
           <div key={doc.docId} class="kai-resume-row">
             <div class="kai-resume-meta">
@@ -862,7 +862,7 @@ export function StudioKelanaAiWorkspace(props: {
           ? "Langkah 1/2 · Menyusun Creative Brief…"
           : "Menyiapkan sesi Creative Brief…",
       detail: stagedFile
-        ? "Panduan diproses lokal di server aplikasi."
+        ? "Membaca & menyensor data sensitif panduan di server."
         : "Menghubungi Kelana AI untuk merangkum ide awal.",
       cancellable: true,
     });
@@ -878,7 +878,7 @@ export function StudioKelanaAiWorkspace(props: {
         setPendingAction({
           kind,
           label: directToPlan ? "Langkah 1/2 · Menyimpan panduan & brief…" : "Menyimpan panduan & menyiapkan brief…",
-          detail: "Panduan pribadi tidak dikirim ke penyedia AI eksternal.",
+          detail: "Data sensitif disensor lokal sebelum ringkasan panduan dipakai Kelana AI.",
           cancellable: true,
         });
       }
@@ -1031,7 +1031,7 @@ export function StudioKelanaAiWorkspace(props: {
     const controller = beginPending({
       kind: "attach-guide",
       label: file ? `Membaca & menyimpan "${file.name}"…` : "Menyimpan panduan lokal…",
-      detail: "Panduan diproses lokal dan tidak dikirim ke penyedia AI eksternal.",
+      detail: "Menyensor data sensitif panduan sebelum memperbarui brief dengan Kelana AI.",
       cancellable: true,
     });
     setError(null);
@@ -1242,8 +1242,8 @@ export function StudioKelanaAiWorkspace(props: {
               {quotaInfo.text}
             </span>
           )}
-          {session?.privateGuideLocalOnly && (
-            <span class="kai-ev-pill" data-tone="warn">Panduan diproses lokal</span>
+          {Boolean(session?.docs.length) && (
+            <span class="kai-ev-pill" data-tone="info">{session!.docs.length} panduan tersensor</span>
           )}
           <button type="button" class="studio-tool" onClick={() => onFallbackManual(communitySlug)}>Buat manual / templat</button>
           <button type="button" class="studio-tool" onClick={() => onFallbackImport(communitySlug)}>Impor JSON</button>
@@ -1441,7 +1441,7 @@ export function StudioKelanaAiWorkspace(props: {
                 </div>
               )}
               <p class="kai-privacy-note">
-                Batas file 2 MiB (maks 50.000 karakter). Panduan pribadi dan kunci jawaban tetap tersimpan &amp; diproses lokal di server aplikasi — tidak dikirim ke penyedia AI eksternal.
+                Batas file 2 MiB (maks 50.000 karakter). Data sensitif (email, tautan, koordinat, kunci jawaban, dan token) disensor otomatis di server sebelum ringkasan panduan dibaca Kelana AI.
               </p>
             </div>
 

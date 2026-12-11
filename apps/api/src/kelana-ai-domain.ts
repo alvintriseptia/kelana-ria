@@ -317,6 +317,11 @@ function extractSignalsFromText(text: string): Partial<BriefPatchInput> & { requ
   else if (/\btiga tim\b/i.test(low)) out.teamCount = 3;
   else if (/\bdua tim\b/i.test(low)) out.teamCount = 2;
 
+  const teamSizeMatch = /\b(\d{1,2})\s*(?:[–-]|hingga|sampai)\s*(\d{1,2})\s*(?:pemain|orang)(?:\s*per\s*tim)?\b/i.exec(low);
+  if (teamSizeMatch) {
+    out.teamSizeLabel = `${teamSizeMatch[1]}–${teamSizeMatch[2]} pemain per tim`;
+  }
+
   const stopMatch = /\b(\d{1,2})\s*(?:landmark|titik|lokasi|pos|kandidat)\b/i.exec(low);
   if (stopMatch) out.requestedStopCount = Number(stopMatch[1]);
 
@@ -324,7 +329,8 @@ function extractSignalsFromText(text: string): Partial<BriefPatchInput> & { requ
   else if (/\bintensif\b|\bkompetitif\b|\bcepat\b|\bmenantang\b/i.test(low)) out.intensity = "intensif";
   else if (/\bsedang\b|\bseimbang\b/i.test(low)) out.intensity = "sedang";
 
-  if (/\bkursi roda\b|\baksesibel\b|\blandai\b|\bdisabilitas\b/i.test(low)) out.mobility = "aksesibel_ramah_kursi_roda";
+  if (/\bjalan\s+kaki\s+penuh\b/i.test(low)) out.mobility = "jalan_kaki";
+  else if (/\bkursi roda\b|\baksesibel\b|\blandai\b|\bdisabilitas\b/i.test(low)) out.mobility = "aksesibel_ramah_kursi_roda";
   else if (/\bmrt\b|\btransjakarta\b|\bkrl\b|\btransit\b|\btransportasi\b/i.test(low)) out.mobility = "transit_dan_jalan";
   else if (/\bjalan kaki\b|\bwalking\b|\bpejalan kaki\b/i.test(low)) out.mobility = "jalan_kaki";
 
@@ -460,6 +466,24 @@ export function buildOpenDecisions(brief: KelanaLivingBrief): KelanaOpenDecision
   return decisions.slice(0, 3);
 }
 
+function extractGuideProseSignals(guideText: string | undefined) {
+  if (!guideText?.trim()) return {};
+  const prose = guideText
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !/^#{1,6}\s+/.test(line) &&
+        !/^(?:[-*+•●▪◦–—]\s+|\[[ xX]\]\s+)/.test(line) &&
+        !/^(?:(?:stop|titik|pemberhentian|stasiun\s+ke)\s*#?\d{1,3}\s*[:.)–—-]?\s+|\d{1,3}[.)]\s+)/i.test(line),
+    )
+    .join(" ");
+  const snippet = cleanText(prose, 4_000);
+  return snippet.length >= 20 ? extractSignalsFromText(snippet) : {};
+}
+
 export function createInitialLivingBrief(input: {
   prompt: string;
   areaLabel?: string;
@@ -468,9 +492,17 @@ export function createInitialLivingBrief(input: {
   startHint?: GeoCoordinate;
   format?: KelanaFormatChoice;
   guideDocIds?: string[];
+  guideText?: string;
 }): KelanaLivingBrief {
   const cleanedPrompt = cleanText(input.prompt, 1_200);
-  const signals = extractSignalsFromText(cleanedPrompt);
+  const promptSignals = extractSignalsFromText(cleanedPrompt);
+  const guideSignals = extractGuideProseSignals(input.guideText);
+  const mergedConstraints = [...new Set([...(guideSignals.constraints ?? []), ...(promptSignals.constraints ?? [])])];
+  const signals: ReturnType<typeof extractSignalsFromText> = {
+    ...guideSignals,
+    ...promptSignals,
+    ...(mergedConstraints.length ? { constraints: mergedConstraints } : {}),
+  };
   const explicitPreset = findAreaPreset(input.areaPresetId || input.areaLabel);
   const chosenPreset = explicitPreset ?? findAreaPreset(signals.areaPresetId);
   const explicitArea = input.areaLabel ? cleanText(input.areaLabel, 80) : undefined;
@@ -538,7 +570,9 @@ export function createInitialLivingBrief(input: {
     teamCount: signals.teamCount
       ? field(signals.teamCount, "creator")
       : field(inferredFormat === "hide-and-seek" ? 2 : 4, "suggested"),
-    teamSizeLabel: field(inferredFormat === "hide-and-seek" ? "1–2 pemain per peran" : "2–4 orang per tim", "suggested"),
+    teamSizeLabel: signals.teamSizeLabel
+      ? field(signals.teamSizeLabel, "creator")
+      : field(inferredFormat === "hide-and-seek" ? "1–2 pemain per peran" : "2–4 orang per tim", "suggested"),
     intensity: signals.intensity ? field(signals.intensity, "creator") : field("sedang", "suggested"),
     mobility: signals.mobility ? field(signals.mobility, "creator") : field("jalan_kaki", "suggested"),
     constraints: signals.constraints?.length
@@ -719,12 +753,59 @@ export function mergeLivingBrief(
   return { brief: next, changedFields, materialChange };
 }
 
-export function buildAdaptiveBriefReply(brief: KelanaLivingBrief, hasGuideDocs: boolean): string {
+export function applyGuideSignalsToBrief(current: KelanaLivingBrief, guideText: string): KelanaLivingBrief {
+  const sig = extractGuideProseSignals(guideText);
+  const next: KelanaLivingBrief = structuredClone(current);
+  const fill = <K extends keyof KelanaLivingBrief>(
+    key: K,
+    val: (KelanaLivingBrief[K] extends KelanaBriefField<infer T> ? T : never) | undefined,
+  ) => {
+    if (val === undefined) return;
+    const prev = next[key] as KelanaBriefField<unknown>;
+    if (prev.origin !== "creator" && prev.origin !== "approved") {
+      (next[key] as KelanaBriefField<unknown>) = { value: val, origin: "creator" };
+    }
+  };
+  if (sig.areaLabel && next.areaLabel.origin !== "creator" && next.areaLabel.origin !== "approved") {
+    next.areaLabel = { value: sig.areaLabel, origin: "creator" };
+    if (sig.areaPresetId) next.areaPresetId = sig.areaPresetId;
+    if (sig.boundaryPolygon) next.boundaryPolygon = sig.boundaryPolygon;
+    if (sig.startHint) next.startHint = sig.startHint;
+  }
+  fill("format", sig.format);
+  fill("themeDirection", sig.themeDirection);
+  if (sig.tone && next.tone.origin !== "creator" && next.tone.origin !== "approved") {
+    next.tone = { value: sig.tone, origin: "suggested" };
+  }
+  fill("audience", sig.audience);
+  fill("durationMinutes", sig.durationMinutes);
+  fill("teamCount", sig.teamCount);
+  fill("teamSizeLabel", sig.teamSizeLabel);
+  fill("intensity", sig.intensity);
+  fill("mobility", sig.mobility);
+  if (sig.constraints?.length && next.constraints.origin !== "creator" && next.constraints.origin !== "approved") {
+    next.constraints = { value: [...new Set([...next.constraints.value, ...sig.constraints])], origin: "creator" };
+  }
+  next.openDecisions = buildOpenDecisions(next);
+  next.conflicts = detectBriefConflicts(next, undefined, sig.requestedStopCount, sig.wantsNoWalk);
+  next.readyForPlan = Boolean(
+    next.areaLabel.value.trim() &&
+      next.themeDirection.value.trim() &&
+      next.format.value !== "undecided",
+  );
+  return next;
+}
+
+export function buildAdaptiveBriefReply(
+  brief: KelanaLivingBrief,
+  hasGuideDocs: boolean,
+  guidePlaceNames: readonly string[] = [],
+): string {
   const parts: string[] = [];
   if (brief.readyForPlan) {
     const fmtLabel = brief.format.value === "hide-and-seek" ? "Hide & Seek" : "Claim the City (tim, tanpa zona)";
     parts.push(
-      `Brief sudah cukup lengkap untuk ${brief.areaLabel.value} (${fmtLabel}, ${brief.durationMinutes.value} menit, ${brief.audience.value}).`,
+      `Brief sudah cukup lengkap untuk ${brief.areaLabel.value} (${fmtLabel}, ${brief.durationMinutes.value} menit, ${brief.teamCount.value} tim, ${brief.audience.value}).`,
     );
     parts.push("Kamu bisa langsung menyusun Rencana Desain atau menyunting detail mana saja di Living Brief.");
   } else {
@@ -732,6 +813,7 @@ export function buildAdaptiveBriefReply(brief: KelanaLivingBrief, hasGuideDocs: 
     if (brief.areaLabel.value) known.push(`area ${brief.areaLabel.value}`);
     if (brief.audience.origin === "creator") known.push(`peserta ${brief.audience.value}`);
     if (brief.themeDirection.value) known.push(`tema ${brief.themeDirection.value.split("—")[0].trim()}`);
+    if (brief.durationMinutes.origin === "creator") known.push(`${brief.durationMinutes.value} menit`);
     parts.push(
       known.length
         ? `Saya mencatat ${known.join(", ")}.`
@@ -745,8 +827,13 @@ export function buildAdaptiveBriefReply(brief: KelanaLivingBrief, hasGuideDocs: 
   if (brief.conflicts.length) {
     parts.push(`Catatan benturan: ${brief.conflicts[0]}`);
   }
+  if (hasGuideDocs && guidePlaceNames.length > 0) {
+    const preview = guidePlaceNames.slice(0, 5).join(", ");
+    const more = guidePlaceNames.length > 5 ? `, dan ${guidePlaceNames.length - 5} lainnya` : "";
+    parts.push(`Terbaca ${guidePlaceNames.length} kandidat titik dari panduan (${preview}${more}); penempatan pin ke peta dilakukan pada tahap Bangun Draf.`);
+  }
   if (hasGuideDocs) {
-    parts.push("Panduan pribadimu disimpan dan diproses secara lokal di server aplikasi (tidak dikirim ke penyedia AI).");
+    parts.push("Data sensitif pada panduan (email, tautan, koordinat, kunci jawaban, dan token) disensor lokal di server sebelum ringkasannya dipakai Kelana AI.");
   }
   return parts.join(" ");
 }
@@ -999,7 +1086,7 @@ export function buildDesignPlan(input: {
   const dataSources = [
     "OpenStreetMap (Overpass / pencarian nama tempat dengan verifikasi batas)",
     ...(format === "hide-and-seek" ? ["Katalog transit Jakarta bawaan"] : ["Data simpul transit untuk catatan akses"]),
-    ...(guideDocCount > 0 ? [`${guideDocCount} panduan pribadi kreator (diproses lokal, tidak dikirim keluar)`] : []),
+    ...(guideDocCount > 0 ? [`${guideDocCount} panduan kreator (ringkasan tersensor)`] : []),
   ];
 
   const nextPlan: KelanaDesignPlan = {

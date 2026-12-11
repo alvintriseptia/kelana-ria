@@ -5,6 +5,7 @@ import type {
   StudioResolvedPinpoint,
 } from "@kelana-ria/contracts";
 import { haversineMeters, isValidCoordinate, pointInPolygon, pointOnSegment } from "./seek-engine/rulebook-validator.js";
+import type { MapBudget } from "./map-budget.js";
 
 type TagRule = readonly [key: string, ...values: string[]];
 const categories = {
@@ -30,6 +31,9 @@ const osmAttributionNotice = "© OpenStreetMap contributors (ODbL)";
 export type OsmPoiCuratorOptions = {
   overpassApiUrl?: string;
   nominatimApiUrl?: string;
+  geoapifyApiKey?: string;
+  geoapifyBaseUrl?: string;
+  mapBudget?: Pick<MapBudget, "reserve"> & { limit?: number };
   allowPublicEndpoints?: boolean;
   mode?: "live" | "fixture" | "recorded-rehearsal";
   fetchImpl?: typeof fetch;
@@ -359,16 +363,57 @@ type SearchBounds = ReturnType<typeof bounds>;
 const placeSearchCaches = new WeakMap<typeof fetch, Map<string, { expiresAt: number; points: OsmSearchPoint[] }>>();
 let publicNominatimNextRequest = 0;
 
+const defaultGeoapifyBaseUrl = "https://api.geoapify.com";
+const geoapifyBatchSize = 4;
+const geoapifyBatchGapMs = 1_050;
+const coLocatedMatchMeters = 150;
+const geoapifyOsmTypes: Record<string, "node" | "way" | "relation"> = {
+  n: "node", node: "node",
+  w: "way", way: "way",
+  r: "relation", relation: "relation",
+};
+const geoapifyRejectedResultTypes = new Set(["country", "state", "county", "city", "postcode"]);
+
 function nominatimUrl(options: OsmPoiCuratorOptions): string | undefined {
   const allowPublic = options.allowPublicEndpoints !== false;
   return osmEndpoint(options.nominatimApiUrl || (allowPublic ? process.env.NOMINATIM_API_URL : undefined), allowPublic);
 }
 
+function geoapifyGeocodeConfig(options: OsmPoiCuratorOptions): { apiKey: string; baseUrl: string } | undefined {
+  const apiKey = options.geoapifyApiKey?.trim();
+  if (!apiKey) return undefined;
+  if (options.mapBudget && options.mapBudget.limit !== undefined && options.mapBudget.limit <= 0) return undefined;
+  const rawBase = options.geoapifyBaseUrl?.trim() || defaultGeoapifyBaseUrl;
+  try {
+    const parsed = new URL(rawBase);
+    const allowPublic = options.allowPublicEndpoints !== false;
+    if (parsed.protocol !== "https:" && (!allowPublic || parsed.protocol !== "http:")) return undefined;
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return undefined;
+    return { apiKey, baseUrl: parsed.href.replace(/\/$/, "") };
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasPlaceNameResolver(options: OsmPoiCuratorOptions = {}): boolean {
+  return options.mode === "fixture" || options.mode === "recorded-rehearsal" ||
+    Boolean(nominatimUrl(options) || overpassUrl(options) || geoapifyGeocodeConfig(options));
+}
+
 export function osmPlaceNameAttribution(now = Date.now(), options: OsmPoiCuratorOptions = {}): GeoAttribution {
   const source = options.mode === "fixture" || options.mode === "recorded-rehearsal"
     ? "OpenStreetMap Nominatim (recorded rehearsal)"
-    : nominatimUrl(options) ? "OpenStreetMap Nominatim" : "OpenStreetMap Overpass API";
-  return { source, license: "ODbL 1.0", retrievedAt: new Date(now).toISOString(), notice: osmAttributionNotice };
+    : nominatimUrl(options)
+      ? "OpenStreetMap Nominatim"
+      : overpassUrl(options)
+        ? "OpenStreetMap Overpass API"
+        : geoapifyGeocodeConfig(options)
+          ? "Geoapify Geocoding"
+          : "OpenStreetMap Overpass API";
+  const notice = source === "Geoapify Geocoding"
+    ? `Powered by Geoapify | ${osmAttributionNotice}`
+    : osmAttributionNotice;
+  return { source, license: "ODbL 1.0", retrievedAt: new Date(now).toISOString(), notice };
 }
 
 function placeNameKey(name: string): string {
@@ -435,36 +480,104 @@ function overpassNameQuery(names: string[], { south, west, north, east }: Search
     `nwr[~${JSON.stringify(labelPattern)}~${JSON.stringify(namePattern)},i](area.indonesia)(${bbox});out center ${elementLimit};`;
 }
 
+function geoapifyCategory(raw: Record<string, unknown>, tags: Record<string, unknown>): StudioPoiCategory | undefined {
+  const fromTags = osmCategory(tags);
+  if (fromTags) return fromTags;
+  const values = [
+    ...(typeof raw.category === "string" ? [raw.category] : []),
+    ...(Array.isArray(raw.categories) ? raw.categories.filter((c): c is string => typeof c === "string") : []),
+  ].map(value => value.toLowerCase());
+  const has = (...needles: string[]) => values.some(value =>
+    needles.some(needle => value === needle || value.startsWith(`${needle}.`) || value.includes(`.${needle}`)));
+  if (has("museum", "gallery")) return "museum";
+  if (has("park", "garden")) return "taman";
+  if (has("religion", "place_of_worship")) return "ibadah";
+  if (has("library")) return "perpustakaan";
+  if (has("marketplace", "market")) return "pasar";
+  if (has("catering", "restaurant", "cafe")) return "kuliner_ikon";
+  if (has("heritage", "memorial", "monument", "sights")) return "monumen";
+  if (has("public_transport", "railway", "square", "historic", "public")) return "ruang_publik";
+  return undefined;
+}
+
+function normalizeGeoapifyResults(data: unknown): OsmSearchPoint[] {
+  if (!isRecord(data) || !Array.isArray(data.results) || data.results.length > nominatimMatchLimit) {
+    throw new Error("Invalid Geoapify search response");
+  }
+  return data.results.flatMap(raw => {
+    if (!isRecord(raw)) return [];
+    const country = typeof raw.country_code === "string" ? raw.country_code.toLowerCase() : undefined;
+    if (country !== undefined && country !== "id") return [];
+    if (typeof raw.result_type === "string" && geoapifyRejectedResultTypes.has(raw.result_type.toLowerCase())) return [];
+    const rawOsm = isRecord(raw.datasource) && isRecord(raw.datasource.raw) ? raw.datasource.raw : {};
+    const extraNames = [
+      raw.name,
+      !raw.housenumber && typeof raw.address_line1 === "string" && !raw.address_line1.includes(",") ? raw.address_line1 : undefined,
+      rawOsm.alt_name,
+    ].filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
+    const labels: Record<string, unknown> = {
+      ...rawOsm,
+      ...(extraNames.length ? { alt_name: extraNames.join(";") } : {}),
+    };
+    const category = geoapifyCategory(raw, rawOsm);
+    const osmType = typeof rawOsm.osm_type === "string" ? geoapifyOsmTypes[rawOsm.osm_type.toLowerCase()] : undefined;
+    const osmIdNum = typeof rawOsm.osm_id === "number"
+      ? rawOsm.osm_id
+      : typeof rawOsm.osm_id === "string" && /^\d+$/.test(rawOsm.osm_id) ? Number(rawOsm.osm_id) : undefined;
+    if (osmType && osmIdNum !== undefined) {
+      const point = osmSearchPoint(osmType, osmIdNum, raw, labels, rawOsm);
+      return point ? [{ ...point, ...(category && !point.category ? { category } : {}) }] : [];
+    }
+    const placeId = typeof raw.place_id === "string" && /^[a-z0-9._-]{4,128}$/i.test(raw.place_id)
+      ? raw.place_id.slice(0, 48)
+      : undefined;
+    if (!placeId) return [];
+    const synthetic = osmSearchPoint("node", 1, raw, labels, rawOsm);
+    return synthetic ? [{ ...synthetic, osmId: `geoapify/${placeId}`, ...(category && !synthetic.category ? { category } : {}) }] : [];
+  });
+}
+
+type SearchProviderKind = "nominatim" | "overpass" | "geoapify";
+
+function searchCacheKey(fetchUrl: URL | string, overpassQuery?: string): string {
+  const url = fetchUrl instanceof URL ? new URL(fetchUrl.href) : new URL(fetchUrl);
+  url.searchParams.delete("apiKey");
+  return JSON.stringify([url.href, overpassQuery]);
+}
+
 async function searchOsm(fetchImpl: typeof fetch, fetchUrl: URL | string, signal: AbortSignal, now: () => number,
-  overpassQuery?: string): Promise<OsmSearchPoint[]> {
-  const key = JSON.stringify([String(fetchUrl), overpassQuery]);
+  kind: SearchProviderKind, options?: { overpassQuery?: string; mapBudget?: OsmPoiCuratorOptions["mapBudget"] }): Promise<{ points: OsmSearchPoint[]; networkHit: boolean }> {
+  const key = searchCacheKey(fetchUrl, options?.overpassQuery);
   let cache = placeSearchCaches.get(fetchImpl);
   if (!cache) {
     cache = new Map();
     placeSearchCaches.set(fetchImpl, cache);
   }
   const cached = cache.get(key);
-  if (cached && cached.expiresAt > now()) return cached.points;
+  if (cached && cached.expiresAt > now()) return { points: cached.points, networkHit: false };
 
-  if (fetchUrl instanceof URL && fetchUrl.hostname === "nominatim.openstreetmap.org") {
+  if (kind === "nominatim" && fetchUrl instanceof URL && fetchUrl.hostname === "nominatim.openstreetmap.org") {
     // The public service permits one request per second across the application.
     const timestamp = Date.now();
     const delay = Math.max(0, publicNominatimNextRequest - timestamp);
-    if (delay >= placeNameTimeoutMs) return [];
+    if (delay >= placeNameTimeoutMs) return { points: [], networkHit: false };
     publicNominatimNextRequest = timestamp + delay + 1_000;
     if (delay) await wait(delay, undefined, { signal });
   }
   signal.throwIfAborted();
+  if (kind === "geoapify" && options?.mapBudget && options.mapBudget.reserve("geocoding") === undefined) {
+    return { points: [], networkHit: false };
+  }
   const response = await fetchImpl(fetchUrl, {
     signal, headers: placeNameHeaders, redirect: "error",
-    ...(overpassQuery ? { method: "POST", body: new URLSearchParams({ data: overpassQuery }) } : {}),
+    ...(options?.overpassQuery ? { method: "POST", body: new URLSearchParams({ data: options.overpassQuery }) } : {}),
   });
   if (!response.ok) throw new Error("OSM place search failed");
   const data: unknown = await response.json();
   signal.throwIfAborted();
 
   let points: OsmSearchPoint[];
-  if (overpassQuery) {
+  if (kind === "overpass") {
     if (!isRecord(data) || !Array.isArray(data.elements) || data.remark || data.elements.length >= elementLimit) {
       throw new Error("Incomplete Overpass place search response");
     }
@@ -474,13 +587,42 @@ async function searchOsm(fetchImpl: typeof fetch, fetchUrl: URL | string, signal
       const point = osmSearchPoint(raw.type, raw.id, coordinates, raw.tags, raw.tags);
       return point ? [point] : [];
     });
+  } else if (kind === "geoapify") {
+    points = normalizeGeoapifyResults(data);
   } else {
     points = normalizeNominatimResults(data);
   }
   cache.delete(key);
   cache.set(key, { expiresAt: now() + ttl, points });
   if (cache.size > cacheLimit) cache.delete(cache.keys().next().value!);
-  return points;
+  return { points, networkHit: true };
+}
+
+function geoapifyGeocodeQuery(baseUrl: string, apiKey: string, name: string, { west, north, east, south }: SearchBounds): URL {
+  const url = new URL(`${baseUrl}/v1/geocode/search`);
+  const centerLon = (west + east) / 2;
+  const centerLat = (south + north) / 2;
+  url.searchParams.set("text", name);
+  url.searchParams.set("filter", `rect:${west.toFixed(6)},${south.toFixed(6)},${east.toFixed(6)},${north.toFixed(6)}`);
+  url.searchParams.set("bias", `proximity:${centerLon.toFixed(6)},${centerLat.toFixed(6)}`);
+  url.searchParams.set("limit", String(nominatimMatchLimit));
+  url.searchParams.set("format", "json");
+  url.searchParams.set("apiKey", apiKey);
+  return url;
+}
+
+function pickUniqueMatch(points: OsmSearchPoint[], polygon: GeoCoordinate[]): OsmSearchPoint | undefined {
+  if (!points.length) return undefined;
+  const inPolygon = points.filter(point => pointInPolygon(point, polygon));
+  const pool = inPolygon.length ? inPolygon : points;
+  if (pool.length === 1) return pool[0];
+  const coLocated = pool.every((first, index) =>
+    pool.slice(index + 1).every(second => haversineMeters(first, second) <= coLocatedMatchMeters));
+  if (!coLocated) return undefined;
+  const rank = (point: OsmSearchPoint) =>
+    (point.category ? 4 : 0) +
+    (point.osmId.startsWith("way/") ? 3 : point.osmId.startsWith("relation/") ? 2 : point.osmId.startsWith("node/") ? 1 : 0);
+  return [...pool].sort((a, b) => rank(b) - rank(a) || a.osmId.localeCompare(b.osmId))[0];
 }
 
 function nominatimQuery(base: string, name: string, city: string | undefined, { west, north, east, south }: SearchBounds): URL {
@@ -517,7 +659,8 @@ export async function resolvePlaceNamesFromOsm(input: ResolvePlaceNamesFromOsmIn
     const now = options.now ?? Date.now;
     const configuredNominatim = nominatimUrl(options);
     const configuredOverpass = overpassUrl(options);
-    if (!configuredNominatim && !configuredOverpass) return requested;
+    const configuredGeoapify = !configuredNominatim && !configuredOverpass ? geoapifyGeocodeConfig(options) : undefined;
+    if (!configuredNominatim && !configuredOverpass && !configuredGeoapify) return requested;
     const controller = new AbortController();
     const timeoutMs = Math.min(placeNameTimeoutMs, Math.max(1, options.timeoutMs ?? placeNameTimeoutMs));
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -530,16 +673,37 @@ export async function resolvePlaceNamesFromOsm(input: ResolvePlaceNamesFromOsmIn
       if (configuredNominatim) {
         const city = cleanText(input.cityLabel);
         const searches = Array.from(queries, async ([key, name]) => {
-          const points = await searchOsm(fetchImpl, nominatimQuery(configuredNominatim, name, city, scope), signal, now);
+          const { points } = await searchOsm(fetchImpl, nominatimQuery(configuredNominatim, name, city, scope), signal, now, "nominatim");
           resultsByName.set(key, points);
         });
         await Promise.race([Promise.allSettled(searches), aborted]);
       } else if (configuredOverpass) {
         // Only place names and the authored area leave the server. Draft metadata and GPS stay local.
         const query = overpassNameQuery([...queries.values()].sort(), scope);
-        const lookup = searchOsm(fetchImpl, configuredOverpass, signal, now, query)
-          .then(points => { for (const key of queries.keys()) resultsByName.set(key, points); });
+        const lookup = searchOsm(fetchImpl, configuredOverpass, signal, now, "overpass", { overpassQuery: query })
+          .then(({ points }) => { for (const key of queries.keys()) resultsByName.set(key, points); });
         await Promise.race([lookup, aborted]);
+      } else if (configuredGeoapify) {
+        const entries = Array.from(queries.entries());
+        const throttleHost = new URL(configuredGeoapify.baseUrl).hostname === "api.geoapify.com";
+        const runBatches = async () => {
+          for (let start = 0; start < entries.length; start += geoapifyBatchSize) {
+            signal.throwIfAborted();
+            const batch = entries.slice(start, start + geoapifyBatchSize);
+            const settled = await Promise.allSettled(batch.map(async ([key, name]) => {
+              const url = geoapifyGeocodeQuery(configuredGeoapify.baseUrl, configuredGeoapify.apiKey, name, scope);
+              const result = await searchOsm(fetchImpl, url, signal, now, "geoapify", { mapBudget: options.mapBudget });
+              resultsByName.set(key, result.points);
+              return result.networkHit;
+            }));
+            const hitNetwork = settled.some(item => item.status === "fulfilled" && item.value) ||
+              settled.some(item => item.status === "rejected");
+            if (throttleHost && hitNetwork && start + geoapifyBatchSize < entries.length) {
+              await wait(geoapifyBatchGapMs, undefined, { signal });
+            }
+          }
+        };
+        await Promise.race([runBatches(), aborted]);
       }
     } catch {
       // Unavailable or incomplete results leave the creator free to pin manually.
@@ -554,8 +718,9 @@ export async function resolvePlaceNamesFromOsm(input: ResolvePlaceNamesFromOsmIn
     const matches = new Map((resultsByName.get(key) ?? []).filter(point =>
       point.names.includes(key) && point.latitude >= scope.south && point.latitude <= scope.north &&
       point.longitude >= scope.west && point.longitude <= scope.east).map(point => [point.osmId, point]));
-    if (matches.size !== 1) return place;
-    const { names: _names, ...point } = matches.values().next().value!;
+    const pointMatch = pickUniqueMatch([...matches.values()], input.boundaryPolygon);
+    if (!pointMatch) return place;
+    const { names: _names, ...point } = pointMatch;
     if (!pointInPolygon(point, input.boundaryPolygon)) return { ...place, ...point, status: "outside_boundary" };
     const suggestedZoneId = nearestZone(point, input.zones);
     return { ...place, ...point, status: "resolved", source: "osm-curated", fieldVerified: false,

@@ -405,6 +405,18 @@ export function createSoloServer({
       },
     } : rulebooks.studioAiBudget,
   );
+  const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
+    ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)
+    : undefined);
+  const geoapifyGeocodeKey = osmPoi?.geoapifyApiKey?.trim() || mapProxy?.geoapifyApiKey?.trim();
+  const effectiveOsmPoi: OsmPoiCuratorOptions | undefined =
+    runtimeMode === "public" || runtimeMode === "staging" || geoapifyGeocodeKey
+      ? {
+          ...osmPoi,
+          ...(runtimeMode === "public" || runtimeMode === "staging" ? { allowPublicEndpoints: false } : {}),
+          ...(geoapifyGeocodeKey ? { geoapifyApiKey: geoapifyGeocodeKey, mapBudget: osmPoi?.mapBudget ?? mapBudget } : {}),
+        }
+      : osmPoi;
   const handleRulebooks = rulebookHandler(
     rulebooks,
     now,
@@ -412,15 +424,12 @@ export function createSoloServer({
     allowRulebookSandboxCheckout,
     handleAuth.resolveUser,
     allowSandboxAuthOtp,
-    runtimeMode === "public" || runtimeMode === "staging" ? { ...osmPoi, allowPublicEndpoints: false } : osmPoi,
+    effectiveOsmPoi,
     studioCoCreator,
     !publicRuntime,
     ops?.trackStream,
     publicRuntime ? undefined : kelanaStageHook,
   );
-  const mapBudget = mapProxy?.budget ?? (mapProxy?.geoapifyApiKey?.trim()
-    ? createMapBudget(databasePath, mapProxy.dailyCreditLimit, now)
-    : undefined);
   const handleMap = mapHandler({
     ...mapProxy, budget: mapBudget,
     onStorageError: ops?.sqliteError,
@@ -568,6 +577,9 @@ if (import.meta.main) {
       osmPoi: {
         overpassApiUrl: providerEnv.OVERPASS_API_URL,
         nominatimApiUrl: providerEnv.NOMINATIM_API_URL,
+        geoapifyApiKey: providerEnv.GEOAPIFY_API_KEY,
+        geoapifyBaseUrl: providerEnv.GEOAPIFY_ROUTING_BASE_URL,
+        mapBudget,
         mode: env.OSM_POI_MODE === "fixture" ? "fixture" : "live",
       },
       healthMeta: { aiMode: providers.aiMode, routeMode: providers.routeMode },

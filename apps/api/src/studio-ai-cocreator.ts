@@ -72,6 +72,7 @@ type GenerationInput<T> = {
   disableThinking?: boolean;
   elevated?: boolean;
   usesPrivateGuide?: boolean;
+  allowRedactedGuide?: boolean;
 };
 
 type SuggestResult =
@@ -208,7 +209,7 @@ export function createStudioAiCoCreator(
 
   async function generate<T>(input: GenerationInput<T>): Promise<Generation<T>> {
     if (!endpoint) return { ok: false, reason: "unconfigured" };
-    if (input.usesPrivateGuide && !fixtureGuideContext) return { ok: false, reason: "private-guide" };
+    if (input.usesPrivateGuide && !input.allowRedactedGuide && !fixtureGuideContext) return { ok: false, reason: "private-guide" };
 
     // A single deadline covers both attempts and response bodies, even if an injected fetch ignores abort.
     const deadline = (input.startedAt ?? now()) + Math.min(budgetMs, input.timeLimitMs ?? budgetMs);
