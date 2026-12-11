@@ -116,6 +116,14 @@ export type StudioUiIcon =
   | "panel-left"
   | "panel-right"
   | "sparkle"
+  | "folder"
+  | "people"
+  | "chart"
+  | "plus"
+  | "upload"
+  | "arrow"
+  | "mail"
+  | "layout"
   | "info";
 
 export function studioUiIconSvg(kind: StudioUiIcon): string {
@@ -137,6 +145,14 @@ export function studioUiIconSvg(kind: StudioUiIcon): string {
     "panel-left": `<rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 4v12" stroke="currentColor" stroke-width="1.7"/>`,
     "panel-right": `<rect x="3" y="4" width="14" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 4v12" stroke="currentColor" stroke-width="1.7"/>`,
     sparkle: `<path d="M10 2.5 11.7 7.3 16.5 9 11.7 10.7 10 15.5 8.3 10.7 3.5 9 8.3 7.3Z" fill="currentColor"/>`,
+    folder: `<path d="M2 6V4a1 1 0 0 1 1-1h5l2 2h7a1 1 0 0 1 1 1v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6Zm0 2h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    people: `<path d="M13 17v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M7.5 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6ZM13 3.3a3 3 0 0 1 0 5.5M15 12.3a4 4 0 0 1 3 4.7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    chart: `<path d="M3 3v14h14M7 13V9m4 4V4m4 9V7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    plus: `<path d="M10 3v14M3 10h14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    upload: `<path d="M10 13V2m-4 4 4-4 4 4M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    arrow: `<path d="M3 10h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    mail: `<path d="M2 5q0-1 1-1h14q1 0 1 1v10q0 1-1 1H3q-1 0-1-1ZM2 5l8 6 8-6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
+    layout: `<path d="M3 3h6v6H3zM12 3h5v6h-5zM3 12h6v5H3zM12 12h5v5h-5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>`,
     info: `<circle cx="10" cy="10" r="6.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 9.2v4.1M10 6.7h.01" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>`,
   };
   return `<svg class="st-ui-ico" viewBox="0 0 20 20" aria-hidden="true">${paths[kind]}</svg>`;

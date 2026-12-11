@@ -2,35 +2,160 @@
    Flow 05 Co-create diff dock, and Flow 06 Experience Review panel.
    Tokens strictly align with Kelana Ria palette & typography. */
 
+/* The right side of the poster keeps the skyline visible as the copy wraps. */
 .kai-home-hero {
-  background: var(--rb-forest, #104a40);
-  color: #f5f2e9;
-  border: 2px solid #0b352d;
-  border-radius: 18px;
-  padding: clamp(1.1rem, 2.4vw, 1.8rem);
-  margin-bottom: 1rem;
+  --sky: #053e34;
+  grid-column: 1 / -1;
   position: relative;
-  overflow: hidden;
+  isolation: isolate;
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.75fr);
-  gap: 1rem;
   align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: #fffdf0;
+  background: var(--sky);
+  border-radius: 20px;
+  padding: 2.25rem 3.4%;
 }
 
-.kai-home-hero[data-compact="true"] {
-  grid-template-columns: minmax(0, 1fr) auto;
-  padding: 0.95rem 1.2rem;
-}
-
-.kai-home-hero[data-compact="true"] .kai-hero-art,
-.kai-home-hero[data-compact="true"] .kai-hero-steps {
-  display: none;
+.kai-home-hero::before,
+.kai-workspace > .kai-stage-hero::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 auto;
+  aspect-ratio: 1.84;
+  max-width: 54%;
+  height: 100%;
+  background: url("./assets/studio-jakarta.webp") center 49% / cover no-repeat;
+  mask-image: linear-gradient(to right, transparent, black 24%);
 }
 
 .kai-hero-copy {
-  min-width: 0;
   display: grid;
-  gap: 0.45rem;
+  gap: .9rem;
+  width: min(55%, 38rem);
+  min-width: 0;
+}
+
+.kai-home-hero h2 {
+  font: 700 3.5rem/.99 "Barlow Condensed", sans-serif;
+  letter-spacing: -.015em;
+  color: inherit;
+  margin: 0;
+}
+
+.kai-home-hero em {
+  color: var(--yellow, #ffce55);
+  display: block;
+}
+
+.kai-home-hero p {
+  margin: 0;
+  max-width: min(49ch, 95%);
+  line-height: 1.5;
+  color: #ecf5e9;
+}
+
+.kai-hero-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+  margin-top: .4rem;
+}
+
+.kai-hero-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 46px;
+  padding: .65rem .95rem;
+  font-size: .91rem;
+  border: 1px solid transparent;
+  border-radius: 10px;
+}
+
+.kai-hero-actions button:focus-visible {
+  outline: 3px solid var(--yellow, #ffce55);
+  outline-offset: 3px;
+}
+
+.kai-hero-actions .kai-cta-ghost {
+  color: #fffdf0;
+  background: #053e34b8;
+  border-color: #8ead9f;
+}
+
+.kai-hero-actions .kai-cta-ghost:hover {
+  background: #236353;
+}
+
+.kai-home-hero[data-compact="true"] {
+  padding-block: 1.65rem;
+}
+
+.kai-home-hero[data-compact="true"] h2 {
+  font-size: 2.45rem;
+}
+
+.kai-home-hero[data-compact="true"] em {
+  display: inline;
+}
+
+@media (min-width: 1100px) {
+  .kai-home-hero[data-compact="true"]::before {
+    aspect-ratio: 2.2;
+    background-position: center 30%;
+  }
+}
+
+@media (max-width: 1099px) {
+  .kai-home-hero h2 { font-size: 2.9rem; }
+  .kai-hero-copy { width: 59%; }
+  .kai-home-hero::before { max-width: 51%; }
+  .kai-hero-actions button { padding-inline: .7rem; }
+}
+
+@media (max-width: 730px) {
+  .kai-home-hero,
+  .kai-home-hero[data-compact="true"] {
+    padding: 1.25rem 1.15rem min(53vw, 16rem);
+    border-radius: 16px;
+  }
+
+  .kai-home-hero::before {
+    inset: auto 0 0;
+    height: min(55vw, 17rem);
+    aspect-ratio: auto;
+    max-width: none;
+    mask-image: linear-gradient(transparent, black 26%);
+  }
+
+  .kai-home-hero h2,
+  .kai-home-hero[data-compact="true"] h2 {
+    font-size: 2.15rem;
+    line-height: 1.03;
+    text-wrap: balance;
+  }
+
+  .kai-home-hero em { display: inline; }
+  .kai-hero-copy { width: 100%; gap: .65rem; }
+  .kai-home-hero p { font-size: .9rem; max-width: 100%; }
+  .kai-hero-actions { gap: .5rem; }
+  .kai-hero-actions button { flex: 1 1 auto; padding-inline: .45rem; font-size: .85rem; }
+  .kai-hero-actions .kai-cta-lime { flex-basis: 100%; }
+  .kai-home-hero[data-compact="true"] { padding-bottom: 1.25rem; }
+  .kai-home-hero[data-compact="true"] p,
+  .kai-home-hero[data-compact="true"]::before { display: none; }
+  .kai-home-hero[data-compact="true"] h2 { font-size: 1.7rem; }
+}
+
+@media (max-width: 370px) {
+  .kai-home-hero h2 { font-size: 1.95rem; }
+  .kai-hero-actions .kai-cta-ghost svg { display: none; }
+  .kai-hero-actions .kai-cta-ghost { font-size: .8rem; }
 }
 
 .kai-eyebrow {
@@ -44,28 +169,6 @@
 
 .kai-eyebrow-dark {
   color: var(--rb-forest, #104a40);
-}
-
-.kai-home-hero h2,
-.kai-stage-hero h2 {
-  margin: 0;
-  font-family: "Barlow Condensed", "DM Sans", sans-serif;
-  font-size: clamp(1.75rem, 3.6vw, 2.55rem);
-  line-height: 1.04;
-  letter-spacing: 0.01em;
-  color: #f5f2e9;
-}
-
-.kai-home-hero[data-compact="true"] h2 {
-  font-size: clamp(1.3rem, 2.2vw, 1.6rem);
-}
-
-.kai-home-hero p {
-  margin: 0;
-  color: #e4ede6;
-  font-size: 0.92rem;
-  line-height: 1.45;
-  max-width: 56ch;
 }
 
 .kai-hero-steps {
@@ -85,12 +188,13 @@
   color: #f5f2e9;
 }
 
-.kai-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.55rem;
-  align-items: center;
-  margin-top: 0.35rem;
+.kai-stage-hero h2 {
+  margin: 0;
+  font-family: "Barlow Condensed", "DM Sans", sans-serif;
+  font-size: clamp(1.75rem, 3.6vw, 2.55rem);
+  line-height: 1.04;
+  letter-spacing: 0.01em;
+  color: #f5f2e9;
 }
 
 .kai-cta-lime {
@@ -120,44 +224,7 @@
   cursor: not-allowed;
 }
 
-.kai-cta-ghost {
-  appearance: none;
-  background: transparent;
-  color: #f5f2e9;
-  border: 1.5px solid rgba(245, 242, 233, 0.45);
-  border-radius: 10px;
-  font-weight: 600;
-  font-size: 0.88rem;
-  padding: 0.55rem 0.9rem;
-  min-height: 44px;
-  min-width: 44px;
-  cursor: pointer;
-}
-
-.kai-cta-ghost:hover {
-  background: rgba(245, 242, 233, 0.12);
-}
-
-.kai-hero-art {
-  min-width: 0;
-  align-self: stretch;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.kai-hero-art svg {
-  width: 100%;
-  max-width: 280px;
-  height: auto;
-  border-radius: 12px;
-  border: 1px solid rgba(217, 241, 129, 0.32);
-  display: block;
-}
-
 .kai-resume-bar {
-  margin-top: -0.45rem;
-  margin-bottom: 1rem;
   background: var(--studio-leaf, #edf4e5);
   border: 1.5px solid var(--studio-rule, #c7d6c3);
   border-radius: 14px;
@@ -208,7 +275,7 @@
 .kai-workspace {
   display: grid;
   gap: 0.9rem;
-  max-width: 1220px;
+  max-width: 1260px;
   width: 100%;
   margin: 0 auto;
   padding-bottom: 2rem;
@@ -256,7 +323,9 @@
 }
 
 .kai-stage-tab:disabled {
-  opacity: 0.48;
+  opacity: 1;
+  color: #596d62;
+  background: #f1f4ec;
   cursor: not-allowed;
 }
 
@@ -275,6 +344,25 @@
   border: 2px solid #0b352d;
   display: grid;
   gap: 0.45rem;
+}
+
+@media (min-width: 900px) {
+  .kai-workspace > .kai-stage-hero {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    background: #053e34;
+    padding-right: 33%;
+    border: 0;
+  }
+
+  .kai-workspace > .kai-stage-hero::before {
+    max-width: 33%;
+  }
+}
+
+@media (max-width: 899px) {
+  .kai-workspace > .kai-stage-hero::before { content: none; }
 }
 
 .kai-stage-hero p {
@@ -843,18 +931,12 @@
 }
 
 @media (max-width: 899px) {
-  .kai-home-hero,
-  .kai-home-hero[data-compact="true"],
   .kai-brief-split,
   .kai-plan-grid,
   .kai-build-layout,
   .kai-grid-2,
   .kai-readiness-strip {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .kai-hero-art {
-    display: none;
   }
 
   .kai-stage-rail {
@@ -880,7 +962,6 @@
 
 @media (max-width: 420px) {
   .kai-card,
-  .kai-home-hero,
   .kai-stage-hero,
   .kai-review-card {
     padding: 0.8rem;

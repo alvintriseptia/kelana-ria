@@ -839,7 +839,10 @@ try {
 
   // 1. Hide & Seek Studio: multi-draft switcher, intentional validator error -> jump link -> fix -> interactive clue dry-run
   await page.getByRole("button", { name: "Buat Game", exact: true }).click();
-  assert.equal(await page.locator('button[data-format] svg').count(), 2, "Expected SVG art on format hero cards");
+  const covers = await page.locator("button[data-format] .studio-cover").evaluateAll(elements =>
+    elements.map(element => getComputedStyle(element).backgroundImage));
+  assert.equal(covers.length, 2);
+  assert.ok(covers.every(cover => cover.startsWith("url(")) && covers[0] !== covers[1], "Each format has its own illustration");
   await page.screenshot({ path: path.join(results, "studio-step1-format-cards.png") });
   await assertNoHorizontalOverflow(page, "Format choices");
   await assertCleanUiCopy(page, "Studio format choices");
@@ -865,6 +868,7 @@ try {
   assert.equal(await page.locator('button[data-format], #st-template, button[data-draft]').count(), 0);
   // #148: Step 1 live Catalog card preview updates immediately on input, Unduh JSON removed from Step 1 sticky footer & tucked into header overflow menu
   assert.equal(await page.locator('.rb-sticky-footer button[data-action="export-json"]').count(), 0, "Unduh JSON must not appear in Step 1 sticky footer");
+  await page.getByRole("button", { name: "Kelana AI", exact: true }).waitFor();
   const preview = page.getByTestId("step1-catalog-preview");
   await preview.waitFor();
   const origAlphaTitle = await page.inputValue("#ed-meta-title");
@@ -922,6 +926,21 @@ try {
   await page.click('button[data-studio-view="home"]');
   const deleteDraftRow = page.locator('button[data-draft="pack-draf-hapus-qa@1"]');
   await deleteDraftRow.waitFor();
+  const searchDrafts = page.getByRole("searchbox", { name: "Cari draf" });
+  await searchDrafts.fill("HAPUS QA");
+  assert.equal(await deleteDraftRow.isVisible(), true, "Draft titles match regardless of case");
+  assert.equal(await page.locator('button[data-draft="pack-seek-alpha@1"]').isVisible(), false);
+  await page.locator('[data-home-owner-filter="personal"]').click();
+  await page.getByText("Belum ada draf pada filter ini.").waitFor();
+  await page.locator('[data-home-owner-filter="all"]').click();
+  assert.equal(await searchDrafts.inputValue(), "HAPUS QA", "Owner filters preserve the search");
+  await searchDrafts.fill("tidak cocok");
+  await page.getByText("Tidak ada draf yang cocok. Coba kata lain.").waitFor();
+  assert.equal(await page.locator("#st-my-drafts button:visible").count(), 0);
+  await searchDrafts.fill("hide & seek");
+  assert.equal(await page.locator("#st-my-drafts button[data-draft]:visible").count(), 2);
+  await searchDrafts.clear();
+  await assertNoHorizontalOverflow(page, "Searchable draft list");
   const deleteTrigger = page.getByRole("button", { name: "Hapus draf Draf Hapus QA" });
   const deleteDialog = page.getByRole("dialog", { name: "Hapus Draf Permanen?" });
   const cancelDelete = deleteDialog.getByRole("button", { name: "Batal", exact: true });

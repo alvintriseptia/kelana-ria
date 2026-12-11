@@ -13,8 +13,28 @@ body:has(.studio-shell-editor) {
   background: #f1f4ea;
 }
 
+body:has(.studio-shell-library) .mast-inner,
 main:has(.studio-shell.studio-shell-library) {
-  width: min(1320px, calc(100% - 36px));
+  width: min(1260px, calc(100% - 56px));
+}
+
+.studio-shell-library .page-header {
+  align-items: center;
+}
+
+.studio-shell-library:not(:has(.studio-guest)) .page-title {
+  font: 700 2.65rem/1.05 "Barlow Condensed", sans-serif;
+  letter-spacing: -.02em;
+  color: var(--studio-ink);
+}
+
+.studio-shell-library .page-header-actions .studio-back-btn {
+  border-color: var(--studio-rule);
+  background: transparent;
+  box-shadow: none;
+}
+
+main:has(.studio-shell.studio-shell-library) {
   padding-block: clamp(12px, 1.8vw, 22px) 32px;
 }
 
@@ -264,10 +284,12 @@ main:has(.studio-shell.studio-shell-editor) > #play {
 }
 
 .studio-workspace-steps .rb-step-btn.rb-step-active {
-  border-color: #7eab76;
-  background: var(--studio-leaf-strong);
-  color: var(--studio-ink);
-  box-shadow: inset 0 -3px var(--rb-forest);
+  background: var(--rb-forest);
+  color: white;
+}
+
+.rb-step-active .studio-step-indicator:not([data-finding="true"]) {
+  color: var(--rb-lime);
 }
 
 .studio-workspace-steps .rb-step-btn svg {
@@ -735,22 +757,106 @@ main:has(.studio-shell.studio-shell-editor) > #play {
 /* ==================== Studio Home & Setup Views ==================== */
 
 .studio-home-stack {
+  --home-gap: clamp(1rem, 1.6vw, 1.5rem);
   display: grid;
-  gap: .85rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--home-gap);
   align-items: start;
 }
 
+.studio-home-stack > :is(.studio-home-main, .studio-home-aside) {
+  gap: var(--home-gap);
+}
+
+.studio-shell-library .studio-home-stack .rb-card {
+  border-radius: 16px;
+  padding: clamp(.95rem, 1.7vw, 1.5rem);
+  box-shadow: none;
+}
+
+.studio-home-stack h3:has(.st-ui-ico),
+.studio-library-heading button.primary {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+}
+
+.studio-home-stack h3:has(.st-ui-ico) {
+  font: 700 1.6rem/1.1 "Barlow Condensed", sans-serif;
+  color: var(--studio-ink);
+}
+
+.studio-home-stack h3 .st-ui-ico {
+  width: 23px;
+  height: 23px;
+  color: var(--rb-forest);
+}
+
+.studio-home-aside .studio-home-community-actions button {
+  padding-inline: .75rem;
+  font-size: .86rem;
+}
+
+.studio-home-aside .studio-home-community-actions button.secondary {
+  box-shadow: none;
+  border-color: #8ba99a;
+}
+
+.studio-home-aside .studio-home-community-actions .studio-tool {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+
+/* Filtering updates only rows, so typing and native search clearing keep focus. */
+.studio-draft-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.studio-draft-search svg {
+  position: absolute;
+  left: .85rem;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+
+.studio-draft-search input {
+  width: 100%;
+  min-height: 44px;
+  min-width: 0;
+  padding: .6rem .8rem .6rem 2.65rem;
+  border: 1px solid #8ba99a;
+  border-radius: 10px;
+  background: white;
+  color: inherit;
+  font: inherit;
+}
+
 .studio-drafts {
-  gap: .6rem;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  display: grid;
+  list-style: none;
+  gap: .75rem;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+#st-draft-results:empty,
+.studio-draft-item[hidden] {
+  display: none;
 }
 
 .studio-draft-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
-  align-items: stretch;
-  gap: 6px;
+  min-width: 0;
+  align-items: center;
+  border-radius: 12px;
+  border: 1px solid var(--studio-rule);
+  background: #fff;
 }
 
 .studio-draft-actions {
@@ -758,23 +864,33 @@ main:has(.studio-shell.studio-shell-editor) > #play {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 6px;
+  padding: .5rem;
 }
 
-.studio-home .studio-draft {
-  grid-template-columns: 44px minmax(0, 1fr);
+@media (min-width: 680px) {
+  .studio-draft-item { grid-template-columns: minmax(0, 1fr) auto; }
+}
+
+.studio-home button.secondary.studio-draft {
+  grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
-  gap: .65rem;
-  padding: .6rem .75rem;
-  border-color: var(--studio-rule);
-  background: #fffef7;
+  gap: .85rem;
+  padding: .75rem;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
 }
 
-.studio-home .studio-draft:hover {
-  border-color: var(--rb-forest);
+.studio-home button.secondary.studio-draft:hover {
   background: var(--studio-leaf);
 }
 
+.studio-draft-copy strong {
+  font-size: 1.05rem;
+}
+
 .studio-draft-art {
+  width: 100%;
   aspect-ratio: 1;
   border-radius: .45rem;
   overflow: hidden;
@@ -1738,17 +1854,22 @@ main:has(.studio-shell.studio-shell-editor) > #play {
     align-items: start;
   }
 
-  .studio-identity .studio-preview-card {
-    grid-template-columns: minmax(0, 1fr);
+  .studio-shell-editor .rb-card.studio-identity {
+    padding: clamp(1rem, 1.8vw, 2rem);
+    gap: 2rem;
   }
 
-  .studio-identity .studio-preview-art {
-    width: 100%;
-    max-height: 165px;
+  .studio-identity .studio-identity-form {
+    gap: 1rem;
   }
 
-  .studio-identity .studio-preview-art svg {
-    aspect-ratio: 2.2;
+  .studio-identity-form h4 {
+    font: 700 1.6rem/1.1 "Barlow Condensed", sans-serif;
+  }
+
+  .studio-identity-form :is(input, textarea, select) {
+    background: #fff;
+    border-color: #92ad9f;
   }
 
   /* Step 4 unified release grid */
@@ -1776,15 +1897,11 @@ main:has(.studio-shell.studio-shell-editor) > #play {
   }
 
   .studio-home-stack {
-    grid-template-columns: minmax(0, 1.6fr) minmax(270px, 1fr);
+    grid-template-columns: minmax(0, 2.1fr) minmax(320px, 1fr);
   }
 
   .studio-empty-steps {
     grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .studio-empty-quickstarts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1809,8 +1926,10 @@ main:has(.studio-shell.studio-shell-editor) > #play {
 /* ==================== Mobile Phone Layout (<= 730px) ==================== */
 
 @media (max-width: 730px) {
+  .studio-shell-library:not(:has(.studio-guest)) .page-title { font-size: 1.85rem; }
+  body:has(.studio-shell-library) .mast-inner,
   main:has(.studio-shell.studio-shell-library) {
-    width: calc(100% - 20px);
+    width: calc(100% - 28px);
   }
 
   .studio-shell-editor .studio-heading {
