@@ -161,7 +161,8 @@ import type {
   KelanaOperationJumpTarget,
   KelanaReviewFinding,
 } from "@kelana-ria/contracts";
-import { renderStudioChecklist, renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
+import { renderStudioProvenance, studioDate, validFieldNote } from "./studio-field-evidence";
+import { showStudioRuleErrors, studioRuleTarget } from "./studio-rule-errors";
 import { mountPreact } from "./ui/mount";
 import { ClaimStudioPlaytest } from "./claim/ClaimStudioPlaytest";
 import { ClaimTeamAuthoring, type ClaimTeamFocusTarget } from "./studio-claim-team-authoring";
@@ -662,7 +663,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     if (announcement && announcement.textContent !== (feedback?.message ?? "")) {
       announcement.textContent = feedback?.message ?? "";
     }
-    const result = root.querySelector<HTMLElement>("[data-validation-feedback]");
+    const result = root.querySelector<HTMLElement>("[data-validation-feedback], [data-import-feedback]");
     if (!result) return;
     result.hidden = !state;
     result.dataset.state = state;
@@ -705,7 +706,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
     if (feedback) {
       requestAnimationFrame(() => {
         if (signal.aborted || validationFeedback !== feedback) return;
-        const message = root.querySelector("[data-validation-feedback] p");
+        const message = root.querySelector("[data-validation-feedback] p, [data-import-feedback] p");
         if (!message) return;
         const { top, bottom } = message.getBoundingClientRect();
         if (top < 0 || bottom > window.innerHeight) message.scrollIntoView({ block: "center" });
@@ -1599,7 +1600,7 @@ export function mountRulebookStudio(root: HTMLElement, onBack: () => void, mastS
 
   function teamValidationStep(path: string): StudioStep {
     if (path.startsWith("meta")) return 1;
-    if (path.startsWith("session") || /\.challenge\b/.test(path)) return 3;
+    if (path.startsWith("session") || path === "geography" || path === "geography.checkInRadiusMeters" || /\.challenge\b/.test(path)) return 3;
     return 2;
   }
 
@@ -2583,7 +2584,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
 
   function renderValidationResult(): string {
     return `<section class="studio-validation-feedback" data-validation-feedback aria-labelledby="st-validation-title" hidden>
-      <h4 id="st-validation-title">Hasil validasi</h4>
+      <h4 id="st-validation-title">Hasil Validasi</h4>
       <p></p>
       <div data-validation-issues></div>
     </section>`;
@@ -2611,7 +2612,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
             ${team || editable ? `<button type="button" class="secondary" data-action="${team ? "check-claim-editor" : "save-draft"}" data-validate-from="main" ${validating ? "disabled" : ""}>Periksa Draf</button>` : ""}
             </div>
             ${renderValidationResult()}
-            <div data-studio-field-checklist></div>
           </section>
           <aside class="studio-release-actions" aria-label="Uji coba dan tinjauan">
             <section class="rb-card">
@@ -2654,9 +2654,7 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
                    <p>${pendingLocation
                      ? "Simpan atau batalkan perubahan di Peta sebelum mengajukan."
                       : editable
-                        ? team
-                          ? "Selesaikan temuan validasi sebelum mengajukan."
-                          : "Selesaikan temuan validasi dan cek lapangan sebelum mengajukan."
+                        ? "Selesaikan temuan validasi sebelum mengajukan."
                        : active.status === "published"
                          ? "Edisi ini sedang tayang di katalog publik."
                          : active.status === "archived"
@@ -2696,6 +2694,13 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     syncFieldPlaytests();
     syncSeekPlaytest();
     syncValidationFeedback();
+    if (view === "editor" && step === 3) {
+      const record = currentDraft();
+      const fields = root.querySelector<HTMLElement>("#st-editor-fields:not([hidden])");
+      if (record && fields) {
+        showStudioRuleErrors(fields, validationErrors, issue => validationMessage(issue, STEP_META[2].label, record));
+      }
+    }
     for (const host of root.querySelectorAll<HTMLElement>("[data-studio-provenance]")) {
       const record = reviewVersions.find(item => `${item.packId}@${item.version}` === host.dataset.studioProvenance);
       if (record && !isTeamDraft(record)) studioPanelUnmounts.push(mountPreact(host, () => renderStudioProvenance(record)));
@@ -2851,10 +2856,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           },
         })));
     }
-    const record = currentDraft();
-    if (!record) return;
-    const checklist = root.querySelector<HTMLElement>("[data-studio-field-checklist]");
-    if (checklist) studioPanelUnmounts.push(mountPreact(checklist, () => renderStudioChecklist(record)));
   }
 
   function restoreZoneEdit() {
@@ -3699,6 +3700,8 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
     const saveInfo = editorSaveStatusInfo();
     const backButton = view === "home" ? '<button type="button" class="secondary studio-back-btn" data-nav="back">‹ Katalog</button>'
       : `<button type="button" class="secondary studio-back-btn" data-studio-view="${view === "template" ? "format" : view === "import" ? "template" : "home"}">${view === "template" ? "‹ Pilih format" : view === "import" ? "‹ Pilih templat" : "‹ Studio"}</button>`;
+    const feedback = !editor ? `${statusMsg ? `<p role="status">${escapeText(statusMsg)}</p>` : ""}${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
+      ${view === "import" ? '<section class="studio-validation-feedback" data-import-feedback aria-label="Masalah impor" hidden><p></p><div data-validation-issues></div></section>' : ""}` : "";
     const ownerLabel = isCreationView(view) && view !== "ai-create"
       ? (creationOwner() === "__official__" ? "Edisi Resmi" : creationCommunity()?.name)
       : undefined;
@@ -3762,7 +3765,6 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
       ${!isEditable(editorRecord) && canManageDraft(editorRecord) ? '<p>Buat versi baru dari Draf &amp; Info untuk menyunting.</p>' : ""}
       ${statusMsg && step !== 3 ? `<p class="studio-stage-status" role="status">${escapeText(statusMsg)}</p>` : ""}
       ${errorMsg ? `<p role="alert" class="rb-errors">${escapeText(errorMsg)}</p>` : ""}
-      ${step !== 2 && step !== 4 ? renderValidationResult() : ""}
     </div>`;
 
     if (teamDraft) {
@@ -4322,7 +4324,11 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
             : step === 2
               ? (lmId || poiId || jumpPath.startsWith("snapshot.startPoint")) ? "#st-team-location-name" : "#st-team-boundary"
               : (lmId || /\.challenge\b/.test(jumpPath)) ? "#st-team-challenges" : "#st-team-rules";
-          requestAnimationFrame(() => focusField(selector, "#st-current-step-heading"));
+          requestAnimationFrame(() => {
+            const field = step === 3 ? studioRuleTarget(root.querySelector("#st-claim-team-fields") ?? root, jumpPath) : undefined;
+            if (field?.matches("input, select, textarea")) field.focus();
+            else focusField(selector, "#st-current-step-heading");
+          });
           return;
         }
         const verify = btn.hasAttribute("data-field-verification");
@@ -4390,7 +4396,9 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
         }
         if (target.claimSubTab) claimStep3.subTab = target.claimSubTab;
         render();
-        if (target.focusSelector || target.step2Tab) {
+        const field = step === 3 ? studioRuleTarget(root.querySelector("#st-editor-fields") ?? root, jumpPath) : undefined;
+        if (field?.matches("input, select, textarea")) field.focus();
+        else if (target.focusSelector || target.step2Tab) {
           const el = root.querySelector<HTMLElement>(target.focusSelector ?? "[data-studio-point-heading]");
           el?.focus();
         }

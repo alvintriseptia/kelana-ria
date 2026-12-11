@@ -102,21 +102,21 @@ export function renderSeekStep3(
 }
 
 function renderSeekTimers(pack: HideSeekRulebookPack, dis: string, editable: boolean, saving: boolean): string {
-  return `<section class="studio-rule-panel" data-testid="seek-timers-panel" aria-label="Sesi &amp; Waktu">
+  return `<section class="studio-rule-panel" data-testid="seek-timers-panel" data-rule-path="session timers" aria-label="Sesi &amp; Waktu">
     <h4>Sesi &amp; Waktu</h4>
     <fieldset class="rb-grid-2 studio-field-group">
       <legend>Pemain dan area</legend>
-      <label class="rb-field"><span>Min Pemain (2–6)</span><input id="ed-seek-minp" type="number" min="2" max="6" value="${pack.session.minPlayers}" ${dis}></label>
-      <label class="rb-field"><span>Maks Pemain (2–6)</span><input id="ed-seek-maxp" type="number" min="2" max="6" value="${pack.session.maxPlayers}" ${dis}></label>
-      <label class="rb-field"><span>Radius Zona Sembunyi (m)</span><input id="ed-zone" type="number" value="${pack.geography.hidingZoneRadiusMeters}" ${dis}></label>
+      <label class="rb-field"><span>Min Pemain (2–6)</span><input id="ed-seek-minp" data-rule-path="session.minPlayers" type="number" min="2" max="6" value="${pack.session.minPlayers}" ${dis}></label>
+      <label class="rb-field"><span>Maks Pemain (2–6)</span><input id="ed-seek-maxp" data-rule-path="session.maxPlayers" type="number" min="2" max="6" value="${pack.session.maxPlayers}" ${dis}></label>
+      <label class="rb-field"><span>Radius Zona Sembunyi (m)</span><input id="ed-zone" data-rule-path="geography.hidingZoneRadiusMeters" type="number" value="${pack.geography.hidingZoneRadiusMeters}" ${dis}></label>
     </fieldset>
     <fieldset class="rb-grid-2 studio-field-group">
       <legend>Waktu dan giliran</legend>
-      <label class="rb-field"><span>Head Start (menit)</span><input id="ed-head" type="number" value="${Math.round(pack.timers.headStartMs / 60_000)}" ${dis}></label>
-      <label class="rb-field"><span>Batas Cari (menit)</span><input id="ed-search" type="number" value="${Math.round(pack.timers.searchLimitMs / 60_000)}" ${dis}></label>
-      <label class="rb-field"><span>Batas Regroup (menit)</span><input id="ed-regroup" type="number" value="${Math.round(pack.timers.regroupLimitMs / 60_000)}" ${dis}></label>
+      <label class="rb-field"><span>Head Start (menit)</span><input id="ed-head" data-rule-path="timers.headStartMs" type="number" value="${Math.round(pack.timers.headStartMs / 60_000)}" ${dis}></label>
+      <label class="rb-field"><span>Batas Cari (menit)</span><input id="ed-search" data-rule-path="timers.searchLimitMs" type="number" value="${Math.round(pack.timers.searchLimitMs / 60_000)}" ${dis}></label>
+      <label class="rb-field"><span>Batas Regroup (menit)</span><input id="ed-regroup" data-rule-path="timers.regroupLimitMs" type="number" value="${Math.round(pack.timers.regroupLimitMs / 60_000)}" ${dis}></label>
       <label class="rb-field"><span>Kebijakan Regroup</span>
-        <select id="ed-regroup-policy" ${dis}>
+        <select id="ed-regroup-policy" data-rule-path="session.regroupPolicy" ${dis}>
           <option value="previous_hiding_station" ${pack.session.regroupPolicy === "previous_hiding_station" ? "selected" : ""}>Stasiun Sembunyi Terakhir</option>
           <option value="shared_start" ${pack.session.regroupPolicy === "shared_start" ? "selected" : ""}>Titik Awal Bersama</option>
           <option value="anywhere_ready" ${pack.session.regroupPolicy === "anywhere_ready" ? "selected" : ""}>Siap di Mana Saja</option>
@@ -126,14 +126,14 @@ function renderSeekTimers(pack: HideSeekRulebookPack, dis: string, editable: boo
     <fieldset class="rb-grid-2 studio-field-group">
       <legend>Petunjuk dan kartu</legend>
       <label class="rb-field"><span>Mode Biaya Ulang Petunjuk</span>
-        <select id="ed-repeat-mode" ${dis}>
+        <select id="ed-repeat-mode" data-rule-path="investigationBook.repeatCostMode" ${dis}>
           <option value="escalating_multiplier" ${pack.investigationBook.repeatCostMode === "escalating_multiplier" ? "selected" : ""}>Berlipat (1x, 2x, 3x)</option>
           <option value="single_use_locked" ${pack.investigationBook.repeatCostMode === "single_use_locked" ? "selected" : ""}>Sekali Pakai per Giliran</option>
           <option value="flat" ${pack.investigationBook.repeatCostMode === "flat" ? "selected" : ""}>Tetap (1x)</option>
         </select>
       </label>
-      <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-hand" type="number" min="3" max="8" value="${pack.deck.baseHandLimit}" ${dis}></label>
-      <label class="rb-field"><span>Maks. Kutukan Pemblokir Aktif</span><input id="ed-max-curses" type="number" min="1" max="2" value="${pack.deck.maxActiveBlockingCurses}" ${dis}></label>
+      <label class="rb-field"><span>Batas Kartu di Tangan</span><input id="ed-hand" data-rule-path="deck.baseHandLimit" type="number" min="3" max="8" value="${pack.deck.baseHandLimit}" ${dis}></label>
+      <label class="rb-field"><span>Maks. Kutukan Pemblokir Aktif</span><input id="ed-max-curses" data-rule-path="deck.maxActiveBlockingCurses" type="number" min="1" max="2" value="${pack.deck.maxActiveBlockingCurses}" ${dis}></label>
     </fieldset>
     ${editable ? `<div class="studio-form-save-row"><button type="button" class="primary studio-save" data-action="save-draft" ${saving ? "disabled" : ""}>Simpan aturan sesi</button></div>` : ""}
   </section>`;
@@ -146,6 +146,8 @@ function renderSeekBook(
   editable: boolean,
 ): string {
   const family = state.family;
+  const familyPath = `investigationBook.families.${family}`;
+  const itemPath = state.editingQuestionIndex === null ? "" : `${familyPath}.items[${state.editingQuestionIndex}]`;
   const cfg = pack.investigationBook.families[family];
   const items = cfg?.items ?? [];
   const familyLabel = FAMILY_LIST.find((f) => f.id === family)?.label ?? family;
@@ -160,7 +162,7 @@ function renderSeekBook(
   const tentaclesCat = editing?.poiCategory ?? "taman";
   const photoPrompt = editing?.prompt ?? "Foto papan nama jalan terdekat.";
 
-  return `<section class="studio-rule-panel" data-testid="seek-book-panel" aria-label="Pertanyaan">
+  return `<section class="studio-rule-panel" data-testid="seek-book-panel" data-rule-path="investigationBook" aria-label="Pertanyaan">
     <h4>Pertanyaan</h4>
     <div class="st-visual-grid" role="group" aria-label="Pilih kategori pertanyaan">
       ${FAMILY_LIST.map((f) => {
@@ -168,22 +170,22 @@ function renderSeekBook(
         const meta = questionFamilyTileMeta(f.id);
         const count = famCfg?.items.length ?? 0;
         const dk = `${famCfg?.drawCount ?? 2}/${famCfg?.keepCount ?? 1}`;
-        return `<button type="button" class="st-visual-tile" data-s3-family="${f.id}" aria-pressed="${family === f.id}">
+        return `<button type="button" class="st-visual-tile" data-s3-family="${f.id}" ${f.id === family ? "" : `data-rule-path="investigationBook.families.${f.id}"`} aria-pressed="${family === f.id}">
           ${meta.svg}
           <strong>${escapeText(f.label)}</strong>
           <span class="st-tile-meta">Ambil ${dk} · ${count} soal</span>
         </button>`;
       }).join("")}
     </div>
-    <div class="rb-grid-2">
+    <div class="rb-grid-2" data-rule-path="${familyPath}">
       <label class="rb-field"><span>Status Kategori (${escapeText(familyLabel)})</span>
-        <select id="ed-fam-enabled" ${dis}>
+        <select id="ed-fam-enabled" data-rule-path="${familyPath}.enabled" ${dis}>
           <option value="true" ${cfg?.enabled ? "selected" : ""}>Aktif</option>
           <option value="false" ${!cfg?.enabled ? "selected" : ""}>Nonaktif</option>
         </select>
       </label>
-      <label class="rb-field"><span>Ambil Kartu</span><input id="ed-fam-draw" type="number" min="1" max="5" value="${cfg?.drawCount ?? 2}" ${dis}></label>
-      <label class="rb-field"><span>Simpan Kartu</span><input id="ed-fam-keep" type="number" min="1" max="5" value="${cfg?.keepCount ?? 1}" ${dis}></label>
+      <label class="rb-field"><span>Ambil Kartu</span><input id="ed-fam-draw" data-rule-path="${familyPath}.drawCount" type="number" min="1" max="5" value="${cfg?.drawCount ?? 2}" ${dis}></label>
+      <label class="rb-field"><span>Simpan Kartu</span><input id="ed-fam-keep" data-rule-path="${familyPath}.keepCount" type="number" min="1" max="5" value="${cfg?.keepCount ?? 1}" ${dis}></label>
     </div>
     ${editable ? `<button type="button" class="secondary" data-s3-action="save-family-cfg">Simpan Pengaturan Kategori</button>` : ""}
 
@@ -197,7 +199,7 @@ function renderSeekBook(
             ? "<li>Belum ada pertanyaan di kategori ini.</li>"
             : items
                 .map(
-                  (item, idx) => `<li class="studio-compact-row${state.editingQuestionIndex === idx ? " st-editing-row" : ""}">
+                  (item, idx) => `<li ${state.editingQuestionIndex === idx ? "" : `data-rule-path="${familyPath}.items[${idx}]"`} class="studio-compact-row${state.editingQuestionIndex === idx ? " st-editing-row" : ""}">
                     <div class="studio-compact-row-copy"><strong>${escapeText(item.label)}</strong>
                       ${"aiProvenance" in item && item.aiProvenance && !item.fieldVerified
                         ? '<span class="rb-badge rb-badge-warn">Perlu Cek Lapangan</span>' : ""}
@@ -219,29 +221,29 @@ function renderSeekBook(
 
     ${
       editable
-        ? `<div class="rb-card" data-testid="seek-question-composer">
+        ? `<div class="rb-card" data-testid="seek-question-composer" data-rule-path="${itemPath}">
             <h4>${editing ? `Sunting Pertanyaan ${escapeText(familyLabel)}` : `+ Tambah Pertanyaan ${escapeText(familyLabel)}`}</h4>
             <div class="rb-grid-2">
-              <label class="rb-field"><span>Nama Pertanyaan</span><input id="ed-item-label" placeholder="Mis. Radar 750 m" value="${escapeText(labelVal)}"></label>
+              <label class="rb-field"><span>Nama Pertanyaan</span><input id="ed-item-label" ${itemPath ? `data-rule-path="${itemPath}.label"` : ""} placeholder="Mis. Radar 750 m" value="${escapeText(labelVal)}"></label>
               ${
                 family === "radar"
-                  ? `<label class="rb-field"><span>Radius (meter)</span><input id="ed-item-num" type="number" value="${radarNum}" min="100"></label>`
+                  ? `<label class="rb-field"><span>Radius (meter)</span><input id="ed-item-num" ${itemPath ? `data-rule-path="${itemPath}.radiusMeters"` : ""} type="number" value="${radarNum}" min="100"></label>`
                   : family === "thermometer"
-                    ? `<label class="rb-field"><span>Jarak Tempuh Min (meter)</span><input id="ed-item-num" type="number" value="${thermoNum}" min="100"></label>`
+                    ? `<label class="rb-field"><span>Jarak Tempuh Min (meter)</span><input id="ed-item-num" ${itemPath ? `data-rule-path="${itemPath}.minTravelMeters"` : ""} type="number" value="${thermoNum}" min="100"></label>`
                     : family === "matching"
-                      ? `<label class="rb-field"><span>${editing?.matchType === "nearest_poi" ? "Kategori lokasi" : "Atribut Stasiun"}</span><input id="ed-item-extra" value="${escapeText(editing?.matchType === "nearest_poi" ? measuringCat : matchingAttr)}" ${editing?.matchType && !["station_attribute", "nearest_poi"].includes(editing.matchType) ? "disabled" : ""}></label>`
+                      ? `<label class="rb-field"><span>${editing?.matchType === "nearest_poi" ? "Kategori lokasi" : "Atribut Stasiun"}</span><input id="ed-item-extra" ${itemPath ? `data-rule-path="${itemPath}.${editing?.matchType === "nearest_poi" ? "poiCategory" : "attributeKey"}"` : ""} value="${escapeText(editing?.matchType === "nearest_poi" ? measuringCat : matchingAttr)}" ${editing?.matchType && !["station_attribute", "nearest_poi"].includes(editing.matchType) ? "disabled" : ""}></label>`
                       : family === "measuring"
-                        ? `<label class="rb-field"><span>${editing?.targetType === "named_poi" ? "ID lokasi" : "Kategori Lokasi"}</span><input id="ed-item-extra" value="${escapeText(editing?.targetType === "named_poi" ? editing.poiId ?? "" : measuringCat)}"></label>`
+                        ? `<label class="rb-field"><span>${editing?.targetType === "named_poi" ? "ID lokasi" : "Kategori Lokasi"}</span><input id="ed-item-extra" ${itemPath ? `data-rule-path="${itemPath}.${editing?.targetType === "named_poi" ? "poiId" : "poiCategory"}"` : ""} value="${escapeText(editing?.targetType === "named_poi" ? editing.poiId ?? "" : measuringCat)}"></label>`
                         : family === "tentacles"
-                          ? `<label class="rb-field"><span>Radius (meter)</span><input id="ed-item-num" type="number" value="${tentaclesNum}" min="200"></label>
-                             <label class="rb-field"><span>Kategori Lokasi</span><input id="ed-item-extra" value="${escapeText(tentaclesCat)}"></label>`
-                          : `<label class="rb-field"><span>Instruksi Foto</span><input id="ed-item-extra" value="${escapeText(photoPrompt)}"></label>`
+                          ? `<label class="rb-field"><span>Radius (meter)</span><input id="ed-item-num" ${itemPath ? `data-rule-path="${itemPath}.radiusMeters"` : ""} type="number" value="${tentaclesNum}" min="200"></label>
+                             <label class="rb-field"><span>Kategori Lokasi</span><input id="ed-item-extra" ${itemPath ? `data-rule-path="${itemPath}.poiCategory"` : ""} value="${escapeText(tentaclesCat)}"></label>`
+                          : `<label class="rb-field"><span>Instruksi Foto</span><input id="ed-item-extra" ${itemPath ? `data-rule-path="${itemPath}.prompt"` : ""} value="${escapeText(photoPrompt)}"></label>`
               }
             </div>
             ${family === "photo" && editing?.aiProvenance ? `<label class="rb-field"><span>Catatan cek lapangan</span>
-              <textarea id="ed-photo-field-note" rows="2">${escapeText(editing.verificationNotes ?? "")}</textarea></label>
+              <textarea id="ed-photo-field-note" ${itemPath ? `data-rule-path="${itemPath}.verificationNotes"` : ""} rows="2">${escapeText(editing.verificationNotes ?? "")}</textarea></label>
               <p class="rb-errors" data-photo-field-error role="alert" hidden></p>
-              <label class="studio-check"><input id="ed-photo-field-verified" type="checkbox" ${editing.fieldVerified ? "checked" : ""}> Saya sudah memverifikasi langsung di lokasi</label>` : ""}
+              <label class="studio-check"><input id="ed-photo-field-verified" ${itemPath ? `data-rule-path="${itemPath}.fieldVerified"` : ""} type="checkbox" ${editing.fieldVerified ? "checked" : ""}> Saya sudah memverifikasi langsung di lokasi</label>` : ""}
 
             ${
               editing
@@ -325,14 +327,15 @@ function renderSeekDeck(
   const prim = state.cardPrimitive;
   const vals = seekCardEditorValues(state);
   const editing = vals.editing;
+  const cardPath = state.editingCardIndex === null ? "" : `deck.cards[${state.editingCardIndex}]`;
   const initialPreview =
     editing && editing.effect.primitive === prim ? editing : previewSeekCardFromState(state, editing);
 
-  return `<section class="studio-rule-panel" data-testid="seek-deck-panel" aria-label="Kartu">
+  return `<section class="studio-rule-panel" data-testid="seek-deck-panel" data-rule-path="deck" aria-label="Kartu">
     <h4>Kartu</h4>
     <p><small>Total kartu: <strong>${pack.deck.cards.reduce((s, c) => s + c.copies, 0)}</strong> · Batas di tangan: ${pack.deck.baseHandLimit} · Maks. kutukan pemblokir aktif: ${pack.deck.maxActiveBlockingCurses}</small></p>
     <div class="studio-content-workbench" data-has-editor="${editable}">
-    <details class="rb-accordion studio-content-list" data-studio-accordion="seek-deck">
+    <details class="rb-accordion studio-content-list" data-studio-accordion="seek-deck" data-rule-path="deck.cards">
       <summary>Daftar Kartu di Dek (${pack.deck.cards.length} jenis)</summary>
       <div class="st-card-stack">
         ${pack.deck.cards
@@ -340,7 +343,7 @@ function renderSeekDeck(
             renderSeekCardTile(
               card,
               editable
-                ? `<div class="st-copy-stepper" role="group" aria-label="Jumlah salinan ${escapeText(card.title)}">
+                ? `<div class="st-copy-stepper" ${state.editingCardIndex === idx ? "" : `data-rule-path="deck.cards[${idx}]"`} role="group" aria-label="Jumlah salinan ${escapeText(card.title)}">
                      <button type="button" class="secondary st-step-btn" data-s3-action="step-seek-card-copies" data-index="${idx}" data-delta="-1" aria-label="Kurangi salinan ${escapeText(card.title)}" ${card.copies <= SEEK_CARD_MIN_COPIES ? "disabled" : ""}>−</button>
                      <span class="st-step-count" data-testid="seek-card-copies-${idx}">${card.copies}×</span>
                      <button type="button" class="secondary st-step-btn" data-s3-action="step-seek-card-copies" data-index="${idx}" data-delta="1" aria-label="Tambah salinan ${escapeText(card.title)}" ${card.copies >= SEEK_CARD_MAX_COPIES ? "disabled" : ""}>+</button>
@@ -357,47 +360,47 @@ function renderSeekDeck(
 
     ${
       editable
-        ? `<div class="rb-card" data-testid="seek-card-composer">
+        ? `<div class="rb-card" data-testid="seek-card-composer" data-rule-path="${cardPath}">
             <h4>${editing ? "Sunting Kartu" : "+ Buat Kartu Baru"}</h4>
             <div data-testid="live-card-preview">${renderSeekCardTile(initialPreview)}</div>
             <div class="rb-grid-2">
               <label class="rb-field"><span>Jenis Kartu</span>
-                <select id="ed-card-prim" ${dis}>
+                <select id="ed-card-prim" ${cardPath ? `data-rule-path="${cardPath}.effect.primitive"` : ""} ${dis}>
                   ${CARD_PRIMITIVES.map(
                     (p) => `<option value="${p.id}" ${prim === p.id ? "selected" : ""}>${p.label}</option>`,
                   ).join("")}
                 </select>
               </label>
-              <label class="rb-field"><span>Jumlah Salinan</span><input id="ed-card-copies" type="number" min="${SEEK_CARD_MIN_COPIES}" max="${SEEK_CARD_MAX_COPIES}" value="${vals.copies}"></label>
-              <label class="rb-field"><span>Judul Kartu</span><input id="ed-card-title" placeholder="Mis. Kutukan Kopi Senopati" value="${escapeText(vals.title)}"></label>
-              <label class="rb-field"><span>Deskripsi Singkat</span><input id="ed-card-desc" value="${escapeText(vals.description)}"></label>
+              <label class="rb-field"><span>Jumlah Salinan</span><input id="ed-card-copies" ${cardPath ? `data-rule-path="${cardPath}.copies"` : ""} type="number" min="${SEEK_CARD_MIN_COPIES}" max="${SEEK_CARD_MAX_COPIES}" value="${vals.copies}"></label>
+              <label class="rb-field"><span>Judul Kartu</span><input id="ed-card-title" ${cardPath ? `data-rule-path="${cardPath}.title"` : ""} placeholder="Mis. Kutukan Kopi Senopati" value="${escapeText(vals.title)}"></label>
+              <label class="rb-field"><span>Deskripsi Singkat</span><input id="ed-card-desc" ${cardPath ? `data-rule-path="${cardPath}.description"` : ""} value="${escapeText(vals.description)}"></label>
             </div>
 
             ${
               prim === "time_bonus"
-                ? `<label class="rb-field"><span>Bonus Menit</span><input id="ed-card-val" type="number" min="1" max="30" value="${vals.val}"></label>`
+                ? `<label class="rb-field"><span>Bonus Menit</span><input id="ed-card-val" type="number" min="1" max="30" value="${vals.val}" ${cardPath ? `data-rule-path="${cardPath}.effect.minutes"` : ""}></label>`
                 : prim === "time_trap"
-                  ? `<label class="rb-field"><span>Bonus Perangkap (menit)</span><input id="ed-card-val" type="number" min="1" max="15" value="${vals.val}"></label>`
+                  ? `<label class="rb-field"><span>Bonus Perangkap (menit)</span><input id="ed-card-val" type="number" min="1" max="15" value="${vals.val}" ${cardPath ? `data-rule-path="${cardPath}.effect.bonusMinutes"` : ""}></label>`
                   : prim === "expand_hand"
-                    ? `<label class="rb-field"><span>Slot Tambahan</span><input id="ed-card-val" type="number" min="1" max="2" value="${vals.val}"></label>`
+                    ? `<label class="rb-field"><span>Slot Tambahan</span><input id="ed-card-val" type="number" min="1" max="2" value="${vals.val}" ${cardPath ? `data-rule-path="${cardPath}.effect.extraSlots"` : ""}></label>`
                     : prim === "curse"
                       ? `<div class="rb-grid-2">
                           <label class="rb-field"><span>Syarat Main</span>
-                            <select id="ed-curse-cost">
+                            <select id="ed-curse-cost" ${cardPath ? `data-rule-path="${cardPath}.effect.curse.castingCosts"` : ""}>
                               <option value="none" ${vals.curseCost === "none" ? "selected" : ""}>Gratis</option>
                               <option value="discard_cards" ${vals.curseCost === "discard_cards" ? "selected" : ""}>Buang 1 Kartu</option>
                               <option value="seeker_min_distance" ${vals.curseCost === "seeker_min_distance" ? "selected" : ""}>Pencari min. 500 m</option>
                             </select>
                           </label>
                           <label class="rb-field"><span>Efek Blokir</span>
-                            <select id="ed-curse-blocker">
+                            <select id="ed-curse-blocker" ${cardPath ? `data-rule-path="${cardPath}.effect.curse.blockerType"` : ""}>
                               <option value="block_questions" ${vals.curseBlocker === "block_questions" ? "selected" : ""}>Blokir Pertanyaan</option>
                               <option value="block_transit" ${vals.curseBlocker === "block_transit" ? "selected" : ""}>Blokir Transit</option>
                               <option value="none" ${vals.curseBlocker === "none" ? "selected" : ""}>Tanpa Blokir</option>
                             </select>
                           </label>
                           <label class="rb-field"><span>Cara Lepas Kutukan</span>
-                            <select id="ed-curse-clear">
+                            <select id="ed-curse-clear" ${cardPath ? `data-rule-path="${cardPath}.effect.curse.clearCondition"` : ""}>
                               <option value="photo_challenge" ${state.curseClearType === "photo_challenge" ? "selected" : ""}>Bukti Foto</option>
                               <option value="timer" ${state.curseClearType === "timer" ? "selected" : ""}>Tunggu Timer</option>
                               <option value="next_n_questions" ${state.curseClearType === "next_n_questions" ? "selected" : ""}>Jawab Beberapa Pertanyaan</option>
