@@ -180,6 +180,10 @@ try {
 
   const buildCanvas = await page.locator('[data-testid="kelana-build-map"] .maplibregl-canvas').elementHandle({ timeout: 10_000 });
   assert.ok(buildCanvas, "Expected MapLibre canvas inside Flow 04 Build stage");
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector('[data-testid="kelana-build-map"] canvas');
+    return canvas instanceof HTMLCanvasElement && canvas.clientWidth > 0 && canvas.clientHeight > 200;
+  });
   assert.match(await page.getByTestId("kelana-build-stage").innerText(), /Tempat Fiktif Rahasia/);
 
   // Clicking candidate filters keeps the exact same MapLibre canvas mounted!
@@ -190,6 +194,13 @@ try {
     "Flow 04 MapLibre canvas must stay mounted without teardown",
   );
   await page.screenshot({ path: path.join(resultsDir, "04-build-desktop.png"), animations: "disabled" });
+
+  await page.locator('[data-kai-stage="plan"]').click();
+  await page.locator('[data-kai-stage="build"]').click();
+  await page.waitForFunction(previous => {
+    const canvas = document.querySelector('[data-testid="kelana-build-map"] canvas');
+    return canvas instanceof HTMLCanvasElement && canvas !== previous && canvas.clientHeight > 200;
+  }, buildCanvas);
 
   // Dependency coupling: uncheck first landmark -> dependent challenge automatically unchecks & disables
   const firstLmBox = page.locator('input[data-job-op^="op-lm-"]').first();

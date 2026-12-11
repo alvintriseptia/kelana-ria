@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { JSX } from "preact";
 import type {
   ClaimTeamRulebookPack,
@@ -15,11 +15,12 @@ import type {
   KelanaGenerationJob,
   KelanaIntensity,
   KelanaMobility,
-  MapConfig,
   RulebookFormat,
   StudioCommunity,
 } from "@kelana-ria/contracts";
-import type { StudioMapEditorHandle } from "./studio-map-editor";
+import { fetchMapConfig } from "./map-config";
+import type { StudioMapEditorHandle, StudioMapUpdate } from "./studio-map-editor";
+import { MapHost } from "./ui/MapHost";
 import type { StudioLibraryRecord, StudioTeamDraftRecord } from "./studio-types";
 import {
   KELANA_ACCEPTED_FILE_RE,
@@ -187,6 +188,61 @@ function buildPreviewRecord(plan: KelanaDesignPlan, candidates: KelanaCandidateI
       attributions: [],
     },
   };
+}
+
+function KelanaBuildMap({ plan, candidates, selectedId, onSelect }: {
+  plan: KelanaDesignPlan;
+  candidates: KelanaCandidateItem[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const handle = useRef<StudioMapEditorHandle | null>(null);
+  const record = useMemo(() => buildPreviewRecord(plan, candidates), [plan, candidates]);
+  const pins = useMemo(() => candidates.flatMap(({ id, status, latitude, longitude }) =>
+    (status === "curated" || status === "outside_boundary") && typeof latitude === "number" && typeof longitude === "number"
+      ? [{ osmId: id, latitude, longitude }]
+      : []), [candidates]);
+  const options: StudioMapUpdate = {
+    record, mode: "select", editable: false,
+    selectedTarget: selectedId && record.pack.geography.landmarks.some(({ id }) => id === selectedId)
+      ? { kind: "landmark", id: selectedId }
+      : null,
+    onMapClick: () => {},
+    onSelectTarget: (target) => { if (target.kind === "landmark") onSelect(target.id); },
+  };
+  const latest = useRef({ options, pins, selectedId });
+  latest.current = { options, pins, selectedId };
+
+  useEffect(() => {
+    handle.current?.update(latest.current.options);
+    handle.current?.setPoiCandidates(pins, selectedId);
+  }, [record, pins, selectedId]);
+
+  if (failed) return <div class="kai-privacy-note" data-testid="kelana-map-fallback">
+    Peta tidak dapat dimuat di perangkat ini. Gunakan daftar kandidat di samping untuk meninjau dan memilih seluruh lokasi.
+  </div>;
+
+  return <MapHost className="kai-map-canvas-wrap" testId="kelana-build-map"
+    onMount={container => {
+      const controller = new AbortController();
+      void Promise.all([import("./studio-map-editor"), fetchMapConfig(controller.signal)]).then(([{ mountStudioMapEditor }, config]) => {
+        if (controller.signal.aborted) return;
+        const current = latest.current;
+        const map = mountStudioMapEditor({
+          ...current.options, container, config,
+          onError: () => { if (!controller.signal.aborted) setFailed(true); },
+          onSelectPoiCandidate: onSelect,
+        });
+        handle.current = map;
+        map.setPoiCandidates(current.pins, current.selectedId);
+      }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+      return () => {
+        controller.abort();
+        handle.current?.destroy();
+        handle.current = null;
+      };
+    }} />;
 }
 
 export function KelanaHeroIllustrationSvg(): JSX.Element {
@@ -681,10 +737,6 @@ export function StudioKelanaAiWorkspace(props: {
   const [candFilter, setCandFilter] = useState<"all" | KelanaCandidateStatus>("all");
   const [selectedCandId, setSelectedCandId] = useState<string | null>(null);
   const [checkedOps, setCheckedOps] = useState<Set<string>>(new Set());
-  const [mapFailed, setMapFailed] = useState(false);
-  const mapHostRef = useRef<HTMLDivElement>(null);
-  const mapHandleRef = useRef<StudioMapEditorHandle | null>(null);
-  const mapConfigRef = useRef<MapConfig | null>(null);
   const streamStopRef = useRef<(() => void) | null>(null);
 
   const writeSavedComposer = (next: { prompt: string; areaPresetId: string; areaLabel: string; format: KelanaFormatChoice }) => {
@@ -776,8 +828,6 @@ export function StudioKelanaAiWorkspace(props: {
       mountAbort.abort();
       pendingAbortRef.current?.abort();
       streamStopRef.current?.();
-      mapHandleRef.current?.destroy();
-      mapHandleRef.current = null;
     };
   }, [initialSessionId]);
 
@@ -787,83 +837,6 @@ export function StudioKelanaAiWorkspace(props: {
     setPlanTargetEdit(String(p.spatialStrategy.targetCandidateCount));
     setPlanBatchEdit(String(p.spatialStrategy.initialBatchTarget));
   };
-
-  // Persistent MapLibre GL JS mount for Stage 04 (Build): mounts ONCE and updates in place!
-  useEffect(() => {
-    if (stage !== "build" || !session?.plan || !mapHostRef.current || mapFailed) return;
-    const plan = session.plan;
-    const candidates = job?.candidates ?? [];
-    const previewRecord = buildPreviewRecord(plan, candidates);
-    const curatedPins = candidates
-      .filter((c) => (c.status === "curated" || c.status === "outside_boundary") && typeof c.latitude === "number" && typeof c.longitude === "number")
-      .map((c) => ({ osmId: c.id, latitude: c.latitude!, longitude: c.longitude! }));
-
-    if (mapHandleRef.current) {
-      mapHandleRef.current.update({
-        record: previewRecord,
-        mode: "select",
-        editable: false,
-        selectedTarget: selectedCandId && curatedPins.some((p) => p.osmId === selectedCandId)
-          ? { kind: "landmark", id: selectedCandId }
-          : null,
-        onMapClick: () => {},
-        onSelectTarget: (target) => {
-          if (target.kind === "landmark") setSelectedCandId(target.id);
-        },
-      });
-      mapHandleRef.current.setPoiCandidates(curatedPins, selectedCandId);
-      mapHandleRef.current.resize();
-      return;
-    }
-
-    let cancelled = false;
-    void (async () => {
-      try {
-        if (!mapConfigRef.current) {
-          const resp = await fetch("/api/map/config", { credentials: "same-origin" });
-          mapConfigRef.current = resp.ok
-            ? ((await resp.json()) as MapConfig)
-            : {
-                mode: "offline-vector",
-                styleUrl: null,
-                attribution: "© OpenStreetMap contributors",
-                mapLibreLicenseUrl: "",
-                tileCreditCost: 0,
-                routingCreditCost: 0,
-                freeDailyCredits: 0,
-              };
-        }
-        const { mountStudioMapEditor } = await import("./studio-map-editor");
-        if (cancelled || !mapHostRef.current) return;
-        const handle = await mountStudioMapEditor({
-          container: mapHostRef.current,
-          config: mapConfigRef.current,
-          record: previewRecord,
-          mode: "select",
-          editable: false,
-          selectedTarget: selectedCandId ? { kind: "landmark", id: selectedCandId } : null,
-          onMapClick: () => {},
-          onSelectTarget: (target) => {
-            if (target.kind === "landmark") setSelectedCandId(target.id);
-          },
-          onSelectPoiCandidate: (id) => setSelectedCandId(id),
-          onError: () => setMapFailed(true),
-        });
-        if (cancelled) {
-          handle.destroy();
-          return;
-        }
-        mapHandleRef.current = handle;
-        handle.setPoiCandidates(curatedPins, selectedCandId);
-      } catch {
-        if (!cancelled) setMapFailed(true);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [stage, session?.plan?.approvalSnapshotHash, job?.events.length, selectedCandId, mapFailed]);
 
   const validateFile = (file: File): string | null => {
     if (!KELANA_ACCEPTED_FILE_RE.test(file.name)) return "Pilih file PDF, TXT, atau MD.";
@@ -2160,15 +2133,8 @@ export function StudioKelanaAiWorkspace(props: {
                   <strong style="font-size:0.9rem;">Pratinjau Peta Langsung</strong>
                   <small>{candidates.filter((c) => c.status === "curated").length} kandidat terpetakan</small>
                 </div>
-                {mapFailed ? (
-                  <div class="kai-privacy-note" data-testid="kelana-map-fallback">
-                    Peta tidak dapat dimuat di perangkat ini. Gunakan daftar kandidat di samping untuk meninjau dan memilih seluruh lokasi.
-                  </div>
-                ) : (
-                  <div class="kai-map-canvas-wrap" data-testid="kelana-build-map">
-                    <div ref={mapHostRef} class="board-map-canvas" />
-                  </div>
-                )}
+                <KelanaBuildMap key={session.sessionId} plan={plan} candidates={candidates}
+                  selectedId={selectedCandId} onSelect={setSelectedCandId} />
                 {job?.attribution?.notice && <small style="color:#4f6457;">{job.attribution.notice}</small>}
               </div>
 
