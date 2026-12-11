@@ -59,6 +59,10 @@ export function JoinClaimTeam({ teams, busy, act, accountName, focus, error, max
   </section>;
 }
 
+export function ClaimCaptainSharingNotice() {
+  return <p>Selama pertandingan, posisi GPS kapten otomatis terlihat di peta pemain di ruang ini saat aplikasi terbuka.</p>;
+}
+
 export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, pending, focusTeam, guideOpen, onCloseGuide, captainTransfer, linkOnly }: {
   lobby: NamedLobby; info: ClaimTeamRoomInfo; busy: boolean; act: Act; accountName?: string;
   error?: { action: string; message: string }; pending?: string; focusTeam?: boolean;
@@ -197,6 +201,7 @@ export function ClaimInviteLobby({ lobby, info, busy, act, accountName, error, p
       {joinTeam}
     </LobbySheet> : joinTeam}
 
+    {info.mode === "real-gps" && lobby.isCaptain && <ClaimCaptainSharingNotice />}
     <LobbyNextAction label={`${teams.length - waitingTeams.length} dari ${teams.length} tim siap`}
       reason={needsPlayers ? `${own.name} butuh ${invite.minTeamSize - own.memberCount} pemain lagi.`
         : isOrganizer ? reason || "Semua tim siap." : "Menunggu penyelenggara memulai pertandingan."}
