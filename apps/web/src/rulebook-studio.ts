@@ -2369,10 +2369,10 @@ ${escapeText(active.pack.meta.summary ?? "")}</textarea></label>
           </div>
         </section>` : ""}
       </div>
-      <aside class="studio-home-aside" aria-label="Komunitas dan pendapatan">
+      ${authState?.user?.role === "user" ? `<aside class="studio-home-aside" aria-label="Komunitas dan pendapatan">
         ${renderHomeCommunityCard()}
         ${renderHomeEarningsCard()}
-      </aside>
+      </aside>` : ""}
     </div>`;
   }
 

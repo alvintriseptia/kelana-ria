@@ -614,6 +614,9 @@ async function exerciseAdminConsole(creator, creatorContext) {
     assert.equal(await account.getByTestId("auth-admin-badge").innerText(), "Admin");
     await admin.keyboard.press("Escape");
     await account.waitFor({ state: "hidden" });
+    await admin.getByRole("button", { name: "Panel Admin", exact: true }).waitFor();
+    assert.equal(await admin.getByTestId("studio-home-community").count(), 0);
+    assert.equal(await admin.getByTestId("studio-home-earnings").count(), 0);
     await openAdminPanel(admin);
     assert.equal(await admin.locator('input[type="password"]').count(), 0);
     assert.equal(await admin.getByTestId("auth-modal").count(), 0);
