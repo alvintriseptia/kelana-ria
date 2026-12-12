@@ -95,6 +95,7 @@ test("C03/UX02 previews and active instructions are team-scoped, with captain-on
   assert.equal(preview.landmarks[0].narrativeHook, "Look closely at the colors.");
   assert.equal(preview.landmarks[0].distanceMeters, 0);
   assert.equal(preview.landmarks[0].effortMinutes, 4);
+  assert.equal(preview.landmarks[0].challengeStepCount, 2);
   assert.equal(preview.landmarks[0].imageUrl, "/assets/fixture.webp");
   assert.doesNotMatch(JSON.stringify(preview), /Private|Jembatan|1950/);
   assert.equal(start("a2").error, "captain-only");

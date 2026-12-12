@@ -19,14 +19,30 @@ import "./claim-challenge-screen.css";
 
 type Step = NonNullable<ClaimTeamChallengeView["attempt"]>["steps"][number];
 
+function stepTypeMeta(step: Step): { label: string; icon: string; tone: "choice" | "text" | "number" | "photo" } {
+  if (step.primitive === "photo_proof") return { label: "Foto bukti", icon: "◉", tone: "photo" };
+  if (step.primitive === "observation_input") {
+    return step.inputMode === "number"
+      ? { label: "Isian angka", icon: "#", tone: "number" }
+      : { label: "Isian singkat", icon: "✎", tone: "text" };
+  }
+  return { label: "Pilihan pengamatan", icon: "◈", tone: "choice" };
+}
+
 export function ClaimChallengeInstructions({ steps }: { steps: Step[] }) {
   return <ol class="claim-challenge-instructions" aria-label="Langkah tantangan">
-    {steps.map((step, index) => <li key={index}>
-      <strong>{step.prompt}</strong>
-      {step.primitive === "observation_mcq" && <ul>
-        {step.choices.map(choice => <li key={choice.id}>{choice.label}</li>)}
-      </ul>}
-    </li>)}
+    {steps.map((step, index) => {
+      const meta = stepTypeMeta(step);
+      return <li key={index}>
+        <span class="claim-challenge-task-type" data-step-tone={meta.tone}>
+          <span aria-hidden="true">{meta.icon}</span> {meta.label}
+        </span>
+        <strong>{step.prompt}</strong>
+        {step.primitive === "observation_mcq" && <ul>
+          {step.choices.map(choice => <li key={choice.id}>{choice.label}</li>)}
+        </ul>}
+      </li>;
+    })}
   </ol>;
 }
 type Draft = string | PreparedPhoto | undefined;
@@ -354,10 +370,12 @@ export function ClaimChallengeAttempt({
         {showConfirmation ? <section class="claim-challenge-task">
           <h2 ref={heading} tabIndex={-1}>Hentikan tantangan?</h2>
           <p>Tim harus menunggu 20 menit sebelum mencoba lagi di landmark ini.</p>
-        </section> : canAnswer && step ? (
+        </section> : canAnswer && step ? (() => {
+          const meta = stepTypeMeta(step);
+          return (
           <section ref={taskSectionRef} class="claim-challenge-task" aria-labelledby={taskId}>
-            <p class="claim-challenge-task-type">
-              {step.primitive === "photo_proof" ? "Foto bukti" : "Pengamatan"}
+            <p class="claim-challenge-task-type" data-step-tone={meta.tone}>
+              <span aria-hidden="true">{meta.icon}</span> {meta.label}
             </p>
             <h2 ref={heading} tabIndex={-1} id={taskId}>{step.prompt}</h2>
             {step.primitive === "observation_mcq" ? (
@@ -376,6 +394,7 @@ export function ClaimChallengeAttempt({
               <label class="claim-challenge-input">
                 {step.inputMode === "number" ? "Jawaban angka" : "Jawaban teks"}
                 <input type="text" inputMode={step.inputMode === "number" ? "decimal" : "text"}
+                  placeholder={step.inputMode === "number" ? "Ketik angka…" : "Ketik jawaban singkat…"}
                   autoComplete="off" readOnly={locked} value={typeof drafts[index] === "string" ? drafts[index] : ""}
                   onInput={event => setDraft(event.currentTarget.value)} />
               </label>
@@ -389,7 +408,8 @@ export function ClaimChallengeAttempt({
               />
             )}
           </section>
-        ) : <>
+          );
+        })() : <>
           <ClaimChallengeInstructions steps={steps} />
           <p>Kapten mengirim jawaban untuk tim.</p>
         </>}

@@ -31,11 +31,12 @@
       {
         "id": "bm-taman-literasi",
         "name": "Taman Literasi Martha Christina Tiahahu",
+        "district": "Kebayoran Baru",
         "latitude": -6.2442,
         "longitude": 106.7988,
-        "transitSummary": "Akses jalan kaki langsung dari MRT Blok M BCA (~1 mnt, estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): taman publik gratis jalur landai; tidak perlu tiket atau belanja.",
-        "publicHours": "07:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Akses jalan kaki langsung dari MRT Blok M BCA (~1 mnt)",
+        "accessNotes": "Taman publik gratis jalur landai di tepi Plaza Kabaresi; tidak perlu tiket atau belanja.",
+        "publicHours": "07:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -43,27 +44,31 @@
         "challenge": {
           "timeLimitMs": 180000,
           "effortMinutes": 3,
-          "narrativeHook": "Undakan di Plaza Taman — Taman landscraper TOD 2022 yang menyatukan ruang baca, panggung terbuka, dan mobilitas MRT.",
-          "learningExplanation": "Taman Literasi memadukan ruang baca, panggung terbuka, dan stasiun MRT dalam satu ruang publik tanpa batas tiket.",
+          "narrativeHook": "Undakan di Plaza Taman — Ruang baca terbuka dan panggung amphitheater di jantung TOD Blok M.",
+          "learningExplanation": "Taman Literasi Martha Christina Tiahahu (2022) memadukan ruang baca publik, panggung terbuka berundak, dan konektivitas langsung MRT Blok M BCA tanpa batas tiket.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari jalur datar di sekitar plaza taman, bagaimana susunan tempat duduk amfiteater terhadap area panggung?",
+              "prompt": "Dari jalur datar di tepi Plaza Kabaresi, bagaimana susunan tempat duduk amfiteater dirancang agar penonton di baris belakang tetap leluasa melihat area panggung?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Berundak naik menghadap area panggung terbuka"
+                  "label": "Semua baris tempat duduk dibuat sejajar pada satu permukaan datar"
                 },
                 {
                   "id": "b",
-                  "label": "Tertutup dinding kaca penuh di semua sisi"
+                  "label": "Baris tempat duduk dibuat berundak naik melingkari area panggung terbuka"
                 },
                 {
                   "id": "c",
-                  "label": "Berada di bawah terowongan kendaraan bermotor"
+                  "label": "Tempat duduk hanya tersedia di lantai atas paviliun menghadap keluar taman"
+                },
+                {
+                  "id": "d",
+                  "label": "Baris belakang dibuat lebih rendah daripada panggung di tepi kolam"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "b"
             }
           ]
         }
@@ -71,11 +76,12 @@
       {
         "id": "bm-m-bloc",
         "name": "M Bloc Space",
+        "district": "Kebayoran Baru",
         "latitude": -6.24645,
         "longitude": 106.7979,
-        "transitSummary": "Jalan kaki ~3–5 mnt ke selatan dari MRT Blok M BCA (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): fasad luar trotoar publik Jl. Panglima Polim; tanpa masuk tenant atau tiket.",
-        "publicHours": "10:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jalan kaki ~3–5 mnt ke selatan dari MRT Blok M BCA",
+        "accessNotes": "Amati dari trotoar publik depan Jl. Panglima Polim; tanpa masuk tenant atau tiket.",
+        "publicHours": "10:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -83,27 +89,23 @@
         "challenge": {
           "timeLimitMs": 300000,
           "effortMinutes": 5,
-          "narrativeHook": "Balkon Rumah Lama — Alih fungsi bekas perumahan karyawan Peruri tahun 1950-an menjadi ruang kreatif bersama.",
-          "learningExplanation": "Alih fungsi rumah dinas Peruri menunjukkan bagaimana jejak hunian kerja tahun 1950-an tetap hidup sebagai ruang kreatif bersama.",
+          "narrativeHook": "Balkon Rumah Lama — Deretan rumah dinas bergaya 1950-an yang hidup kembali sebagai ruang kreatif bersama.",
+          "learningExplanation": "Kompleks bekas rumah dinas karyawan Peruri era 1950-an ini mempertahankan deretan fasad rendah dan garis balkonnya saat bertransformasi menjadi ruang kreatif M Bloc Space.",
           "steps": [
             {
-              "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari trotoar publik depan M Bloc Space, jejak arsitektur hunian 1950-an mana yang tetap dipertahankan pada deretan unit depan?",
-              "choices": [
-                {
-                  "id": "a",
-                  "label": "Deretan fasad rendah dengan garis balkon/kanopi memanjang antarunit"
-                },
-                {
-                  "id": "b",
-                  "label": "Menara kaca bertingkat dua puluh tanpa serambi"
-                },
-                {
-                  "id": "c",
-                  "label": "Jembatan gantung baja melintasi jalan raya"
-                }
-              ],
-              "correctChoiceId": "a"
+              "primitive": "observation_input",
+              "prompt": "Kompleks deretan bangunan rendah M Bloc Space dulunya merupakan rumah dinas karyawan BUMN percetakan uang dan dokumen keamanan. Ketik nama singkat BUMN tersebut (6 huruf).",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "Peruri",
+                "PERURI",
+                "Perum Peruri",
+                "PN Peruri"
+              ]
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari trotoar publik depan M Bloc Space, ambil satu foto yang memperlihatkan deretan fasad rendah atau garis balkon/kanopi lama antarunit (tanpa memotret wajah pengunjung)."
             }
           ]
         }
@@ -111,11 +113,12 @@
       {
         "id": "bm-csw-asean",
         "name": "Kawasan Integrasi CSW–ASEAN",
+        "district": "Kebayoran Baru",
         "latitude": -6.2389,
         "longitude": 106.79855,
-        "transitSummary": "Simpang Jl. Sisingamangaraja – Trunojoyo – Kyai Maja, ~6 mnt jalan kaki dari Blok M (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): titik pengamatan trotoar luar gratis; dilarang masuk gerbang berbayar.",
-        "publicHours": "24 jam area trotoar luar (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Simpang Jl. Sisingamangaraja – Trunojoyo – Kyai Maja, ~6 mnt jalan kaki dari Blok M",
+        "accessNotes": "Titik pengamatan trotoar luar gratis; tidak perlu masuk gerbang berbayar atau halte.",
+        "publicHours": "24 jam area trotoar luar",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -123,27 +126,43 @@
         "challenge": {
           "timeLimitMs": 360000,
           "effortMinutes": 6,
-          "narrativeHook": "Simpang Dua Era — Menghubungkan sejarah perencanaan CSW Kebayoran Baru 1948 dengan simpul transit bertingkat modern.",
-          "learningExplanation": "Singkatan CSW berasal dari badan perancang Kebayoran Baru tahun 1948, kini menjadi titik temu angkutan umum modern Jakarta.",
+          "narrativeHook": "Simpang Dua Era — Cakram transit bertingkat yang menjembatani rencana kota 1948 dengan mobilitas modern Jakarta.",
+          "learningExplanation": "Singkatan CSW berasal dari Centrale Stichting Wederopbouw (1948), badan perancang kota satelit Kebayoran Baru; kini simpangnya menjadi cakram integrasi MRT ASEAN dan koridor Transjakarta.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari trotoar luar simpang CSW–ASEAN, peran utama struktur melingkar layang di persimpangan ini adalah?",
+              "prompt": "Dari trotoar luar simpang Jl. Sisingamangaraja – Trunojoyo, apa peran utama struktur cakram melingkar layang di atas persimpangan CSW–ASEAN?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Menghubungkan jalur MRT dan koridor Transjakarta dalam satu simpul transit"
+                  "label": "Memisahkan jalur kendaraan pribadi agar tidak berhenti di lampu merah"
                 },
                 {
                   "id": "b",
-                  "label": "Area parkir khusus truk kargo antarprovinsi"
+                  "label": "Menjadi jembatan khusus pesepeda antar-taman di Kebayoran Baru"
                 },
                 {
                   "id": "c",
-                  "label": "Lintasan balap sepeda tertutup berbayar"
+                  "label": "Menghubungkan perpindahan pejalan kaki antara stasiun MRT layang dan beberapa koridor Transjakarta"
+                },
+                {
+                  "id": "d",
+                  "label": "Menampung area parkir bertingkat di atas simpang jalan utama"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "c"
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Stasiun MRT layang yang terhubung langsung dengan cakram CSW mengambil nama blok kerja sama Asia Tenggara di dekatnya. Ketik nama singkatan 5 huruf stasiun MRT tersebut.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "ASEAN",
+                "asean",
+                "MRT ASEAN",
+                "Stasiun ASEAN",
+                "Stasiun MRT ASEAN"
+              ]
             }
           ]
         }
@@ -151,11 +170,12 @@
       {
         "id": "bm-blok-m-plaza",
         "name": "Blok M Plaza & Akses MRT Blok M BCA",
+        "district": "Kebayoran Baru",
         "latitude": -6.24435,
         "longitude": 106.7975,
-        "transitSummary": "Sisi barat Jl. Bulungan / Panglima Polim, tepat di samping MRT Blok M BCA (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): pelataran trotoar luar publik saja; tanpa masuk mal atau tap-in MRT.",
-        "publicHours": "10:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Sisi barat Jl. Bulungan / Panglima Polim, tepat di samping MRT Blok M BCA",
+        "accessNotes": "Pelataran trotoar luar publik saja; tanpa perlu masuk mal atau tap-in MRT.",
+        "publicHours": "10:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -163,27 +183,19 @@
         "challenge": {
           "timeLimitMs": 240000,
           "effortMinutes": 4,
-          "narrativeHook": "Jembatan ke Rel — Pusat belanja era akhir 1980-an yang kini tersambung langsung dengan koridor MRT layang.",
-          "learningExplanation": "Blok M Plaza lahir di puncak era mal akhir 1980-an dan kini beradaptasi langsung dengan koridor MRT layang.",
+          "narrativeHook": "Jembatan ke Rel — Pusat belanja era akhir 1980-an yang kini tersambung langsung dengan jalur kereta layang modern.",
+          "learningExplanation": "Blok M Plaza tumbuh di puncak era mal akhir 1980-an dan beradaptasi langsung ke era transit modern melalui jembatan pejalan kaki menuju Stasiun MRT Blok M BCA.",
           "steps": [
             {
-              "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari pendekatan pejalan kaki di luar gedung, bagaimana koneksi antara Blok M Plaza dan stasiun MRT layang terlihat?",
-              "choices": [
-                {
-                  "id": "a",
-                  "label": "Tersambung melalui jalur jembatan layang pejalan kaki di tingkat atas"
-                },
-                {
-                  "id": "b",
-                  "label": "Terhubung lewat dermaga perahu kanal"
-                },
-                {
-                  "id": "c",
-                  "label": "Terpisah pagar tembok tanpa akses pejalan kaki"
-                }
-              ],
-              "correctChoiceId": "a"
+              "primitive": "observation_input",
+              "prompt": "Amati jembatan penghubung layang di sisi depan Blok M Plaza. Ketik singkatan 3 huruf moda kereta perkotaan modern yang tersambung langsung dengan selasar mal ini.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "MRT",
+                "mrt",
+                "MRT Jakarta",
+                "Moda Raya Terpadu"
+              ]
             }
           ]
         }
@@ -191,11 +203,12 @@
       {
         "id": "bm-terminal-blok-m",
         "name": "Kawasan Terminal & Halte Blok M",
+        "district": "Kebayoran Baru",
         "latitude": -6.24355,
         "longitude": 106.80155,
-        "transitSummary": "Pelataran pejalan kaki luar Jl. Iskandarsyah / Melawai (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): khusus pelataran pejalan kaki luar; dilarang masuk jalur bus atau antrean naik.",
-        "publicHours": "24 jam area luar (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Pelataran pejalan kaki luar Jl. Iskandarsyah / Melawai",
+        "accessNotes": "Khusus pelataran pejalan kaki luar; dilarang masuk jalur bus atau antrean naik.",
+        "publicHours": "24 jam area luar",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -203,27 +216,16 @@
         "challenge": {
           "timeLimitMs": 300000,
           "effortMinutes": 5,
-          "narrativeHook": "Gerbang Koridor Satu — Diresmikan Gubernur Ali Sadikin pada Juni 1968 dan menjadi ujung selatan Koridor 1 Transjakarta.",
-          "learningExplanation": "Sejak diresmikan pada 1968, Terminal Blok M menjadi jangkar mobilitas warga Jakarta Selatan menuju pusat kota.",
+          "narrativeHook": "Gerbang Poros Kota — Simpul bus legendaris sejak 1968 yang menjadi pangkal jalur utama Transjakarta menuju pusat Jakarta.",
+          "learningExplanation": "Sejak diresmikan Gubernur Ali Sadikin pada Juni 1968, Terminal Blok M bertahan sebagai jangkar mobilitas warga Jakarta Selatan dan pangkal selatan Koridor 1 Transjakarta (Blok M – Kota).",
           "steps": [
             {
-              "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari penanda arah luar di pelataran pejalan kaki Terminal Blok M, koridor utama Transjakarta mana yang berujung di kawasan ini?",
-              "choices": [
-                {
-                  "id": "a",
-                  "label": "Koridor 1 (poros selatan–utara menuju Kota)"
-                },
-                {
-                  "id": "b",
-                  "label": "Koridor feri penyeberangan pulau"
-                },
-                {
-                  "id": "c",
-                  "label": "Jalur kereta cepat antarpulau"
-                }
-              ],
-              "correctChoiceId": "a"
+              "primitive": "observation_input",
+              "prompt": "Dari pelataran luar Terminal & Halte Blok M (tanpa masuk jalur bus), nomor koridor utama Transjakarta berapa yang melayani poros Blok M – Kota? Tuliskan angkanya saja.",
+              "inputMode": "number",
+              "acceptedAnswers": [
+                "1"
+              ]
             }
           ]
         }
@@ -231,11 +233,12 @@
       {
         "id": "bm-blok-m-square",
         "name": "Blok M Square (Koridor Luar)",
+        "district": "Kebayoran Baru",
         "latitude": -6.24455,
         "longitude": 106.8005,
-        "transitSummary": "Perimeter luar Jl. Melawai V, ~3–4 mnt jalan kaki dari Taman Literasi (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): perimeter trotoar luar saja, jauh dari ram parkir; tanpa masuk mal.",
-        "publicHours": "10:00–21:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Perimeter luar Jl. Melawai V, ~3–4 mnt jalan kaki dari Taman Literasi",
+        "accessNotes": "Perimeter trotoar luar saja, jauh dari ram parkir; tanpa perlu masuk mal.",
+        "publicHours": "10:00–21:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -243,27 +246,45 @@
         "challenge": {
           "timeLimitMs": 420000,
           "effortMinutes": 7,
-          "narrativeHook": "Lapisan Pasar Blok M — Evolusi Pasar Blok M 1968 yang akrab dengan perdagangan harian serta budaya buku dan musik bekas.",
-          "learningExplanation": "Sebelum menjadi pusat belanja modern, kawasan ini tumbuh dari Pasar Blok M sebagai ruang temu pedagang, pembaca buku, dan penikmat musik.",
+          "narrativeHook": "Lapisan Pasar Blok M — Dari pasar warga 1968 hingga surganya pemburu buku bekas dan rekaman musik di jantung niaga.",
+          "learningExplanation": "Sebelum berevolusi menjadi pusat belanja bertingkat, kawasan di Jl. Melawai V ini tumbuh dari Pasar Blok M sebagai ruang temu pedagang harian, kolektor buku bekas, dan penikmat musik lintas generasi.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari sisi luar kawasan Blok M Square, warisan aktivitas komunitas apa yang lekat dengan sejarah Pasar Blok M?",
+              "prompt": "Di balik fasad modern Blok M Square, budaya komunitas apa yang sejak lama menjadi daya tarik khas kawasan Pasar Blok M?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Pasar harian, bursa buku bekas, dan rekaman musik warga"
+                  "label": "Sentra lelang bunga potong subuh dan tanaman hias"
                 },
                 {
                   "id": "b",
-                  "label": "Pelelangan kapal pesiar laut dalam"
+                  "label": "Bursa buku bekas, kaset, piringan hitam, dan pasar harian warga"
                 },
                 {
                   "id": "c",
-                  "label": "Pabrik peleburan baja berat"
+                  "label": "Galeri pameran patung batu dan kerajinan kayu ukir"
+                },
+                {
+                  "id": "d",
+                  "label": "Pasar grosir rempah ekspor dan hasil bumi"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "b"
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Perhatikan papan nama jalan di sepanjang perimeter luar Blok M Square. Kawasan niaga ini berada di gugus jalan bernama apa? (Ketik 1 kata utamanya saja)",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "Melawai",
+                "melawai",
+                "Melawai V",
+                "Melawai 5",
+                "Jl Melawai",
+                "Jl. Melawai",
+                "Jalan Melawai"
+              ]
             }
           ]
         }
@@ -271,11 +292,12 @@
       {
         "id": "bm-little-tokyo",
         "name": "Koridor Melawai (\"Little Tokyo\")",
+        "district": "Kebayoran Baru",
         "latitude": -6.24585,
         "longitude": 106.8014,
-        "transitSummary": "Trotoar Jl. Melawai Raya / Melawai VI–IX (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): pengamatan dari trotoar lebar publik; tanpa masuk restoran atau merekam pengunjung.",
-        "publicHours": "08:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Trotoar Jl. Melawai Raya / Melawai VI–IX",
+        "accessNotes": "Pengamatan dari trotoar lebar publik; tanpa masuk restoran atau memotret pengunjung.",
+        "publicHours": "08:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -283,27 +305,35 @@
         "challenge": {
           "timeLimitMs": 480000,
           "effortMinutes": 8,
-          "narrativeHook": "Dua Bahasa di Trotoar — Kantong kuliner dan budaya akhir abad ke-20 yang merekam lapisan internasional Blok M.",
-          "learningExplanation": "Koridor Melawai merekam pertemuan komunitas Jepang dan warga Jakarta yang membentuk wajah kuliner malam dan siang khas Blok M.",
+          "narrativeHook": "Dua Bahasa di Trotoar — Kantong kuliner dan budaya tempat papan nama Indonesia dan Jepang berdampingan sejak 1980-an.",
+          "learningExplanation": "Koridor Melawai merekam pertemuan komunitas Jepang dan warga Jakarta yang membentuk enklave kuliner siang dan malam khas Blok M dengan ciri penanda dwibahasa.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari trotoar publik koridor Melawai, ciri visual jalanan permanen apa yang membedakan enklave ini?",
+              "prompt": "Dari trotoar publik koridor Melawai, tanda visual permanen apa yang paling jelas membedakan enklave 'Little Tokyo' dari blok komersial lain di sekitarnya?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Deretan papan koridor dan penanda dwibahasa Indonesia–Jepang di tepi jalan"
+                  "label": "Deretan gerbang batu bata bergaya benteng kolonial"
                 },
                 {
                   "id": "b",
-                  "label": "Jalan layang tol empat lapis tepat di atas trotoar"
+                  "label": "Jembatan penyeberangan kaca dua tingkat antar-bangunan"
                 },
                 {
                   "id": "c",
-                  "label": "Kawasan pergudangan peti kemas pelabuhan"
+                  "label": "Deretan papan nama dan penanda koridor dwibahasa Indonesia–Jepang di sepanjang sisi jalan"
+                },
+                {
+                  "id": "d",
+                  "label": "Jalur kanal air dangkal yang membelah tengah trotoar"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "c"
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari trotoar lebar publik Melawai, ambil satu foto sudut koridor atau papan nama khas bernuansa dwibahasa di area Little Tokyo (tanpa masuk restoran atau memotret wajah pengunjung)."
             }
           ]
         }
@@ -311,11 +341,12 @@
       {
         "id": "bm-gor-bulungan",
         "name": "GOR Bulungan",
+        "district": "Kebayoran Baru",
         "latitude": -6.24395,
         "longitude": 106.79555,
-        "transitSummary": "Jl. Bulungan I, ~4–5 mnt jalan kaki ke barat dari Blok M Plaza (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): gerbang dan trotoar luar publik saja; dilarang masuk lapangan atau mengganggu sekolah.",
-        "publicHours": "07:00–21:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Bulungan I, ~4–5 mnt jalan kaki ke barat dari Blok M Plaza",
+        "accessNotes": "Gerbang dan trotoar luar publik saja; dilarang masuk lapangan atau mengganggu aktivitas sekolah.",
+        "publicHours": "07:00–21:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -323,27 +354,35 @@
         "challenge": {
           "timeLimitMs": 360000,
           "effortMinutes": 6,
-          "narrativeHook": "Gelanggang Anak Muda — Poros olahraga, seni, dan pergaulan pelajar Jakarta Selatan sejak dekade 1970-an.",
-          "learningExplanation": "Dari dekade 1970-an hingga kini, poros Bulungan mempertemukan olahraga, seni, dan pergaulan lintas generasi pelajar Jakarta Selatan.",
+          "narrativeHook": "Gelanggang Anak Muda — Poros olahraga, pentas seni, dan tongkrongan pelajar Jakarta Selatan sejak dekade 1970-an.",
+          "learningExplanation": "Sejak dekade 1970-an, GOR Bulungan bersama koridor sekolah di sekitarnya menjadi ruang temu olahraga, teater, musik, dan pergaulan lintas generasi pelajar Jakarta Selatan.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari trotoar depan Jl. Bulungan I, peran historis GOR Bulungan bagi warga Jakarta Selatan adalah?",
+              "prompt": "Dari trotoar depan Jl. Bulungan I, peran sosial apa yang menjadikan GOR Bulungan dikenal luas oleh warga Jakarta Selatan lintas generasi?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Gelanggang olahraga, pentas seni, dan ruang temu remaja lintas generasi"
+                  "label": "Gedung arsip perdagangan dan pameran properti"
                 },
                 {
                   "id": "b",
-                  "label": "Pelabuhan peti kemas sungai"
+                  "label": "Terminal pengumpan bus lintas kota"
                 },
                 {
                   "id": "c",
-                  "label": "Stasiun pembangkit tenaga angin"
+                  "label": "Balai lelang tekstil dan perlengkapan jahit"
+                },
+                {
+                  "id": "d",
+                  "label": "Gelanggang olahraga, pentas seni, dan ruang temu remaja serta pelajar"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "d"
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari trotoar luar Jl. Bulungan I, ambil satu foto gerbang atau papan nama eksterior GOR Bulungan (tanpa memasuki arena lapangan atau mengganggu aktivitas sekitar)."
             }
           ]
         }
@@ -351,11 +390,12 @@
       {
         "id": "bm-taman-bendera-pusaka-ayodya",
         "name": "Taman Bendera Pusaka — Sisi Barito / Ayodya",
+        "district": "Kebayoran Baru",
         "latitude": -6.24525,
         "longitude": 106.79385,
-        "transitSummary": "Jl. Barito I / Lamandau, ~6–8 mnt jalan kaki dari Blok M (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): taman publik gratis jalur landai; jaga jarak aman dari tepi air.",
-        "publicHours": "06:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Barito I / Lamandau, ~6–8 mnt jalan kaki dari Blok M",
+        "accessNotes": "Taman publik gratis jalur landai; jaga jarak aman dari tepi air.",
+        "publicHours": "06:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -363,27 +403,35 @@
         "challenge": {
           "timeLimitMs": 420000,
           "effortMinutes": 7,
-          "narrativeHook": "Tepi Air Barito — Sisi timur taman kota terpadu 5,5 ha yang menyatukan eks Taman Ayodya, Langsat, dan Leuser.",
-          "learningExplanation": "Penataan Taman Bendera Pusaka menyatukan tiga taman lama agar fungsi resapan air dan ruang santai warga bekerja bersamaan.",
+          "narrativeHook": "Tepi Air Barito — Sisi timur taman kota terpadu 5,5 hektare tempat jalur santai, tanaman tepi, dan kolam menyatu.",
+          "learningExplanation": "Penataan Taman Bendera Pusaka menyatukan tiga taman lama (Ayodya, Langsat, dan Leuser) agar fungsi resapan air, jalur pejalan kaki, dan ruang rekreasi warga bekerja bersamaan.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari jalur pedestrian sisi Barito/Ayodya, bagaimana hubungan jalur jalan kaki, jalur tanaman tepi, dan badan air ditata?",
+              "prompt": "Dari jalur pedestrian sisi Barito/Ayodya, bagaimana urutan tata ruang antara jalur pejalan kaki, tanaman tepi, dan badan air kolam disusun?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Jalur pedestrian berada di luar penyangga tanaman hijau yang membatasi kolam air"
+                  "label": "Jalur pejalan kaki dibangun langsung di tengah air tanpa tanaman penyangga"
                 },
                 {
                   "id": "b",
-                  "label": "Pengunjung berjalan di atas jembatan gantung tanpa tanaman"
+                  "label": "Jalur jalan kaki berada di sisi luar penyangga tanaman hijau yang membatasi kolam air"
                 },
                 {
                   "id": "c",
-                  "label": "Area kolam sepenuhnya ditutup aspal tempat parkir"
+                  "label": "Area kolam dipisahkan dinding beton tertutup sehingga air tidak terlihat dari jalur"
+                },
+                {
+                  "id": "d",
+                  "label": "Tepi kolam hanya berupa jalur parkir kendaraan yang langsung berbatasan dengan air"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "b"
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari jarak aman di jalur pejalan kaki sisi Barito/Ayodya, bingkai satu foto yang menampilkan jalur jalan kaki, tanaman tepi, dan permukaan air sekaligus (tanpa memotret wajah pengunjung)."
             }
           ]
         }
@@ -391,11 +439,12 @@
       {
         "id": "bm-taman-bendera-pusaka-langsat",
         "name": "Taman Bendera Pusaka — Sisi Langsat",
+        "district": "Kebayoran Baru",
         "latitude": -6.2447,
         "longitude": 106.7913,
-        "transitSummary": "Jl. Langsat, koridor barat Taman Bendera Pusaka (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339, pemisahan sementara dari sisi Ayodya): taman publik gratis jalur datar.",
-        "publicHours": "06:00–22:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Langsat, koridor barat Taman Bendera Pusaka",
+        "accessNotes": "Taman publik gratis jalur datar di koridor barat Taman Bendera Pusaka.",
+        "publicHours": "06:00–22:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -403,27 +452,43 @@
         "challenge": {
           "timeLimitMs": 540000,
           "effortMinutes": 9,
-          "narrativeHook": "Jalur Teduh Langsat — Koridor ekologis dan pepohonan teduh bagian barat taman kota terpadu Kebayoran Baru.",
-          "learningExplanation": "Sisi Langsat menjaga karakter teduh Kebayoran Baru sekaligus terhubung sebagai satu jaringan taman kota yang menyatu.",
+          "narrativeHook": "Jalur Teduh Langsat — Misi 3 langkah menyusuri koridor barat taman kota terpadu yang menjaga napas hijau Kebayoran Baru.",
+          "learningExplanation": "Sisi Langsat mempertahankan karakter teduh Kebayoran Baru sekaligus menyatu bersama eks Taman Ayodya dan Taman Leuser menjadi satu jaringan taman kota terpadu seluas sekitar 5,5 hektare.",
           "steps": [
             {
+              "primitive": "observation_input",
+              "prompt": "Taman Bendera Pusaka menyatukan eks Taman Ayodya, Taman Langsat, dan Taman Leuser menjadi satu koridor hijau terpadu. Berapa jumlah taman lama yang digabungkan? Tuliskan angkanya saja.",
+              "inputMode": "number",
+              "acceptedAnswers": [
+                "3"
+              ]
+            },
+            {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari koridor sisi Langsat, fungsi lingkungan utama yang melengkapi ruang santai taman kota ini adalah?",
+              "prompt": "Saat berjalan di jalur datar sisi Langsat, fungsi lingkungan utama apa yang terasa melengkapi ruang santai pengunjung di koridor barat ini?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Kanopi teduh dan tata kelola resapan air yang terhubung dengan blok taman di sekitarnya"
+                  "label": "Kanopi pohon rindang dan zona resapan air yang meredam panas serta terhubung ke blok taman sekitar"
                 },
                 {
                   "id": "b",
-                  "label": "Arena balap kendaraan bermotor berkecepatan tinggi"
+                  "label": "Plaza aspal terbuka tanpa naungan untuk area parkir bus wisata"
                 },
                 {
                   "id": "c",
-                  "label": "Kawasan industri pabrik kimia"
+                  "label": "Koridor ruko komersial bertingkat yang membatasi seluruh jalur pejalan kaki"
+                },
+                {
+                  "id": "d",
+                  "label": "Lintasan kendaraan bermotor yang membelah tengah kebun"
                 }
               ],
               "correctChoiceId": "a"
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari jalur datar publik sisi Langsat, ambil satu foto lorong pepohonan teduh atau penanda arah taman (tanpa memotret wajah pengunjung)."
             }
           ]
         }
@@ -431,11 +496,12 @@
       {
         "id": "bm-pasar-mayestik",
         "name": "Pasar Mayestik (Fasad Eksterior)",
+        "district": "Kebayoran Baru",
         "latitude": -6.2414,
         "longitude": 106.7905,
-        "transitSummary": "Jl. Tebah III / dekat Jl. Kyai Maja (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): khusus trotoar luar publik jauh dari jalur bongkar muat; tanpa masuk kios atau belanja.",
-        "publicHours": "08:00–18:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Tebah III / dekat Jl. Kyai Maja",
+        "accessNotes": "Khusus trotoar luar publik jauh dari jalur bongkar muat; tanpa masuk kios atau belanja.",
+        "publicHours": "08:00–18:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -443,27 +509,45 @@
         "challenge": {
           "timeLimitMs": 600000,
           "effortMinutes": 10,
-          "narrativeHook": "Fasad Pasar Kain — Pasar tradisional yang berakar sejak 1950-an dan diresmikan pada 1981 sebagai pusat kain dan jahit warga.",
-          "learningExplanation": "Tumbuh sejak 1950-an dan diresmikan 1981, Pasar Mayestik bertahan sebagai rujukan kain dan kebutuhan jahit warga lintas generasi.",
+          "narrativeHook": "Fasad Pasar Kain — Misi 3 langkah di pasar legendaris sejak 1950-an yang tetap menjadi rujukan kain dan jahit Jakarta Selatan.",
+          "learningExplanation": "Tumbuh sejak 1950-an dan diresmikan sebagai bangunan modern pada 1981, Pasar Mayestik bertahan lintas generasi sebagai pusat kain, perlengkapan jahit, dan ekonomi warga Kebayoran Baru.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari trotoar luar Pasar Mayestik, spesialisasi perdagangan tradisional apa yang dikenal lintas generasi di kawasan ini?",
+              "prompt": "Dari trotoar luar Jl. Tebah III, spesialisasi perdagangan tradisional apa yang membuat Pasar Mayestik tersohor lintas generasi?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Kain, perlengkapan jahit, dan kebutuhan pasar warga Jakarta Selatan"
+                  "label": "Peralatan bahari dan pelelangan ikan segar pesisir"
                 },
                 {
                   "id": "b",
-                  "label": "Galangan perbaikan pesawat terbang"
+                  "label": "Suku cadang otomotif dan perbengkelan kendaraan berat"
                 },
                 {
                   "id": "c",
-                  "label": "Bursa mesin pertambangan bawah tanah"
+                  "label": "Aneka tekstil, kain, perlengkapan jahit, dan kebutuhan pasar warga"
+                },
+                {
+                  "id": "d",
+                  "label": "Kerajinan kayu ukir dan mebel jati ekspor"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "c"
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Perhatikan papan nama utama pada fasad luar pasar di kawasan Gunung ini. Ketik satu kata nama pasar legendaris tersebut.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "Mayestik",
+                "mayestik",
+                "Pasar Mayestik"
+              ]
+            },
+            {
+              "primitive": "photo_proof",
+              "prompt": "Dari trotoar publik yang aman dan jauh dari jalur bongkar muat, ambil satu foto sudut fasad eksterior atau papan nama Pasar Mayestik (tanpa masuk kios atau memotret dekat pedagang)."
             }
           ]
         }
@@ -471,11 +555,12 @@
       {
         "id": "bm-taman-puring",
         "name": "Taman Puring",
+        "district": "Kebayoran Baru",
         "latitude": -6.24085,
         "longitude": 106.79305,
-        "transitSummary": "Jl. Gandaria Tengah / Kyai Maja, ~4 mnt jalan kaki dari Pasar Mayestik (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): taman publik gratis jalur landai terpisah dari lalu lintas kendaraan pasar.",
-        "publicHours": "06:00–21:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Gandaria Tengah / Kyai Maja, ~4 mnt jalan kaki dari Pasar Mayestik",
+        "accessNotes": "Taman publik gratis jalur landai terpisah dari lalu lintas kendaraan pasar.",
+        "publicHours": "06:00–21:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -483,27 +568,12 @@
         "challenge": {
           "timeLimitMs": 300000,
           "effortMinutes": 5,
-          "narrativeHook": "Batas Pasar dan Taman — Ruang terbuka hijau seluas ~1,3 hektare yang memberi jeda teduh tepat di tepi koridor pasar.",
-          "learningExplanation": "Taman Puring menghadirkan ruang jeda hijau seluas lebih dari satu hektare tepat di sisi koridor pasar yang ramai.",
+          "narrativeHook": "Batas Pasar dan Taman — Jeda hijau seluas lebih dari satu hektare tepat di sisi koridor pasar dan lalu lintas Jl. Kyai Maja.",
+          "learningExplanation": "Taman Puring seluas sekitar 1,3 hektare menghadirkan ruang jeda teduh, jalur olahraga, dan tempat duduk warga yang memisahkan ruang santai dari hiruk-pikuk koridor pasar di sebelahnya.",
           "steps": [
             {
-              "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari jalur landai di dalam Taman Puring, bagaimana peran ruang hijau ini terhadap koridor pasar di sebelahnya?",
-              "choices": [
-                {
-                  "id": "a",
-                  "label": "Memberi ruang jeda teduh dan tempat duduk warga terpisah dari arus kendaraan"
-                },
-                {
-                  "id": "b",
-                  "label": "Menjadi jalur tol layang kendaraan berat"
-                },
-                {
-                  "id": "c",
-                  "label": "Menjadi gudang tertutup tanpa akses umum"
-                }
-              ],
-              "correctChoiceId": "a"
+              "primitive": "photo_proof",
+              "prompt": "Dari jalur landai di dalam Taman Puring, bingkai satu foto yang memperlihatkan kontras ruang teduh taman dengan tepi jalan atau koridor pasar di sebelahnya (tanpa memotret wajah pengunjung)."
             }
           ]
         }
@@ -511,11 +581,12 @@
       {
         "id": "bm-masjid-al-azhar",
         "name": "Masjid Agung Al-Azhar (Halaman Depan Publik)",
+        "district": "Kebayoran Baru",
         "latitude": -6.23535,
         "longitude": 106.79905,
-        "transitSummary": "Jl. Sisingamangaraja, ~5–6 mnt jalan kaki ke utara dari MRT ASEAN (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): hanya trotoar luar publik dengan sopan; DILARANG masuk area ibadah atau memotret jamaah.",
-        "publicHours": "06:00–20:00 WIB area luar (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Sisingamangaraja, ~5–6 mnt jalan kaki ke utara dari MRT ASEAN",
+        "accessNotes": "Hanya trotoar luar publik dengan sopan; dilarang masuk area ibadah atau memotret jamaah.",
+        "publicHours": "06:00–20:00 WIB area luar",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -523,27 +594,44 @@
         "challenge": {
           "timeLimitMs": 480000,
           "effortMinutes": 8,
-          "narrativeHook": "Cagar Budaya Sisingamangaraja — Masjid cagar budaya dan pusat pendidikan yang dibangun pada 1953–1958 di poros awal Kebayoran Baru.",
-          "learningExplanation": "Dibangun pada 1953–1958, Masjid Agung Al-Azhar menjadi salah satu penanda cagar budaya sekaligus pusat pendidikan di poros awal Kebayoran Baru.",
+          "narrativeHook": "Cagar Budaya Sisingamangaraja — Masjid bersejarah dan pusat pendidikan di poros awal Kebayoran Baru (pengamatan sopan tanpa foto).",
+          "learningExplanation": "Dibangun pada 1953–1958, Masjid Agung Al-Azhar berkubah putih menjadi penanda cagar budaya sekaligus pusat pendidikan penting di poros Jl. Sisingamangaraja, Kebayoran Baru.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan · tanpa foto] Dari trotoar luar Jl. Sisingamangaraja, rentang tahun pembangunan Masjid Agung Al-Azhar adalah?",
+              "prompt": "Dari trotoar luar Jl. Sisingamangaraja (tanpa masuk area ibadah atau memotret), ciri arsitektur paling menonjol pada siluet atas bangunan utama Masjid Agung Al-Azhar adalah?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "1953–1958 sebagai penanda cagar budaya dan pendidikan Kebayoran Baru"
+                  "label": "Atap limasan kayu bertingkat tiga tanpa menara"
                 },
                 {
                   "id": "b",
-                  "label": "2018–2020 sebagai gedung perkantoran swasta"
+                  "label": "Atap kaca melengkung bergaya stasiun modern"
                 },
                 {
                   "id": "c",
-                  "label": "1890–1895 sebagai stasiun kereta uap"
+                  "label": "Deretan atap datar beton bertingkat lima"
+                },
+                {
+                  "id": "d",
+                  "label": "Kubah putih besar yang berpadu dengan menara ramping menjulang"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "d"
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Masjid Agung Al-Azhar dibangun mulai 1953 hingga rampung pada 1958. Berapa tahun rentang pembangunannya? Tuliskan angkanya saja.",
+              "inputMode": "number",
+              "acceptedAnswers": [
+                "5",
+                "6"
+              ],
+              "numericRange": {
+                "min": 5,
+                "max": 6
+              }
             }
           ]
         }
@@ -551,11 +639,12 @@
       {
         "id": "bm-sekretariat-asean",
         "name": "Koridor Sekretariat ASEAN",
+        "district": "Kebayoran Baru",
         "latitude": -6.2371,
         "longitude": 106.7988,
-        "transitSummary": "Trotoar lebar Jl. Sisingamangaraja No. 70A, ~3 mnt jalan kaki dari MRT ASEAN (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): hanya trotoar luar publik; DILARANG memotret area keamanan diplomatik.",
-        "publicHours": "24 jam trotoar publik (perkiraan meja, perlu cek lapangan keamanan)",
+        "transitSummary": "Trotoar lebar Jl. Sisingamangaraja No. 70A, ~3 mnt jalan kaki dari MRT ASEAN",
+        "accessNotes": "Hanya trotoar luar publik; dilarang memotret area keamanan diplomatik.",
+        "publicHours": "24 jam trotoar publik",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -563,27 +652,31 @@
         "challenge": {
           "timeLimitMs": 180000,
           "effortMinutes": 3,
-          "narrativeHook": "Poros Diplomasi — Penanda kerja sama kawasan Asia Tenggara yang mengakar di jalur hijau utara Kebayoran Baru.",
-          "learningExplanation": "Berada di jalur hijau Kebayoran Baru, gedung ini menempatkan Jakarta sebagai tuan rumah kerja sama kawasan Asia Tenggara.",
+          "narrativeHook": "Poros Diplomasi — Penanda kerja sama Asia Tenggara di jalur hijau utara Kebayoran Baru (pengamatan sopan tanpa foto).",
+          "learningExplanation": "Berada di Jl. Sisingamangaraja No. 70A, Gedung Sekretariat ASEAN menempatkan Jakarta sebagai tuan rumah koordinasi dan diplomasi negara-negara kawasan Asia Tenggara.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan · tanpa foto] Dari trotoar publik Jl. Sisingamangaraja, peran publik gedung Sekretariat ASEAN bagi Jakarta adalah?",
+              "prompt": "Dari trotoar publik Jl. Sisingamangaraja (tanpa memotret area keamanan diplomatik), peran publik gedung Sekretariat ASEAN bagi posisi Jakarta adalah?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Pusat kerja sama dan diplomasi regional negara-negara Asia Tenggara"
+                  "label": "Kantor pelayanan kependudukan tingkat kecamatan"
                 },
                 {
                   "id": "b",
-                  "label": "Terminal bus antarkota jarak jauh"
+                  "label": "Pusat bursa buku dan pameran kuliner kawasan Blok M"
                 },
                 {
                   "id": "c",
-                  "label": "Pasar grosir sayur subuh"
+                  "label": "Pusat koordinasi, kerja sama, dan diplomasi kawasan negara-negara Asia Tenggara"
+                },
+                {
+                  "id": "d",
+                  "label": "Gedung pertunjukan olahraga dalam ruangan Jakarta Selatan"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "c"
             }
           ]
         }
@@ -591,11 +684,12 @@
       {
         "id": "bm-museum-polri",
         "name": "Museum Polri (Fasad Jalan Trunojoyo)",
+        "district": "Kebayoran Baru",
         "latitude": -6.23895,
         "longitude": 106.80165,
-        "transitSummary": "Trotoar Jl. Trunojoyo No. 3, ~4–5 mnt jalan kaki ke timur dari CSW–ASEAN (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): hanya trotoar luar publik; tanpa masuk gedung dan DILARANG memotret pos/petugas keamanan.",
-        "publicHours": "09:00–15:00 WIB (perkiraan meja, perlu cek lapangan keamanan)",
+        "transitSummary": "Trotoar Jl. Trunojoyo No. 3, ~4–5 mnt jalan kaki ke timur dari CSW–ASEAN",
+        "accessNotes": "Hanya trotoar luar publik; tanpa masuk gedung dan dilarang memotret pos/petugas keamanan.",
+        "publicHours": "09:00–15:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -603,27 +697,51 @@
         "challenge": {
           "timeLimitMs": 540000,
           "effortMinutes": 9,
-          "narrativeHook": "Jejak Jalan Trunojoyo — Museum kelembagaan yang menyimpan arsip sejarah kepolisian di koridor utara Blok M.",
-          "learningExplanation": "Koridor Trunojoyo melengkapi lanskap Kebayoran Baru dengan fungsi kelembagaan dan arsip sejarah publik.",
+          "narrativeHook": "Jejak Jalan Trunojoyo — Misi detektif 3 langkah tanpa kamera menelusuri arsip sejarah kelembagaan di poros utara Blok M.",
+          "learningExplanation": "Berdiri di Jl. Trunojoyo No. 3, Museum Polri melengkapi lanskap cagar dan kelembagaan Kebayoran Baru dengan dokumentasi sejarah serta arsip publik kepolisian Indonesia.",
           "steps": [
             {
               "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan · tanpa foto] Dari trotoar luar Jl. Trunojoyo, fungsi publik utama Museum Polri di koridor ini adalah?",
+              "prompt": "Dari trotoar luar Jl. Trunojoyo (tanpa masuk gedung atau memotret pos keamanan), peran publik utama Museum Polri di koridor ini adalah?",
               "choices": [
                 {
                   "id": "a",
-                  "label": "Mendokumentasikan arsip dan sejarah kelembagaan kepolisian untuk publik"
+                  "label": "Menjadi pusat perizinan usaha dan loket perdagangan kawasan"
                 },
                 {
                   "id": "b",
-                  "label": "Menjadi depo bahan bakar kereta api"
+                  "label": "Mendokumentasikan koleksi, arsip, dan sejarah kelembagaan kepolisian untuk edukasi publik"
                 },
                 {
                   "id": "c",
-                  "label": "Menjadi stadion sepak bola nasional"
+                  "label": "Menjadi galeri seni rupa kontemporer dan panggung konser terbuka"
+                },
+                {
+                  "id": "d",
+                  "label": "Menjadi simpul perpindahan bus antarkota Jakarta Selatan"
                 }
               ],
-              "correctChoiceId": "a"
+              "correctChoiceId": "b"
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Perhatikan alamat resmi Museum Polri pada penanda eksterior di tepi jalan: Jl. Trunojoyo nomor berapakah gedung ini? Tuliskan angkanya saja.",
+              "inputMode": "number",
+              "acceptedAnswers": [
+                "3"
+              ]
+            },
+            {
+              "primitive": "observation_input",
+              "prompt": "Ketik satu kata nama jalan utama (tanpa 'Jl.' atau 'Jalan') yang menjadi poros fasad Museum Polri ini.",
+              "inputMode": "text",
+              "acceptedAnswers": [
+                "Trunojoyo",
+                "trunojoyo",
+                "Jl Trunojoyo",
+                "Jl. Trunojoyo",
+                "Jalan Trunojoyo"
+              ]
             }
           ]
         }
@@ -631,11 +749,12 @@
       {
         "id": "bm-taman-mataram",
         "name": "Taman Mataram",
+        "district": "Kebayoran Baru",
         "latitude": -6.23675,
         "longitude": 106.8031,
-        "transitSummary": "Jl. Mataram, ~4 mnt jalan kaki dari koridor Trunojoyo (estimasi meja)",
-        "accessNotes": "Kandidat meja (belum terverifikasi lapangan #339): taman lingkungan gratis; jaga ketenangan kawasan hunian sekitar.",
-        "publicHours": "06:00–20:00 WIB (perkiraan meja, perlu cek lapangan)",
+        "transitSummary": "Jl. Mataram, ~4 mnt jalan kaki dari koridor Trunojoyo",
+        "accessNotes": "Taman lingkungan gratis; jaga ketenangan kawasan hunian sekitar.",
+        "publicHours": "06:00–20:00 WIB",
         "interactionRadiusMeters": 45,
         "source": "manual",
         "fieldVerified": false,
@@ -643,27 +762,12 @@
         "challenge": {
           "timeLimitMs": 240000,
           "effortMinutes": 4,
-          "narrativeHook": "Blok Kota Taman — Taman lingkungan yang mencerminkan rancangan Kota Taman Kebayoran Baru 1948 karya H. Moh. Soesilo.",
-          "learningExplanation": "H. Moh. Soesilo merancang Kebayoran Baru sebagai kota taman agar setiap gugus hunian memiliki ruang hijau yang mudah dijangkau dengan berjalan kaki.",
+          "narrativeHook": "Blok Kota Taman — Taman lingkungan teduh yang mencerminkan rancangan Garden City Kebayoran Baru 1948 karya H. Moh. Soesilo.",
+          "learningExplanation": "H. Moh. Soesilo merancang Kebayoran Baru pada 1948 dengan konsep Kota Taman (Garden City) agar setiap gugus hunian memiliki ruang hijau yang mudah dijangkau dengan berjalan kaki.",
           "steps": [
             {
-              "primitive": "observation_mcq",
-              "prompt": "[Kandidat meja — belum terverifikasi lapangan] Dari jalur masuk datar Taman Mataram, gagasan tata kota tahun 1948 apa yang tercermin dari taman lingkungan ini?",
-              "choices": [
-                {
-                  "id": "a",
-                  "label": "Konsep Kota Taman (Garden City) dengan ruang hijau mudah dijangkau berjalan kaki"
-                },
-                {
-                  "id": "b",
-                  "label": "Kawasan pabrik pelabuhan bebas pepohonan"
-                },
-                {
-                  "id": "c",
-                  "label": "Kompleks menara pencakar langit tanpa trotoar"
-                }
-              ],
-              "correctChoiceId": "a"
+              "primitive": "photo_proof",
+              "prompt": "Dari jalur masuk datar Taman Mataram, ambil satu foto kanopi pepohonan dan jalan setapak yang mencerminkan suasana Kota Taman (jaga ketenangan warga dan tanpa memotret rumah pribadi atau wajah pengunjung)."
             }
           ]
         }

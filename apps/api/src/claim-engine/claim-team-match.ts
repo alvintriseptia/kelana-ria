@@ -726,7 +726,10 @@ export function createClaimTeamMatch({
             !team.secondChanceUsed.has(id) && eligibility(team, id, at, true) === "available",
           canRequestDecoy: authority.isCaptain && at < deadline && !team.decoy && curse !== "broken-signal" && decoyEligible(team, id),
           ...(showEffort ? { effortMinutes: challenge.effortMinutes } : {}),
-          ...(showEffort && !virtual ? { challengeTimeLimitMs: challenge.timeLimitMs } : {}),
+          ...(showEffort && !virtual ? {
+            challengeTimeLimitMs: challenge.timeLimitMs,
+            challengeStepCount: challenge.steps.length,
+          } : {}),
           ...(showEffort && rewardPolicy === "extended-effort"
             ? { rewardPreview: claimTeamRewardTier(challenge.effortMinutes, rewardPolicy) } : {}),
           narrativeHook: challenge.narrativeHook,

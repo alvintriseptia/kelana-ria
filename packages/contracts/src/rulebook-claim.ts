@@ -966,6 +966,7 @@ export type ClaimTeamChallengeView = {
     eligibility: "available" | "game-ended" | "landmark-locked" | "landmark-claimed" | "already-discovered" | "cooldown" | "detour-blocked" | "active-attempt" | "pending-claim-right";
     effortMinutes?: number;
     challengeTimeLimitMs?: number;
+    challengeStepCount?: number;
     rewardPreview?: { draw: number; keep: number };
     narrativeHook?: string;
     imageUrl?: string;

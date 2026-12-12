@@ -588,6 +588,11 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     const point = pack.geography.landmarks[0];
     const gpsFix = { latitude: point.latitude, longitude: point.longitude, accuracy: 12, timestamp: clock };
     const memberFix = { ...gpsFix, longitude: gpsFix.longitude + 0.001 };
+    const geolocation = { latitude: gpsFix.latitude, longitude: gpsFix.longitude, accuracy: gpsFix.accuracy };
+    await captain.context.grantPermissions(["geolocation"], { origin });
+    await captain.context.setGeolocation(geolocation);
+    await rivalMember.context.grantPermissions(["geolocation"], { origin });
+    await rivalMember.context.setGeolocation(geolocation);
     await Promise.all([
       stubCaptainGps(captain.page, gpsFix),
       stubCaptainGps(member.page, memberFix),
@@ -608,16 +613,48 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     assert.equal(await member.page.evaluate(() => window.captainGps.reads), 0);
     await rival.page.getByText("Izin lokasi ditolak. Aktifkan izin lokasi di pengaturan browser.").waitFor();
     const captainMap = captain.page.getByTestId("tabletop-map");
+    await captainMap.getByRole("img", { name: "Posisimu saat ini" }).waitFor();
+    assert.equal(await captainMap.locator('[data-map-point="captain-east"]').count(), 0);
     const rivalPin = captainMap.locator('[data-map-point="captain-west"]');
-    const remotePin = rival.page.getByTestId("tabletop-map").locator('[data-map-point="captain-east"]');
+    const rivalMap = rival.page.getByTestId("tabletop-map");
+    const remotePin = rivalMap.locator('[data-map-point="captain-east"]');
     await remotePin.waitFor();
+    assert.equal(await rivalMap.getByTestId("map-self-dot").count(), 0);
     assert.equal(await rivalPin.count(), 0);
+    await rival.context.grantPermissions(["geolocation"], { origin });
+    await rival.context.setGeolocation(geolocation);
     await rival.page.evaluate(() => {
       const { permission } = window.captainGps;
       permission.state = "granted";
       permission.dispatchEvent(new Event("change"));
     });
     await rivalPin.waitFor();
+    await rivalMap.getByTestId("map-self-dot").waitFor();
+
+    // A member's watch updates their own dot without sending a location fix to the room.
+    const memberGpsRequests = [];
+    rivalMember.page.on("request", request => {
+      if (request.method() !== "POST" || request.url() !== `${origin}/api/rulebooks`) return;
+      const data = request.postDataJSON();
+      if (data.fix || data.action?.fix) memberGpsRequests.push(data.type);
+    });
+    await rivalMember.page.goto(roomUrl);
+    const memberMap = rivalMember.page.getByTestId("tabletop-map");
+    const memberDot = memberMap.getByTestId("map-self-dot");
+    await memberDot.waitFor();
+    const originalDot = await memberDot.elementHandle();
+    const canvas = memberMap.locator(".maplibregl-canvas");
+    const originalCanvas = await canvas.elementHandle();
+    const moved = { ...geolocation, longitude: geolocation.longitude + 0.0007, accuracy: 18 };
+    await rivalMember.context.setGeolocation(moved);
+    const location = `${moved.latitude.toFixed(6)},${moved.longitude.toFixed(6)},${moved.accuracy}`;
+    await memberMap.and(rivalMember.page.locator(`[data-self-location="${location}"]`)).waitFor();
+    await memberMap.getByRole("button", { name: "Pusatkan ke posisiku" }).press("Enter");
+    assert.ok(await memberDot.evaluate((dot, original) => dot === original, originalDot));
+    assert.ok(await canvas.evaluate((element, original) => element === original, originalCanvas));
+    assert.deepEqual(memberGpsRequests, []);
+    await assertFits(rivalMember.page);
+    await rivalMember.page.screenshot({ path: join(results, "claim-live-self-location-390.png"), animations: "disabled" });
 
     const previousPin = await remotePin.evaluate(pin => pin.style.transform);
     await tab(captain.page, "Kartu").click();

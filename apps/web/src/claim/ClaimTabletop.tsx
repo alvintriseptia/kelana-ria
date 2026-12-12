@@ -4,11 +4,12 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } fro
 import { animate } from "motion";
 import type {
   AuthMeReply, ClaimPlaytestInvitation, ClaimRoomInvitation, ClaimSandboxAuditEntry, ClaimSandboxView, ClaimTeamChallengeView, ClaimTeamHistoryEvent, ClaimTeamLandmarkOwnershipView, ClaimTeamLobbyView, ClaimTeamRoomInfo,
-  ClaimTeamChallengeResponse, ClaimTeamPhotoSummary, ClaimTeamRoomMode,
+  ClaimTeamChallengeResponse, ClaimTeamPhotoSummary, ClaimTeamRoomMode, LocationFix,
 } from "@kelana-ria/contracts";
 import { closeAuthModal, fetchAuthMe, onAuthChange, openAuthModal } from "../auth-modal";
 import type { BoardMapHandle, BoardMapUpdateOptions } from "../board-map";
 import { getLocation, LocationError } from "../device-location";
+import { createLiveLocationWatcher, type LiveLocationWatcher } from "../live-location";
 import { isSimulatedLocationAllowed } from "../runtime-config";
 import { createGameFxController, GameFxOverlay } from "../game-fx-overlay";
 import { createGameFeedback, GameFeedbackContext } from "../game-feedback";
@@ -1350,7 +1351,12 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
         <p>{ownership}</p>
         {discovery && team && <HighFive key={point.id} team={team} landmarkId={point.id}
           send={sendHighFive} disabled={connection !== "connected"} />}
-        {discovery?.learningExplanation && <p>{discovery.learningExplanation}</p>}
+        {discovery?.learningExplanation && (
+          <aside class="claim-challenge-reveal" aria-label="Jejak tempat">
+            <h3>Jejak tempat</h3>
+            <p>{discovery.learningExplanation}</p>
+          </aside>
+        )}
         {directions}
         {placeError && <p class="claim-challenge-alert" role="alert">{placeError}</p>}
         {lockControls}
@@ -1366,6 +1372,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
         description={cancellation ? reasons[cancellation.reason] : !fieldMode && eligibility === "available"
           ? teamPoint?.narrativeHook || virtualDescription : challengeDescription}
         duration={teamPoint?.challengeTimeLimitMs !== undefined ? duration(teamPoint.challengeTimeLimitMs) : undefined}
+        stepCount={teamPoint?.challengeStepCount}
         canCheckIn={Boolean(canPlay && eligibility === "available" && !confirmingLock &&
           (!moveFirst || (!team.attempt && !team.claimRight)))}
         checking={checkingLandmark === point.id} checkInDisabled={busy}
@@ -1494,6 +1501,7 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
           resultFx={mapFx}
           select={id => openPlace(id, true, mapView.current?.querySelector<HTMLElement>(`button[data-map-point="${CSS.escape(id)}"]`) ?? undefined)}
           fieldMode={fieldMode} playerBoard={playerBoard} hideStart={fieldMode && Boolean(room.info.briefing)}
+          locateSelf={fieldMode && Boolean(team) && !match.ended && (!simulatedLocationAllowed || simulatedLocationId === "device")}
           unavailable={mapUnavailable} onUnavailableChange={setMapUnavailable} />
         {placeDetail}
       </div>
@@ -1858,14 +1866,38 @@ function ClaimCaptainLocation({ connected, locationSource, share }: {
   </p>;
 }
 
-function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, unavailable, onUnavailableChange }: {
+function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, locateSelf, unavailable, onUnavailableChange }: {
   board: TabletopMatch; teams: ClaimTeamLobbyView["teams"]; now: number;
   selected?: string; select: (id: string) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
-  resultFx?: ClaimLandmarkFx; unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
+  resultFx?: ClaimLandmarkFx; locateSelf: boolean; unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
 }) {
   const teamName = useContext(ClaimTeamNames);
   const handle = useRef<BoardMapHandle | null>(null);
   const [mapVersion, setMapVersion] = useState(0);
+  const liveLocation = useRef<LiveLocationWatcher | null>(null);
+  const [selfFix, setSelfFix] = useState<LocationFix>();
+  const canLocate = locateSelf && !unavailable;
+  const selfLocation = canLocate ? selfFix : undefined;
+  useEffect(() => {
+    if (!canLocate) {
+      setSelfFix(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const watcher = createLiveLocationWatcher({
+      signal: controller.signal,
+      onFix: setSelfFix,
+      onStatusChange: status => {
+        if (status === "denied" || status === "unavailable") setSelfFix(undefined);
+      },
+    });
+    liveLocation.current = watcher;
+    watcher.checkPermissionAndAutoStart();
+    return () => {
+      controller.abort();
+      liveLocation.current = null;
+    };
+  }, [canLocate]);
   const { map, match, captainPositions } = board;
   const teamColors = new Map(teams.map((team, index) => [team.teamId, lobbyTeamColor(team, index)]));
   const teamView = board.scope === "team" ? board.match : undefined;
@@ -1880,6 +1912,8 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
     hideStart,
     gameBoundary: map.boundary,
     selectedId: selected,
+    selfLocation,
+    onRequestSelfLocation: canLocate ? () => liveLocation.current?.start() : undefined,
     checkpoints: map.landmarks.map(point => {
       const ownership = match.landmarks.find(landmark => landmark.id === point.id)?.ownership;
       const teamColor = ownership && "ownerTeamId" in ownership ? teamColors.get(ownership.ownerTeamId) : undefined;
@@ -1910,7 +1944,9 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
         ownerStyle: ownership && "ownerTeamId" in ownership ? (ownership.ownerTeamId === teamView?.teamId ? "mine" : "rival") : undefined,
       };
     }),
-    labels: captainPositions.map(position => {
+    labels: captainPositions.filter(position =>
+      !selfLocation || !teamView?.isCaptain || position.teamId !== teamView.teamId
+    ).map(position => {
       const name = `Kapten · ${teamName(position.teamId)}`;
       const color = teamColors.get(position.teamId);
       return {
@@ -1924,7 +1960,7 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
   };
   const currentOptions = useRef(options);
   currentOptions.current = options;
-  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected, teams, cooldownKey, resultFx]);
+  useEffect(() => { handle.current?.update(currentOptions.current); }, [board, selected, teams, cooldownKey, resultFx, canLocate, selfLocation]);
   const mapNode = <MapHost key={mapVersion} className="tabletop-map" ariaLabel={fieldMode ? "Peta landmark" : "Peta virtual landmark"} testId="tabletop-map" hidden={unavailable}
     onMount={container => {
       const controller = new AbortController();
