@@ -4,12 +4,12 @@
   "version": 1,
   "edition": "rediscover-blok-m",
   "stage": "private-candidate",
-  "contentHash": "426b21ceb56dd8b787569514d28c2c577ea7aa466062f21c7019e79ded4b14e6",
+  "contentHash": "a218ba1e9cac5f0e4ce6cd758d611488006cd326ea35f68a7a60b608ba81a9c6",
   "provenance": {
     "author": "Kelana Ria Desk Preparation (#338 / #359)",
     "source": "docs/qa/rediscover-blok-m-candidate-board.md, docs/qa/rediscover-blok-m-mission-drafts.md",
     "createdAt": "2026-12-02T00:00:00.000Z",
-    "notes": "Unverified desk candidate with multi-primitive (MCQ, text/number input, photo proof, 1–3 step) challenges and walking route estimates; zero photo prompts at sensitive sites. Not field-verified (#339) and not approved for public release (#340, #278)."
+    "notes": "Unverified desk candidate with synthetic multiple-choice prompts and walking route estimates. Field verification (#339) and public release approval (#340, #278) are pending."
   },
   "tabletopPreset": {
     "starts": [
