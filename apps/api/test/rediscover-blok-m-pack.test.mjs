@@ -5,7 +5,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import sharp from "sharp";
 import * as api from "../dist/index.js";
 import { createClaimTeamLobby } from "../dist/claim-engine/claim-team-lobby.js";
 import { freezeTabletopManifest } from "../dist/claim-engine/claim-tabletop-manifest.js";
@@ -32,26 +31,12 @@ test("E15b Rediscover Blok M v1 bundle satisfies schema, effort distribution, co
   assert.equal("claimZonePolygons" in snapshot, false);
   assert.equal(pack.geography.landmarks.length, 16);
 
-  // Verify effort tier distribution matches mission drafts: 3-4m x4, 5-6m x5, 7-8m x4, 9-10m x3,
-  // plus multi-primitive challenge variety and strict no-photo enforcement on sensitive sites.
-  const noPhotoLandmarks = new Set(["bm-masjid-al-azhar", "bm-sekretariat-asean", "bm-museum-polri"]);
+  // Verify effort tier distribution matches mission drafts: 3-4m x4, 5-6m x5, 7-8m x4, 9-10m x3.
   const tiers = { t1: 0, t2: 0, t3: 0, t4: 0 };
-  const primitives = new Set();
-  const inputModes = new Set();
-  const mcqAnswers = new Set();
-  const stepCounts = new Set();
   for (const lm of pack.geography.landmarks) {
     assert.equal(lm.fieldVerified, false, `${lm.id} must remain marked unverified`);
     assert.ok(lm.challenge, `${lm.id} requires a challenge`);
-    if (noPhotoLandmarks.has(lm.id)) {
-      assert.equal(lm.challenge.steps.some(s => s.primitive === "photo_proof"), false, `${lm.id} is a no-photo sensitive site`);
-    }
-    stepCounts.add(lm.challenge.steps.length);
-    for (const step of lm.challenge.steps) {
-      primitives.add(step.primitive);
-      if (step.primitive === "observation_input") inputModes.add(step.inputMode);
-      if (step.primitive === "observation_mcq") mcqAnswers.add(step.correctChoiceId);
-    }
+    assert.deepEqual(lm.challenge.steps.map(step => step.primitive), ["observation_mcq"], lm.id);
     const eff = lm.challenge.effortMinutes;
     if (eff <= 4) tiers.t1++;
     else if (eff <= 6) tiers.t2++;
@@ -59,10 +44,6 @@ test("E15b Rediscover Blok M v1 bundle satisfies schema, effort distribution, co
     else tiers.t4++;
   }
   assert.deepEqual(tiers, { t1: 4, t2: 5, t3: 4, t4: 3 });
-  assert.deepEqual([...primitives].sort(), ["observation_input", "observation_mcq", "photo_proof"]);
-  assert.deepEqual([...inputModes].sort(), ["number", "text"]);
-  assert.ok(mcqAnswers.size >= 3, `Expected varied MCQ answer positions, got ${[...mcqAnswers].join(",")}`);
-  assert.ok(stepCounts.has(1) && stepCounts.has(2) && stepCounts.has(3), `Expected 1-, 2-, and 3-step challenges, got ${[...stepCounts].join(",")}`);
 
   // Verify tabletopPreset freezes cleanly and connects all 16 landmarks from both starts.
   assert.ok(manifest.tabletopPreset, "tabletopPreset must be bundled for no-JSON-import launch");
@@ -202,25 +183,14 @@ test("E15b Rediscover Blok M seeds cleanly via CLI, stays private, strips answer
   assert.equal(arrived.body.tabletop.movement.atLandmarkId, "bm-blok-m-square");
 });
 
-test("E15b Rediscover Blok M live challenges complete end-to-end across MCQ, text/number input, photo proof, and multi-step missions", async () => {
+test("E15b Rediscover Blok M live challenges complete at all 16 landmarks", async () => {
   const [{ pack, snapshot }] = api.loadVersionedOfficialClaimBundles(undefined, { edition: "rediscover-blok-m", version: 1 });
   let clock = 1_800_000_000_000;
   const lobby = createClaimTeamLobby(pack.session, [
     { teamId: "east", captainId: "c1", memberIds: ["c1", "m1"] },
     { teamId: "west", captainId: "c2", memberIds: ["c2", "m2"] },
   ], () => true);
-  let storedPhotoBatches = 0;
-  const match = api.createClaimTeamMatch({
-    pack, snapshot, lobby, now: () => clock,
-    storePhotos: (_attemptId, _photos, canCommit) => {
-      if (!canCommit()) return undefined;
-      storedPhotoBatches++;
-      return { discard: () => { storedPhotoBatches--; } };
-    },
-  });
-
-  const samplePhoto = (await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 30, g: 90, b: 60 } } })
-    .jpeg().toBuffer()).toString("base64");
+  const match = api.createClaimTeamMatch({ pack, snapshot, lobby, now: () => clock });
 
   const beforeView = match.view("c1");
   for (const lm of pack.geography.landmarks) {
@@ -228,7 +198,6 @@ test("E15b Rediscover Blok M live challenges complete end-to-end across MCQ, tex
     assert.equal(viewLm.challengeStepCount, lm.challenge.steps.length, `${lm.id} should expose challengeStepCount`);
   }
 
-  let expectedPhotoLandmarks = 0;
   for (const [index, lm] of pack.geography.landmarks.entries()) {
     const fix = { latitude: lm.latitude, longitude: lm.longitude, accuracy: 10, timestamp: clock };
     const started = match.start("c1", { landmarkId: lm.id, actionId: `start-${index}`, fix });
@@ -236,14 +205,7 @@ test("E15b Rediscover Blok M live challenges complete end-to-end across MCQ, tex
     const active = match.view("c1").attempt;
     assert.equal(active.steps.length, lm.challenge.steps.length);
 
-    const responses = lm.challenge.steps.map(step => {
-      if (step.primitive === "observation_mcq") return { choiceId: step.correctChoiceId };
-      if (step.primitive === "observation_input") {
-        return { inputValue: step.acceptedAnswers?.[0] ?? String(step.numericRange.min) };
-      }
-      return { photoBase64: samplePhoto };
-    });
-    if (lm.challenge.steps.some(step => step.primitive === "photo_proof")) expectedPhotoLandmarks++;
+    const responses = lm.challenge.steps.map(step => ({ choiceId: step.correctChoiceId }));
 
     clock += 1000;
     const submitFix = { latitude: lm.latitude, longitude: lm.longitude, accuracy: 10, timestamp: clock };
@@ -253,8 +215,5 @@ test("E15b Rediscover Blok M live challenges complete end-to-end across MCQ, tex
     assert.equal(submitted.ok, true, `${lm.id} submit failed: ${JSON.stringify(submitted)}`);
   }
 
-  const afterView = match.view("c1");
-  assert.equal(afterView.discoveries.length, 16);
-  assert.equal(storedPhotoBatches, expectedPhotoLandmarks);
-  assert.ok(expectedPhotoLandmarks >= 5, `Expected photo missions across non-sensitive sites, got ${expectedPhotoLandmarks}`);
+  assert.equal(match.view("c1").discoveries.length, 16);
 });

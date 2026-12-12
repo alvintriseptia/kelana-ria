@@ -204,11 +204,16 @@ test("C07/C12 transfers at exact protection expiry, and blocks existing locks an
 });
 
 test("C05/C12 verified photo storage failure preserves the timer and a final replay commits once", async () => {
-  const { match, start, submit, at, db, stored } = fixture({ steps: [textStep, photoStep] });
+  const numberStep = {
+    primitive: "observation_input", prompt: "Count the arches.",
+    inputMode: "number", numericRange: { min: 3, max: 4 },
+  };
+  const { match, start, submit, at, db, stored } = fixture({ steps: [textStep, numberStep, photoStep] });
   const { attemptId } = start();
-  const responses = [answer, { photoBase64: png }];
-  assert.equal((await submit("a", attemptId, [answer, { photoId: "untrusted" }])).error, "invalid-submission");
-  assert.equal((await submit("a", attemptId, [answer, { photoBase64: "bad!" }])).error, "invalid-photo");
+  const objectiveResponses = [answer, { inputValue: "4" }];
+  const responses = [...objectiveResponses, { photoBase64: png }];
+  assert.equal((await submit("a", attemptId, [...objectiveResponses, { photoId: "untrusted" }])).error, "invalid-submission");
+  assert.equal((await submit("a", attemptId, [...objectiveResponses, { photoBase64: "bad!" }])).error, "invalid-photo");
   assert.equal(stored(), 0);
   at(minute);
   db.exec("CREATE TRIGGER unavailable BEFORE INSERT ON evidence BEGIN SELECT RAISE(ABORT, 'disk unavailable'); END");
