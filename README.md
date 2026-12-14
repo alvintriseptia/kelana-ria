@@ -41,6 +41,24 @@ npm run qa --workspace @kelana-ria/web
 
 The checks exercise the chooser, keyboard flow, Chromium installability and offline launch. They also measure three cold loads at 390 × 844 with a 4× CPU slowdown and throttled mobile network. Screenshots, traces and the run report are written to `apps/web/qa-results/` and uploaded with PR checks. Use the [agent guide](AGENTS.md) to claim the next issue.
 
+## Play the Blok M demo
+
+Open `/demo` or `/demo#tour` for **Sore di Blok M**. Two players share a screen through Melawai, Blok M Square and Bulungan. The map is schematic. Each successful stop earns one demo stamp regardless of difficulty. Failed stops still unlock the next location. Completed stops survive a visit to **Menu demo** until reload or a new trip. Leaving a stop before the result restarts that stop. The final recap exports a 1080 × 1620 PNG with the sketch, shop, album choice, portions and earned stamps. Story times are fictional. Save before restarting or refreshing. The preview and download are generated on-device.
+
+The first-meeting demo closes with a discussion question. For follow-up sessions, open `/demo#mitra` directly. The workshop is unlisted but accessible to anyone with the URL. Create an observation task from a sample or a custom stop, test it with a partner, then reorder stops and download the private guide draft. The text file includes answer keys. The workshop keeps changes in memory only and does not publish or sync to Creator Studio.
+
+Open `/demo#gultik` for **Seporsi menurut siapa?** Both players memorize the same fictional reference. Each starts and stops the pour once. B sees only whether A poured too little, too much or the exact reference. The team must be within 10% of the combined target and each serving within 25% of the reference. No vendor data or partnership is implied.
+
+Open `/demo#soundtrack` or choose **Buku ini punya soundtrack?** Two players pick different books, preview masked album titles for 15 seconds, then keep one book. Open up to two of three crates and lock a matching album within 45 seconds. The untimed option removes both timers. Books, albums and crate contents are fictional. Every book has exactly one match.
+
+Open `/demo#melawai` for **Lost in Little Tokyo**, or choose it from the demo menu. Two people share one device. Explore six fictional storefronts, choose a practice tier, then hide the screen from the guesser. Sketch the secret shop from memory and pass the device to lock one guess. The comparison card downloads as a PNG. Practice rewards have no match value. An untimed option is available.
+
+Open `/demo` on the dev server, Vite preview or the single-origin server with `SERVE_WEB=1`. From **Menu demo**, choose Taman Literasi or M Bloc Space, then tap a marker or press a letter and submit. After the round, select **Tantang teman** to write a clue and pass the same device to a friend. The 60-second timer is optional.
+
+This is an illustrated, single-device simulation. It uses no room, login, location, payments or live scoring. Reloading clears the round and any custom clue. The demo is separate from the installed catalog's offline cache. The route is accessible to anyone with the URL once deployed.
+
+Use `npm run build` to generate both entries, then `npm run qa:demo --workspace @kelana-ria/web` to test the built demo in Chromium. The browser checks cover keyboard and touch input, both scoring outcomes, timeout, pause and the private handoff.
+
 ## Run the current rulebook build
 
 Hide & Seek is available to play on both Jakarta boards. Claim drafts and previews remain available while the server blocks prototype checkout and room admission. See the [transition inventory](docs/qa/claim-foundation-transition.md).

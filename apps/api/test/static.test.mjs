@@ -85,12 +85,13 @@ test("parseYoutubeVideoId and /api/health strictly parse DEMO_VIDEO_YOUTUBE_ID",
   assert.equal(invalidHealth.demoVideoYoutubeId, null);
 });
 
-test("single-origin staticDir serves built PWA files on / and /catalog with cache headers and blocks path traversal", async (t) => {
+test("single-origin staticDir serves the PWA and /demo with cache headers and blocks path traversal", async (t) => {
   const fixtureRoot = await mkdtemp(join(tmpdir(), "kelana-static-"));
   const dir = join(fixtureRoot, "public");
   await mkdir(join(dir, "assets"), { recursive: true });
   await mkdir(join(dir, "licenses"), { recursive: true });
   await writeFile(join(dir, "index.html"), "<!doctype html><title>Kelana Ria</title>");
+  await writeFile(join(dir, "demo.html"), "<!doctype html><title>Demo Blok M</title>");
   await writeFile(join(dir, "sw.js"), "self.addEventListener('install', () => {});");
   await writeFile(join(dir, "manifest.webmanifest"), '{"name":"Kelana Ria","start_url":"/catalog"}');
   await writeFile(join(dir, "assets", "app-abc123.js"), "console.log('ok');");
@@ -123,6 +124,19 @@ test("single-origin staticDir serves built PWA files on / and /catalog with cach
     assert.match(res.headers.get("permissions-policy"), /geolocation=\(self\)/);
     assert.match(await res.text(), /Kelana Ria/);
   }
+
+  for (const path of ["/demo", "/demo/", "/demo?from=meetup", "/demo.html"]) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+    assert.match(res.headers.get("content-security-policy"), /script-src 'self';/);
+    assert.equal(res.headers.get("cache-control"), "no-cache");
+    assert.match(await res.text(), /Demo Blok M/);
+  }
+  const demoHead = await fetch(base + "/demo", { method: "HEAD" });
+  assert.equal(demoHead.status, 200);
+  assert.equal(await demoHead.text(), "");
+  assert.equal((await fetch(base + "/demo/missing")).status, 404);
 
   const catalogHead = await fetch(`${base}/catalog`, { method: "HEAD" });
   assert.equal(catalogHead.status, 200);

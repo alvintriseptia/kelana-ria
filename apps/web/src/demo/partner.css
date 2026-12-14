@@ -1,0 +1,131 @@
+.lt.pt a.cta {
+  color: var(--blue);
+  text-decoration: none;
+}
+.pt section {
+  overflow-wrap: anywhere;
+}
+.lt.pt h1 {
+  font-size: clamp(32px, 9vw, 48px);
+}
+.pt label {
+  display: block;
+  margin: 15px 0 5px;
+  font-weight: 800;
+  font-size: 15px;
+}
+.pt input,
+.pt textarea {
+  display: block;
+  font:
+    500 16px/1.4 dm,
+    sans-serif;
+  padding: 10px;
+  color: var(--blue);
+  border: 2px solid #617388;
+  background: white;
+  border-radius: 9px;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 46px;
+  resize: vertical;
+}
+.pt textarea {
+  min-height: 115px;
+}
+.pt :is(summary, a, textarea):focus-visible {
+  outline: 4px solid #db5421;
+  outline-offset: 3px;
+}
+.pt aside {
+  margin: 14px auto;
+}
+.pt aside p {
+  white-space: pre-wrap;
+}
+.pt [role="alert"] {
+  color: #9e2415;
+  font-weight: 700;
+}
+.pt .pt-sample {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  border: 2px solid var(--blue);
+  background: #fffdf6;
+  box-shadow: 0 3px var(--blue);
+  border-radius: 11px;
+  margin-bottom: 14px;
+}
+.lt.pt .pt-sample img,
+.pt-record {
+  width: 21%;
+  margin: 0;
+  flex: none;
+}
+.pt-record {
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #fff6d6 2%, #f45b3b 3% 20%, transparent 21%),
+    repeating-radial-gradient(circle, #132336 0 3px, #29354a 4px 5px);
+}
+.pt small {
+  display: block;
+  font-weight: 500;
+  font-size: 14px;
+}
+.pt-scene {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  margin: 14px 0 8px;
+}
+.pt-scene div {
+  padding: 14px 4px;
+  background: #503785;
+  color: white;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  border-radius: 5px;
+}
+.pt-scene div:first-child {
+  background: var(--pine);
+}
+.pt-scene small {
+  color: #ffe78c;
+  margin-bottom: 6px;
+}
+.pt-tabs,
+.pt-tools {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0 0;
+  flex-wrap: wrap;
+}
+.pt-tabs button,
+.pt-tools button {
+  border: 1px solid var(--blue);
+  background: white;
+  flex: 1 auto;
+  border-radius: 9px;
+  padding: 4px 8px;
+  font-size: 14px;
+}
+.pt button[aria-pressed="true"] {
+  background: var(--sun);
+  border-color: var(--blue);
+}
+.pt summary {
+  min-height: 48px;
+  line-height: 48px;
+  font-weight: 800;
+  cursor: pointer;
+}
+.pt a.cta {
+  margin-bottom: 15px;
+}
