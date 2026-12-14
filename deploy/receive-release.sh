@@ -13,7 +13,7 @@ image_id=${BASH_REMATCH[2]}
 checksum=${BASH_REMATCH[3]}
 # shellcheck source=/dev/null
 source /etc/kelana-deploy.conf
-: "${KELANA_COMPOSE_FILE:?}" "${KELANA_PROJECT:?}" "${KELANA_SERVICE:?}" "${KELANA_DEPLOY_DIR:?}"
+: "${KELANA_PROJECT:?}" "${KELANA_SERVICE:?}" "${KELANA_DEPLOY_DIR:?}"
 : "${KELANA_ENV_FILE:?}" "${KELANA_BIND_PORT:?}"
 export KELANA_ENV_FILE KELANA_BIND_PORT
 mkdir -p "$KELANA_DEPLOY_DIR"
@@ -25,7 +25,19 @@ cat > "$archive"
 printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status
 # Avoid configuring a wrong project or losing the existing volume.
 export KELANA_IMAGE="$image_id"
-compose=(docker compose --project-name "$KELANA_PROJECT" --file "$KELANA_COMPOSE_FILE")
+# Preserve the same ordered Compose files used by the existing project.
+if ! declare -p KELANA_COMPOSE_FILES >/dev/null 2>&1; then
+  KELANA_COMPOSE_FILES=("${KELANA_COMPOSE_FILE:?}")
+fi
+[[ ${#KELANA_COMPOSE_FILES[@]} -ge 1 ]]
+compose=(docker compose --project-name "$KELANA_PROJECT")
+for compose_file in "${KELANA_COMPOSE_FILES[@]}"; do
+  [[ "$compose_file" == /* && -f "$compose_file" ]]
+  compose+=(--file "$compose_file")
+done
+if [[ -n "${KELANA_COMPOSE_PROJECT_DIR:-}" ]]; then
+  compose+=(--project-directory "$KELANA_COMPOSE_PROJECT_DIR")
+fi
 if [[ -n "${KELANA_COMPOSE_ENV_FILE:-}" ]]; then
   compose+=(--env-file "$KELANA_COMPOSE_ENV_FILE")
 fi
