@@ -1,0 +1,137 @@
+.hero .lt-entry {
+  background: #ffce3f;
+  margin: 0 0 24px;
+}
+.lt {
+  width: min(100% - 24px, 580px);
+  margin: auto;
+  padding-bottom: 24px;
+}
+.lt-head,
+.lt-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.lt-head strong {
+  font: 26px display;
+  text-transform: uppercase;
+}
+.lt section {
+  background: #fffdf5;
+  border: 2px solid var(--blue);
+  border-top: 9px solid var(--pine);
+  padding: clamp(12px, 3vw, 24px);
+  border-radius: 18px;
+  box-shadow: 0 5px var(--blue);
+  margin-bottom: 16px;
+}
+.lt-line {
+  font-size: 12px;
+  text-transform: uppercase;
+  color: var(--pine);
+  letter-spacing: 1px;
+}
+.lt-line strong {
+  background: var(--sun);
+  color: var(--blue);
+  font-size: 16px;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.lt h1 {
+  font-size: clamp(31px, 8.7vw, 52px);
+  margin: 10px 0 14px;
+}
+.lt p {
+  font-size: 16px;
+  margin: 12px 0;
+}
+.lt-strip {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 4px 10px;
+  scroll-snap-type: x proximity;
+  background: var(--blue);
+  border-radius: 10px;
+}
+.lt-strip button {
+  color: white;
+  flex: 0 0 44%;
+  padding: 3px;
+  border-radius: 7px;
+  scroll-snap-align: start;
+}
+.lt-strip button:focus-visible {
+  outline-offset: -3px;
+}
+.lt-strip button[aria-pressed="true"] {
+  background: var(--sun);
+  color: var(--blue);
+}
+.lt img,
+.lt canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 5/4;
+  border-radius: 6px;
+  margin: auto;
+}
+.lt .lt-sign,
+.lt canvas {
+  max-width: min(100%, 47vh);
+  box-shadow: 0 0 0 2px var(--blue);
+}
+.lt canvas {
+  touch-action: none;
+  cursor: crosshair;
+}
+.lt .lt-sketch {
+  width: min(55%, 26vh);
+  box-shadow: 0 0 0 2px var(--blue);
+}
+.lt-link {
+  width: 100%;
+  margin-top: 6px;
+  text-decoration: underline;
+}
+.lt-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 14px;
+}
+.lt-pair img {
+  border: 2px solid var(--blue);
+  margin-bottom: 6px;
+}
+.lt aside {
+  font-size: 14px;
+  background: #e0eee7;
+  padding: 13px;
+  border-radius: 10px;
+}
+.lt aside p {
+  font-size: 14px;
+  margin: 6px 0;
+}
+.lt a {
+  color: var(--pine);
+}
+@media (max-height: 700px) {
+  .lt p {
+    font-size: 14px;
+  }
+  .lt .lt-sketch {
+    width: 38%;
+  }
+  .lt h1 {
+    font-size: 30px;
+  }
+  .lt section {
+    padding: 12px;
+  }
+}

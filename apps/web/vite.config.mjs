@@ -87,15 +87,28 @@ const apiProxy = {
   "/api": process.env.KELANA_API_ORIGIN ?? "http://127.0.0.1:8787",
 };
 
+// Mirror the single-origin server for direct links in dev and preview.
+function demoRoute(server) {
+  server.middlewares.use((req, _res, next) => {
+    if (req.method === "GET" || req.method === "HEAD") {
+      req.url = req.url?.replace(/^\/demo\/?(?=\?|$)/, "/demo.html");
+    }
+    next();
+  });
+}
+
 export default defineConfig({
   server: { proxy: apiProxy },
   preview: { proxy: apiProxy },
   build: { manifest: true, sourcemap: "hidden" },
-  plugins: [{
-    name: "kelana-shell-worker",
-    apply: "build",
-    async writeBundle({ dir }) {
-      await writeShellWorker(dir);
+  plugins: [
+    { name: "kelana-demo-route", configureServer: demoRoute, configurePreviewServer: demoRoute },
+    {
+      name: "kelana-shell-worker",
+      apply: "build",
+      async writeBundle({ dir }) {
+        await writeShellWorker(dir);
+      },
     },
-  }],
+  ],
 });

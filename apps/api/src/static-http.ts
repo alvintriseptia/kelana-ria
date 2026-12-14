@@ -34,10 +34,7 @@ const documentSecurity = {
 function cacheControlFor(pathname: string): string {
   if (pathname.startsWith("/assets/")) return "public, max-age=31536000, immutable";
   if (
-    pathname === "/" ||
-    pathname === "/catalog" ||
-    pathname === "/catalog/" ||
-    communityRoute.test(pathname) ||
+    pathname === "/demo.html" ||
     pathname === "/index.html" ||
     pathname === "/sw.js" ||
     pathname === "/manifest.webmanifest"
@@ -66,10 +63,12 @@ export function staticHandler(staticDir: string) {
     }
     if (decodedPath.includes("\0") || decodedPath.includes("\\")) return false;
 
-    const relativePath =
-      decodedPath === "/" || decodedPath === "/catalog" || decodedPath === "/catalog/" || communityRoute.test(decodedPath)
-        ? "/index.html"
-        : decodedPath;
+    let relativePath = decodedPath;
+    if (decodedPath === "/" || decodedPath === "/catalog" || decodedPath === "/catalog/" || communityRoute.test(decodedPath)) {
+      relativePath = "/index.html";
+    } else if (decodedPath === "/demo" || decodedPath === "/demo/") {
+      relativePath = "/demo.html";
+    }
     if (relativePath.split("/").some((segment) => segment.startsWith("."))) return false;
 
     const candidate = resolve(rootDir, `.${relativePath}`);
@@ -86,7 +85,7 @@ export function staticHandler(staticDir: string) {
       response.writeHead(200, {
         "Content-Type": mime,
         "Content-Length": info.size,
-        "Cache-Control": cacheControlFor(decodedPath),
+        "Cache-Control": cacheControlFor(relativePath),
         "X-Content-Type-Options": "nosniff",
         "Referrer-Policy": "strict-origin-when-cross-origin",
         ...(mime.startsWith("text/html") ? documentSecurity : {}),

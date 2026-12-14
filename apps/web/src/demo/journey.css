@@ -1,0 +1,374 @@
+.trip svg {
+  display: block;
+  width: 100%;
+  border-radius: 14px;
+}
+.trip aside {
+  padding: 14px;
+  background: #e3eee8;
+  border-left: 5px solid var(--pine);
+  border-radius: 6px;
+  margin: 12px 0;
+}
+.trip aside p {
+  margin: 6px 0 0;
+}
+.trip .weigh {
+  display: flex;
+  justify-content: space-between;
+  padding: 10px 6px;
+  border-bottom: 1px dashed #819baa;
+}
+.trip .portion {
+  max-height: 33vh;
+}
+.hero .trip-entry {
+  margin: 0 0 12px;
+  background: #ffce3f;
+  padding: 15px;
+}
+.hero .lt-entry {
+  background: var(--cream);
+  margin-bottom: 12px;
+}
+.hero .gultik-entry {
+  margin: 0 0 26px;
+}
+/* Shared ticket frame and location colours. */
+body:has(.lt) {
+  background-color: #f6edd7;
+  background-image: radial-gradient(#81694826 0.85px, transparent 1px);
+  background-size: 7px 7px;
+}
+main.lt {
+  --spot: #006554;
+  --wash: #e3eee8;
+  width: min(calc(100% - 24px), 508px);
+  padding-top: max(4px, env(safe-area-inset-top));
+  padding-bottom: max(22px, env(safe-area-inset-bottom));
+}
+.lt.melawai {
+  --spot: #ac3221;
+  --wash: #ffe7d7;
+}
+.lt.st {
+  --spot: #503785;
+  --wash: #eee6f7;
+}
+.lt.gulai {
+  --spot: #95421d;
+  --wash: #ffebcf;
+}
+.lt .lt-head {
+  margin: 0 2px 8px;
+}
+.lt .lt-head strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lt .lt-head strong:before {
+  content: "";
+  background: url("/icons/icon-192.png") center/cover;
+  width: 29px;
+  height: 29px;
+  border-radius: 8px;
+}
+.lt .lt-head button {
+  font-size: 14px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.lt section {
+  border-top: 2px solid var(--blue);
+  padding: clamp(15px, 4vw, 23px);
+  box-shadow:
+    0 5px 0 var(--blue),
+    0 12px 24px #55442a19;
+  background: #fffaf0;
+}
+.lt .lt-line {
+  color: var(--spot);
+  font-size: 12px;
+  min-height: 30px;
+  letter-spacing: 1.2px;
+}
+.lt .lt-line strong {
+  border-radius: 20px;
+  font-size: 14px;
+  border: 1.5px solid var(--blue);
+  letter-spacing: 0.4px;
+  min-width: 66px;
+  text-align: center;
+}
+.lt .lt-line b:first-child {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.lt .lt-line b:first-child:before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--spot);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 3px var(--wash);
+}
+.lt h1 {
+  font-size: clamp(36px, 10vw, 50px);
+  margin: 10px 0 16px;
+  line-height: 0.96;
+}
+.lt .cta {
+  padding: 11px 8px;
+  font-size: 16px;
+}
+.lt .alt {
+  border-color: var(--spot);
+  box-shadow: 0 3px var(--spot);
+}
+.lt aside {
+  background: var(--wash);
+  border-color: var(--spot);
+}
+.lt aside > b,
+.lt a {
+  color: var(--spot);
+}
+.lt > small {
+  display: block;
+  text-align: center;
+  line-height: 1.5;
+  font-size: 12px;
+  color: #394e5c;
+}
+.lt.passport h1 {
+  font-size: clamp(40px, 12.5vw, 62px);
+}
+.passport .blok-map {
+  width: calc(100% + 2 * clamp(15px, 4vw, 23px));
+  margin-inline: calc(-1 * clamp(15px, 4vw, 23px));
+  border-radius: 0;
+  border-block: 2px solid var(--blue);
+}
+.passport .cartography {
+  display: block;
+  font-size: 11px;
+  color: #495567;
+  margin-top: 5px;
+  text-align: right;
+}
+.passport .next-stop {
+  margin: 12px 0 16px;
+}
+.passport .next-stop b {
+  font-size: 18px;
+  font-weight: 900;
+  display: inline-block;
+  margin-bottom: 4px;
+  color: var(--pine);
+}
+.passport .tip {
+  font-size: 14px;
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 2px dashed #cec4af;
+}
+.passport aside {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  border-top: 2px dashed #cec4af;
+  margin: 10px 0 0;
+}
+.passport .souvenir {
+  width: 62px;
+  flex: none;
+  transform: rotate(-10deg);
+}
+.passport .missed .souvenir {
+  filter: grayscale(1);
+}
+.passport .earned b {
+  color: var(--pine);
+}
+.lt.melawai .lt-strip {
+  background: linear-gradient(#162d4c 65%, #452744);
+  border-top: 6px solid #ac3221;
+  gap: 8px;
+  border-radius: 11px;
+  scrollbar-color: #f9ad69 #122b48;
+}
+.lt.melawai .lt-strip img {
+  margin-bottom: 6px;
+}
+.lt.st .st-art {
+  position: relative;
+  background:
+    radial-gradient(circle at 100% 22%, #ffbe61 0 19%, transparent 19.4%),
+    repeating-linear-gradient(128deg, #4e347d 0 16px, #583d8a 16px 30px);
+  isolation: isolate;
+}
+.lt.st .st-art div {
+  background: #ffd26c;
+  border: 2px solid var(--blue);
+  box-shadow:
+    inset 7px 0 #ed9d31,
+    inset 12px 0 #fff0ba,
+    4px 4px var(--blue);
+  padding: 7% 6%;
+  text-align: center;
+  line-height: 1.1;
+}
+.lt.st .st-art i {
+  position: relative;
+  outline: 2px solid #fff7d1;
+}
+.st-art i:before {
+  content: "";
+  position: absolute;
+  inset: 10%;
+  border: 6px solid transparent;
+  border-left-color: #fff6de55;
+  border-right-color: #fff6de55;
+  border-radius: 50%;
+  transform: rotate(18deg);
+}
+.shelf-spines {
+  position: absolute;
+  inset: 61% 0 0;
+  background: repeating-linear-gradient(
+    90deg,
+    #f5553c 0 12px,
+    #572b39 12px 15px,
+    #ffaa55 15px 29px,
+    #fbdfaa 29px 32px,
+    #007765 32px 54px,
+    #122b48 54px 59px,
+    #f9d887 59px 65px
+  );
+  border-bottom: 12px solid #122b48;
+  box-shadow: inset 0 -5px #844134;
+  z-index: -1;
+}
+.lt.st .st-lids button:not(:disabled) {
+  background: var(--spot);
+}
+.lt.st .st-hints b {
+  border-bottom: 1px dashed #ffffff65;
+  padding-bottom: 4px;
+}
+.lt.gulai .portion {
+  border-radius: 14px;
+}
+.lt.gulai .weigh {
+  background: var(--wash);
+  padding: 12px;
+}
+@media (max-height: 700px) {
+  .lt .lt-head {
+    margin-bottom: 3px;
+  }
+  .lt h1,
+  .lt.passport h1 {
+    font-size: 34px;
+    margin: 6px 0 10px;
+  }
+  .lt .lt-line {
+    min-height: 24px;
+    font-size: 11px;
+  }
+  .lt .next-stop b {
+    font-size: 16px;
+  }
+  .lt .tip {
+    font-size: 13px;
+  }
+  .lt.st .st-art {
+    max-height: 150px;
+  }
+}
+@media (min-width: 780px) {
+  body:has(.lt) {
+    background:
+      linear-gradient(#122b48bd, #102945de),
+      url("../urban-journey/art/jakarta-claim.webp") center/cover fixed;
+  }
+  .lt .lt-head,
+  .lt > small {
+    color: #fff9ec;
+  }
+  .lt .lt-head button {
+    color: #fff9ec;
+  }
+}
+.lt h1 {
+  text-wrap: balance;
+}
+.lt.passport .cta {
+  text-wrap: balance;
+}
+@media (max-width: 360px) {
+  .lt.passport .cta {
+    font-size: 14px;
+    padding-inline: 4px;
+  }
+  .lt.passport > small {
+    font-size: 11px;
+  }
+}
+.lt.melawai .lt-strip {
+  background:
+    radial-gradient(circle at 75% 34px, #ffdb8c 0 21px, transparent 22px),
+    linear-gradient(6deg, #162d4c 0 68%, #7d3948 68% 76%, #ef8258 76% 100%);
+  padding-top: 24px;
+  border-top: 2px solid #122b48;
+}
+.lt.melawai .lt-strip button:not([aria-pressed="true"]) {
+  background: #122b48;
+}
+.lt.melawai .lt-strip button[aria-pressed="true"] {
+  color: var(--blue);
+}
+.lt.melawai .lt-strip button:focus-visible {
+  outline-color: #fff;
+}
+@media (max-height: 700px) {
+  .lt.melawai .lt-strip {
+    padding-top: 10px;
+  }
+}
+.passport .postcard a.cta {
+  color: var(--blue);
+  text-decoration: none;
+}
+.postcard a:focus-visible {
+  outline: 4px solid #ef553b;
+  outline-offset: 3px;
+}
+.postcard summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--pine);
+  line-height: 48px;
+  text-align: center;
+}
+.lt .postcard img {
+  aspect-ratio: 2/3;
+}
+
+.passport .discussion {
+  margin: 14px 0;
+  padding: 18px;
+  border-radius: 12px;
+  background: var(--pine);
+  color: var(--cream);
+  font-size: 18px;
+  line-height: 1.45;
+  font-weight: 700;
+  text-wrap: pretty;
+}
