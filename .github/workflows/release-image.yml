@@ -26,6 +26,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .nvmrc
+      - name: Verify deployment scripts
+        run: |
+          python3 -m unittest discover -s deploy -p 'test_*.py' -v
+          bash -n deploy/receive-release.sh
       - name: Build and verify release image
         shell: bash
         run: |
