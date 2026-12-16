@@ -1,0 +1,99 @@
+name: Deploy release image to VPS
+
+on:
+  workflow_run:
+    workflows: ["Release image"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_run_id:
+        description: Successful Release image run ID from main
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (vars.KELANA_AUTO_DEPLOY == 'true' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    environment: staging
+    concurrency:
+      group: kelana-staging-vps
+      cancel-in-progress: false
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify release and download exact artifact
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id || inputs.release_run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/release-run.json"
+          revision="$(python3 deploy/verify_release.py run "$RUNNER_TEMP/release-run.json" "$GITHUB_REPOSITORY")"
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$revision" == "$main" ]] || { echo 'A newer main revision exists' >&2; exit 1; }
+          else
+            # Explicitly requested existing main release, including a compatible older image.
+            relation="$(gh api "repos/$GITHUB_REPOSITORY/compare/$revision...$main" --jq .status)"
+            [[ "$relation" == ahead || "$relation" == identical ]]
+          fi
+          release_dir="$RUNNER_TEMP/kelana-release"
+          mkdir -m 700 "$release_dir"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "kelana-ria-image-$revision" --dir "$release_dir"
+          python3 deploy/verify_release.py artifact "$release_dir" "$revision"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Send verified image over SSH
+        env:
+          HOST: ${{ secrets.VPS_HOST }}
+          PORT: ${{ vars.VPS_PORT || '22' }}
+          USER: ${{ secrets.VPS_USER }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.artifact.outputs.revision }}
+        run: |
+          set -euo pipefail
+          [[ "$HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$PORT" =~ ^[0-9]+$ ]]
+          [[ "$USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ -n "$SSH_KEY" && -n "$KNOWN_HOSTS" ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+            [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$REVISION" ]]
+          fi
+          umask 077
+          key="$(mktemp)"
+          known="$(mktemp)"
+          trap 'rm -f "$key" "$known"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known"
+          dir="$RUNNER_TEMP/kelana-release"
+          image_id="$(sed -n 's/^image_id=//p' "$dir/release.txt")"
+          checksum="$(cut -d ' ' -f1 "$dir/SHA256SUMS")"
+          ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$known" -o ConnectTimeout=15 \
+              -i "$key" -p "$PORT" "$USER@$HOST" \
+              "kelana-release $REVISION $image_id $checksum" < "$dir/kelana-ria-image.tar.gz"
+      - name: Confirm the public app serves the demo
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 \
+            https://kelana.alvindev.xyz/api/health | python3 -c 'import json,sys;x=json.load(sys.stdin);assert x["ok"] is True and x["staticWeb"] is True'
+          curl --fail --silent --show-error --retry 5 --retry-all-errors --max-time 15 \
+            https://kelana.alvindev.xyz/demo -o "$RUNNER_TEMP/production-demo.html"
+          grep -q 'id="demo"' "$RUNNER_TEMP/production-demo.html"
