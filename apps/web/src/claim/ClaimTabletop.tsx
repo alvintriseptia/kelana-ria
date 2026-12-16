@@ -25,6 +25,7 @@ import { GameFeedbackSettings } from "../ui/GameFeedbackSettings";
 import { DirectionsLink } from "../ui/LocationWidgets";
 import { mountPreact } from "../ui/mount";
 import { RollingClock, RollingNumber } from "../ui/RollingNumber";
+import { LandmarkPicker } from "./LandmarkPicker";
 import { cityArt, cityScene, cityToken } from "./city-art";
 import { HighFive, type SendHighFive } from "./HighFive";
 import "../ui/game-frames.css";
@@ -1497,9 +1498,9 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       {fieldMode && canPlay && <ClaimCaptainLocation connected={connection === "connected"}
         locationSource={simulatedLocationId} share={shareCaptainPosition} />}
       <div class={`tabletop-map-layout${point && !playerBoard ? " tabletop-map-layout--selected" : ""}`}>
-        <TabletopMapView board={board} teams={room.lobby.teams} now={now} selected={selected}
+        <TabletopMapView packId={packId} board={board} teams={room.lobby.teams} now={now} selected={selected}
           resultFx={mapFx}
-          select={id => openPlace(id, true, mapView.current?.querySelector<HTMLElement>(`button[data-map-point="${CSS.escape(id)}"]`) ?? undefined)}
+          select={(id, source) => openPlace(id, true, source ?? mapView.current?.querySelector<HTMLElement>(`button[data-map-point="${CSS.escape(id)}"]`) ?? undefined)}
           fieldMode={fieldMode} playerBoard={playerBoard} hideStart={fieldMode && Boolean(room.info.briefing)}
           locateSelf={fieldMode && Boolean(team) && !match.ended && (!simulatedLocationAllowed || simulatedLocationId === "device")}
           unavailable={mapUnavailable} onUnavailableChange={setMapUnavailable} />
@@ -1866,9 +1867,9 @@ function ClaimCaptainLocation({ connected, locationSource, share }: {
   </p>;
 }
 
-function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, locateSelf, unavailable, onUnavailableChange }: {
-  board: TabletopMatch; teams: ClaimTeamLobbyView["teams"]; now: number;
-  selected?: string; select: (id: string) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
+function TabletopMapView({ packId, board, teams, now, selected, select, fieldMode, hideStart, playerBoard, resultFx, locateSelf, unavailable, onUnavailableChange }: {
+  packId: string; board: TabletopMatch; teams: ClaimTeamLobbyView["teams"]; now: number;
+  selected?: string; select: (id: string, source?: HTMLElement) => void; fieldMode: boolean; hideStart: boolean; playerBoard: boolean;
   resultFx?: ClaimLandmarkFx; locateSelf: boolean; unavailable: boolean; onUnavailableChange: (unavailable: boolean) => void;
 }) {
   const teamName = useContext(ClaimTeamNames);
@@ -1964,8 +1965,14 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
   const mapNode = <MapHost key={mapVersion} className="tabletop-map" ariaLabel={fieldMode ? "Peta landmark" : "Peta virtual landmark"} testId="tabletop-map" hidden={unavailable}
     onMount={container => {
       const controller = new AbortController();
-      void Promise.all([import("../board-map"), fetchMapConfig(controller.signal)]).then(([{ mountBoardMap }, config]) => {
-        if (!controller.signal.aborted) handle.current = mountBoardMap({ ...currentOptions.current, container, config, theme: "player" });
+      void Promise.all([import("../board-map"), fetchMapConfig(controller.signal)]).then(async ([{ mountBoardMap }, config]) => {
+        if (controller.signal.aborted) return;
+        const localBasemap = playerBoard && packId === "official-rediscover-blok-m" && config.mode === "offline-vector"
+          ? await import("./blok-m/basemap").then(module => module.loadBlokMMap(controller.signal))
+          : undefined;
+        if (!controller.signal.aborted) handle.current = mountBoardMap({
+          ...currentOptions.current, container, config, theme: "player", localBasemap, explorationControls: playerBoard,
+        });
       }).catch(() => { if (!controller.signal.aborted) onUnavailableChange(true); });
       return () => {
         controller.abort();
@@ -1983,7 +1990,11 @@ function TabletopMapView({ board, teams, now, selected, select, fieldMode, hideS
     {cooldowns.size > 0 && <li data-state="cooldown">Jeda percobaan</li>}
   </ul>;
   return <>
-    {playerBoard ? <div class="claim-player-map-stage" hidden={unavailable}>{mapNode}{legendNode}</div> : mapNode}
+    {playerBoard ? <div class="claim-player-map-stage" hidden={unavailable}>
+      {mapNode}
+      {!unavailable && <LandmarkPicker packId={packId} points={options.checkpoints} select={select} />}
+      {legendNode}
+    </div> : mapNode}
     {unavailable && <div class="claim-player-map-fallback">
       <p role="status">Peta belum dapat dibuka. Pilih landmark dari daftar di bawah.</p>
       {playerBoard && <button type="button" class="secondary" onClick={() => {

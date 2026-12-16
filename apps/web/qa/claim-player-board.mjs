@@ -656,6 +656,30 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     await assertFits(rivalMember.page);
     await rivalMember.page.screenshot({ path: join(results, "claim-live-self-location-390.png"), animations: "disabled" });
 
+    // Exercise the real player shell with local streets, existing GPS and a denied WebGL peer.
+    const picker = rival.page.locator(".claim-map-picker");
+    await rivalMap.locator('a[href="https://www.openstreetmap.org/copyright"]').waitFor();
+    await member.page.locator(".claim-player-map-fallback").waitFor();
+    const originalMap = await rivalMap.locator("canvas").elementHandle();
+    await rivalMap.getByRole("button", { name: "Lihat peta 3D" }).press("Enter");
+    await rivalMap.getByRole("button", { name: "Lihat peta 2D" }).waitFor();
+    await rivalMap.getByRole("button", { name: "Tampilkan semua landmark" }).press("Enter");
+    await rivalMap.getByRole("button", { name: "Lihat peta 3D" }).waitFor();
+    await picker.locator("summary").press("Enter");
+    assert.equal(await picker.getByRole("button").count(), pack.geography.landmarks.length);
+    const square = picker.getByRole("button", { name: /Blok M Square/ });
+    await square.focus();
+    await assertFits(rival.page);
+    await rival.page.screenshot({ path: join(results, "claim-blok-m-picker-320.png"), animations: "disabled" });
+    await square.press("Enter");
+    const preview = rival.page.getByRole("dialog", { name: /Blok M Square/ });
+    await preview.locator("img.claim-challenge-scene").evaluate(image => image.decode());
+    await preview.getByRole("button", { name: /Kembali ke peta/ }).press("Enter");
+    await rival.page.waitForFunction(() => document.activeElement?.closest(".claim-map-strip"));
+    await square.press("Escape");
+    assert.ok(await rivalMap.locator("canvas").evaluate((node, original) => node === original, originalMap));
+    await assertFits(rival.page);
+
     const previousPin = await remotePin.evaluate(pin => pin.style.transform);
     await tab(captain.page, "Kartu").click();
     await captain.page.evaluate(() => { window.captainGps.fix.longitude += 0.0006; });

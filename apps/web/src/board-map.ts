@@ -41,7 +41,8 @@ type BoardCamera = Pick<maplibregl.CameraOptions, "center" | "zoom" | "bearing" 
 export type BoardMapOptions = {
   container: HTMLElement;
   config: MapConfig;
-  localBasemap?: { style: maplibregl.StyleSpecification; credit: string };
+  localBasemap?: { style: maplibregl.StyleSpecification; credit: string; creditUrl?: string };
+  explorationControls?: boolean;
   theme?: "player";
   start: SoloPoint;
   startSelectable?: boolean;
@@ -68,7 +69,7 @@ export type BoardMapOptions = {
   onError?: (reason: string) => void;
 };
 
-export type BoardMapUpdateOptions = Omit<BoardMapOptions, "container" | "config" | "theme" | "localBasemap">;
+export type BoardMapUpdateOptions = Omit<BoardMapOptions, "container" | "config" | "theme" | "localBasemap" | "explorationControls">;
 
 export type BoardMapHandle = {
   getCamera: () => BoardCamera | undefined;
@@ -403,7 +404,18 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
 
   const shell = container.querySelector<HTMLElement>(".board-map-shell")!;
   const attribution = shell.querySelector<HTMLElement>(".board-map-attribution")!;
-  if (options.localBasemap) attribution.textContent = options.localBasemap.credit;
+  if (options.localBasemap) {
+    const { credit, creditUrl } = options.localBasemap;
+    attribution.textContent = credit;
+    if (creditUrl) {
+      const link = document.createElement("a");
+      link.href = creditUrl;
+      link.textContent = credit;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      attribution.replaceChildren(link);
+    }
+  }
   const canvasHost = container.querySelector<HTMLElement>(".board-map-canvas")!;
 
   let map: maplibregl.Map | undefined;
@@ -1128,6 +1140,44 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
     }
   }
 
+  function addExplorationControls(board: maplibregl.Map) {
+    const controls = document.createElement("div");
+    controls.className = "maplibregl-ctrl board-map-explore";
+    const tilt = document.createElement("button");
+    const fit = document.createElement("button");
+    for (const button of [tilt, fit]) {
+      button.type = "button";
+      controls.append(button);
+    }
+    const syncPitch = () => {
+      const raised = board.getPitch() > 1;
+      tilt.textContent = raised ? "2D" : "3D";
+      tilt.setAttribute("aria-label", raised ? "Lihat peta 2D" : "Lihat peta 3D");
+    };
+    const duration = () => reducedMotion.matches ? 0 : 300;
+    tilt.onclick = () => board.easeTo({ pitch: board.getPitch() > 1 ? 0 : 45, duration: duration() });
+    fit.textContent = "⛶";
+    fit.setAttribute("aria-label", "Tampilkan semua landmark");
+    fit.onclick = () => {
+      const points = [current.start, ...current.checkpoints];
+      board.fitBounds(computeFitBounds(points), {
+        bearing: 0, pitch: 0, padding: current.fitPadding ?? 40, maxZoom: 16, duration: duration(),
+      });
+    };
+    board.addControl({
+      onAdd() {
+        syncPitch();
+        board.on("pitchend", syncPitch);
+        return controls;
+      },
+      onRemove() {
+        board.off("pitchend", syncPitch);
+        controls.remove();
+      },
+    }, "top-left");
+    board.addControl(new maplibregl.ScaleControl({ maxWidth: 72, unit: "metric" }), "bottom-right");
+  }
+
   function initMap(style: maplibregl.StyleSpecification) {
     if (destroyed) return;
     try {
@@ -1177,6 +1227,7 @@ export function mountBoardMap(options: BoardMapOptions): BoardMapHandle {
         },
       };
       map.addControl(recenterControl, "top-right");
+      if (options.explorationControls) addExplorationControls(map);
 
       map.on("load", () => {
         styleLoaded = true;

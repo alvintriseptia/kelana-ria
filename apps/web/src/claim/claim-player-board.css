@@ -537,3 +537,96 @@
   .claim-queue-timer-fill { transition: none; }
   .claim-cleanse-wave { display: none; }
 }
+
+.claim-player-map-stage .board-map-explore {
+  display: grid;
+  gap: 6px;
+  margin: 8px;
+}
+.claim-player-map-stage .board-map-explore button {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 2px solid var(--claim-navy);
+  border-radius: 12px;
+  background: var(--claim-surface);
+  color: var(--claim-navy);
+  box-shadow: 0 2px 0 #10254838;
+  font: 800 15px/1 "DM Sans Variable", sans-serif;
+}
+.claim-player-map-stage .board-map-explore button:last-child { font-size: 24px; }
+.claim-player-map-stage .board-map-explore button:active { background: var(--claim-gold); }
+.claim-player-map-stage .board-map-explore button:focus-visible { outline: 3px solid var(--claim-blue); }
+.claim-player-map-stage .maplibregl-ctrl-scale {
+  margin: 0 8px 34px 0;
+  background: var(--claim-surface);
+  color: var(--claim-navy);
+}
+
+.claim-map-picker {
+  position: absolute;
+  z-index: 9;
+  top: 8px;
+  inset-inline: 0;
+  pointer-events: none;
+}
+.claim-map-picker summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: auto;
+  width: fit-content;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: 22px;
+  border: 2px solid var(--claim-navy);
+  background: var(--claim-gold);
+  color: var(--claim-navy);
+  font-weight: 800;
+  font-size: .84rem;
+  cursor: pointer;
+  pointer-events: auto;
+  box-shadow: 0 3px 0 #10254829;
+}
+.claim-map-picker summary::-webkit-details-marker { display: none; }
+.claim-map-picker summary span { border-inline-start: 1px solid currentColor; padding-inline-start: 8px; }
+.claim-map-picker summary::after { content: "▾"; }
+.claim-map-picker[open] summary::after { content: "▴"; }
+.claim-map-strip {
+  display: flex;
+  overflow: auto;
+  scroll-snap-type: x proximity;
+  gap: 8px;
+  margin: 6px 0 0;
+  padding: 5px 12px 12px;
+  max-height: 33dvh;
+  pointer-events: auto;
+  overscroll-behavior: contain;
+}
+.claim-map-strip button {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex: 0 0 min(11rem, 62%);
+  scroll-snap-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  border: 2px solid var(--claim-navy);
+  border-radius: 12px;
+  padding: 0 0 8px;
+  background: var(--claim-surface);
+  color: var(--claim-ink);
+  text-align: start;
+  box-shadow: 0 3px 8px #10254844;
+}
+.claim-map-strip img {
+  width: 100%;
+  height: 52px;
+  object-fit: contain;
+  background: var(--claim-sky);
+  border-radius: 10px 10px 0 0;
+}
+.claim-map-strip img[data-scene] { object-fit: cover; }
+.claim-map-strip :is(strong, span) { padding: 5px 9px 0; line-height: 1.25; font-size: .85rem; }
+.claim-map-strip span { margin-top: auto; color: var(--claim-blue); font-size: .75rem; }
+.claim-map-picker :is(button, summary):focus-visible { outline: 3px solid var(--claim-blue); outline-offset: 2px; }
