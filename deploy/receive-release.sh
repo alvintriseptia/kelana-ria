@@ -12,9 +12,25 @@ revision=${BASH_REMATCH[1]}
 image_id=${BASH_REMATCH[2]}
 checksum=${BASH_REMATCH[3]}
 # shellcheck source=/dev/null
+# Opt-out is accepted only from the operator-owned configuration, not SSH environment.
+KELANA_ALLOW_STAGING_DEPLOY_WITHOUT_BACKUP=false
+KELANA_PRE_DEPLOY_HOOK=""
 source /etc/kelana-deploy.conf
 : "${KELANA_PROJECT:?}" "${KELANA_SERVICE:?}" "${KELANA_DEPLOY_DIR:?}"
 : "${KELANA_ENV_FILE:?}" "${KELANA_BIND_PORT:?}"
+# Fail before accepting an archive if the local deployment policy is incomplete.
+# An opt-out never disables a configured hook or applies to a different project.
+if [[ -n "$KELANA_PRE_DEPLOY_HOOK" ]]; then
+  [[ "$KELANA_PRE_DEPLOY_HOOK" == /* && -f "$KELANA_PRE_DEPLOY_HOOK" && -x "$KELANA_PRE_DEPLOY_HOOK" ]] || {
+    echo 'Configure an absolute, executable pre-deployment hook' >&2
+    exit 1
+  }
+elif [[ "$KELANA_ALLOW_STAGING_DEPLOY_WITHOUT_BACKUP" == true && "$KELANA_PROJECT" == kelana-staging && "$KELANA_SERVICE" == kelana ]]; then
+  echo 'WARNING: operator opted out of the staging backup/compatibility hook; database changes may not be reversible' >&2
+else
+  echo 'Configure the host backup and compatibility check (staging-only opt-out must be explicit)' >&2
+  exit 1
+fi
 export KELANA_ENV_FILE KELANA_BIND_PORT
 mkdir -p "$KELANA_DEPLOY_DIR"
 exec 9>"$KELANA_DEPLOY_DIR/release.lock"
@@ -58,8 +74,9 @@ docker load --input "$archive"
 printf 'previous=%s\nnext=%s\nrevision=%s\n' "$old_image" "$image_id" "$revision" > "$KELANA_DEPLOY_DIR/pending-release"
 # Use the existing operator-owned backup/compatibility procedure before changing the running container.
 # This hook must preserve the data volume and refuse incompatible unattended upgrades.
-: "${KELANA_PRE_DEPLOY_HOOK:?Configure the host backup and compatibility check}"
-"$KELANA_PRE_DEPLOY_HOOK" "$old_container" "$old_image" "$image_id"
+if [[ -n "$KELANA_PRE_DEPLOY_HOOK" ]]; then
+  "$KELANA_PRE_DEPLOY_HOOK" "$old_container" "$old_image" "$image_id"
+fi
 "${compose[@]}" up --detach --no-build --pull never --no-deps --wait --wait-timeout 90 "$KELANA_SERVICE"
 new_container="$("${compose[@]}" ps -q "$KELANA_SERVICE")"
 [[ "$(docker inspect --format '{{.Image}}' "$new_container")" == "$image_id" ]]
