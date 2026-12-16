@@ -15,9 +15,14 @@ checksum=${BASH_REMATCH[3]}
 # Opt-out is accepted only from the operator-owned configuration, not SSH environment.
 KELANA_ALLOW_STAGING_DEPLOY_WITHOUT_BACKUP=false
 KELANA_PRE_DEPLOY_HOOK=""
+KELANA_HEALTH_HOST=""
 source /etc/kelana-deploy.conf
 : "${KELANA_PROJECT:?}" "${KELANA_SERVICE:?}" "${KELANA_DEPLOY_DIR:?}"
 : "${KELANA_ENV_FILE:?}" "${KELANA_BIND_PORT:?}"
+if [[ ! "$KELANA_HEALTH_HOST" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$ ]]; then
+  echo 'Configure KELANA_HEALTH_HOST with the HTTPS proxy hostname' >&2
+  exit 1
+fi
 # Fail before accepting an archive if the local deployment policy is incomplete.
 # An opt-out never disables a configured hook or applies to a different project.
 if [[ -n "$KELANA_PRE_DEPLOY_HOOK" ]]; then
@@ -80,6 +85,9 @@ fi
 "${compose[@]}" up --detach --no-build --pull never --no-deps --wait --wait-timeout 90 "$KELANA_SERVICE"
 new_container="$("${compose[@]}" ps -q "$KELANA_SERVICE")"
 [[ "$(docker inspect --format '{{.Image}}' "$new_container")" == "$image_id" ]]
-curl --fail --silent --show-error --max-time 15 "http://127.0.0.1:$KELANA_BIND_PORT/api/health" | python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["ok"] is True and x["staticWeb"] is True'
+curl --disable --fail --silent --show-error --max-time 15 \
+  --noproxy '*' --resolve "$KELANA_HEALTH_HOST:443:127.0.0.1" \
+  "https://$KELANA_HEALTH_HOST/api/health" |
+  python3 -c 'import json,sys; x=json.load(sys.stdin); assert x["ok"] is True and x["staticWeb"] is True'
 mv "$KELANA_DEPLOY_DIR/pending-release" "$KELANA_DEPLOY_DIR/last-release"
 echo "Loaded and started verified release $revision"
