@@ -16,7 +16,7 @@ jobs:
         run: python3 -m unittest discover -s factory -v
   workspace:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

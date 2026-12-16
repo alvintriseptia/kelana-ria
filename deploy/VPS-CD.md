@@ -1,6 +1,6 @@
-# VPS continuous deployment (configuration pending)
+# VPS continuous deployment
 
-This is a proposed host integration for the existing Release image workflow. It sends the archived, tested Docker image rather than building on the VPS. The automatic trigger is **disabled** until the repository variable `KELANA_AUTO_DEPLOY` is set to `true`. No live staging host configuration, SSH credentials or backup hooks have been provisioned by this change.
+The deployment workflow sends the archived, tested Docker image to the VPS. The automatic trigger requires the repository variable `KELANA_AUTO_DEPLOY` to be set to `true`.
 
 ## Establish the actual Compose configuration
 
@@ -10,7 +10,14 @@ On the VPS, start with the read-only command `docker compose ls`. In the actual 
 
 After reviewing the actual server:
 
-- Install a reviewed, operator-owned copy of `receive-release.sh` at a fixed server path. Configure an SSH deployment identity whose dedicated authorized key is restricted to that receiver (OpenSSH `restrict,command="/usr/local/bin/kelana-receive-release"`). Avoid configuring password authentication or root SSH for this workflow. A Docker-capable identity can have root-equivalent power, so treat this as production privilege and protect the receiver, config, and GitHub environment accordingly.
+- Install a reviewed, root-owned copy of `receive-release.sh` at `/usr/local/bin/kelana-receive-release`. On Tencent staging, `ubuntu` operates Compose and holds access to the private staging files. Keep `kelana-deploy` as a dedicated SSH account with a locked password, root-owned authorized keys, and its existing group membership. Set its CI key options to `restrict,command="cd / && exec /usr/bin/sudo -n -H -u ubuntu /usr/local/bin/kelana-receive-release"`.
+- Delegate the receiver with a root-owned, mode `0440` drop-in at `/etc/sudoers.d/kelana-deploy`. Validate the candidate with `visudo -cf` before installing it. The trailing `""` limits the rule to zero arguments. The receiver validates the original SSH command independently.
+
+  ```sudoers
+  Defaults:kelana-deploy env_keep += "SSH_ORIGINAL_COMMAND"
+  kelana-deploy ALL=(ubuntu) NOPASSWD:NOSETENV: /usr/local/bin/kelana-receive-release ""
+  ```
+
 - Verify the SSH server's host key independently with the operator. Pin the exact known-hosts entry including the port for nonstandard SSH ports.
 - Prepare the protected, operator-owned `/etc/kelana-deploy.conf`. It is a trusted shell configuration file. Values are the **existing** staging settings, not example defaults:
   - KELANA_COMPOSE_FILES (Bash array of absolute paths in the existing order)
@@ -20,6 +27,7 @@ After reviewing the actual server:
   - KELANA_SERVICE (existing application service)
   - KELANA_DEPLOY_DIR (private release state and temporary archive directory)
   - KELANA_ENV_FILE and KELANA_BIND_PORT
+  - KELANA_HEALTH_HOST (hostname served by the local HTTPS proxy on port 443, without a scheme, port, or path). For Tencent staging use `kelana.alvindev.xyz`. The receiver resolves this name to `127.0.0.1` and verifies the certificate and the `/api/health` response before updating `last-release`.
   - KELANA_COMPOSE_ENV_FILE (existing Compose interpolation file, if needed)
   - KELANA_PRE_DEPLOY_HOOK (absolute path to the existing, reviewed operator maintenance, backup and compatibility check)
   - KELANA_ALLOW_STAGING_DEPLOY_WITHOUT_BACKUP (defaults to `false`; set to `true` only as an explicit owner decision for the existing `kelana-staging` project and `kelana` service, when no hook is configured)

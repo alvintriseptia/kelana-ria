@@ -16,6 +16,7 @@ REV = "a" * 40
 IMAGE = "sha256:" + "b" * 64
 OLD = "sha256:" + "c" * 64
 ARCHIVE = b"synthetic artifact"
+HEALTH_HOST = "kelana.example.org"
 OPT_IN = "KELANA_ALLOW_STAGING_DEPLOY_WITHOUT_BACKUP"
 RECEIVER = Path(__file__).with_name("receive-release.sh")
 
@@ -53,8 +54,12 @@ elif a[0] != "load":
 """
 
 FAKE_CURL = """#!/usr/bin/env python3
+import json
 import os
 import sys
+
+with open(os.environ["TEST_HEALTH_LOG"], "w") as log:
+    json.dump(sys.argv[1:], log)
 if os.environ.get("TEST_HEALTH_FAIL"):
     sys.exit(7)
 print('{"ok":true,"staticWeb":true}')
@@ -74,6 +79,7 @@ class ReceiverPolicy(unittest.TestCase):
         self.deploy = self.root / "state"
         self.log = self.root / "docker.log"
         self.hook_log = self.root / "hook.log"
+        self.health_log = self.root / "health.json"
         self.script = self.root / "receiver.sh"
         source = RECEIVER.read_text()
         original = "source /etc/kelana-deploy.conf"
@@ -89,7 +95,8 @@ class ReceiverPolicy(unittest.TestCase):
         return path
 
     def run_receiver(self, *, project="kelana-staging", service="kelana",
-                     opt_in=None, hook=None, extra_env=None, bad_checksum=False):
+                     opt_in=None, hook=None, extra_env=None, bad_checksum=False,
+                     health_host=HEALTH_HOST):
         settings = {
             "KELANA_PROJECT": project, "KELANA_SERVICE": service,
             "KELANA_COMPOSE_FILE": str(self.compose),
@@ -97,6 +104,8 @@ class ReceiverPolicy(unittest.TestCase):
             "KELANA_ENV_FILE": str(self.env_file),
             "KELANA_BIND_PORT": "8787",
         }
+        if health_host is not None:
+            settings["KELANA_HEALTH_HOST"] = health_host
         if opt_in is not None:
             settings[OPT_IN] = opt_in
         if hook is not None:
@@ -110,6 +119,7 @@ class ReceiverPolicy(unittest.TestCase):
             "TEST_IMAGE": IMAGE, "TEST_OLD": OLD, "TEST_REV": REV,
             "TEST_LOG": str(self.log), "TEST_HOOK_LOG": str(self.hook_log),
             "TEST_STATE": str(self.root / "container-up"),
+            "TEST_HEALTH_LOG": str(self.health_log),
         })
         env.update(extra_env or {})
         return subprocess.run(["bash", str(self.script)], input=ARCHIVE, env=env,
@@ -151,6 +161,28 @@ class ReceiverPolicy(unittest.TestCase):
         self.assertIn("previous=" + OLD, (self.deploy / "last-release").read_text())
         self.assertFalse((self.deploy / "pending-release").exists())
         self.assertFalse(self.hook_log.exists())
+        self.assertEqual(json.loads(self.health_log.read_text()), [
+            "--disable", "--fail", "--silent", "--show-error", "--max-time", "15",
+            "--noproxy", "*", "--resolve", f"{HEALTH_HOST}:443:127.0.0.1",
+            f"https://{HEALTH_HOST}/api/health",
+        ])
+
+    def test_missing_health_host_cannot_be_supplied_by_environment(self):
+        result = self.run_receiver(opt_in="true", health_host=None,
+                                   extra_env={"KELANA_HEALTH_HOST": HEALTH_HOST})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(b"KELANA_HEALTH_HOST", result.stderr)
+        self.assertFalse(self.deploy.exists())
+        self.assertFalse(self.log.exists())
+
+    def test_invalid_health_host_refused_before_receiving_archive(self):
+        for host in ("https://kelana.example.org", "kelana.example.org:443", "kelana.example.org/path"):
+            with self.subTest(host=host):
+                result = self.run_receiver(opt_in="true", health_host=host)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"KELANA_HEALTH_HOST", result.stderr)
+                self.assertFalse(self.deploy.exists())
+                self.assertFalse(self.log.exists())
 
     def test_configured_hook_runs_even_with_opt_in(self):
         hook = self.stub("hook", '#!/bin/bash\nprintf "%s\\n" "$@" > "$TEST_HOOK_LOG"\n')
