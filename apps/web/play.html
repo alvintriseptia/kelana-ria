@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>Kelana Ria • Claim the City</title>
+    <meta name="theme-color" content="#101932" />
+    <link rel="stylesheet" href="/src/rush/game.css" />
+  </head>
+  <body>
+    <div id="splash"><div id="dust"></div></div>
+    <header>
+      <button class="logo" data-action="menu" aria-label="Kelana Ria">
+        <svg width="46" height="46" viewBox="0 0 50 50">
+          <path
+            d="M2 32L13 6H28L19 23 34 8H50L32 26 43 44H27L19 30 13 44H0L6 32"
+            fill="#ffd74d"
+          />
+          <path d="M28 1H43L26 17Z" fill="#fff" /></svg
+        >KELANA RIA
+      </button>
+      <div class="tools">
+        <button
+          class="round"
+          id="audio"
+          aria-label="Suara"
+          data-action="audioToggle"
+        ></button
+        ><button class="round" aria-label="Panduan" data-action="helpMe">
+          ?
+        </button>
+      </div>
+    </header>
+    <section id="screen"></section>
+    <section id="play" hidden>
+      <div id="hud" aria-live="polite"></div>
+      <div id="city"></div>
+      <div id="deck"></div>
+      <div id="status"></div>
+    </section>
+    <div id="overlay" hidden>
+      <article
+        id="panel"
+        role="dialog"
+        aria-modal="true"
+        tabindex="-1"
+      ></article>
+    </div>
+    <div id="mission" hidden><main id="main" tabindex="-1"></main></div>
+    <dialog id="confirm">
+      <h2>Lewati lokasi ini?</h2>
+      <p>
+        Jika lokasi tidak bisa digunakan, batalkan tanpa kehilangan giliran.
+        Waktu tetap berjalan sampai dibatalkan.
+      </p>
+      <button class="wide" data-action="abortPlay">Batalkan tantangan</button
+      ><button class="alt" data-action="resume">Lanjut main</button>
+    </dialog>
+    <script type="module" src="/src/rush/game.js"></script>
+  </body>
+</html>
