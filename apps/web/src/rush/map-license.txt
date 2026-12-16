@@ -1,0 +1,6 @@
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+The local map database in streets.json is available under ODbL 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+Source extract from https://api.openstreetmap.org/api/0.6/map?bbox=106.794,-6.250,106.806,-6.237 obtained 2026-12-16.
+Each row contains type, name, OSM way ID and path. Coordinates in metres east and south of 106.8003, -6.24385, using 110663 and 110588 metres per degree respectively. Building heights are decorative.

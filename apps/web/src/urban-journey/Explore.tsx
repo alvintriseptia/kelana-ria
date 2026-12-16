@@ -140,7 +140,7 @@ export function Crossroads({ actions }: { actions: ProductActions }) {
                 ))}
               </ul>
             )}
-            <a class="uj-text-link" href="/catalog">Lihat semua edisi <Icon name="northeast" /></a>
+            <a class="uj-text-link" href="/catalog" data-testid="landing-choose-game">Lihat semua edisi <Icon name="northeast" /></a>
           </div>
         </div>
       </div>

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { createSoloServer } from "../../api/dist/index.js";
 import { exerciseCinematicLanding } from "./cinematic-landing.mjs";
+import { exerciseRush } from "./rush.mjs";
 import { assertCleanUiCopy } from "./copy-guard.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -78,6 +79,7 @@ export async function exerciseLandingPage({ browser, results = defaultResultsDir
     }
 
     await exerciseCinematicLanding(browser, configuredBase);
+    await exerciseRush(browser, unconfiguredBase, results);
 
     // 5. PWA Install Prompt: simulated beforeinstallprompt (Android/Chrome) + iOS Safari fallback + dismissal + standalone suppression
     {

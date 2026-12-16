@@ -88,7 +88,7 @@ export function Opening({ phase, setPhase }: {
               <>
                 <p>Jelajahi kota bareng teman, pecahkan petunjuk, dan temukan cerita di balik tempat yang kamu kenal.</p>
                 <div class="uj-mission-actions">
-                  <a class="uj-btn" href="/catalog" data-testid="landing-choose-game">
+                  <a class="uj-btn" href="/play" target="_self" data-testid="landing-play">
                     Mulai main <Icon name="arrow" />
                   </a>
                   <button ref={start} class="uj-btn uj-try" type="button" onClick={() => setPhase("question")}>

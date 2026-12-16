@@ -92,6 +92,7 @@ test("single-origin staticDir serves the PWA and /demo with cache headers and bl
   await mkdir(join(dir, "licenses"), { recursive: true });
   await writeFile(join(dir, "index.html"), "<!doctype html><title>Kelana Ria</title>");
   await writeFile(join(dir, "demo.html"), "<!doctype html><title>Demo Blok M</title>");
+  await writeFile(join(dir, "play.html"), "<!doctype html><title>Blok M Rush</title>");
   await writeFile(join(dir, "sw.js"), "self.addEventListener('install', () => {});");
   await writeFile(join(dir, "manifest.webmanifest"), '{"name":"Kelana Ria","start_url":"/catalog"}');
   await writeFile(join(dir, "assets", "app-abc123.js"), "console.log('ok');");
@@ -124,6 +125,19 @@ test("single-origin staticDir serves the PWA and /demo with cache headers and bl
     assert.match(res.headers.get("permissions-policy"), /geolocation=\(self\)/);
     assert.match(await res.text(), /Kelana Ria/);
   }
+
+  for (const path of ["/play", "/play/", "/play?from=meetup", "/play.html"]) {
+    const res = await fetch(base + path);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+    assert.match(res.headers.get("content-security-policy"), /script-src 'self';/);
+    assert.equal(res.headers.get("cache-control"), "no-cache");
+    assert.match(await res.text(), /Blok M Rush/);
+  }
+  const playHead = await fetch(base + "/play", { method: "HEAD" });
+  assert.equal(playHead.status, 200);
+  assert.equal(await playHead.text(), "");
+  assert.equal((await fetch(base + "/play/missing")).status, 404);
 
   for (const path of ["/demo", "/demo/", "/demo?from=meetup", "/demo.html"]) {
     const res = await fetch(base + path);

@@ -91,7 +91,7 @@ const apiProxy = {
 function demoRoute(server) {
   server.middlewares.use((req, _res, next) => {
     if (req.method === "GET" || req.method === "HEAD") {
-      req.url = req.url?.replace(/^\/demo\/?(?=\?|$)/, "/demo.html");
+      req.url = req.url?.replace(/^\/(demo|play)\/?(?=\?|$)/, "/$1.html");
     }
     next();
   });

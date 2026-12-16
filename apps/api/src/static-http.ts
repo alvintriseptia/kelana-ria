@@ -35,6 +35,7 @@ function cacheControlFor(pathname: string): string {
   if (pathname.startsWith("/assets/")) return "public, max-age=31536000, immutable";
   if (
     pathname === "/demo.html" ||
+    pathname === "/play.html" ||
     pathname === "/index.html" ||
     pathname === "/sw.js" ||
     pathname === "/manifest.webmanifest"
@@ -66,6 +67,8 @@ export function staticHandler(staticDir: string) {
     let relativePath = decodedPath;
     if (decodedPath === "/" || decodedPath === "/catalog" || decodedPath === "/catalog/" || communityRoute.test(decodedPath)) {
       relativePath = "/index.html";
+    } else if (decodedPath === "/play" || decodedPath === "/play/") {
+      relativePath = "/play.html";
     } else if (decodedPath === "/demo" || decodedPath === "/demo/") {
       relativePath = "/demo.html";
     }

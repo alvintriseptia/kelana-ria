@@ -151,3 +151,20 @@
 .arena-skeleton .arena-state { border: 0; }
 .arena-row:disabled, .arena-mode button:disabled { cursor: default; }
 .arena-cover img[hidden] { display: none; }
+
+.arena-rush {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .55rem;
+  margin-block: .75rem;
+  padding: .8rem 1rem;
+  border-radius: 14px;
+  background: var(--arena-navy);
+  color: #fff;
+  font-size: .82rem;
+  text-decoration: none;
+}
+.arena-rush strong { display: block; font-size: 1.05rem; }
+.arena-rush b { color: #ffda49; font-size: 1rem; }

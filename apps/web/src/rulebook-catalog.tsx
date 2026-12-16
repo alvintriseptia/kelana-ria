@@ -1408,6 +1408,12 @@ function CatalogApp({
           </a>}
       </>} />
 
+      {!communityBrowser && !activeRoomSig.value && params.get("format") !== "hide-and-seek" && (
+        <a class="arena-rush" href="/play">
+          <span><strong>Claim the City · Blok M</strong>2–4 pemain · Main di lokasi dengan satu HP</span>
+          <b>Mulai main →</b>
+        </a>
+      )}
       {!communityBrowser && activeRoomSig.value && (
         <ResumeRoomBanner
           room={activeRoomSig.value}
