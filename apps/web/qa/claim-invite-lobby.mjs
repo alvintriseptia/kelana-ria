@@ -374,8 +374,14 @@ export async function verifyClaimInviteLobby(browser, origin, results) {
 
     const blokM = await open(mobile);
     await signInQaContext(blokM.context, origin, "blok-m-room-host@kelana.test", "Host Blok M");
-    const blokMRoute = origin + "/catalog?edition=official-rediscover-blok-m";
-    await blokM.page.goto(blokMRoute);
+    await blokM.page.goto(origin);
+    await blokM.page.getByTestId("landing-play").click();
+    await blokM.page.locator(".arena-detail[data-rush] .rush-title").waitFor();
+    await blokM.page.getByText("16 landmark", { exact: true }).first().waitFor();
+    await assertFits(blokM.page);
+    await blokM.page.locator(".arena-detail-hero img").evaluate(img => img.decode());
+    await blokM.page.evaluate(() => document.fonts.ready);
+    await blokM.page.screenshot({ path: join(results, "rush-online-edition-390.png") });
     await blokM.page.getByRole("button", { name: "Buat ruang gratis", exact: true }).click();
     await blokM.page.getByRole("button", { name: "Tim di Ruang" }).waitFor();
     await verifyLobbyMenu(blokM.page);

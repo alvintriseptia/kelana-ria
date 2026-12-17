@@ -46,12 +46,13 @@ export async function exerciseRush(browser, origin, results) {
       if (width === 390) {
         await page.goto(origin);
         await page.getByTestId("landing-play").click();
-        await page.waitForURL(origin + "/play");
+        await page.waitForURL(origin + "/catalog?format=claim-the-city&rush=1");
+        await page.locator(".arena-detail[data-rush], #arena-heading").first().waitFor();
       } else if (width === 320) {
-        await page.goto(origin + "/catalog");
-        await page.locator("a.arena-rush").click();
-        await page.waitForURL(origin + "/play");
-      } else await page.goto(origin + "/play/");
+        await page.goto(origin + "/play");
+        await page.waitForURL(origin + "/catalog?format=claim-the-city&rush=1");
+      }
+      await page.goto(origin + "/play?local=1");
       await page.locator("#screen .cta").waitFor();
       await capture("title");
       await click("choose");

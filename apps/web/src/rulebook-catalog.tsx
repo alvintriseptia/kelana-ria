@@ -1,3 +1,4 @@
+import { RushTitle, rushPack } from "./rush/online";
 import type {
   ActiveRulebookRoomPhase,
   ActiveRulebookRoomSummary,
@@ -542,14 +543,20 @@ function CatalogApp({
   signal: AbortSignal;
 }) {
   const params = new URLSearchParams(location.search);
-  const pack = params.get("edition");
+  const requestedPack = params.get("edition");
   const previewPack = params.get("preview");
-  const communityBrowser = params.get("view") === "community" && !pack;
+
   const requestedVersion = params.get("version");
   const version = requestedVersion === null ? NaN : Number(requestedVersion);
 
   const initialCatalog = readStored<Catalog>(cacheKey);
   const catalogSig = useSignal<Catalog | undefined>(initialCatalog);
+  // Never advertise an unavailable edition or bypass release eligibility.
+  const featured = catalogSig.value?.editions.find(entry =>
+    entry.isOfficial && entry.packId === rushPack && entry.format === "claim-the-city" &&
+    entry.inviteLobby && !entry.archived);
+  const pack = requestedPack ?? (params.get("rush") === "1" && !previewPack ? featured?.packId : undefined);
+  const communityBrowser = params.get("view") === "community" && !pack;
   const previewsSig = useSignal<ClaimTeamPreview[]>([]);
   const previewsLoadingSig = useSignal(false);
   const previewsCheckedSig = useSignal(false);
@@ -1237,13 +1244,14 @@ function CatalogApp({
       (order.paymentMode === "midtrans-sandbox" || productionOrder) && Boolean(redirect?.startsWith("https://"));
 
     return (
-      <article class="cat-detail arena-detail" aria-label="Detail edisi">
+      <article class="cat-detail arena-detail" data-rush={item.isOfficial && item.packId === rushPack || undefined} aria-label="Detail edisi">
         <PageHeader title={editionTitle(item)} actions={<>
           {backLink}
         </>} />
 
         <div class="arena-detail-hero">
           <EditionCover item={item} detail />
+          {item.isOfficial && item.packId === rushPack && <RushTitle />}
           <EditionNameplate item={item} detail owned={owned} />
         </div>
         <EditionFacts item={item} />
@@ -1373,6 +1381,9 @@ function CatalogApp({
           </dl>
         </section>
 
+        {item.isOfficial && item.packId === rushPack &&
+          <a class="rush-local" href="/play?local=1">Main bergantian di satu HP · 3 lokasi ↗</a>}
+
         <CommunityResultsStrip
           item={item}
           sharedRecaps={catalogSig.value?.sharedRecaps}
@@ -1409,8 +1420,8 @@ function CatalogApp({
       </>} />
 
       {!communityBrowser && !activeRoomSig.value && params.get("format") !== "hide-and-seek" && (
-        <a class="arena-rush" href="/play">
-          <span><strong>Claim the City · Blok M</strong>2–4 pemain · Main di lokasi dengan satu HP</span>
+        featured?.format === "claim-the-city" && <a class="arena-rush" href={`/catalog?edition=${featured.packId}`}>
+          <span><strong>{featured.title}</strong>{featured.landmarkCount} landmark · Main antartim</span>
           <b>Mulai main →</b>
         </a>
       )}

@@ -1,6 +1,11 @@
 import type { StyleSpecification } from "maplibre-gl";
-import { playerMapPalette as palette } from "../../player-map-style";
 import streets from "./streets.json.gz?url";
+
+const palette = {
+  land: "#10253b", park: "#146054", water: "#1977a0", building: "#2a4765",
+  streetEdge: "#0a1729", street: "#496785", primaryStreet: "#7288a4",
+  path: "#a1bacc", rail: "#4fb5d8", ink: "#e8edfa",
+};
 
 // No tiles, location data or font requests leave the app. See README.md for ODbL.
 export async function loadBlokMMap(signal: AbortSignal) {
@@ -59,7 +64,7 @@ export async function loadBlokMMap(signal: AbortSignal) {
           "symbol-placement": "line", "symbol-spacing": 350, "text-field": ["get", "name"],
           "text-font": ["sans-serif"], "text-size": 12,
         },
-        paint: { "text-color": palette.ink, "text-halo-color": palette.street, "text-halo-width": 1.8 },
+        paint: { "text-color": palette.ink, "text-halo-color": palette.streetEdge, "text-halo-width": 1.8 },
       },
     ],
   };

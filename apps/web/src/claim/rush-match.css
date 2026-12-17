@@ -1,0 +1,147 @@
+/* The room owns the clock, standings, turn permissions and map camera. */
+.claim-tabletop[data-rush][data-player-board] {
+  --claim-navy: var(--rush-ink);
+  --claim-sand: #f2f5fc;
+  --claim-gold: var(--rush-yellow);
+  --claim-surface: #fff;
+}
+.claim-tabletop[data-rush] .tabletop-header { border: none; padding-bottom: 3px; }
+.claim-tabletop[data-rush] .tabletop-header h1 {
+  font: 900 clamp(1.23rem,5.8vw,1.9rem)/1 var(--rush-type);
+  text-transform: uppercase;
+  color: var(--rush-yellow);
+}
+.claim-tabletop[data-rush] .tabletop-header p { font-size: .74rem; }
+.claim-tabletop[data-rush] .claim-player-hud {
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) auto;
+  background: var(--rush-ink);
+  padding: 6px 8px 10px;
+  gap: 6px;
+  color: white;
+  border: 0;
+}
+.claim-tabletop[data-rush] .claim-player-hud > div { border: none; }
+.claim-tabletop[data-rush] .claim-player-hud .rush-team {
+  flex-direction: column;
+  background: var(--rush-panel);
+  border: 2px solid #445473;
+  color: var(--rush-yellow);
+  border-radius: 12px;
+  padding: 5px;
+}
+.claim-tabletop[data-rush] .claim-player-hud .rush-team[data-own] { border-color: currentColor; color: var(--rush-mint); }
+.claim-tabletop[data-rush] .claim-player-hud dt {
+  color: inherit;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font: 700 .73rem/1.3 RushBody,sans-serif;
+}
+.claim-tabletop[data-rush] .claim-player-hud dd { font: 900 clamp(1.32rem,5.7vw,1.8rem)/1.1 var(--rush-type); }
+.claim-tabletop[data-rush] .claim-player-hud small { color: white; font-size: .65rem; }
+.claim-tabletop[data-rush] .claim-player-hud-lock { padding-inline: 0; }
+.claim-tabletop[data-rush] .claim-captain-location { background: #192d4b; color: #eef5ff; font-size: .8rem; }
+.claim-tabletop[data-rush] .claim-map-picker summary {
+  font: 900 1.08rem var(--rush-type);
+  text-transform: uppercase;
+  border: 0;
+  border-radius: 9px;
+  box-shadow: 0 3px #df9525, 0 6px 14px #0b162f66;
+}
+.claim-tabletop[data-rush] .claim-map-strip button {
+  background: var(--rush-panel);
+  border: 1px solid #7a93b9;
+  color: white;
+  box-shadow: 0 7px 15px #060c1e80;
+}
+.claim-tabletop[data-rush] .claim-map-strip span { color: var(--rush-mint); }
+.claim-tabletop[data-rush] .claim-map-strip button:focus-visible { outline-color: var(--rush-yellow); }
+.claim-tabletop[data-rush] .claim-player-map-key {
+  background: #09162ef5;
+  color: white;
+  border: 1px solid #ffffff50;
+  padding: 7px 10px;
+  border-radius: 12px;
+}
+.claim-tabletop[data-rush] .claim-player-map-key li::before { border-color: var(--rush-mint); }
+.claim-tabletop[data-rush] .claim-player-map-key [data-state]::before { background: #2b5661; }
+.claim-tabletop[data-rush] .board-map-explore button {
+  background: var(--rush-ink);
+  color: white;
+  border: 1px solid #ffffff88;
+  border-radius: 50%;
+}
+.claim-tabletop[data-rush] .board-map-pin-unclaimed.board-map-token::before {
+  border-color: white;
+  background-color: #89f2d2;
+  box-shadow: 0 3px 0 #0c182a,0 4px 9px #0007;
+}
+.claim-tabletop[data-rush] :is(.tabletop-tabs,.player-result-tabs) { background: var(--rush-ink); border-top: 0; }
+.claim-tabletop[data-rush] :is(.tabletop-tabs,.player-result-tabs) button.secondary {
+  color: white;
+  background: #23385c;
+  border: 1px solid #ffffff36;
+  border-radius: 10px;
+  font: 900 1.18rem/1 var(--rush-type);
+  text-transform: uppercase;
+}
+.claim-tabletop[data-rush] :is(.tabletop-tabs,.player-result-tabs) button.secondary[aria-pressed=true] {
+  color: var(--rush-ink);
+  background: var(--rush-yellow);
+  box-shadow: 0 3px #de921b;
+}
+.claim-tabletop[data-rush] .player-result-tabs button.secondary { font-size: 1rem; padding-inline: 2px; }
+.claim-tabletop[data-rush] :is(.claim-player-score,.claim-player-cards,.player-result-panel,.player-lobby-sheet) :is(h2,h3) {
+  font: 900 1.55rem/1.1 var(--rush-type);
+  text-transform: uppercase;
+}
+.claim-tabletop[data-rush] :is(.claim-player-standings,.player-result-table) { border-radius: 14px; border: 0; box-shadow: 0 4px 16px #09162e20; }
+.claim-tabletop[data-rush] :is(.claim-player-standings,.player-result-table) tr[data-own] { background: #bdffea; }
+.claim-tabletop[data-rush] .tabletop-card { border-radius: 14px; box-shadow: 0 4px 12px #0a163122; }
+.claim-tabletop[data-rush] .claim-challenge-screen {
+  --challenge-navy: var(--rush-ink);
+  --challenge-gold: var(--rush-yellow);
+  --challenge-paper: #f4f6ff;
+  font-family: RushBody,system-ui,sans-serif;
+}
+.claim-tabletop[data-rush] .claim-challenge-header { background: var(--rush-panel); }
+.claim-tabletop[data-rush] .claim-challenge-header h1 {
+  font: 900 clamp(1.8rem,7.5vw,2.8rem)/1 var(--rush-type);
+  text-transform: uppercase;
+  color: var(--rush-yellow);
+}
+.claim-tabletop[data-rush] .claim-challenge-back { background: #09162e99; border-radius: 24px; }
+.claim-tabletop[data-rush] .claim-challenge-scene { opacity: 1; }
+.claim-tabletop[data-rush] .claim-challenge-art[data-scene] .claim-challenge-token {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 54px;
+  height: 54px;
+}
+.claim-tabletop[data-rush] .claim-challenge-facts div {
+  background: var(--rush-panel);
+  border: 0;
+  border-radius: 12px;
+  color: white;
+}
+.claim-tabletop[data-rush] .claim-challenge-facts dd { color: var(--rush-mint); font: 900 1.6rem var(--rush-type); }
+.claim-tabletop[data-rush] .claim-challenge-body h2 { font: 900 1.65rem/1.1 var(--rush-type); }
+.claim-tabletop[data-rush] .claim-challenge-primary .kr-aug-cta { font: 900 1.4rem var(--rush-type); text-transform: uppercase; }
+.claim-tabletop[data-rush] .claim-challenge-screen .claim-challenge-facts dt { color: #f1f5ff; }
+.claim-tabletop[data-rush] .board-map-pin-landmark:is(:focus-visible,:hover) { z-index: 7; }
+.claim-tabletop[data-rush] .board-map-pin-landmark:is(:focus-visible,:hover) .board-map-token-label {
+  display: block;
+  bottom: calc(100% + 2px);
+  width: max-content;
+  max-width: 145px;
+  padding: 5px 8px;
+  color: var(--rush-ink);
+  background: var(--rush-yellow);
+  border: 2px solid white;
+  white-space: normal;
+  font: 900 1rem/1.05 var(--rush-type);
+  text-transform: uppercase;
+  box-shadow: 0 4px 12px #0005;
+}

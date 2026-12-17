@@ -612,6 +612,12 @@ export async function verifyBlokMPlayerBoard(browser, staticDir, results) {
     assert.equal(await captain.page.getByRole("button", { name: "Bagikan posisi kapten" }).count(), 0);
     assert.equal(await member.page.evaluate(() => window.captainGps.reads), 0);
     await rival.page.getByText("Izin lokasi ditolak. Aktifkan izin lokasi di pengaturan browser.").waitFor();
+    for (const player of [captain, rival]) {
+      const hud = player.page.locator("[data-player-board][data-rush] .claim-player-hud");
+      assert.equal(await hud.locator(".rush-team").count(), 2);
+      assert.equal(await hud.locator(".rush-team[data-own]").count(), 1);
+      assert.equal(await player.page.locator(".claim-map-strip button").count(), pack.geography.landmarks.length);
+    }
     const captainMap = captain.page.getByTestId("tabletop-map");
     await captainMap.getByRole("img", { name: "Posisimu saat ini" }).waitFor();
     assert.equal(await captainMap.locator('[data-map-point="captain-east"]').count(), 0);
