@@ -450,8 +450,14 @@ try {
     assert.ok(await playCard.isEnabled());
 
     await resetAlertLog(page);
+    // The fixture dispatches offline before aborting the POST. The status
+    // can render while the card action still holds the panel's busy lock.
+    const lostReply = page.waitForEvent("requestfailed", request =>
+      request.method() === "POST" && request.url() === rulebooks && request.postDataJSON().type === "play-card");
     await playCard.click();
     await recovery.filter({ hasText: "Sambungan terputus" }).waitFor();
+    await lostReply;
+    await page.locator('button[data-panel="history"]:enabled').waitFor({ timeout: 2000 });
     assert.equal(await playCard.isDisabled(), true);
     const timer = page.locator(".sg-timer");
     const lastTimer = await timer.innerText();
