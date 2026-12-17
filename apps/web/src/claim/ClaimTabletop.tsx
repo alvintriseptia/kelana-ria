@@ -47,6 +47,7 @@ import {
 import "./claim-tabletop.css";
 import "./claim-player-board.css";
 import "./city-play.css";
+import "./rush-match.css";
 
 type Room = {
   lobby: ClaimTeamLobbyView;
@@ -649,7 +650,7 @@ export function mountClaimTabletop(root: HTMLElement, onExit: () => void) {
       </ClaimTeamNames.Provider>}
     </>;
 
-    return <div class="claim-tabletop" data-testid="claim-tabletop" data-player-lobby={playerLobby || undefined}
+    return <div class="claim-tabletop" data-testid="claim-tabletop" data-rush={playerLobby || playerBoard || sharedResult || undefined} data-player-lobby={playerLobby || undefined}
       data-player-board={playerBoard || undefined} data-post-game={sharedResult || undefined}>
       {playerLobby ? <PlayerLobby title={lobbyTitle} packId={packId} format="claim-the-city" compact
         context={invite && !current ? `${modeLabel ?? (playtestRoom ? "Uji virtual" : "Undangan")} · Pilih tim` :
@@ -1084,7 +1085,23 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
       return animatePop(cardsTab.current, { fromScale: 0.9, preset: "bouncy" });
     }
   }, [pendingRewards, room.restored, firstClaim]);
-  const ownTied = own && match.standings.some(item => item.teamId !== own.teamId && item.rank === own.rank);
+  // Keep the player's team on the left. In larger rooms compare against
+  // the highest-ranked rival, retaining the complete table under Skor.
+  const left = own ?? match.standings[0];
+  const right = match.standings.reduce<typeof left | undefined>((best, row) =>
+    row.teamId !== left?.teamId && (!best || row.rank < best.rank) ? row : best, undefined);
+  function teamScore(row: typeof left | undefined) {
+    if (!row) return null;
+    const tied = match.standings.some(other => other !== row && other.rank === row.rank);
+    const name = teamName(row.teamId);
+    return <div class="rush-team" data-own={row === own || undefined}>
+      <dt title={name}>{name}</dt>
+      <dd><RollingNumber value={row.ownedLandmarks} />
+        <span class="sr-only">{firstClaim ? " poin" : " landmark dikuasai"}</span>
+        <small>#{row.rank}{tied ? " Seri" : ""}</small>
+      </dd>
+    </div>;
+  }
 
   function showTab(next: typeof tab) {
     setTab(next);
@@ -1400,11 +1417,9 @@ function Board({ room, board, act, connection, busy, cardBusy, events, audit, pl
 
   return <>
     {playerBoard ? <dl class="claim-player-hud">
-      <div><dt>{connection === "connected" ? "Sisa ronde" : "Waktu terakhir"}</dt><dd><span aria-label={connection === "connected" ? "Sisa waktu permainan" : "Waktu terakhir diterima"}><RollingClock seconds={Math.max(0, Math.ceil((match.deadline - now) / 1000))} autoHours padHours={false} padMinutes={false} animated={connection === "connected" && !paused} /></span></dd></div>
-      {own && <>
-        <div><dt>Peringkat</dt><dd><RollingNumber value={own.rank} prefix="#" />{ownTied && <small>Seri</small>}</dd></div>
-        <div><dt>Landmark dikuasai</dt><dd><RollingNumber value={own.ownedLandmarks} /></dd></div>
-      </>}
+      {teamScore(left)}
+      <div class="rush-clock"><dt>{connection === "connected" ? "Sisa ronde" : "Waktu terakhir"}</dt><dd><span aria-label={connection === "connected" ? "Sisa waktu permainan" : "Waktu terakhir diterima"}><RollingClock seconds={Math.max(0, Math.ceil((match.deadline - now) / 1000))} autoHours padHours={false} padMinutes={false} animated={connection === "connected" && !paused} /></span></dd></div>
+      {teamScore(right)}
       {!firstClaim && team && team.permanentLockToken.status !== "unavailable" && (
         <div class="claim-player-hud-lock">
           <dt>Kunci</dt>
@@ -1932,7 +1947,7 @@ function TabletopMapView({ packId, board, teams, now, selected, select, fieldMod
       return {
         ...point, x: 0, y: 0, markerKind: "landmark", landmarkArt: cityToken(point.name), selectable: true,
         label,
-        markerText: ownership && ownership.status !== "unclaimed" ? [point.name, ...indicators].join(" · ") : undefined,
+        markerText: ownership && ownership.status !== "unclaimed" ? [point.name, ...indicators].join(" · ") : playerBoard ? point.name : undefined,
         colors: teamColor ? { foreground: teamColor, background: "#fffdf5" } : undefined,
         dataAttrs: {
           ...(teamColor && { "data-claim-team-owned": "true" }),

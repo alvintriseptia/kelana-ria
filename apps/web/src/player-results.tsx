@@ -1,3 +1,4 @@
+import { RushTitle, rushPack } from "./rush/online";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import type { ComponentChildren, RefObject } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -5,7 +6,7 @@ import { PageHeader } from "./ui/PageHeader";
 import jakarta from "./assets/lobby/jakarta-edition-lobby.webp";
 import starter from "./assets/lobby/jakarta-selatan-starter-lobby.webp";
 import wide from "./assets/edition-covers/jakarta-transit-hunt-wide.webp";
-import blokM from "./assets/edition-covers/rediscover-blok-m.webp";
+import blokM from "./rush/hero.webp";
 import "./player-results.css";
 
 const covers = new Map([
@@ -44,6 +45,7 @@ export function PlayerResults({ format, title, packId, tab, onTab, headingRef, p
     <div class="player-results-frame">
       <div class="player-results-header">
         {cover && <img src={cover} alt="" decoding="async" />}
+          {packId === rushPack && <RushTitle />}
         <p>{format === "claim-the-city" ? "Claim the City" : "Hide & Seek"}</p>
       </div>
       <div class="player-results-content">{children}</div>

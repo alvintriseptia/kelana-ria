@@ -1,3 +1,4 @@
+import { RushTitle, rushPack } from "./rush/online";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
@@ -6,7 +7,7 @@ import { PageHeader } from "./ui/PageHeader";
 import jakarta from "./assets/lobby/jakarta-edition-lobby.webp";
 import starter from "./assets/lobby/jakarta-selatan-starter-lobby.webp";
 import wide from "./assets/edition-covers/jakarta-transit-hunt-wide.webp";
-import blokM from "./assets/edition-covers/rediscover-blok-m.webp";
+import blokM from "./rush/hero.webp";
 import "./player-lobby.css";
 
 const covers = new Map([
@@ -37,6 +38,7 @@ export function PlayerLobby({
       <div class="player-lobby-frame">
         <div class="player-lobby-hero">
           {cover && <img src={cover} alt="" decoding="async" />}
+          {packId === rushPack && <RushTitle />}
           <div class="player-lobby-name"><p>{subtitle}</p></div>
         </div>
         <div class="player-lobby-content">{children}</div>

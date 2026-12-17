@@ -1,3 +1,4 @@
+import rushHero from "./rush/hero.webp";
 import type { RulebookFormat } from "@kelana-ria/contracts";
 import type { ComponentChildren } from "preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -16,7 +17,7 @@ export const formatNames = { "hide-and-seek": "Hide & Seek", "claim-the-city": "
 const covers = new Map([
   ["official-jakarta-compact-seek", { cover: starterCover, thumbnail: starterThumb, detail: starterDetail }],
   ["official-jakarta-wide-seek", { cover: transitCover, thumbnail: transitThumb }],
-  ["official-rediscover-blok-m", { cover: blokMCover, thumbnail: blokMThumb }],
+  ["official-rediscover-blok-m", { cover: blokMCover, thumbnail: blokMThumb, detail: rushHero }],
   ["official-jakarta-edition", { cover: jakartaCover, thumbnail: jakartaThumb }],
 ]);
 type FormatFilter = "all" | RulebookFormat;
